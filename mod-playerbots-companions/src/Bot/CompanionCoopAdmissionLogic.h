@@ -38,6 +38,7 @@ struct AdmissionConfig
 {
     bool coopEnabled = false;  // Safe default OFF!
     std::unordered_set<std::uint32_t> enabledDungeonMaps;
+    std::unordered_set<std::uint32_t> enabledLfgDungeons;  // Granular LFGDungeons.dbc ID allowlist (distinguishes Normal/Heroic & wings)
     std::uint32_t maxManagedGroups = DEFAULT_MAX_MANAGED_GROUPS;
     std::uint32_t maxTotalInstances = DEFAULT_MAX_TOTAL_INSTANCES;
     std::uint32_t maxOnlinePopulation = DEFAULT_MAX_ONLINE_POPULATION;
@@ -453,7 +454,7 @@ public:
                                                  std::unordered_set<std::uint64_t> const& committedOppIds,
                                                  std::unordered_set<std::uint64_t> const& assemblingOppIds,
                                                  bool allMembersEnrolled, std::uint32_t additionalLoginsNeeded,
-                                                 std::uint32_t nowSec)
+                                                 std::uint32_t nowSec, std::uint32_t lfgDungeonId = 0)
     {
         AdmissionDecision dec;
         ExpireStaleTokens(nowSec);
@@ -502,7 +503,21 @@ public:
             return dec;
         }
 
-        if (targetMapId == 0 || cfg.enabledDungeonMaps.count(targetMapId) == 0)
+        bool const hasLfgFilter = !cfg.enabledLfgDungeons.empty();
+        bool const hasMapFilter = !cfg.enabledDungeonMaps.empty();
+        if (targetMapId == 0 || (!hasLfgFilter && !hasMapFilter))
+        {
+            dec.headroomPaused = _headroomPaused;
+            dec.reason = "unsupported_or_disabled_dungeon";
+            return dec;
+        }
+        if (hasLfgFilter && (lfgDungeonId == 0 || cfg.enabledLfgDungeons.count(lfgDungeonId) == 0))
+        {
+            dec.headroomPaused = _headroomPaused;
+            dec.reason = "unsupported_or_disabled_dungeon";
+            return dec;
+        }
+        if (hasMapFilter && cfg.enabledDungeonMaps.count(targetMapId) == 0)
         {
             dec.headroomPaused = _headroomPaused;
             dec.reason = "unsupported_or_disabled_dungeon";
