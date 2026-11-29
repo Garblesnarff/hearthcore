@@ -29,13 +29,34 @@ namespace
         return bf && bf->IsWarTime();
     }
 
+    // Protected guild/companion bots skip RandomPlayerbotMgr::Refresh() so their gear, bags, and talents
+    // are never wiped; calling sRandomPlayerbotMgr.Revive(bot) on them is therefore a no-op that leaves
+    // them stuck dead as ghosts in an infinite escape loop. Resurrect directly via Player APIs instead.
+    void ReviveProtectedBotCleanly(Player* bot, AiObjectContext* context)
+    {
+        if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported())
+            return;
+        if (bot->isDead())
+        {
+            bot->ResurrectPlayer(0.5f);
+            if (bot->FindMap() && bot->GetCorpse())
+                bot->SpawnCorpseBones();
+        }
+        bot->CombatStop(true);
+        if (context)
+            context->GetValue<Unit*>("current target")->Set(nullptr);
+        bot->SetSelection(ObjectGuid::Empty);
+    }
+
     // Companion danger-death escape: when a companion died in a danger fight or a zone far above its level
-    // (e.g. Burning Steppes at level 27), revive cleanly and teleport to its homebind instead of corpse-looping.
+    // (e.g. Burning Steppes at level 27, or Darkshore at level 12), revive cleanly and teleport to its
+    // homebind instead of corpse-looping.
     bool TryCompanionDangerDeathEscape(Player* bot, PlayerbotAI* botAI, AiObjectContext* context, Corpse* corpse)
     {
-        if (!bot || !botAI || !botAI->IsCompanion() || !sPlayerbotAIConfig.companionDangerSpiritHealer)
+        if (!bot || !botAI || !bot->IsInWorld() || bot->IsBeingTeleported() || !botAI->IsCompanion() ||
+            !sPlayerbotAIConfig.companionDangerSpiritHealer)
             return false;
-        if (bot->GetMap() && bot->GetMap()->Instanceable())
+        if (Map* map = bot->FindMap(); map && map->Instanceable())
             return false;
         uint32 const low = bot->GetGUID().GetCounter();
         uint32 corpseZone = corpse ? corpse->GetZoneId() : 0;
@@ -57,34 +78,55 @@ namespace
         bot->GetMotionMaster()->Clear();
         bot->StopMoving();
         botAI->rpgInfo.ChangeToIdle();
-        sRandomPlayerbotMgr.Revive(bot);
+        ReviveProtectedBotCleanly(bot, context);
+        corpse = nullptr; // SpawnCorpseBones may invalidate the corpse pointer.
         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
 
         GraveyardStruct const* grave = sGraveyard->GetClosestGraveyard(bot, bot->GetTeamId());
         uint32 const gyZone = grave ? sCompanionBotMgr.CachedZoneAt(grave->Map, grave->x, grave->y) : 0;
         bool const gyDangerous = !grave || (gyZone && sCompanionBotMgr.IsZoneTooDangerous(bot, gyZone));
+        bool const validHomebind = bot->m_homebindMapId != MAPID_INVALID &&
+                                   MapMgr::IsValidMapCoord(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY,
+                                                           bot->m_homebindZ);
 
-        if ((dangerZone || gyDangerous) && bot->m_homebindMapId != MAPID_INVALID)
+        if ((dangerZone || gyDangerous) && validHomebind)
         {
-            LOG_INFO("playerbots",
-                     "Companion {}: danger death escape revived from zone={} (gyZone={}) to homebind map={} ({:.1f},{:.1f},{:.1f})",
-                     bot->GetName(), corpseZone, gyZone, bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY,
-                     bot->m_homebindZ);
-            bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ, 0.0f);
+            bool const ok =
+                bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ, 0.0f);
+            if (ok)
+                LOG_INFO("playerbots",
+                         "Companion {}: danger death escape revived from zone={} (gyZone={}) to homebind map={} ({:.1f},{:.1f},{:.1f})",
+                         bot->GetName(), corpseZone, gyZone, bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY,
+                         bot->m_homebindZ);
+            else
+                LOG_WARN("playerbots",
+                         "Companion {}: danger death escape revived in place (homebind teleport failed, map={} zone={})",
+                         bot->GetName(), bot->m_homebindMapId, corpseZone);
         }
-        else if (grave)
+        else if (grave && MapMgr::IsValidMapCoord(grave->Map, grave->x, grave->y, grave->z))
         {
-            LOG_INFO("playerbots",
-                     "Companion {}: corpse-camp escape revived safely at graveyard map={} ({:.1f},{:.1f},{:.1f}) (zone={} gyZone={})",
-                     bot->GetName(), grave->Map, grave->x, grave->y, grave->z, corpseZone, gyZone);
-            bot->TeleportTo(grave->Map, grave->x, grave->y, grave->z, 0.0f);
+            bool const ok = bot->TeleportTo(grave->Map, grave->x, grave->y, grave->z, 0.0f);
+            if (ok)
+                LOG_INFO("playerbots",
+                         "Companion {}: corpse-camp escape revived safely at graveyard map={} ({:.1f},{:.1f},{:.1f}) (zone={} gyZone={})",
+                         bot->GetName(), grave->Map, grave->x, grave->y, grave->z, corpseZone, gyZone);
+            else
+                LOG_WARN("playerbots",
+                         "Companion {}: corpse-camp escape revived in place (graveyard teleport failed, map={} zone={})",
+                         bot->GetName(), grave->Map, corpseZone);
         }
-        else if (bot->m_homebindMapId != MAPID_INVALID)
+        else if (validHomebind)
         {
-            LOG_INFO("playerbots",
-                     "Companion {}: corpse-camp escape revived at homebind (zone={})",
-                     bot->GetName(), corpseZone);
-            bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ, 0.0f);
+            bool const ok =
+                bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ, 0.0f);
+            if (ok)
+                LOG_INFO("playerbots",
+                         "Companion {}: corpse-camp escape revived at homebind (zone={})",
+                         bot->GetName(), corpseZone);
+            else
+                LOG_WARN("playerbots",
+                         "Companion {}: corpse-camp escape revived in place (homebind teleport failed, map={} zone={})",
+                         bot->GetName(), bot->m_homebindMapId, corpseZone);
         }
         else
             LOG_INFO("playerbots", "Companion {}: danger death escape revived via spirit healer (zone={})",
@@ -189,12 +231,46 @@ bool FindCorpseAction::Execute(Event /*event*/)
     {
         if (dCount >= 5)
         {
-            // LOG_INFO("playerbots", "Bot {} {}:{} <{}>: died too many times, was revived and teleported",
-            //     bot->GetGUID().ToString().c_str(), bot->GetTeamId() == TEAM_ALLIANCE ? "A" : "H", bot->GetLevel(),
-            //     bot->GetName().c_str());
+            if (!bot->IsInWorld() || bot->IsBeingTeleported())
+                return false;
             context->GetValue<uint32>("death count")->Set(0);
-            // sRandomPlayerbotMgr.RandomTeleportForLevel(bot);
-            sRandomPlayerbotMgr.Revive(bot);
+            if (sCompanionBotMgr.IsProtectedGuildMember(bot))
+            {
+                bot->GetMotionMaster()->Clear();
+                bot->StopMoving();
+                botAI->rpgInfo.ChangeToIdle();
+                ReviveProtectedBotCleanly(bot, context);
+                corpse = nullptr; // SpawnCorpseBones may invalidate the corpse pointer.
+                Map* botMap = bot->FindMap();
+                bool const validHomebind =
+                    bot->m_homebindMapId != MAPID_INVALID &&
+                    MapMgr::IsValidMapCoord(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ);
+                bool const safeToTeleportHome =
+                    !bot->GetGroup() && !(botMap && botMap->Instanceable()) && validHomebind;
+                if (safeToTeleportHome)
+                {
+                    bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
+                    bool const ok = bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY,
+                                                    bot->m_homebindZ, 0.0f);
+                    if (ok)
+                        LOG_INFO("playerbots",
+                                 "Companion {}: death-count escape revived cleanly to homebind map={} ({:.1f},{:.1f},{:.1f})",
+                                 bot->GetName(), bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY,
+                                 bot->m_homebindZ);
+                    else
+                        LOG_WARN("playerbots",
+                                 "Companion {}: death-count escape revived in place (homebind teleport failed, map={})",
+                                 bot->GetName(), bot->m_homebindMapId);
+                }
+                else
+                {
+                    LOG_INFO("playerbots", "Companion {}: death-count escape revived cleanly in place", bot->GetName());
+                }
+            }
+            else
+            {
+                sRandomPlayerbotMgr.Revive(bot);
+            }
             return true;
         }
     }
