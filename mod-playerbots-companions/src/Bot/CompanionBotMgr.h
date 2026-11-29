@@ -113,14 +113,26 @@ public:
     // Any thread (read-only after load). O(1) coarse 128-yd grid lookup of zoneId built once at startup (never loads
     // map/vmap tiles from disk). Returns 0 if unknown.
     uint32 CachedZoneAt(uint32 mapId, float x, float y) const;
+    // Any thread (read-only after load). Shared danger level gap across quest, craft, duty, and transport checks.
+    uint32 DangerLevelGap() const;
     // Any thread (read-only after load). True when ZoneAvoid is enabled and zoneId's 10th-percentile mob level is at
     // least bot->GetLevel() + DangerLevelGap (e.g. Burning Steppes or Winterspring for a level-27..31 companion).
-    bool IsZoneTooDangerous(Player const* bot, uint32 zoneId) const;
+    // When failClosedOnUnknown is true, zoneId == 0 (unknown zone) is treated as dangerous once zone tables are ready.
+    bool IsZoneTooDangerous(Player const* bot, uint32 zoneId, bool failClosedOnUnknown = false) const;
     // Map thread (same map as bot). True when the point lies in a zone too dangerous for bot (uses CachedZoneAt).
-    bool IsPointTooDangerous(Player const* bot, uint32 mapId, float x, float y, float z) const;
-    // Map thread (same map as bot). Samples points along the straight line from bot to (x,y,z) via CachedZoneAt
+    bool IsPointTooDangerous(Player const* bot, uint32 mapId, float x, float y, float z,
+                             bool failClosedOnUnknown = false) const;
+    // Any thread (read-only after load). Samples points adaptively along (fromX,fromY)->(toX,toY) on mapId via
+    // CachedZoneAt (zero runtime tile loads) and returns true if any sampled zone is too dangerous (or unknown when
+    // failClosedOnUnknown is true). includeStart checks t=0 (post-flight/boat landings); originZone lets a bot
+    // already standing in a dangerous zone leave it toward a safe destination.
+    bool IsSegmentTooDangerous(Player const* bot, uint32 mapId, float fromX, float fromY, float toX, float toY,
+                               bool failClosedOnUnknown = false, bool includeStart = false,
+                               uint32 originZone = 0) const;
+    // Map thread (same map as bot). Samples points adaptively along the line from bot to (x,y,z) via CachedZoneAt
     // (never triggers Map::GetZoneId tile loads) and returns true if any sample zone is too dangerous for bot.
-    bool IsPathTooDangerous(Player const* bot, uint32 mapId, float x, float y, float z) const;
+    bool IsPathTooDangerous(Player const* bot, uint32 mapId, float x, float y, float z,
+                            bool failClosedOnUnknown = false) const;
     // Any thread. True for configured companions AND (when GuildRoster.ProtectInventory=1) any bot in the owner's
     // guild so RandomPlayerbotMgr::Refresh/Randomize never wipes guild-roster bags, gear, or mats.
     bool IsProtectedGuildMember(Player const* bot) const;

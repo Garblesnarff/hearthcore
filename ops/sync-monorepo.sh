@@ -93,6 +93,7 @@ if [[ "$MODE" == "mirror-cpp" ]]; then
     "src/Ai/Base/Strategy/CompanionLeadStrategy.h"
     "src/Ai/Base/Strategy/CompanionLeadStrategy.cpp"
     "src/Ai/Base/Strategy/CompanionCraftStrategy.cpp"
+    "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.cpp"
     "src/Script/PlayerbotCommandScript.cpp"
     # Mirrored upstream file with surgical OnPlayerbotCheckLFGQueue patch (Issue #20): review diff against upstream on sync!
     "src/Script/Playerbots.cpp"

@@ -102,12 +102,24 @@ public:
     // was issued (or is running).
     using MoveFn = std::function<bool(uint32 mapId, float x, float y, float z, float dist)>;
 
+    // Ground walking segment along a planned route (used for path danger checks without sampling over oceans/crossings).
+    struct WalkSegment
+    {
+        uint32 mapId = 0;
+        float fromX = 0.0f;
+        float fromY = 0.0f;
+        float toX = 0.0f;
+        float toY = 0.0f;
+        bool fromBot = false;
+    };
+
     // A planned route: total seconds (walk + waits + crossings + walk), ok = reachable, legs = leg indices.
     struct Plan
     {
         bool ok = false;
         float seconds = 0.0f;
         std::vector<uint32> legs;
+        std::vector<WalkSegment> walkSegments;
         // The hearth decision (filled when the route with the hearth leg was cheaper than any route without it).
         bool hearthChecked = false;
         bool hearthUsed = false;
