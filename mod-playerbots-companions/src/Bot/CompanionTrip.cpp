@@ -9,18 +9,25 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <list>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 
+#include "CellImpl.h"
 #include "CompanionBotMgr.h"
 #include "CompanionLease.h"
 #include "CompanionQuest.h"
+#include "CompanionTripAvoidLogic.h"
 #include "Config.h"
 #include "Creature.h"
+#include "DBCStores.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "Log.h"
 #include "LootMgr.h"
+#include "Map.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "PathGenerator.h"
@@ -61,6 +68,11 @@ struct Switches
     bool avoid = true;
     float avoidMinHealthPct = 50.0f;
     uint32 avoidCaughtSeconds = 10;
+    uint32 avoidMaxAttackers = 3;
+    uint32 avoidMaxLevelAbove = 4;
+    float avoidHubStopYards = 60.0f;
+    float avoidPlayerStopYards = 45.0f;
+    bool avoidStopOnElite = true;
     bool noAssist = true;
     bool dismountLog = true;
 };
@@ -85,6 +97,16 @@ Switches ReadSwitches()
             sConfigMgr->GetOption<float>("AiPlayerbot.Companion.TripAvoid.MinHealthPct", 50.0f, false);
         gSwitches.avoidCaughtSeconds =
             sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.TripAvoid.CaughtSeconds", 10, false);
+        gSwitches.avoidMaxAttackers =
+            sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.TripAvoid.MaxAttackers", 3, false);
+        gSwitches.avoidMaxLevelAbove =
+            sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.TripAvoid.MaxLevelAbove", 4, false);
+        gSwitches.avoidHubStopYards =
+            sConfigMgr->GetOption<float>("AiPlayerbot.Companion.TripAvoid.HubStopYards", 60.0f, false);
+        gSwitches.avoidPlayerStopYards =
+            sConfigMgr->GetOption<float>("AiPlayerbot.Companion.TripAvoid.PlayerStopYards", 45.0f, false);
+        gSwitches.avoidStopOnElite =
+            sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.TripAvoid.StopOnElite", true, false);
         gSwitches.noAssist = sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.TripAvoid.NoAssist", true, false);
         gSwitches.dismountLog = sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.DismountLog", true, false);
         gSwitches.atMs = now;
@@ -92,17 +114,6 @@ Switches ReadSwitches()
     }
     return gSwitches;
 }
-
-// One attacker of the current fight that has dealt damage to the companion (or was seen attacking it).
-struct Hitter
-{
-    ObjectGuid guid;
-    uint32 firstMs = 0;   // first hit (or first sight) in this fight
-    uint32 lastMs = 0;    // last damage dealt to the companion (0 = none)
-    uint32 questCheckMs = 0;   // when questMob was computed (0 = never); AvoidActive owns the two quest fields
-    bool questMob = false;     // a quest mob of the companion (IsQuestMob) at questCheckMs
-};
-constexpr size_t HITTER_SLOTS = 8;
 
 // Per companion: the trip-combat state of the current fight plus the last hits and hostile aura (dismount cause).
 struct TripLogState
@@ -119,7 +130,15 @@ struct TripLogState
     uint32 avoidMoveMs = 0;    // last time the companion had moved AVOID_MOVE_YARDS from (avoidX, avoidY)
     float avoidX = 0.0f;
     float avoidY = 0.0f;
-    Hitter hitters[HITTER_SLOTS];
+    uint32 proximityScanMs = 0;
+    bool cachedNearHub = false;
+    bool cachedNearPlayer = false;
+    CompanionTripAvoid::HitterTracker hitters;
+    // One-shot-from-full death telemetry (Issue #79)
+    bool oneShotFromFull = false;
+    uint32 oneShotMs = 0;
+    uint32 oneShotAttacker = 0;
+    uint32 oneShotDamage = 0;
     // Dismount cause: the last damage taken and the last hostile (negative) aura applied to the companion.
     uint32 lastHitMs = 0;
     uint32 lastHitEntry = 0;
@@ -223,47 +242,83 @@ bool InAttackers(PlayerbotAI* botAI, Unit* unit)
     return false;
 }
 
-Hitter* FindHitter(TripLogState& st, ObjectGuid const& guid)
+bool AreaIsTownOrSanctuary(uint32 areaOrZoneId)
 {
-    for (Hitter& h : st.hitters)
-        if (h.guid == guid)
-            return &h;
-    return nullptr;
+    if (!areaOrZoneId)
+        return false;
+    AreaTableEntry const* area = sAreaTableStore.LookupEntry(areaOrZoneId);
+    return area && (area->flags & (AREA_FLAG_CAPITAL | AREA_FLAG_SANCTUARY)) != 0;
 }
 
-// Finds or adds the hitter. A full table evicts the entry that was hit longest ago. Caller holds gLogMutex.
-Hitter* AddHitter(TripLogState& st, ObjectGuid const& guid, uint32 now)
+// Local-cell scan (map thread only) checking BOTH friendly town/hub NPCs (guards, innkeepers, flight masters,
+// quest givers — catches riding THROUGH towns like Sentinel Hill or Crossroads!) AND real human players
+// (never triggering false positives from random playerbots or other companions).
+void ScanNearbyHubAndPlayers(Player* bot, bool hasQuestTrip, CompanionQuest::Trip const& trip, bool hasDutyOrCraftTrip,
+                             CompanionLease::Info const& leaseInfo, float hubStopYards, float playerStopYards,
+                             bool& outNearHub, bool& outNearPlayer)
 {
-    if (Hitter* h = FindHitter(st, guid))
-        return h;
-    Hitter* slot = nullptr;
-    for (Hitter& h : st.hitters)
+    outNearHub = false;
+    outNearPlayer = false;
+    if (!bot)
+        return;
+    if (bot->HasPlayerFlag(PLAYER_FLAGS_RESTING) || AreaIsTownOrSanctuary(bot->GetAreaId()) ||
+        AreaIsTownOrSanctuary(bot->GetZoneId()))
     {
-        if (!h.guid)
-        {
-            slot = &h;
-            break;
-        }
-        if (!slot || h.lastMs < slot->lastMs)
-            slot = &h;
+        outNearHub = true;
     }
-    slot->guid = guid;
-    slot->firstMs = now;
-    slot->lastMs = 0;
-    slot->questCheckMs = 0;
-    slot->questMob = false;
-    return slot;
-}
+    if (!outNearHub && hubStopYards > 0.0f)
+    {
+        if (hasQuestTrip &&
+            (trip.kind == CompanionQuest::TripKind::Hub || trip.kind == CompanionQuest::TripKind::TurnIn ||
+             trip.kind == CompanionQuest::TripKind::Mount) &&
+            bot->GetMapId() == trip.mapId && bot->GetDistance(trip.x, trip.y, trip.z) <= hubStopYards)
+            outNearHub = true;
+        else if (hasDutyOrCraftTrip && leaseInfo.active && !leaseInfo.dest.key.empty() &&
+                 (leaseInfo.owner.rfind("duty:", 0) == 0 || leaseInfo.owner.rfind("craft:", 0) == 0) &&
+                 bot->GetMapId() == leaseInfo.dest.mapId &&
+                 bot->GetDistance(leaseInfo.dest.x, leaseInfo.dest.y, leaseInfo.dest.z) <= hubStopYards)
+            outNearHub = true;
+    }
 
-// Copies only the quest verdict of a hitter computed by AvoidActive into the live table. The hit times stay the live
-// ones, which NoteDamage may have advanced meanwhile. Caller holds gLogMutex.
-void MergeQuestVerdict(TripLogState& live, Hitter const& seen)
-{
-    Hitter* hitter = FindHitter(live, seen.guid);
-    if (!hitter)
-        hitter = AddHitter(live, seen.guid, seen.firstMs);
-    hitter->questCheckMs = seen.questCheckMs;
-    hitter->questMob = seen.questMob;
+    float const scanRange = std::max(outNearHub ? 0.0f : hubStopYards, playerStopYards);
+    if (scanRange <= 0.0f || !bot->FindMap())
+        return;
+
+    std::list<Unit*> nearby;
+    Acore::AnyUnitInObjectRangeCheck check(bot, scanRange);
+    Acore::UnitListSearcher<Acore::AnyUnitInObjectRangeCheck> searcher(bot, nearby, check);
+    Cell::VisitObjects(bot, searcher, scanRange);
+
+    for (Unit* u : nearby)
+    {
+        if (!u || u == bot || !u->IsInWorld() || !u->IsAlive() || !bot->InSamePhase(u))
+            continue;
+        if (!outNearPlayer && playerStopYards > 0.0f)
+        {
+            if (Player* other = u->ToPlayer())
+            {
+                if (!GET_PLAYERBOT_AI(other) && !other->IsGameMaster() && !other->IsInFlight() && other->IsVisible() &&
+                    bot->GetDistance(other) <= playerStopYards)
+                {
+                    outNearPlayer = true;
+                }
+            }
+        }
+        if (!outNearHub && hubStopYards > 0.0f)
+        {
+            if (Creature* c = u->ToCreature())
+            {
+                if (!c->IsHostileTo(bot) && bot->GetDistance(c) <= hubStopYards &&
+                    (c->IsGuard() ||
+                     c->HasNpcFlag(UNIT_NPC_FLAG_INNKEEPER | UNIT_NPC_FLAG_FLIGHTMASTER | UNIT_NPC_FLAG_QUESTGIVER)))
+                {
+                    outNearHub = true;
+                }
+            }
+        }
+        if (outNearHub && outNearPlayer)
+            break;
+    }
 }
 
 // Prints one dismount line. Logged when the companion holds a trip lease or is in combat.
@@ -330,16 +385,34 @@ bool CompanionTrip::AvoidActive(PlayerbotAI* botAI)
             if (it != gLogStates.end())
             {
                 it->second.avoid = AVOID_NONE;
-                std::fill(std::begin(it->second.hitters), std::end(it->second.hitters), Hitter());
+                it->second.hitters.Clear();
+                it->second.oneShotFromFull = false;
             }
         }
+        bool const alive = bot->IsAlive();
+        bool const recentOneShot = !alive && st.oneShotFromFull && getMSTimeDiff(st.oneShotMs, now) <= 5000;
         if (st.avoid == AVOID_RIDING)
         {
-            bool const alive = bot->IsAlive();
             CompanionLease::Info const lease = CompanionLease::Current(low);
-            LOG_INFO("playerbots", "Companion {}: trip combat avoid end result={} reason={} dur={} lease={}",
-                     bot->GetName(), alive ? "escaped" : "died", alive ? "out-of-combat" : "dead",
-                     getMSTimeDiff(st.avoidStartMs, now) / 1000, lease.active ? lease.owner : "none");
+            char const* endReason = alive ? "out-of-combat" : CompanionTripAvoid::ClassifyDeathReason(recentOneShot);
+            uint32 const durSec = getMSTimeDiff(st.avoidStartMs, now) / 1000;
+            if (recentOneShot)
+                LOG_INFO("playerbots",
+                         "Companion {}: trip combat avoid end result=died reason=one-shot attacker={} dmg={} dur={} lease={}",
+                         bot->GetName(), st.oneShotAttacker, st.oneShotDamage, durSec,
+                         lease.active ? lease.owner : "none");
+            else
+                LOG_INFO("playerbots", "Companion {}: trip combat avoid end result={} reason={} dur={} lease={}",
+                         bot->GetName(), alive ? "escaped" : "died", endReason, durSec,
+                         lease.active ? lease.owner : "none");
+        }
+        else if (recentOneShot)
+        {
+            CompanionLease::Info const lease = CompanionLease::Current(low);
+            if (lease.active)
+                LOG_INFO("playerbots",
+                         "Companion {}: trip combat death reason=one-shot attacker={} dmg={} lease={}",
+                         bot->GetName(), st.oneShotAttacker, st.oneShotDamage, lease.owner);
         }
         return false;
     }
@@ -351,18 +424,21 @@ bool CompanionTrip::AvoidActive(PlayerbotAI* botAI)
     bool silent = false;   // not a travel-lease situation at all: no avoid log line
     CompanionQuest::Trip trip;
     std::string leaseOwner;
+    CompanionLease::Info leaseInfo;
     bool const hasQuestTrip = CompanionQuest::ActiveTrip(low, trip) && CompanionLease::Holds(low, trip.owner);
     bool hasDutyOrCraftTrip = false;
     if (hasQuestTrip)
+    {
         leaseOwner = trip.owner;
+    }
     else if (sPlayerbotAIConfig.companionTripAvoidDutyAndCraft && CompanionLease::Enabled())
     {
-        CompanionLease::Info const li = CompanionLease::Current(low);
-        if (li.active && (li.owner.rfind("duty:", 0) == 0 || li.owner.rfind("craft:", 0) == 0 ||
-                          li.owner == "fish" || li.owner.rfind("gather:", 0) == 0))
+        leaseInfo = CompanionLease::Current(low);
+        if (leaseInfo.active && (leaseInfo.owner.rfind("duty:", 0) == 0 || leaseInfo.owner.rfind("craft:", 0) == 0 ||
+                                 leaseInfo.owner == "fish" || leaseInfo.owner.rfind("gather:", 0) == 0))
         {
             hasDutyOrCraftTrip = true;
-            leaseOwner = li.owner;
+            leaseOwner = leaseInfo.owner;
         }
     }
     if (!sw.avoid || !CompanionLease::Enabled() || bot->InBattleground() || bot->InArena() ||
@@ -377,44 +453,14 @@ bool CompanionTrip::AvoidActive(PlayerbotAI* botAI)
         silent = st.avoid == AVOID_NONE;
     }
 
-    // Owner's rule: ride on while mounted; fight only when dismounted, below MinHealthPct, or caught by a quest mob or
-    // by the same mob hitting for CaughtSeconds. Checked on the start tick too.
+    // Cheap O(1) short-circuit checks FIRST (before any quest-log scan or cell scan!).
     if (!why && !bot->IsMounted())
         why = "dismounted";
     else if (!why && bot->GetHealthPct() < sw.avoidMinHealthPct)
         why = "health";
 
-    uint32 attackers = 0;
-    Unit* first = nullptr;
-    for (Unit* attacker : bot->getAttackers())
-    {
-        if (!attacker || !attacker->IsAlive())
-            continue;
-        ++attackers;
-        if (!first)
-            first = attacker;
-        Hitter* hitter = AddHitter(st, attacker->GetGUID(), now);
-        // Quest mob: the quest-log scan runs at most once per attacker per QUEST_VERDICT_MS.
-        if (!why)
-        {
-            if (!hitter->questCheckMs || getMSTimeDiff(hitter->questCheckMs, now) >= QUEST_VERDICT_MS)
-            {
-                hitter->questMob = IsQuestMob(bot, attacker);
-                hitter->questCheckMs = now;
-            }
-            if (hitter->questMob)
-                why = "quest";
-        }
-        // Caught: the SAME mob, from its first hit on this fight, still hitting (in melee range, or damage dealt
-        // within HIT_WINDOW_MS) CaughtSeconds later.
-        bool const hitting = attacker->IsWithinMeleeRange(bot) ||
-                             (hitter->lastMs && getMSTimeDiff(hitter->lastMs, now) <= HIT_WINDOW_MS);
-        if (!why && st.avoid == AVOID_RIDING && hitter->firstMs && hitting &&
-            getMSTimeDiff(hitter->firstMs, now) >= sw.avoidCaughtSeconds * 1000)
-            why = "caught";
-    }
-
-    // Stuck: never stand still in combat. AVOID_MOVE_YARDS of real movement within AVOID_STUCK_MS while riding.
+    // Stuck check: never stand still in combat. AVOID_MOVE_YARDS of real movement within AVOID_STUCK_MS while riding.
+    bool stuck = false;
     if (st.avoid == AVOID_RIDING)
     {
         float const dx = bot->GetPositionX() - st.avoidX;
@@ -425,8 +471,78 @@ bool CompanionTrip::AvoidActive(PlayerbotAI* botAI)
             st.avoidY = bot->GetPositionY();
             st.avoidMoveMs = now;
         }
-        else if (!why && getMSTimeDiff(st.avoidMoveMs, now) >= AVOID_STUCK_MS)
-            why = "stuck";
+        else if (getMSTimeDiff(st.avoidMoveMs, now) >= AVOID_STUCK_MS)
+            stuck = true;
+    }
+
+    CompanionTripAvoid::AvoidConfig cfg;
+    cfg.minHealthPct = sw.avoidMinHealthPct;
+    cfg.caughtSeconds = sw.avoidCaughtSeconds;
+    cfg.hitWindowMs = HIT_WINDOW_MS;
+    cfg.maxAttackers = sw.avoidMaxAttackers;
+    cfg.maxLevelAbove = sw.avoidMaxLevelAbove;
+    cfg.hubStopYards = sw.avoidHubStopYards;
+    cfg.playerStopYards = sw.avoidPlayerStopYards;
+    cfg.stopOnElite = sw.avoidStopOnElite;
+
+    CompanionTripAvoid::RideThroughInput in;
+    in.mounted = bot->IsMounted();
+    in.alreadyRiding = (st.avoid == AVOID_RIDING);
+    in.stuck = stuck;
+    in.healthPct = bot->GetHealthPct();
+    in.botLevel = bot->GetLevel();
+    in.nowMs = now;
+
+    uint32 attackers = 0;
+    Unit* first = nullptr;
+    bool quickStopHit = false;
+    for (Unit* attacker : bot->getAttackers())
+    {
+        if (!attacker || !attacker->IsAlive())
+            continue;
+        ++attackers;
+        if (!first)
+            first = attacker;
+        uint64 const rawGuid = attacker->GetGUID().GetRawValue();
+        CompanionTripAvoid::HitterEntry& hitter = st.hitters.Record(rawGuid, now, false, HIT_WINDOW_MS);
+        CompanionTripAvoid::PursuerInfo pi;
+        pi.guid = rawGuid;
+        pi.level = attacker->GetLevel();
+        if (Creature const* c = attacker->ToCreature())
+            pi.rank = c->GetCreatureTemplate() ? c->GetCreatureTemplate()->rank : 0;
+        pi.inMeleeRange = attacker->IsWithinMeleeRange(bot);
+        if ((cfg.maxAttackers > 0 && attackers > cfg.maxAttackers) ||
+            (cfg.stopOnElite && CompanionTripAvoid::IsEliteOrBossRank(pi.rank)) ||
+            (cfg.maxLevelAbove > 0 && pi.level > in.botLevel + cfg.maxLevelAbove))
+            quickStopHit = true;
+        // Only run quest-log scan when still potentially riding (skip if dismounted/low-hp/elite/high-level/overflow).
+        if (!why && !quickStopHit)
+        {
+            if (!hitter.questCheckMs || getMSTimeDiff(hitter.questCheckMs, now) >= QUEST_VERDICT_MS)
+            {
+                hitter.questMob = IsQuestMob(bot, attacker);
+                hitter.questCheckMs = now;
+            }
+            pi.isQuestMob = hitter.questMob;
+        }
+        in.pursuers.push_back(pi);
+    }
+
+    if (!why)
+    {
+        // Only run the 1s-cached local cell scan for towns/NPCs/humans if cheap checks all passed.
+        if (!quickStopHit && !in.pursuers.empty())
+        {
+            if (!st.proximityScanMs || getMSTimeDiff(st.proximityScanMs, now) >= 1000)
+            {
+                ScanNearbyHubAndPlayers(bot, hasQuestTrip, trip, hasDutyOrCraftTrip, leaseInfo, cfg.hubStopYards,
+                                        cfg.playerStopYards, st.cachedNearHub, st.cachedNearPlayer);
+                st.proximityScanMs = now;
+            }
+            in.nearHubOrTown = st.cachedNearHub;
+            in.nearOtherPlayer = st.cachedNearPlayer;
+        }
+        why = CompanionTripAvoid::EvaluateRideThrough(cfg, in, st.hitters);
     }
 
     uint8 const before = st.avoid;
@@ -449,9 +565,12 @@ bool CompanionTrip::AvoidActive(PlayerbotAI* botAI)
             cur.avoidX = st.avoidX;
             cur.avoidY = st.avoidY;
         }
-        for (Hitter const& seen : st.hitters)
-            if (seen.guid)
-                MergeQuestVerdict(cur, seen);
+        cur.proximityScanMs = st.proximityScanMs;
+        cur.cachedNearHub = st.cachedNearHub;
+        cur.cachedNearPlayer = st.cachedNearPlayer;
+        for (auto const& [guid, seen] : st.hitters.Entries())
+            if (seen.questCheckMs == now || !cur.hitters.Find(guid))
+                cur.hitters.MergeQuestVerdict(seen, now, HIT_WINDOW_MS);
     }
 
     if (!why && before == AVOID_NONE)
@@ -594,7 +713,7 @@ bool CompanionTrip::DismountForCombat(PlayerbotAI* botAI, Unit* target, char con
     return true;
 }
 
-void CompanionTrip::NoteDamage(Unit* attacker, Unit* victim)
+void CompanionTrip::NoteDamage(Unit* attacker, Unit* victim, uint32 damage)
 {
     if (!attacker || !victim || attacker == victim)
         return;
@@ -602,12 +721,19 @@ void CompanionTrip::NoteDamage(Unit* attacker, Unit* victim)
     if (!bot || !IsCompanionBot(bot))
         return;
     uint32 const now = getMSTime();
+    bool const oneShot = CompanionTripAvoid::IsOneShotFromFull(bot->GetHealthPct(), bot->GetHealth(), damage);
     std::lock_guard<std::mutex> lock(gLogMutex);
     TripLogState& st = gLogStates[bot->GetGUID().GetCounter()];
-    Hitter* hitter = AddHitter(st, attacker->GetGUID(), now);
-    hitter->lastMs = now;
+    st.hitters.Record(attacker->GetGUID().GetRawValue(), now, true, HIT_WINDOW_MS);
     st.lastHitMs = now;
     st.lastHitEntry = attacker->GetEntry();
+    st.oneShotFromFull = oneShot;
+    if (oneShot)
+    {
+        st.oneShotMs = now;
+        st.oneShotAttacker = attacker->GetEntry();
+        st.oneShotDamage = damage;
+    }
 }
 
 void CompanionTrip::NoteAuraApplied(Unit* unit, Aura const* aura)

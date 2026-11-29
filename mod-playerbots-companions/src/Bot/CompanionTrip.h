@@ -44,28 +44,36 @@ class WorldObject;
 //   Companion <Name>: trip combat end dur=<s> mounted=<0|1> dismounts=<n> lease=<owner|none>
 //     (mounted = mounted when the fight started; logged on the first sync tick out of combat, +-10 s)
 //
-// Trip combat avoidance (AiPlayerbot.Companion.TripAvoid.Enabled, default 1; Part C "avoid"; rules as the owner
-// specified them): a companion on a quest trip that is attacked while MOUNTED keeps riding toward the trip target and
-// does not stop, dismount or turn to fight. While the ride-through runs:
+// Trip combat avoidance (AiPlayerbot.Companion.TripAvoid.Enabled, default 1; Part C "avoid", hardened by Issue #79):
+// a companion on a quest trip — or on a duty / craft / gather / fish lease when
+// AiPlayerbot.Companion.TripAvoid.DutyAndCraft = 1 — that is attacked while MOUNTED keeps riding toward its
+// destination and does not stop, dismount or turn to fight. While the ride-through runs:
 //   - AttackAction::Attack refuses every target (no dismount, no stop, the engine stays non-combat),
-//   - the "companion quest trip" trigger stays active in combat, so the travel action keeps moving,
+//   - the travel trigger stays active in combat, so the travel action keeps moving,
 //   - the lease is not paused for combat (the trip is progressing), and the 10-s dismount safety net is skipped.
-// It fights (dismount + fight, CombatDismount) for the rest of the fight when one of these holds, and only then:
-//   dismounted   the companion is not mounted any more (Daze, spell, other),
-//   health       below TripAvoid.MinHealthPct (50),
-//   quest        a mob that attacks it is a quest mob: an incomplete kill objective, or a creature that drops an item
-//                a quest in its log still needs (QuestReason rules, no TripPeace.QuestLoot switch needed),
-//   caught       the SAME mob has been hitting it (in melee range now, or dealt damage within 3 s) for
-//                TripAvoid.CaughtSeconds (10) counted from that mob's first hit on this fight,
-//   stuck        it moved less than 5 yd in 4 s while riding (the guard against standing still in combat),
-//   trip-ended   the trip or the lease ended, or it is in a battleground / arena,
-//   flight       on a taxi or flying (no attack is possible there anyway).
-// Only quest trips (CompanionQuest) qualify: duty, craft and fish trips have no mover that runs in combat, so they
-// keep the old behaviour. On foot the existing fight behaviour stays. All checks are O(attackers) per AI tick.
+// It stops riding and resolves the fight (dismount + fight, CombatDismount) when ANY of these holds:
+//   dismounted          the companion is not mounted any more (Daze, spell, other),
+//   health              below TripAvoid.MinHealthPct (50),
+//   too-many-attackers  more than TripAvoid.MaxAttackers (default 3) live pursuers,
+//   elite               any pursuer is Elite, Rare-Elite, or Boss,
+//   high-level          any pursuer exceeds companion level + TripAvoid.MaxLevelAbove (default 4),
+//   quest               a mob that attacks it is a quest mob: an incomplete kill objective, or a creature that drops
+//                       an item a quest in its log still needs,
+//   caught              the SAME mob has been hitting it (in melee range now, or dealt damage within 3 s) for
+//                       TripAvoid.CaughtSeconds (10) counted from that mob's first hit (oldest attacker is never evicted),
+//   near-hub            carrying pursuers within TripAvoid.HubStopYards (default 60) of a town/hub/turn-in/duty
+//                       destination, or inside a rested/capital/sanctuary area (never drag a train into a hub),
+//   near-player         carrying pursuers within TripAvoid.PlayerStopYards (default 45) of another non-grouped player,
+//   stuck               it moved less than 5 yd in 4 s while riding (the guard against standing still in combat),
+//   trip-ended          the trip or the lease ended, or it is in a battleground / arena,
+//   flight              on a taxi or flying (no attack is possible there anyway).
+// On foot the existing fight behaviour stays. Deaths from >=95% HP in a single hit log reason=one-shot.
 //   Companion <Name>: trip combat avoid start attackers=<n> hp=<pct> target=<entry> lease=<o>
 //   Companion <Name>: trip combat avoid skip reason=<why> attackers=<n> hp=<pct> mounted=<0|1> lease=<o>
-//     (attacked on a quest trip but the ride-through was not even started; the fight is then fought)
-//   Companion <Name>: trip combat avoid end result=escaped|fought|died reason=<why> dur=<s> lease=<o|none>
+//     (attacked on a leased trip but the ride-through was not even started; the fight is then fought)
+//   Companion <Name>: trip combat avoid end result=escaped|fought|died reason=<why> [attacker=<entry> dmg=<d>] dur=<s> lease=<o|none>
+//   Companion <Name>: trip combat death reason=one-shot attacker=<entry> dmg=<d> lease=<o>
+//     (when one-shot from full health on a leased trip without an active ride-through)
 //     (escaped = out of combat without a fight; fought = fallback, a "trip combat start/end" pair follows for the
 //      fight itself, whose dur= does not include the avoid seconds)
 // Counting: fights fought = "trip combat end" lines; fights avoided = "avoid end result=escaped"; combat minutes
@@ -149,7 +157,7 @@ void CombatTick(PlayerbotAI* botAI);
 // Map thread, UnitScript hooks (Playerbots.cpp). Record the companion's last hits (per attacker: first and last hit)
 // and its last hostile aura; NoteMountRemoved logs a dismount that was not the companion's own (cause from the
 // removal mode, the last hit and the last hostile aura).
-void NoteDamage(Unit* attacker, Unit* victim);
+void NoteDamage(Unit* attacker, Unit* victim, uint32 damage = 0);
 void NoteAuraApplied(Unit* unit, Aura const* aura);
 void NoteMountRemoved(Unit* unit, AuraRemoveMode removeMode);
 
