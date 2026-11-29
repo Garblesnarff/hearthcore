@@ -202,6 +202,13 @@ class DungeonSpec:
     legal_min_level: int = 0      # Verified acore_world.dungeon_access_template portal min level
     legal_max_level: int = 80     # Verified portal max level (0 in DB = realm cap 80)
     entrance_zone_ids: tuple[int, ...] = ()
+    bot_viability: str = "standard"  # 'audited' | 'standard' | 'vehicle_or_escort' | 'unsupported'
+
+
+# Dungeons with heavy vehicle/escort mechanics where bots may need extra care (operators can use `safe`/`standard`
+# to exclude these, or `all` to include all 92 supported 5-player WotLK/TBC/Classic RDF dungeons).
+VEHICLE_OR_ESCORT_MAPS = frozenset({269, 560, 578, 595, 650, 668})
+AUDITED_PILOT_DUNGEON_IDS = frozenset({"stockade_n", "deadmines_n", "sfk_n", "bfd_n", "gnomeregan_n"})
 
 
 # Verified against installed acore_world.instance_template, dungeon_access_template,
@@ -330,6 +337,11 @@ DUNGEON_CATALOG: tuple[DungeonSpec, ...] = tuple(
         legal_min_level=row[19],
         legal_max_level=80,
         entrance_zone_ids=row[20],
+        bot_viability=(
+            "audited"
+            if row[0] in AUDITED_PILOT_DUNGEON_IDS
+            else ("vehicle_or_escort" if row[2] in VEHICLE_OR_ESCORT_MAPS else "standard")
+        ),
     )
     for row in _SUPPORTED_RDF_DUNGEON_ROWS
 ) + (
@@ -338,7 +350,7 @@ DUNGEON_CATALOG: tuple[DungeonSpec, ...] = tuple(
         dungeon_id="molten_core_r",
         name="Molten Core",
         map_id=409,
-        difficulty=2,
+        difficulty=0,
         areatrigger_id=2886,
         script="instance_molten_core",
         entrance_map=0,
@@ -359,6 +371,7 @@ DUNGEON_CATALOG: tuple[DungeonSpec, ...] = tuple(
         legal_min_level=50,
         legal_max_level=80,
         entrance_zone_ids=(46, 51),
+        bot_viability="unsupported",
     ),
 )
 
@@ -366,11 +379,13 @@ DUNGEON_BY_ID: dict[str, DungeonSpec] = {d.dungeon_id: d for d in DUNGEON_CATALO
 DUNGEONS_BY_MAP: dict[int, tuple[DungeonSpec, ...]] = {}
 for _d in DUNGEON_CATALOG:
     DUNGEONS_BY_MAP[_d.map_id] = DUNGEONS_BY_MAP.get(_d.map_id, ()) + (_d,)
-# Primary map lookup prefers the first Normal (difficulty=0) entry per map for backward compatibility.
+# Unambiguous single-wing supported Normal lookup by map_id (excludes raids & multi-wing maps so callers
+# never silently alias Scarlet Monastery / Maraudon / BRD / Dire Maul / Stratholme to an arbitrary wing).
 DUNGEON_BY_MAP: dict[int, DungeonSpec] = {}
-for _d in DUNGEON_CATALOG:
-    if _d.map_id not in DUNGEON_BY_MAP or (DUNGEON_BY_MAP[_d.map_id].difficulty != 0 and _d.difficulty == 0):
-        DUNGEON_BY_MAP[_d.map_id] = _d
+for _map_id, _specs in DUNGEONS_BY_MAP.items():
+    _supported_normals = [s for s in _specs if s.supported and s.difficulty == 0]
+    if len(_supported_normals) == 1:
+        DUNGEON_BY_MAP[_map_id] = _supported_normals[0]
 DUNGEON_BY_LFG_ID: dict[int, DungeonSpec] = {
     d.lfg_dungeon_id: d for d in DUNGEON_CATALOG if d.lfg_dungeon_id > 0
 }
@@ -379,8 +394,9 @@ DUNGEON_BY_LFG_ID: dict[int, DungeonSpec] = {
 def enabled_dungeon_ids() -> set[str]:
     """Return explicitly enabled 5-player dungeon IDs from HEARTHCORE_COOP_DUNGEONS (default empty = safe off).
 
-    Supports keywords: `all` / `*` (all 92 supported 5-player dungeons), `normal` (60 Normal),
-    `heroic` (32 Heroic), `classic` (28 Classic), `tbc` (32 TBC), `wotlk` (32 WotLK), or explicit IDs.
+    Supports keywords: `all` / `*` (all 92 supported 5-player dungeons), `safe` / `standard` (80 non-vehicle/
+    non-escort 5-player dungeons), `normal` (60 Normal), `heroic` (32 Heroic), `classic` (28 Classic),
+    `tbc` (32 TBC), `wotlk` (32 WotLK), or explicit IDs.
     Raids (`supported=False`) are NEVER returned even when `all` is set.
     """
     raw = (os.getenv("HEARTHCORE_COOP_DUNGEONS") or "").strip()
@@ -395,6 +411,7 @@ def enabled_dungeon_ids() -> set[str]:
             "all" in wanted
             or "*" in wanted
             or d.dungeon_id in wanted
+            or (("safe" in wanted or "standard" in wanted) and d.bot_viability != "vehicle_or_escort")
             or ("normal" in wanted and d.difficulty == 0)
             or ("heroic" in wanted and d.difficulty == 1)
             or ("classic" in wanted and d.raid_stage_min == 0)
@@ -685,19 +702,21 @@ def estimate_travel_and_prep_minutes(
         prep_needs.append("dead_needs_resurrection")
         prep_min += 5
 
-    # Most rows have no audited entrance (all zeros). Never compare against that placeholder map.
+    # Most rows have no audited entrance (all zeros). Never treat unknown entrances as a short trip,
+    # even when current_map_id is omitted.
     entrance_known = bool(dungeon.entrance_x or dungeon.entrance_y)
+    already_inside = current_map_id is not None and int(current_map_id) == dungeon.map_id
 
-    if current_map_id is not None:
+    if already_inside:
+        travel_min = 0
+    elif not entrance_known:
+        travel_min = max(travel_min + 15, 25)  # conservative: assume the long trip
+        prep_needs.append("entrance_unknown")
+        if current_map_id is not None and int(current_map_id) not in OVERLAND_MAPS:
+            prep_needs.append("leave_current_instance")
+    elif current_map_id is not None:
         cm = int(current_map_id)
-        if cm == dungeon.map_id:
-            travel_min = 0
-        elif not entrance_known:
-            travel_min = max(travel_min + 15, 25)  # conservative: assume the long trip
-            prep_needs.append("entrance_unknown")
-            if cm not in OVERLAND_MAPS:
-                prep_needs.append("leave_current_instance")
-        elif cm not in OVERLAND_MAPS:
+        if cm not in OVERLAND_MAPS:
             # Currently inside another instance / BG -> must exit/hearth first
             travel_min = max(travel_min + 10, 20)
             prep_needs.append("leave_current_instance")

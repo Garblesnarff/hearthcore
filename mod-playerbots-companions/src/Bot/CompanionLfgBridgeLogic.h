@@ -74,6 +74,11 @@ inline constexpr std::uint8_t CLASS_ID_MAGE = 8;
 inline constexpr std::uint8_t CLASS_ID_WARLOCK = 9;
 inline constexpr std::uint8_t CLASS_ID_DRUID = 11;
 
+inline bool IsVehicleOrEscortMap(std::uint32_t mapId)
+{
+    return mapId == 269 || mapId == 560 || mapId == 578 || mapId == 595 || mapId == 650 || mapId == 668;
+}
+
 struct SupportedLfgDungeon
 {
     std::uint32_t lfgDungeonId = 0;   // WotLK 3.3.5a LFGDungeons.dbc ID
@@ -85,6 +90,8 @@ struct SupportedLfgDungeon
     std::uint8_t expansion = 0;       // 0 = Classic, 1 = TBC, 2 = WotLK
     std::uint32_t finalBossEntry = 0; // instance_encounters.creditEntry (0 = spell/event credit via LFG_STATE_FINISHED_DUNGEON)
     char const* slug = "";
+
+    bool IsVehicleOrEscort() const { return IsVehicleOrEscortMap(mapId); }
 };
 
 // Complete WotLK 3.3.5a 5-player RDF dungeon table (60 Normal + 32 Heroic = 92 dungeons) matching hearthcore/dungeons.py.
@@ -258,7 +265,8 @@ inline std::uint32_t LookupDungeonFinalBoss(std::uint32_t mapId, std::uint32_t l
 }
 
 // Expands comma-separated AiPlayerbot.Companion.Coop.EnabledDungeonMaps tokens supporting numeric map IDs
-// PLUS safe expansion keywords: "all" / "*", "classic", "tbc", "wotlk" (NEVER admits raids or unknown maps).
+// PLUS whole-map keywords: "all" / "*", "safe" / "standard", "classic", "tbc", "wotlk"
+// (NEVER admits raids or unknown maps; use EnabledLfgDungeons for "normal"/"heroic" or per-wing filtering!).
 inline std::unordered_set<std::uint32_t> ParseSupportedDungeonMapFilter(std::string const& raw)
 {
     std::unordered_set<std::uint32_t> out;
@@ -283,6 +291,12 @@ inline std::unordered_set<std::uint32_t> ParseSupportedDungeonMapFilter(std::str
                 for (auto const& d : SupportedDungeonTable())
                     out.insert(d.mapId);
             }
+            else if (tok == "safe" || tok == "standard")
+            {
+                for (auto const& d : SupportedDungeonTable())
+                    if (!d.IsVehicleOrEscort())
+                        out.insert(d.mapId);
+            }
             else if (tok == "classic")
             {
                 for (auto const& d : SupportedDungeonTable())
@@ -304,12 +318,103 @@ inline std::unordered_set<std::uint32_t> ParseSupportedDungeonMapFilter(std::str
             else
             {
                 char* endp = nullptr;
-                unsigned long v = std::strtoul(tok.c_str(), &endp, 10);
-                if (endp && *endp == '\0' && v > 0 && v <= 0xFFFFFFFFul)
+                unsigned long long v = std::strtoull(tok.c_str(), &endp, 10);
+                if (endp && *endp == '\0' && v > 0 && v <= 0xFFFFFFFFull)
                 {
                     std::uint32_t const mapId = static_cast<std::uint32_t>(v);
                     if (validMaps.count(mapId) > 0)
                         out.insert(mapId);
+                }
+            }
+        }
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return out;
+}
+
+// Granular LFG-dungeon-ID allowlist parser (AiPlayerbot.Companion.Coop.EnabledLfgDungeons).
+// Distinguishes Normal vs Heroic on the same map AND individual wings on multi-wing maps.
+// Supports: "all" / "*", "safe" / "standard", "normal", "heroic", "classic", "tbc", "wotlk",
+// numeric LFGDungeons.dbc IDs, or exact dungeon slugs (e.g. "stockade_n", "utgarde_keep_h").
+inline std::unordered_set<std::uint32_t> ParseSupportedLfgDungeonFilter(std::string const& raw)
+{
+    std::unordered_set<std::uint32_t> out;
+    size_t start = 0;
+    while (start <= raw.size())
+    {
+        size_t comma = raw.find(',', start);
+        std::string tok = raw.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        size_t f = tok.find_first_not_of(" \t\r\n\"");
+        if (f != std::string::npos)
+        {
+            size_t l = tok.find_last_not_of(" \t\r\n\"");
+            tok = tok.substr(f, l - f + 1);
+            std::transform(tok.begin(), tok.end(), tok.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (tok == "all" || tok == "*")
+            {
+                for (auto const& d : SupportedDungeonTable())
+                    out.insert(d.lfgDungeonId);
+            }
+            else if (tok == "safe" || tok == "standard")
+            {
+                for (auto const& d : SupportedDungeonTable())
+                    if (!d.IsVehicleOrEscort())
+                        out.insert(d.lfgDungeonId);
+            }
+            else if (tok == "normal")
+            {
+                for (auto const& d : SupportedDungeonTable())
+                    if (d.difficulty == 0)
+                        out.insert(d.lfgDungeonId);
+            }
+            else if (tok == "heroic")
+            {
+                for (auto const& d : SupportedDungeonTable())
+                    if (d.difficulty == 1)
+                        out.insert(d.lfgDungeonId);
+            }
+            else if (tok == "classic")
+            {
+                for (auto const& d : SupportedDungeonTable())
+                    if (d.expansion == 0)
+                        out.insert(d.lfgDungeonId);
+            }
+            else if (tok == "tbc")
+            {
+                for (auto const& d : SupportedDungeonTable())
+                    if (d.expansion == 1)
+                        out.insert(d.lfgDungeonId);
+            }
+            else if (tok == "wotlk")
+            {
+                for (auto const& d : SupportedDungeonTable())
+                    if (d.expansion == 2)
+                        out.insert(d.lfgDungeonId);
+            }
+            else
+            {
+                bool matchedSlug = false;
+                for (auto const& d : SupportedDungeonTable())
+                {
+                    if (tok == d.slug)
+                    {
+                        out.insert(d.lfgDungeonId);
+                        matchedSlug = true;
+                        break;
+                    }
+                }
+                if (!matchedSlug)
+                {
+                    char* endp = nullptr;
+                    unsigned long long v = std::strtoull(tok.c_str(), &endp, 10);
+                    if (endp && *endp == '\0' && v > 0 && v <= 0xFFFFFFFFull)
+                    {
+                        if (SupportedLfgDungeon const* d = LookupSupportedLfgDungeonById(static_cast<std::uint32_t>(v)))
+                            out.insert(d->lfgDungeonId);
+                    }
                 }
             }
         }
@@ -1083,9 +1188,9 @@ public:
                 continue;
             if (!run.boundToNativeGroup && run.assemblyDeadline > 0 && nowSec >= run.assemblyDeadline)
                 continue;
-            if (run.targetMapId != spec->mapId || run.difficulty != spec->difficulty)
-                continue;
-            if (run.lfgDungeonId != 0 && run.lfgDungeonId != spec->lfgDungeonId)
+            SupportedLfgDungeon const* resolvedRunSpec =
+                ResolveSupportedLfgDungeon(run.targetMapId, run.difficulty, run.lfgDungeonId);
+            if (!resolvedRunSpec || resolvedRunSpec->lfgDungeonId != spec->lfgDungeonId)
                 continue;
             if (!ValidateConfirmedRoleComposition(run.roster, run.requiredRoles, run.revision))
                 continue;

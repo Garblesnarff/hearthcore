@@ -717,9 +717,9 @@ def load_catalog_from_db(
             for sp in _fetch_dicts(world_conn, "SELECT id, map FROM creature"):
                 cid = int(sp["id"])
                 cmap = int(sp["map"])
-                # `creature` only says which map a spawn is on. On multi-wing maps that cannot name the wing,
-                # so leave it unmapped rather than credit another wing's loot.
-                normals = [s for s in DUNGEONS_BY_MAP.get(cmap, ()) if s.difficulty != 1]
+                # `creature` only says which map a spawn is on. Exclude raids (`supported=False`) and on
+                # multi-wing maps leave it unmapped rather than credit another wing's loot.
+                normals = [s for s in DUNGEONS_BY_MAP.get(cmap, ()) if s.supported and s.difficulty == 0]
                 if cid not in boss_dmap and len(normals) == 1:
                     boss_dmap[cid] = normals[0].dungeon_id
 

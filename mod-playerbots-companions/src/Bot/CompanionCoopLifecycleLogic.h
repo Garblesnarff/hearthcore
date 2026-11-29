@@ -127,6 +127,7 @@ struct MemberControlInput
     std::uint32_t groupId = 0;
     std::uint32_t targetMapId = 0;
     std::uint32_t lfgDungeonId = 0;              // Picks the wing on multi-wing maps (0 = unknown)
+    std::uint8_t difficulty = 0;                 // 0 = Normal, 1 = Heroic
     bool isLfgGroup = false;
     bool groupedWithOwner = false;
     bool hasHumanMember = false;
@@ -178,6 +179,7 @@ struct RunProgressRecord
     std::uint32_t groupId = 0;
     std::uint32_t targetMapId = 0;
     std::uint32_t lfgDungeonId = 0;
+    std::uint8_t difficulty = 0;
     RunPhase phase = RunPhase::WaitingForGroupEntry;
     std::uint32_t entryClockStartedAt = 0;  // Starts ONLY once LFG group formed or any member enters dungeon (P1-5)
     std::uint32_t enteredDungeonAt = 0;
@@ -246,7 +248,7 @@ public:
 
     void RegisterOrRefreshRun(std::uint64_t opportunityId, std::uint32_t groupId, std::uint32_t targetMapId,
                               std::uint32_t nowSec, bool startEntryClock = false,
-                              std::uint32_t lfgDungeonId = 0)
+                              std::uint32_t lfgDungeonId = 0, std::uint8_t difficulty = 0)
     {
         if (opportunityId == 0 || groupId == 0 || targetMapId == 0)
             return;
@@ -256,6 +258,7 @@ public:
             rec.opportunityId = opportunityId;
             rec.groupId = groupId;
             rec.targetMapId = targetMapId;
+            rec.difficulty = difficulty;
             rec.phase = RunPhase::WaitingForGroupEntry;
             rec.entryClockStartedAt = startEntryClock ? nowSec : 0;
             rec.lastProgressAt = nowSec;
@@ -266,6 +269,7 @@ public:
                 _oppByGroup.erase(rec.groupId);
             rec.groupId = groupId;
             rec.targetMapId = targetMapId;
+            rec.difficulty = difficulty;
             if (startEntryClock && rec.entryClockStartedAt == 0)
                 rec.entryClockStartedAt = nowSec;
         }
@@ -394,7 +398,7 @@ public:
 
         bool const shouldStartEntryClock = (in.isLfgGroup || in.botInTargetDungeon);
         RegisterOrRefreshRun(in.opportunityId, in.groupId, in.targetMapId, nowSec, shouldStartEntryClock,
-                             in.lfgDungeonId);
+                             in.lfgDungeonId, in.difficulty);
         auto runIt = _runs.find(in.opportunityId);
         if (runIt == _runs.end())
             return dec;

@@ -141,7 +141,8 @@ public:
     static void OnNativeGroupDisbanded(Group const* group);
     // Issue #12: Native admission flags, fail-closed resource limits, persisted hysteresis & atomic caps.
     static bool TryAdmitCoopQueue(uint64 opportunityId, uint32 targetMapId, bool allMembersEnrolled,
-                                  uint32 additionalLoginsNeeded = 0, std::string* outReason = nullptr);
+                                  uint32 additionalLoginsNeeded = 0, std::string* outReason = nullptr,
+                                  uint32 lfgDungeonId = 0);
     static bool TryAdmitCompanionLfgJoin(Player const* bot, std::vector<uint32> const& targetMapIds,
                                          std::string* outReason = nullptr);
     static bool TryAdmitCompanionLfgProposal(Player const* bot, uint32 proposalId, uint32 rawLfgDungeonEntry,
