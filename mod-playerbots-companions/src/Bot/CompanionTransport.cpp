@@ -16,7 +16,9 @@
 #include <sstream>
 #include <unordered_map>
 
+#include "CompanionBotMgr.h"
 #include "CompanionCraft.h"
+#include "CompanionDangerLogic.h"
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionQuest.h"
@@ -900,11 +902,36 @@ CompanionTransport::Plan Search(Point const& start, Point const& target, std::ve
         return plan;
     plan.ok = true;
     plan.seconds = dist[1];
+    std::vector<int> vertices;
+    for (int at = 1; at >= 0; at = prev[at])
+    {
+        vertices.push_back(at);
+        if (at == 0)
+            break;
+    }
+    std::reverse(vertices.begin(), vertices.end());
     std::vector<uint32> order;
-    for (int at = 1; at > 0; at = prev[at])
-        if (at >= 2 && at % 2 == 1)
-            order.push_back(legs[(at - 2) / 2].index);
-    std::reverse(order.begin(), order.end());
+    for (size_t i = 0; i < vertices.size(); ++i)
+    {
+        int const u = vertices[i];
+        if (u >= 2 && u % 2 == 1)
+            order.push_back(legs[(u - 2) / 2].index);
+        if (i + 1 < vertices.size())
+        {
+            int const v = vertices[i + 1];
+            // Ground walk edges connect start (0) or an arrival (odd >= 3) to target (1) or a departure (even >= 2),
+            // excluding HEARTH_LEG departures (hearthstone is cast in place).
+            bool const uIsGroundStart = (u == 0 || (u >= 3 && u % 2 == 1));
+            bool const vIsGroundEnd = (v == 1 || (v >= 2 && v % 2 == 0 && legs[(v - 2) / 2].index != HEARTH_LEG));
+            if (uIsGroundStart && vIsGroundEnd)
+            {
+                Point const& a = node(static_cast<size_t>(u));
+                Point const& b = node(static_cast<size_t>(v));
+                if (a.map == b.map)
+                    plan.walkSegments.push_back(CompanionTransport::WalkSegment{a.map, a.x, a.y, b.x, b.y, u == 0});
+            }
+        }
+    }
     plan.legs = order;
     return plan;
 }
@@ -1509,6 +1536,35 @@ CompanionTransport::Drive CompanionTransport::Step(PlayerbotAI* botAI, std::stri
         run.nearSinceMs = 0;
         run.triggerWalkSinceMs = 0;
         run.departLogged = false;
+        // Issue #81: Re-check danger immediately after each transport leg completes for autonomous trip owners only
+        // (never aborts GM `.companion travel` or owner-driven movement).
+        if (CompanionDanger::IsAutonomousTransportOwner(owner))
+        {
+            bool dangerAfterLeg = sCompanionBotMgr.IsZoneTooDangerous(bot, bot->GetZoneId(), true);
+            if (!dangerAfterLeg)
+            {
+                if (run.idx < run.legs.size())
+                {
+                    if (Leg const* nextLeg = LegAt(run.legs[run.idx]);
+                        nextLeg && nextLeg->from.map == bot->GetMapId())
+                        dangerAfterLeg = sCompanionBotMgr.IsPathTooDangerous(
+                            bot, nextLeg->from.map, nextLeg->from.x, nextLeg->from.y, nextLeg->from.z, true);
+                }
+                else if (bot->GetMapId() == mapId)
+                {
+                    dangerAfterLeg = sCompanionBotMgr.IsPathTooDangerous(bot, mapId, x, y, z, true);
+                }
+            }
+            if (dangerAfterLeg)
+            {
+                run.failed = true;
+                StoreRun(low, run);
+                LOG_INFO("playerbots",
+                         "Companion {}: transport fail owner={} reason=danger-after-leg leg={} map={} zone={}",
+                         bot->GetName(), owner, run.idx, bot->GetMapId(), bot->GetZoneId());
+                return Drive::Failed;
+            }
+        }
         run.fails = 0;
         if (legsLeft > 1)
             CompanionLease::Progress(low, -(LEG_PROGRESS * (legsLeft - 1)));

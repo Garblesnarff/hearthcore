@@ -7,6 +7,7 @@
 #include "CompanionBotMgr.h"
 
 #include "CompanionBrain.h"
+#include "CompanionDangerLogic.h"
 #include "CompanionCoopAuthLogic.h"
 #include "CompanionCoopDrainLogic.h"
 #include "CompanionCoopLifecycleLogic.h"
@@ -452,68 +453,114 @@ bool CompanionBotMgr::ZoneFitsLevel(uint32 zoneId, uint32 level) const
 
 uint32 CompanionBotMgr::CachedZoneAt(uint32 mapId, float x, float y) const
 {
-    if (!_questGiverSpotsReady.load())
+    if (!_questGiverSpotsReady.load() || !std::isfinite(x) || !std::isfinite(y))
         return 0;
     int32 const cx = CoarseCoord(x);
     int32 const cy = CoarseCoord(y);
     auto it = _coarseZoneGrid.find(CoarseZoneKey(mapId, cx, cy));
     if (it != _coarseZoneGrid.end())
         return it->second;
-    for (int32 dx = -1; dx <= 1; ++dx)
+    // Search concentric rings up to radius 2, picking the nearest cell by Euclidean distance (avoids directional bias).
+    for (int32 radius = 1; radius <= 2; ++radius)
     {
-        for (int32 dy = -1; dy <= 1; ++dy)
+        uint32 bestZone = 0;
+        int32 bestDistSq = std::numeric_limits<int32>::max();
+        for (int32 dx = -radius; dx <= radius; ++dx)
         {
-            if (dx == 0 && dy == 0)
-                continue;
-            auto nit = _coarseZoneGrid.find(CoarseZoneKey(mapId, cx + dx, cy + dy));
-            if (nit != _coarseZoneGrid.end())
-                return nit->second;
+            for (int32 dy = -radius; dy <= radius; ++dy)
+            {
+                if (std::max(std::abs(dx), std::abs(dy)) != radius)
+                    continue;
+                auto nit = _coarseZoneGrid.find(CoarseZoneKey(mapId, cx + dx, cy + dy));
+                if (nit != _coarseZoneGrid.end())
+                {
+                    int32 const d2 = dx * dx + dy * dy;
+                    if (d2 < bestDistSq)
+                    {
+                        bestDistSq = d2;
+                        bestZone = nit->second;
+                    }
+                }
+            }
         }
+        if (bestZone)
+            return bestZone;
     }
     return 0;
 }
 
-bool CompanionBotMgr::IsZoneTooDangerous(Player const* bot, uint32 zoneId) const
+uint32 CompanionBotMgr::DangerLevelGap() const
 {
-    if (!bot || !zoneId || !sPlayerbotAIConfig.companionZoneAvoidEnabled || !_questGiverSpotsReady.load())
-        return false;
-    auto it = _zoneLevels.find(zoneId);
-    if (it == _zoneLevels.end())
-        return false;
-    uint32 const gap = std::max<uint32>(1, sPlayerbotAIConfig.companionDangerLevelGap);
-    return it->second.lo >= bot->GetLevel() + gap;
+    return CompanionDanger::EffectiveDangerGap(sPlayerbotAIConfig.companionDangerLevelGap);
 }
 
-bool CompanionBotMgr::IsPointTooDangerous(Player const* bot, uint32 mapId, float x, float y, float z) const
+bool CompanionBotMgr::IsZoneTooDangerous(Player const* bot, uint32 zoneId, bool failClosedOnUnknown) const
 {
-    if (!bot || !bot->IsInWorld() || !bot->GetMap() || bot->GetMapId() != mapId ||
-        !sPlayerbotAIConfig.companionZoneAvoidEnabled || !_questGiverSpotsReady.load())
+    if (!bot || !sPlayerbotAIConfig.companionZoneAvoidEnabled || !_questGiverSpotsReady.load())
+        return false;
+    CompanionDanger::ZoneLevelInfo info;
+    if (zoneId)
+    {
+        auto it = _zoneLevels.find(zoneId);
+        if (it != _zoneLevels.end())
+        {
+            info.hasHostileRange = true;
+            info.lo = it->second.lo;
+            info.hi = it->second.hi;
+        }
+    }
+    return CompanionDanger::IsZoneTooDangerous(bot->GetLevel(), zoneId, info, DangerLevelGap(), failClosedOnUnknown);
+}
+
+bool CompanionBotMgr::IsPointTooDangerous(Player const* bot, uint32 mapId, float x, float y, float z,
+                                          bool failClosedOnUnknown) const
+{
+    if (!bot || !bot->IsInWorld() || !sPlayerbotAIConfig.companionZoneAvoidEnabled || !_questGiverSpotsReady.load())
         return false;
     uint32 zone = CachedZoneAt(mapId, x, y);
-    if (!zone && bot->GetMap()->IsGridLoaded(x, y))
-        zone = bot->GetMap()->GetZoneId(PHASEMASK_NORMAL, x, y, z);
-    return IsZoneTooDangerous(bot, zone);
+    if (!zone && bot->GetMapId() == mapId)
+    {
+        if (Map* map = bot->FindMap(); map && map->IsGridLoaded(x, y))
+            zone = map->GetZoneId(PHASEMASK_NORMAL, x, y, z);
+    }
+    return IsZoneTooDangerous(bot, zone, failClosedOnUnknown);
 }
 
-bool CompanionBotMgr::IsPathTooDangerous(Player const* bot, uint32 mapId, float x, float y, float z) const
+bool CompanionBotMgr::IsSegmentTooDangerous(Player const* bot, uint32 mapId, float fromX, float fromY, float toX,
+                                            float toY, bool failClosedOnUnknown, bool includeStart,
+                                            uint32 originZone) const
+{
+    if (!bot || !sPlayerbotAIConfig.companionZoneAvoidEnabled || !_questGiverSpotsReady.load())
+        return false;
+    CompanionDanger::WalkSegment const seg{mapId, fromX, fromY, toX, toY, !includeStart};
+    return CompanionDanger::IsWalkSegmentTooDangerous(
+        seg, bot->GetLevel(), DangerLevelGap(),
+        [this](uint32 m, float px, float py) { return CachedZoneAt(m, px, py); },
+        [this](uint32 z)
+        {
+            CompanionDanger::ZoneLevelInfo info;
+            auto it = _zoneLevels.find(z);
+            if (it != _zoneLevels.end())
+            {
+                info.hasHostileRange = true;
+                info.lo = it->second.lo;
+                info.hi = it->second.hi;
+            }
+            return info;
+        },
+        failClosedOnUnknown, includeStart, originZone);
+}
+
+bool CompanionBotMgr::IsPathTooDangerous(Player const* bot, uint32 mapId, float x, float y, float z,
+                                         bool failClosedOnUnknown) const
 {
     (void)z;
-    if (!bot || !bot->IsInWorld() || !bot->GetMap() || bot->GetMapId() != mapId ||
+    if (!bot || !bot->IsInWorld() || !bot->FindMap() || bot->GetMapId() != mapId ||
         !sPlayerbotAIConfig.companionZoneAvoidEnabled || !_questGiverSpotsReady.load())
         return false;
-    float const sx = bot->GetPositionX();
-    float const sy = bot->GetPositionY();
-    constexpr int SAMPLES = 6;
-    for (int i = 1; i <= SAMPLES; ++i)
-    {
-        float const t = static_cast<float>(i) / static_cast<float>(SAMPLES);
-        float const px = sx + (x - sx) * t;
-        float const py = sy + (y - sy) * t;
-        uint32 const zone = CachedZoneAt(mapId, px, py);
-        if (IsZoneTooDangerous(bot, zone))
-            return true;
-    }
-    return false;
+    uint32 const curZone = bot->GetZoneId() ? bot->GetZoneId() : CachedZoneAt(mapId, bot->GetPositionX(), bot->GetPositionY());
+    return IsSegmentTooDangerous(bot, mapId, bot->GetPositionX(), bot->GetPositionY(), x, y, failClosedOnUnknown,
+                                 /*includeStart=*/false, /*originZone=*/curZone);
 }
 
 bool CompanionBotMgr::IsProtectedGuildMember(Player const* bot) const

@@ -24,6 +24,7 @@
 #include "CellImpl.h"
 #include "CharacterCache.h"
 #include "CompanionBotMgr.h"
+#include "CompanionDangerLogic.h"
 #include "CompanionBrain.h"
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
@@ -254,14 +255,11 @@ float Dist2d(float ax, float ay, float bx, float by)
     return std::sqrt(dx * dx + dy * dy);
 }
 
-// A zone is safe for a trip unless its mobs start more than 3 levels above the bot (lower zones are always fine).
-bool ZoneSafe(uint32 zone, uint32 level)
+// Shared zone danger rule (Issue #81): uses the single configured CompanionBotMgr::DangerLevelGap() shared with
+// craft and duty code, and fails CLOSED on unknown zone (zone == 0) once zone tables are ready.
+bool ZoneSafe(Player const* bot, uint32 zone)
 {
-    uint32 lo = 0;
-    uint32 hi = 0;
-    if (!sCompanionBotMgr.ZoneLevelRange(zone, lo, hi))
-        return true;
-    return lo <= level + 3;
+    return bot && !sCompanionBotMgr.IsZoneTooDangerous(bot, zone, /*failClosedOnUnknown=*/true);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -753,7 +751,28 @@ struct Route
     bool transport = false;   // boat / tram / portal / hearth legs (CompanionTransport); never with flight
     bool hearth = false;      // the legs use the hearthstone
     std::string legs;         // CompanionTransport::Plan::Describe()
+    std::vector<CompanionDanger::WalkSegment> walkSegments;
 };
+
+bool RouteSafe(Player const* bot, Route const& route, uint32 destMap, float destX, float destY, uint32 destZone)
+{
+    if (!bot || !route.ok)
+        return false;
+    uint32 const resolvedDestZone = destZone ? destZone : sCompanionBotMgr.CachedZoneAt(destMap, destX, destY);
+    if (!ZoneSafe(bot, resolvedDestZone))
+        return false;
+    uint32 const curZone =
+        bot->GetZoneId() ? bot->GetZoneId() : sCompanionBotMgr.CachedZoneAt(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY());
+    for (CompanionDanger::WalkSegment const& seg : route.walkSegments)
+    {
+        bool const includeStart = !seg.fromBot;
+        uint32 const origZ = seg.fromBot ? curZone : 0u;
+        if (sCompanionBotMgr.IsSegmentTooDangerous(bot, seg.mapId, seg.fromX, seg.fromY, seg.toX, seg.toY,
+                                                   /*failClosedOnUnknown=*/true, includeStart, origZ))
+            return false;
+    }
+    return true;
+}
 
 class RoutePlanner
 {
@@ -825,28 +844,51 @@ private:
         route.legs = plan.Describe();
         route.seconds = plan.seconds;
         route.dist = mapId == _bot->GetMapId() ? Dist2d(_bot->GetPositionX(), _bot->GetPositionY(), x, y) : 0.0f;
+        route.walkSegments.reserve(plan.walkSegments.size());
+        for (CompanionTransport::WalkSegment const& ws : plan.walkSegments)
+            route.walkSegments.push_back(
+                CompanionDanger::WalkSegment{ws.mapId, ws.fromX, ws.fromY, ws.toX, ws.toY, ws.fromBot});
         return route;
     }
 
-    Route PlanSameLand(uint32 /*mapId*/, float x, float y) const
+    Route PlanSameLand(uint32 mapId, float x, float y) const
     {
         Route route;
         route.ok = true;
-        route.dist = Dist2d(_bot->GetPositionX(), _bot->GetPositionY(), x, y);
+        float const bx = _bot->GetPositionX();
+        float const by = _bot->GetPositionY();
+        uint32 const curZone =
+            _bot->GetZoneId() ? _bot->GetZoneId() : sCompanionBotMgr.CachedZoneAt(mapId, bx, by);
+        route.dist = Dist2d(bx, by, x, y);
         route.seconds = route.dist * PATH_FACTOR / _speed;
-        if (route.dist < FLIGHT_MIN_YARDS)
+        route.walkSegments.push_back(CompanionDanger::WalkSegment{mapId, bx, by, x, y, true});
+        bool const directWalkDangerous = sCompanionBotMgr.IsSegmentTooDangerous(
+            _bot, mapId, bx, by, x, y, /*failClosedOnUnknown=*/true, /*includeStart=*/false, curZone);
+        if (!directWalkDangerous && route.dist < FLIGHT_MIN_YARDS)
             return route;
 
-        float best = route.seconds - FLIGHT_GAIN_SECONDS;
+        // If walking directly crosses a dangerous zone, any safe flight over it is preferred even without a 60s saving.
+        float best = directWalkDangerous ? std::numeric_limits<float>::max() : (route.seconds - FLIGHT_GAIN_SECONDS);
         Start const* bestStart = nullptr;
         uint32 bestEnd = 0;
+        std::unordered_map<uint32, bool> endSafeCache;
         for (Start const& start : _starts)
         {
+            TaxiNodesEntry const* startNode = _usable.at(start.node);
+            if (sCompanionBotMgr.IsSegmentTooDangerous(_bot, mapId, bx, by, startNode->x, startNode->y, true, false,
+                                                       curZone))
+                continue;
             for (auto const& [nodeId, flown] : start.dist)
             {
                 if (nodeId == start.node)
                     continue;
                 TaxiNodesEntry const* end = _usable.at(nodeId);
+                auto [cit, inserted] = endSafeCache.emplace(nodeId, false);
+                if (inserted)
+                    cit->second = !sCompanionBotMgr.IsSegmentTooDangerous(_bot, mapId, end->x, end->y, x, y, true,
+                                                                          /*includeStart=*/true, 0u);
+                if (!cit->second)
+                    continue;
                 float sec = start.walkSec + flown / FLIGHT_SPEED + 15.0f +
                             Dist2d(end->x, end->y, x, y) * PATH_FACTOR / _speed;
                 if (sec < best)
@@ -862,6 +904,7 @@ private:
         route.flight = true;
         route.seconds = best;
         TaxiNodesEntry const* startNode = _usable.at(bestStart->node);
+        TaxiNodesEntry const* endNode = _usable.at(bestEnd);
         route.fmX = startNode->x;
         route.fmY = startNode->y;
         route.fmZ = startNode->z;
@@ -879,6 +922,12 @@ private:
             route.flight = false;
             route.nodes.clear();
             route.seconds = route.dist * PATH_FACTOR / _speed;
+        }
+        else
+        {
+            route.walkSegments.clear();
+            route.walkSegments.push_back(CompanionDanger::WalkSegment{mapId, bx, by, startNode->x, startNode->y, true});
+            route.walkSegments.push_back(CompanionDanger::WalkSegment{mapId, endNode->x, endNode->y, x, y, false});
         }
         return route;
     }
@@ -1041,6 +1090,10 @@ bool WorkTarget(Player* bot, Quest const* quest, RoutePlanner const& planner, bo
         Route route = planner.Plan(mapId, px, py);
         if (!route.ok || (found && route.seconds >= best.route.seconds))
             continue;
+        uint32 const poiZone = CompanionDanger::ResolveObjectiveZone(
+            ZoneAt(mapId, px, py, bot->GetPositionZ()), quest->GetZoneOrSort());
+        if (!RouteSafe(bot, route, mapId, px, py, poiZone))
+            continue;
         found = true;
         best.kind = CompanionQuest::TripKind::Work;
         best.questId = quest->GetQuestId();
@@ -1048,19 +1101,23 @@ bool WorkTarget(Player* bot, Quest const* quest, RoutePlanner const& planner, bo
         best.x = px;
         best.y = py;
         best.z = bot->GetPositionZ();
+        best.zone = poiZone;
         best.route = route;
     }
     if (found)
-    {
-        best.zone = ZoneAt(mapId, best.x, best.y, bot->GetPositionZ());
         return true;
-    }
     int32 const questZone = quest->GetZoneOrSort();
-    uint32 const zone = questZone > 0 ? static_cast<uint32>(questZone) : 0;
     for (auto const& [poiMap, at] : others)
     {
-        Route route = planner.Plan(poiMap, at.first, at.second, 0.0f, zone);
-        if (!route.ok || (found && route.seconds >= best.route.seconds))
+        // Issue #81: Resolve cross-map objective zone from the objective coordinates via CachedZoneAt (never
+        // treating sort-type questZone <= 0 as safe!).
+        uint32 const poiZone = CompanionDanger::ResolveObjectiveZone(
+            sCompanionBotMgr.CachedZoneAt(poiMap, at.first, at.second), questZone);
+        if (!ZoneSafe(bot, poiZone))
+            continue;
+        Route route = planner.Plan(poiMap, at.first, at.second, 0.0f, poiZone);
+        if (!RouteSafe(bot, route, poiMap, at.first, at.second, poiZone) ||
+            (found && route.seconds >= best.route.seconds))
             continue;
         found = true;
         best.kind = CompanionQuest::TripKind::Work;
@@ -1069,7 +1126,7 @@ bool WorkTarget(Player* bot, Quest const* quest, RoutePlanner const& planner, bo
         best.x = at.first;
         best.y = at.second;
         best.z = 0.0f;   // unknown: read on the target map (CompanionQuest::SetTripPoint)
-        best.zone = zone;
+        best.zone = poiZone;
         best.cross = true;
         best.route = route;
     }
@@ -1340,17 +1397,14 @@ void MountOption(Player* bot, uint32 low, RoutePlanner const& planner, float tra
                 // Conservative against list price before vendor reputation discount, so BuyMount never fails reserve.
                 if ((offer.map != bot->GetMapId() && !transportOn) ||
                     static_cast<uint64>(offer.price) + reserveCopper > static_cast<uint64>(bot->GetMoney()) ||
-                    !ZoneSafe(offer.zone, bot->GetLevel()))
+                    !ZoneSafe(bot, offer.zone))
                     continue;
-                float d = Dist2d(bot->GetPositionX(), bot->GetPositionY(), offer.x, offer.y);
-                if (transportOn && CompanionTransport::NeedsLegs(bot, offer.map, offer.x, offer.y, offer.z, offer.zone))
-                {
-                    // Across the sea (boat, tram, portal or hearth): compare by travel time, in walking yards.
-                    Route route = planner.Plan(offer.map, offer.x, offer.y, offer.z, offer.zone);
-                    if (!route.ok)
-                        continue;
-                    d = route.seconds * WALK_SPEED;
-                }
+                Route route = planner.Plan(offer.map, offer.x, offer.y, offer.z, offer.zone);
+                if (!RouteSafe(bot, route, offer.map, offer.x, offer.y, offer.zone))
+                    continue;
+                float d = (transportOn && CompanionTransport::NeedsLegs(bot, offer.map, offer.x, offer.y, offer.z, offer.zone))
+                              ? route.seconds * WALK_SPEED
+                              : Dist2d(bot->GetPositionX(), bot->GetPositionY(), offer.x, offer.y);
                 if (isOwn && (!own || d < ownDist))
                 {
                     own = &offer;
@@ -2292,7 +2346,7 @@ static void StartForced(PlayerbotAI* botAI, CompanionTransport::ForceRequest con
             if (found && offer.price >= bestPrice)
                 continue;   // the cheapest mount the bot can use
             Route route = planner.Plan(offer.map, offer.x, offer.y, offer.z, offer.zone);
-            if (!route.ok)
+            if (!RouteSafe(bot, route, offer.map, offer.x, offer.y, offer.zone))
                 continue;
             found = true;
             option.kind = TripKind::Mount;
@@ -2484,6 +2538,7 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
         uint32 otherMap = 0;
         uint32 otherZone = 0;
         uint32 unsafeZone = 0;
+        bool unsafeRoute = false;
         for (EnderSpot const& spot : it->second)
         {
             if (spot.hostileMask & hostileBit)
@@ -2494,7 +2549,7 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
                 otherZone = spot.zone;
                 continue;
             }
-            if (!ZoneSafe(spot.zone, level))
+            if (!ZoneSafe(bot, spot.zone))
             {
                 unsafeZone = spot.zone;
                 continue;
@@ -2506,7 +2561,12 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
                 otherZone = spot.zone;
                 continue;
             }
-            if (!route.ok || (found && route.seconds >= best.route.seconds))
+            if (!RouteSafe(bot, route, spot.map, spot.x, spot.y, spot.zone))
+            {
+                unsafeRoute = true;
+                continue;
+            }
+            if (found && route.seconds >= best.route.seconds)
                 continue;
             found = true;
             best.kind = TripKind::TurnIn;
@@ -2526,11 +2586,14 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
                 LogBlockedOnce(bot, low, "turnin", questId, otherZone, otherMap, "no-transport");
             else if (unsafeZone)
                 LogBlockedOnce(bot, low, "turnin", questId, unsafeZone, mapId, "zone-level");
+            else if (unsafeRoute)
+                LogBlockedOnce(bot, low, "turnin", questId, 0, mapId, "danger-route");
             completeLines.push_back(std::to_string(questId) + " blocked: " +
                                     (otherMap ? "ender on map " + std::to_string(otherMap) + " (no-transport)"
                                               : unsafeZone ? "ender zone " + std::to_string(unsafeZone) +
                                                                  " too high (zone-level)"
-                                                           : std::string("no friendly ender spawn")));
+                                                           : unsafeRoute ? std::string("route crosses dangerous zone")
+                                                                         : std::string("no friendly ender spawn")));
             continue;
         }
         float value = QuestValue(bot, quest);
@@ -2582,8 +2645,11 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
                 LogBlockedOnce(bot, low, "work", questId, 0, otherMap, crossWork ? "no-route" : "no-transport");
             continue;
         }
-        if (!ZoneSafe(best.zone, level))
+        if (!RouteSafe(bot, best.route, best.map, best.x, best.y, best.zone))
+        {
+            LogBlockedOnce(bot, low, "work", questId, best.zone, best.map, "danger-route");
             continue;
+        }
         best.here = !best.cross && best.zone == bot->GetZoneId() && best.route.dist < POI_HERE_YARDS;
         float value = QuestValue(bot, quest);
         float const base = (35.0f + std::min(30.0f, value * 0.7f)) * wWork;
@@ -2745,7 +2811,7 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
         for (auto const& [d, hubIndex] : nearHubs)
         {
             Hub const& hub = gHubs[hubIndex];
-            if (!ZoneSafe(hub.zone, level) || !CompanionLease::MayTry(low, "hub:" + std::to_string(hubIndex)))
+            if (!ZoneSafe(bot, hub.zone) || !CompanionLease::MayTry(low, "hub:" + std::to_string(hubIndex)))
                 continue;
             std::unordered_set<uint32> seen;
             std::vector<std::pair<float, uint32>> values;   // value, quest
@@ -2796,7 +2862,7 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
             option.y = hub.y;
             option.z = hub.z;
             option.route = planner.Plan(hub.map, hub.x, hub.y, hub.z, hub.zone);
-            if (!option.route.ok)
+            if (!RouteSafe(bot, option.route, hub.map, hub.x, hub.y, hub.zone))
                 continue;
             float need = std::min(90.0f, 10.0f + sum * 0.5f + 3.0f * values.size());
             option.score = need * wHub - TravelCost(option.route, travelW) +
