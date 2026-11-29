@@ -2364,12 +2364,14 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
     // Skinning catch-up / leather farming: when a Skinner's skill lags behind their level (or Light/Medium Leather is
     // requested for Leatherworking), hunt level-appropriate Alliance beasts on the current continent instead of fighting
     // high-level mobs whose hides require Skinning 150+.
-    if (bot->HasSkill(SKILL_SKINNING))
+    if (bot->HasSkill(SKILL_SKINNING) && bot->GetTeamId() == TEAM_ALLIANCE)
     {
         uint32 const curSkin = bot->GetPureSkillValue(SKILL_SKINNING);
         uint32 const maxSkin = bot->GetPureMaxSkillValue(SKILL_SKINNING);
-        uint32 const targetLeather = curSkin < 75 ? 2318u : (curSkin < 140 ? 2319u : 4234u);
-        bool const laggingSkin = curSkin < maxSkin && (curSkin < std::min<uint32>(225, bot->GetLevel() * 4));
+        if (curSkin < 140)
+        {
+        uint32 const targetLeather = curSkin < 75 ? 2318u : 2319u;
+        bool const laggingSkin = curSkin < maxSkin && (curSkin < std::min<uint32>(140, bot->GetLevel() * 4));
         bool const wantLeather = laggingSkin || CompanionBrain::IsRequestedMat(targetLeather);
         if (wantLeather && bot->GetItemCount(targetLeather, false) < targetCount)
         {
@@ -2380,24 +2382,21 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
                 std::vector<HuntSpot> spots;
                 if (bot->GetMapId() == 0)
                 {
-                    if (curSkin < 60)
+                    if (curSkin < 75)
                     {
                         spots.push_back({0, -9460.0f, -670.0f, 56.0f});   // Elwynn Forest (Lv 5-9 wolves/bears/boars)
                         spots.push_back({0, -5620.0f, -490.0f, 396.0f});  // Dun Morogh (Lv 6-10 wolves/boars/bears)
                     }
-                    else if (curSkin < 120)
+                    else
                     {
                         spots.push_back({0, -5230.0f, -2950.0f, 323.0f}); // Loch Modan (Lv 12-16 bears/boars/crocs)
                         spots.push_back({0, -10420.0f, 1080.0f, 35.0f});  // Westfall (Lv 12-17 boars/vultures)
-                    }
-                    else
-                    {
-                        spots.push_back({0, -3540.0f, -2580.0f, 12.0f});  // Wetlands (Lv 21-26 crocs/raptors)
+                        spots.push_back({0, -3540.0f, -2580.0f, 12.0f});  // Wetlands (Lv 21-26 crocs/raptors, Medium Leather)
                     }
                 }
                 else if (bot->GetMapId() == 1)
                 {
-                    if (curSkin < 60)
+                    if (curSkin < 75)
                         spots.push_back({1, 9860.0f, 1020.0f, 1308.0f});  // Teldrassil (Lv 5-9 sabers/spiders/owls)
                     else
                         spots.push_back({1, 6160.0f, 380.0f, 20.0f});     // Darkshore (Lv 12-18 bears/crawlers/moonstalkers)
@@ -2408,7 +2407,9 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
                 for (HuntSpot const& hs : spots)
                 {
                     float const d = bot->GetDistance(hs.x, hs.y, hs.z);
-                    if (d < bestDist && !sCompanionBotMgr.IsPathTooDangerous(bot, hs.mapId, hs.x, hs.y, hs.z))
+                    if (d < bestDist &&
+                        !sCompanionBotMgr.IsPointTooDangerous(bot, hs.mapId, hs.x, hs.y, hs.z) &&
+                        !sCompanionBotMgr.IsPathTooDangerous(bot, hs.mapId, hs.x, hs.y, hs.z))
                     {
                         bestDist = d;
                         bestSpot.valid = true;
@@ -2433,7 +2434,7 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
                     SaveRun(low, run);
 
                     offer.valid = true;
-                    offer.need = std::min(95.0f, 58.0f + static_cast<float>(gap) * 0.9f);
+                    offer.need = std::min(72.0f, 45.0f + static_cast<float>(gap) * 0.7f);
                     offer.first = bestSpot;
                     offer.here = bestDist <= 140.0f;
                     offer.key = leaseKey;
@@ -2443,6 +2444,7 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
                     return offer;
                 }
             }
+        }
         }
     }
     return offer;

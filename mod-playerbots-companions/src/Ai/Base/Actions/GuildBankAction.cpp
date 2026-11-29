@@ -28,16 +28,41 @@
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "Spell.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <unordered_map>
 
+static_assert(CompanionBankPickup::CLASS_CONTAINER == ITEM_CLASS_CONTAINER, "CLASS_CONTAINER mismatch");
+static_assert(CompanionBankPickup::CLASS_WEAPON == ITEM_CLASS_WEAPON, "CLASS_WEAPON mismatch");
+static_assert(CompanionBankPickup::CLASS_ARMOR == ITEM_CLASS_ARMOR, "CLASS_ARMOR mismatch");
+static_assert(CompanionBankPickup::CLASS_RECIPE == ITEM_CLASS_RECIPE, "CLASS_RECIPE mismatch");
+static_assert(CompanionBankPickup::SUBCLASS_GENERAL_BAG == ITEM_SUBCLASS_CONTAINER, "SUBCLASS_GENERAL_BAG mismatch");
+static_assert(CompanionBankPickup::QUALITY_UNCOMMON == ITEM_QUALITY_UNCOMMON, "QUALITY_UNCOMMON mismatch");
+
 namespace
 {
+std::mutex gGuildBankLockMapMutex;
+std::unordered_map<uint32, std::unique_ptr<std::recursive_mutex>> gGuildBankLocks;
+
+// Serializes companion guild-bank mutations per guild across map threads (prevents races/duplication when
+// MapUpdate.Threads > 1). Uses recursive_mutex so RunCompanionBankDuty can call WithdrawForCompanion / RunPickup /
+// OrganizeCompanionBank under the same per-guild lock cleanly.
+std::recursive_mutex& GuildBankMutexFor(uint32 guildId)
+{
+    std::lock_guard<std::mutex> lock(gGuildBankLockMapMutex);
+    auto& ptr = gGuildBankLocks[guildId];
+    if (!ptr)
+        ptr = std::make_unique<std::recursive_mutex>();
+    return *ptr;
+}
+
 std::mutex gOrganizeMutex;
 std::unordered_map<uint32, uint32> gLastOrganizeSec;   // guildId -> last auto-organize unix sec
 constexpr uint32 ORGANIZE_COOLDOWN_SEC = 1800;         // auto-organize at most once per 30 min per guild
@@ -45,16 +70,54 @@ constexpr uint32 MAX_PURGE_PER_VISIT = 8;              // leave daily withdraw s
 std::mutex gPickupMutex;
 std::unordered_map<uint32, uint32> gLastPickupSec;     // bot low guid -> last pickup attempt, game seconds
 std::unordered_map<uint32, uint32> gNothingSinceSec;   // bot low guid -> last scan that found nothing
+std::unordered_map<uint32, uint32> gHasPickupUntilSec; // bot low guid -> cached positive scan expiry
 std::unordered_map<uint32, uint32> gLastLearnSec;      // bot low guid -> last recipe use
+std::unordered_map<uint64, uint8> gRecipeFailCount;    // (botGuid << 32 | itemId) -> failed learn attempts
 constexpr uint32 RESCAN_SECONDS = 120;                 // duty evaluations must not rescan the bank every time
+constexpr uint32 POSITIVE_CACHE_SECONDS = 30;
 constexpr uint32 LEARN_RETRY_SECONDS = 60;
+constexpr uint8 MAX_RECIPE_LEARN_ATTEMPTS = 3;
 
 uint32 LearnSpellOf(ItemTemplate const* proto)
 {
+    if (!proto)
+        return 0;
+    uint32 fallback = 0;
     for (auto const& spell : proto->Spells)
+    {
         if (spell.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID && spell.SpellId > 0)
-            return static_cast<uint32>(spell.SpellId);
-    return 0;
+        {
+            uint32 const sid = static_cast<uint32>(spell.SpellId);
+            if (SpellInfo const* info = sSpellMgr->GetSpellInfo(sid))
+            {
+                for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+                {
+                    if (info->Effects[i].Effect == SPELL_EFFECT_LEARN_SPELL && info->Effects[i].TriggerSpell > 0)
+                        return info->Effects[i].TriggerSpell;
+                }
+            }
+            return sid;
+        }
+        if (spell.SpellTrigger == ITEM_SPELLTRIGGER_ON_USE && spell.SpellId > 0 && !fallback)
+        {
+            uint32 const sid = static_cast<uint32>(spell.SpellId);
+            if (SpellInfo const* info = sSpellMgr->GetSpellInfo(sid))
+            {
+                for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+                {
+                    if (info->Effects[i].Effect == SPELL_EFFECT_LEARN_SPELL && info->Effects[i].TriggerSpell > 0)
+                        fallback = info->Effects[i].TriggerSpell;
+                }
+            }
+        }
+    }
+    return fallback;
+}
+
+bool IsGeneralBag(Bag const* bag)
+{
+    return bag && bag->GetTemplate() && bag->GetTemplate()->Class == ITEM_CLASS_CONTAINER &&
+           bag->GetTemplate()->SubClass == ITEM_SUBCLASS_CONTAINER;
 }
 
 bool HasEmptyBagSlot(Player* bot)
@@ -73,7 +136,7 @@ uint8 SmallerBagSlot(Player* bot, uint32 size)
     for (uint8 slot = INVENTORY_SLOT_BAG_START; slot < INVENTORY_SLOT_BAG_END; ++slot)
     {
         Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
-        if (bag && bag->GetTemplate()->SubClass == ITEM_SUBCLASS_CONTAINER && bag->GetBagSize() < smallest)
+        if (IsGeneralBag(bag) && bag->GetBagSize() < smallest)
         {
             smallest = bag->GetBagSize();
             result = slot;
@@ -95,7 +158,7 @@ bool FindFreeSlot(Player* bot, uint8& outBag, uint8& outSlot, uint8 excludeBag =
     for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
     {
         Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
-        if (bagSlot == excludeBag || !bag || bag->GetTemplate()->SubClass != ITEM_SUBCLASS_CONTAINER)
+        if (bagSlot == excludeBag || !IsGeneralBag(bag))
             continue;
         for (uint32 i = 0; i < bag->GetBagSize(); ++i)
             if (!bag->GetItemByPos(static_cast<uint8>(i)))
@@ -106,6 +169,24 @@ bool FindFreeSlot(Player* bot, uint8& outBag, uint8& outSlot, uint8 excludeBag =
             }
     }
     return false;
+}
+
+uint32 CountFreeGeneralSlots(Player* bot, uint8 excludeBag = NULL_SLOT)
+{
+    uint32 freeCount = 0;
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            ++freeCount;
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
+        if (bagSlot == excludeBag || !IsGeneralBag(bag))
+            continue;
+        for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+            if (!bag->GetItemByPos(static_cast<uint8>(i)))
+                ++freeCount;
+    }
+    return freeCount;
 }
 
 bool IsLearnableRecipe(Player* bot, ItemTemplate const* proto)
@@ -119,9 +200,12 @@ bool IsLearnableRecipe(Player* bot, ItemTemplate const* proto)
 
 bool PickupEnabled()
 {
-    // Read once: this is on the duty evaluation path.
-    static bool const enabled = sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.Bank.Pickup", true, false);
-    return enabled;
+    return sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.Bank.Pickup", true, false);
+}
+
+bool PickupRareBoEEnabled()
+{
+    return sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.Bank.PickupRareBoE", false, false);
 }
 }  // namespace
 
@@ -200,6 +284,7 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
     Guild* guild = guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
     if (!bank || !guild)
         return false;
+    std::lock_guard<std::recursive_mutex> guildLock(GuildBankMutexFor(guildId));
 
     // Snapshot first: it lists the purchased tabs and the bank slots that hold items before this visit's moves.
     std::vector<CompanionDuty::BankTabUsage> tabs;
@@ -256,7 +341,6 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
             continue;
 
         // Read everything before the move: the item object is gone after it.
-        ObjectGuid itemGuid = item->GetGUID();
         uint32 count = item->GetCount();
         uint32 entry = item->GetEntry();
         std::string name = item->GetTemplate() ? item->GetTemplate()->Name1 : "item";
@@ -411,17 +495,26 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
                      static_cast<uint32>(bankSlot.slot));
     }
 
-    // Recipes it can learn, bags for empty bag slots, and gear upgrades.
-    RunPickup(slots, viewTabs, deposited);
-
     // Class play consumables (CompanionClass::WantedConsumables, e.g. Minor Mana Oil, Smoked Sagefish): topped up to
-    // the listed count when the bank has them.
+    // the listed count when the bank has them BEFORE general bank pickup so class consumables get daily slot priority.
     for (auto const& [entry, wanted] : CompanionClass::WantedConsumables(bot))
     {
         uint32 const have = bot->GetItemCount(entry, false);
         if (have < wanted && !deposited.count(entry))
             WithdrawForCompanion(entry, wanted - have, "consumables");
     }
+
+    // Refresh snapshot after deposits & consumable withdrawals, then pick up learnable recipes, bags, and gear upgrades
+    // strictly from tabs the bot can both view AND deposit back into (safe rollback if a slot changed).
+    CompanionDuty::InvalidateBank(guildId);
+    std::vector<CompanionDuty::BankTabUsage> freshTabs;
+    std::vector<CompanionDuty::BankSlot> freshSlots;
+    std::set<uint8> pickupTabs;
+    for (uint8 tab : depositTabs)
+        if (viewTabs.count(tab))
+            pickupTabs.insert(tab);
+    if (CompanionDuty::BankSnapshot(guildId, freshTabs, freshSlots))
+        RunPickup(freshSlots, pickupTabs, deposited);
 
     // Auto-organize guild bank (merge split stacks, sort Tab 0 mats vs Tab 1 consumables/recipes/gear, and pull
     // non-whitelisted clutter into free bag slots so the bot vendors it on its next sell visit).
@@ -446,6 +539,7 @@ bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint3
     Guild* guild = guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
     if (!guild)
         return false;
+    std::lock_guard<std::recursive_mutex> guildLock(GuildBankMutexFor(guildId));
 
     uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
     if (!force)
@@ -686,6 +780,7 @@ uint32 GuildBankAction::WithdrawForCompanion(uint32 entry, uint32 count, char co
     Guild* guild = guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
     if (!guild || !entry || !count)
         return 0;
+    std::lock_guard<std::recursive_mutex> guildLock(GuildBankMutexFor(guildId));
     std::vector<CompanionDuty::BankTabUsage> tabs;
     std::vector<CompanionDuty::BankSlot> slots;
     if (!CompanionDuty::BankSnapshot(guildId, tabs, slots))
@@ -778,6 +873,9 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
     }
     else
     {
+        // Protect guild BoE rare/epic items from irreversible binding unless explicitly opted in.
+        if (proto->Bonding == BIND_WHEN_EQUIPPED && proto->Quality >= ITEM_QUALITY_RARE && !PickupRareBoEEnabled())
+            return static_cast<uint8>(CompanionBankPickup::Kind::None);
         std::string const qualifier =
             std::to_string(proto->ItemId) + "," + std::to_string(bankSlot.randomProperty);
         ItemUsage const usage = botAI->GetAiObjectContext()->GetValue<ItemUsage>("item usage", qualifier)->Get();
@@ -796,15 +894,19 @@ bool GuildBankAction::HasPickup()
     if (!guild || !PickupEnabled() || !FindFreeSlot(bot, freeBag, freeSlot))
         return false;
 
+    uint32 const low = bot->GetGUID().GetCounter();
     uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
     {
         std::lock_guard<std::mutex> lock(gPickupMutex);
-        auto it = gLastPickupSec.find(bot->GetGUID().GetCounter());
+        auto it = gLastPickupSec.find(low);
         if (it != gLastPickupSec.end() && now - it->second < CompanionBankPickup::RETRY_SECONDS)
             return false;
-        auto none = gNothingSinceSec.find(bot->GetGUID().GetCounter());
+        auto none = gNothingSinceSec.find(low);
         if (none != gNothingSinceSec.end() && now - none->second < RESCAN_SECONDS)
             return false;
+        auto hit = gHasPickupUntilSec.find(low);
+        if (hit != gHasPickupUntilSec.end() && now < hit->second)
+            return true;
     }
 
     std::vector<CompanionDuty::BankTabUsage> tabs;
@@ -812,18 +914,26 @@ bool GuildBankAction::HasPickup()
     if (!CompanionDuty::BankSnapshot(guildId, tabs, slots))
         return false;
     for (CompanionDuty::BankSlot const& bankSlot : slots)
+    {
         if (guild->MemberHasTabRights(bot->GetGUID(), bankSlot.tab, GUILD_BANK_RIGHT_VIEW_TAB) &&
+            guild->MemberHasTabRights(bot->GetGUID(), bankSlot.tab, GUILD_BANK_RIGHT_DEPOSIT_ITEM) &&
             PickupKind(bankSlot) != static_cast<uint8>(CompanionBankPickup::Kind::None))
+        {
+            std::lock_guard<std::mutex> lock(gPickupMutex);
+            gHasPickupUntilSec[low] = now + POSITIVE_CACHE_SECONDS;
             return true;
+        }
+    }
     std::lock_guard<std::mutex> lock(gPickupMutex);
-    gNothingSinceSec[bot->GetGUID().GetCounter()] = now;
+    gHasPickupUntilSec.erase(low);
+    gNothingSinceSec[low] = now;
     return false;
 }
 
 void GuildBankAction::LearnCarriedRecipe()
 {
-    if (!PickupEnabled() || !bot->IsAlive() || bot->IsInCombat() || bot->IsInFlight() || bot->GetVehicle() ||
-        bot->IsNonMeleeSpellCast(false))
+    if (!PickupEnabled() || !bot->IsAlive() || bot->IsInCombat() || bot->IsMounted() || bot->isMoving() ||
+        bot->IsInFlight() || bot->GetVehicle() || bot->IsNonMeleeSpellCast(false))
         return;
 
     std::vector<Item*> carried;
@@ -836,27 +946,40 @@ void GuildBankAction::LearnCarriedRecipe()
                 if (Item* item = bag->GetItemByPos(static_cast<uint8>(i)))
                     carried.push_back(item);
 
+    uint32 const low = bot->GetGUID().GetCounter();
     for (Item* item : carried)
     {
         ItemTemplate const* proto = item->GetTemplate();
         if (!IsLearnableRecipe(bot, proto) || bot->CanUseItem(item) != EQUIP_ERR_OK)
             continue;
 
+        uint64 const failKey = (static_cast<uint64>(low) << 32) | static_cast<uint64>(proto->ItemId);
         uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
         {
             std::lock_guard<std::mutex> lock(gPickupMutex);
-            uint32& last = gLastLearnSec[bot->GetGUID().GetCounter()];
+            if (gRecipeFailCount[failKey] >= MAX_RECIPE_LEARN_ATTEMPTS)
+                continue;
+            uint32& last = gLastLearnSec[low];
             if (last && now - last < LEARN_RETRY_SECONDS)
                 return;
             last = now;
         }
-        if (bot->isMoving())
-            bot->StopMoving();
-        // The stock item-use path (as the mount project uses): it checks, teaches and consumes the recipe.
+        // The stock item-use path: checks, teaches and consumes the recipe.
+        uint32 const taught = LearnSpellOf(proto);
         SpellCastTargets targets;
         targets.SetUnitTarget(bot);
         LOG_INFO("playerbots", "[Companion] {} using recipe {}", bot->GetName(), proto->ItemId);
         bot->CastItemUseSpell(item, targets, 1, 0);
+        if (taught && bot->HasSpell(taught))
+        {
+            std::lock_guard<std::mutex> lock(gPickupMutex);
+            gRecipeFailCount.erase(failKey);
+        }
+        else
+        {
+            std::lock_guard<std::mutex> lock(gPickupMutex);
+            ++gRecipeFailCount[failKey];
+        }
         return;
     }
 }
@@ -868,11 +991,14 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
     Guild* guild = guildId ? sGuildMgr->GetGuildById(guildId) : nullptr;
     if (!guild || !PickupEnabled())
         return;
+    std::lock_guard<std::recursive_mutex> guildLock(GuildBankMutexFor(guildId));
 
+    uint32 const low = bot->GetGUID().GetCounter();
     uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
     {
         std::lock_guard<std::mutex> lock(gPickupMutex);
-        gLastPickupSec[bot->GetGUID().GetCounter()] = now;
+        gLastPickupSec[low] = now;
+        gHasPickupUntilSec.erase(low);
     }
 
     uint32 recipes = 0;
@@ -888,6 +1014,10 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
             (kind == CompanionBankPickup::Kind::Recipe && recipes >= CompanionBankPickup::MAX_RECIPES_PER_VISIT) ||
             (kind == CompanionBankPickup::Kind::Bag && bags >= CompanionBankPickup::MAX_BAGS_PER_VISIT) ||
             (kind == CompanionBankPickup::Kind::Gear && gear >= CompanionBankPickup::MAX_GEAR_PER_VISIT))
+            continue;
+
+        // Require >= 2 free general slots for gear so equipping 2H over MH+OH never leaves unequipped guild gear loose.
+        if (kind == CompanionBankPickup::Kind::Gear && CountFreeGeneralSlots(bot) < 2)
             continue;
 
         // With no empty bag slot, a bag replaces the smallest one; it must not be withdrawn into that bag.
@@ -907,35 +1037,75 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
             return;         // bags full
         }
 
-        // This exact bank slot, one item. A refused move (rank daily limit) leaves the free slot empty.
+        // This exact bank slot, one item. A refused move (rank daily limit) leaves the free slot empty -> stop loop.
         guild->SwapItemsWithInventory(bot, true, bankSlot.tab, bankSlot.slot, toBag, toSlot,
                                       bankSlot.count > 1 ? 1 : 0);
         Item* item = bot->GetItemByPos(toBag, toSlot);
         if (!item)
-            continue;
+            break;
         if (item->GetEntry() != bankSlot.entry)
         {
+            uint32 const wrongEntry = item->GetEntry();
             // The bank slot changed after the snapshot: put it straight back so no vendor rule ever sees it.
             guild->SwapItemsWithInventory(bot, false, bankSlot.tab, bankSlot.slot, toBag, toSlot, 0);
-            LOG_WARN("playerbots", "[Companion] {} bank pickup: slot changed, returned item to tab {}",
-                     bot->GetName(), static_cast<uint32>(bankSlot.tab));
+            bool const returned = (bot->GetItemByPos(toBag, toSlot) == nullptr);
+            CompanionDuty::RecordLedger(low, returned ? "return" : "mismatch", wrongEntry, 1, bankSlot.tab,
+                                        "bank pickup slot changed");
+            LOG_WARN("playerbots", "[Companion] {} bank pickup: slot changed (got {}), return to tab {} {}",
+                     bot->GetName(), wrongEntry, static_cast<uint32>(bankSlot.tab),
+                     returned ? "succeeded" : "FAILED");
             continue;
         }
-        CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "withdraw", bankSlot.entry, 1, bankSlot.tab,
-                                    "bank pickup");
+        CompanionDuty::RecordLedger(low, "withdraw", bankSlot.entry, 1, bankSlot.tab, "bank pickup");
 
         if (kind == CompanionBankPickup::Kind::Recipe)
-            ++recipes;   // learned from the bags by LearnCarriedRecipe
-        else
         {
-            kind == CompanionBankPickup::Kind::Bag ? ++bags : ++gear;
+            ++recipes;   // learned from the bags by LearnCarriedRecipe
+        }
+        else if (kind == CompanionBankPickup::Kind::Bag)
+        {
+            bool equipped = false;
             if (replaceSlot != NULL_SLOT)
+            {
                 // The core moves the old bag's contents into the new, empty one and leaves the old bag here.
                 bot->SwapItem((toBag << 8) | toSlot, (INVENTORY_SLOT_BAG_0 << 8) | replaceSlot);
+                Item* nowEquipped = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, replaceSlot);
+                equipped = (nowEquipped && nowEquipped->GetEntry() == bankSlot.entry);
+            }
             else
+            {
                 EquipAction(botAI).EquipItems({bankSlot.entry});
-            LOG_INFO("playerbots", "[Companion] {} bank pickup: {} {}", bot->GetName(),
-                     kind == CompanionBankPickup::Kind::Bag ? "bag" : "gear", bankSlot.entry);
+                Item* remaining = bot->GetItemByPos(toBag, toSlot);
+                equipped = (!remaining || remaining->GetEntry() != bankSlot.entry);
+            }
+            if (equipped)
+            {
+                ++bags;
+                LOG_INFO("playerbots", "[Companion] {} bank pickup: bag {}", bot->GetName(), bankSlot.entry);
+            }
+            else
+            {
+                guild->SwapItemsWithInventory(bot, false, bankSlot.tab, bankSlot.slot, toBag, toSlot, 0);
+                LOG_WARN("playerbots", "[Companion] {} bank pickup: bag {} failed to equip, returned to tab {}",
+                         bot->GetName(), bankSlot.entry, static_cast<uint32>(bankSlot.tab));
+            }
+        }
+        else
+        {
+            EquipAction(botAI).EquipItems({bankSlot.entry});
+            Item* remaining = bot->GetItemByPos(toBag, toSlot);
+            bool const equipped = (!remaining || remaining->GetEntry() != bankSlot.entry);
+            if (equipped)
+            {
+                ++gear;
+                LOG_INFO("playerbots", "[Companion] {} bank pickup: gear {}", bot->GetName(), bankSlot.entry);
+            }
+            else
+            {
+                guild->SwapItemsWithInventory(bot, false, bankSlot.tab, bankSlot.slot, toBag, toSlot, 0);
+                LOG_WARN("playerbots", "[Companion] {} bank pickup: gear {} failed to equip, returned to tab {}",
+                         bot->GetName(), bankSlot.entry, static_cast<uint32>(bankSlot.tab));
+            }
         }
     }
 }

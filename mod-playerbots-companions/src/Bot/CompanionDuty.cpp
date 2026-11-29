@@ -961,7 +961,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
                         continue;
                     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(s.entry);
                     if (proto && proto->SellPrice > 0 && !CompanionBrain::IsBankWantedItem(proto) &&
-                !CompanionBankPickup::NeverPurge(proto->Class, proto->Quality))
+                        !CompanionBankPickup::NeverPurge(proto->Class, proto->Quality))
                     {
                         bankNeed = 75.0f;
                         break;
@@ -971,7 +971,8 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         }
     }
 
-    // Something in the bank this companion would use (recipe, bag, gear upgrade) is a reason to visit on its own.
+    // Use any learnable recipe already carried when idle (stationary & unmounted); then check if the guild bank
+    // holds a recipe, bag or gear upgrade worth visiting for.
     GuildBankAction(botAI).LearnCarriedRecipe();
     if (bankOk && bankNeed < PICKUP_BANK_NEED && GuildBankAction(botAI).HasPickup())
         bankNeed = PICKUP_BANK_NEED;
@@ -1568,7 +1569,7 @@ void CompanionDuty::UpdateWorld(uint32 elapsed)
                 slot.slot = static_cast<uint8>(fields[1].Get<uint32>());
                 slot.entry = fields[2].Get<uint32>();
                 slot.count = fields[3].Get<uint32>();
-                slot.randomProperty = fields[4].Get<int32>();
+                slot.randomProperty = static_cast<int32>(fields[4].Get<int16>());
                 for (CompanionDuty::BankTabUsage& tab : snapshot.tabs)
                 {
                     if (tab.tab == slot.tab)

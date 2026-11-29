@@ -632,7 +632,19 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         if (bot && proto->SubClass == ITEM_SUBCLASS_FOOD && !IsRequestedMat(proto->ItemId) &&
             proto->SellPrice > 0 && bot->GetLevel() >= 18 &&
             static_cast<uint32>(proto->RequiredLevel) + 12 < bot->GetLevel())
-            return ItemClass::SELL;
+        {
+            bool wantedConsumable = false;
+            for (auto const& [wEntry, wCount] : CompanionClass::WantedConsumables(bot))
+            {
+                if (wEntry == proto->ItemId && wCount > 0)
+                {
+                    wantedConsumable = true;
+                    break;
+                }
+            }
+            if (!wantedConsumable)
+                return ItemClass::SELL;
+        }
         if (!CompanionCraft::OverKeepStacks(bot, proto))
             return ItemClass::KEEP;
         if (sPlayerbotAIConfig.companionBankStrictPolicy && !IsRequestedMat(proto->ItemId))
@@ -676,9 +688,12 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     // 10: a soulbound item cannot be deposited in the guild bank. Sell non-upgrade soulbound gear
     // (heuristics above already protected heirlooms, tools, and EQUIP/REPLACE upgrades!) so old
     // quest rewards & dungeon drops never fill bags to 100/112 and deadlock crafting/milling.
+    // NEVER sell BoP-tradeable dungeon loot, refundable items, or gear above the bot's current level.
     if (item->IsSoulBound())
     {
-        if ((proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON) &&
+        if (!item->IsBOPTradable() && !item->IsRefundable() &&
+            (!bot || proto->RequiredLevel <= bot->GetLevel()) &&
+            (proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON) &&
             proto->Quality <= ITEM_QUALITY_RARE && proto->SellPrice > 0)
             return ItemClass::SELL;
         return ItemClass::KEEP;

@@ -56,9 +56,29 @@ class BankPickupTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout)
 
     def test_organizer_and_duty_triggers_use_the_guard(self):
-        organizer = (SRC / "Ai/Base/Actions/GuildBankAction.cpp").read_text()
-        self.assertIn("if (CompanionBankPickup::NeverPurge(proto->Class, proto->Quality))", organizer)
-        self.assertEqual((SRC / "Bot/CompanionDuty.cpp").read_text().count("CompanionBankPickup::NeverPurge("), 2)
+        gb = (SRC / "Ai/Base/Actions/GuildBankAction.cpp").read_text()
+        duty = (SRC / "Bot/CompanionDuty.cpp").read_text()
+        brain = (SRC / "Bot/CompanionBrain.cpp").read_text()
+        craft = (SRC / "Bot/CompanionCraft.cpp").read_text()
+
+        self.assertIn("if (CompanionBankPickup::NeverPurge(proto->Class, proto->Quality))", gb)
+        self.assertEqual(duty.count("CompanionBankPickup::NeverPurge("), 2)
+        # P1-1: per-guild mutex around companion guild bank mutations
+        self.assertIn("GuildBankMutexFor(guildId)", gb)
+        # P1-2 / P2-6 / P2-9: RunPickup runs after WantedConsumables, checks deposit rights, and verifies equip/return
+        self.assertLess(gb.index("WantedConsumables(bot)"), gb.index("RunPickup(freshSlots, pickupTabs, deposited)"))
+        self.assertIn("GUILD_BANK_RIGHT_DEPOSIT_ITEM", gb)
+        self.assertIn("CountFreeGeneralSlots(bot) < 2", gb)
+        # P1-3 & P1-4: never sell BoP-tradeable, refundable, future-level gear, or WantedConsumables food
+        self.assertIn("!item->IsBOPTradable() && !item->IsRefundable()", brain)
+        self.assertIn("proto->RequiredLevel <= bot->GetLevel()", brain)
+        self.assertIn("CompanionClass::WantedConsumables(bot)", brain)
+        # P2-8 & P3: wrapper learn spells, retry cap, stationary/unmounted guard, smallint randomProperty, Alliance check
+        self.assertIn("SPELL_EFFECT_LEARN_SPELL", gb)
+        self.assertIn("MAX_RECIPE_LEARN_ATTEMPTS", gb)
+        self.assertIn("bot->IsMounted() || bot->isMoving()", gb)
+        self.assertIn("fields[4].Get<int16>()", duty)
+        self.assertIn("bot->GetTeamId() == TEAM_ALLIANCE", craft)
 
 
 if __name__ == "__main__":
