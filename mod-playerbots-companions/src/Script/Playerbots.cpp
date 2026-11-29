@@ -495,9 +495,9 @@ public:
     PlayerbotsUnitScript() : UnitScript("PlayerbotsUnitScript", true,
         {UNITHOOK_ON_DAMAGE, UNITHOOK_ON_AURA_APPLY, UNITHOOK_ON_AURA_REMOVE}) {}
 
-    void OnDamage(Unit* attacker, Unit* victim, uint32& /*damage*/) override
+    void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
     {
-        CompanionTrip::NoteDamage(attacker, victim);
+        CompanionTrip::NoteDamage(attacker, victim, damage);
     }
 
     void OnAuraApply(Unit* unit, Aura* aura) override { CompanionTrip::NoteAuraApplied(unit, aura); }
