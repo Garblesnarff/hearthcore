@@ -178,13 +178,48 @@ bool gHysteresisPersistDirty = false;
 bool gHysteresisPersistPaused = false;
 uint32 gHysteresisPersistTs = 0;
 std::vector<std::string> gHysteresisPersistReasons;
+std::atomic<bool> gValidatedDungeonDbc{false};
+
+void ValidateSupportedDungeonTableAgainstDbcOnce()
+{
+    if (sLFGDungeonStore.GetNumRows() == 0)
+        return;
+    bool expected = false;
+    if (!gValidatedDungeonDbc.compare_exchange_strong(expected, true))
+        return;
+    uint32 mismatches = 0;
+    for (auto const& d : CompanionLfgBridge::SupportedDungeonTable())
+    {
+        LFGDungeonEntry const* entry = sLFGDungeonStore.LookupEntry(d.lfgDungeonId);
+        if (!entry)
+        {
+            LOG_WARN("playerbots",
+                     "[CompanionCoop] SupportedDungeonTable entry {} ({}) missing from LFGDungeons.dbc!",
+                     d.lfgDungeonId, d.slug);
+            ++mismatches;
+            continue;
+        }
+        if (entry->MapID != d.mapId || entry->Difficulty != d.difficulty)
+        {
+            LOG_WARN("playerbots",
+                     "[CompanionCoop] SupportedDungeonTable entry {} ({}) DBC mismatch: table(map={}, diff={}) != dbc(map={}, diff={})",
+                     d.lfgDungeonId, d.slug, d.mapId, d.difficulty, entry->MapID, entry->Difficulty);
+            ++mismatches;
+        }
+    }
+    if (mismatches == 0)
+        LOG_INFO("playerbots", "[CompanionCoop] Verified all {} supported 5-player RDF dungeons against LFGDungeons.dbc.",
+                 CompanionLfgBridge::SupportedDungeonTable().size());
+}
 
 CompanionCoopAdmission::AdmissionConfig LoadNativeAdmissionConfig()
 {
     CompanionCoopAdmission::AdmissionConfig cfg;
     cfg.coopEnabled = CompanionBrain::CoopEnabled();
-    cfg.enabledDungeonMaps = CompanionCoopAdmission::ParseEnabledMapList(
+    cfg.enabledDungeonMaps = CompanionLfgBridge::ParseSupportedDungeonMapFilter(
         sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Coop.EnabledDungeonMaps", "", false));
+    cfg.enabledLfgDungeons = CompanionLfgBridge::ParseSupportedLfgDungeonFilter(
+        sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Coop.EnabledLfgDungeons", "", false));
     cfg.maxManagedGroups = sConfigMgr->GetOption<uint32>(
         "AiPlayerbot.Companion.Coop.MaxManagedGroups", CompanionCoopAdmission::DEFAULT_MAX_MANAGED_GROUPS, false);
     cfg.maxTotalInstances = sConfigMgr->GetOption<uint32>(
@@ -1270,7 +1305,7 @@ uint64 CompanionBrain::OnNativeGroupCreated(Group const* group)
 }
 
 bool CompanionBrain::TryAdmitCoopQueue(uint64 opportunityId, uint32 targetMapId, bool allMembersEnrolled,
-                                       uint32 additionalLoginsNeeded, std::string* outReason)
+                                       uint32 additionalLoginsNeeded, std::string* outReason, uint32 lfgDungeonId)
 {
     if (outReason)
         outReason->clear();
@@ -1284,6 +1319,12 @@ bool CompanionBrain::TryAdmitCoopQueue(uint64 opportunityId, uint32 targetMapId,
         {
             if (r.isShadow || !CompanionCoopAuth::IsActiveRunState(r.runState) || r.expiresAt <= now)
                 continue;
+            if (r.opportunityId == opportunityId && lfgDungeonId == 0)
+            {
+                if (auto const* spec =
+                        CompanionLfgBridge::ResolveSupportedLfgDungeon(r.targetMapId, r.difficulty, r.lfgDungeonId))
+                    lfgDungeonId = spec->lfgDungeonId;
+            }
             if (r.boundToNativeGroup)
                 committedOppIds.insert(r.opportunityId);
             else
@@ -1298,7 +1339,7 @@ bool CompanionBrain::TryAdmitCoopQueue(uint64 opportunityId, uint32 targetMapId,
         bool const prevPaused = gAdmissionController.IsHeadroomPaused();
         dec = gAdmissionController.TryAdmitNewQueueOrProposal(
             cfg, gAdmissionController.LastTelemetry(), opportunityId, targetMapId, committedOppIds, assemblingOppIds,
-            allMembersEnrolled, additionalLoginsNeeded, now);
+            allMembersEnrolled, additionalLoginsNeeded, now, lfgDungeonId);
         bool const newPaused = gAdmissionController.IsHeadroomPaused();
         if (newPaused != prevPaused)
         {
@@ -1317,10 +1358,13 @@ bool CompanionBrain::TryAdmitCoopQueue(uint64 opportunityId, uint32 targetMapId,
 namespace
 {
 bool ResolveBotCoopRunForAdmission(uint32 botGuid, uint32 nowSec, uint64& outOppId, uint32& outTargetMap,
-                                   bool& outAllEnrolled, uint32& outOfflineCount)
+                                   uint8& outDifficulty, uint32& outLfgDungeonId, bool& outAllEnrolled,
+                                   uint32& outOfflineCount)
 {
     outOppId = 0;
     outTargetMap = 0;
+    outDifficulty = 0;
+    outLfgDungeonId = 0;
     outAllEnrolled = false;
     outOfflineCount = 0;
     std::vector<uint32> rosterGuids;
@@ -1344,6 +1388,10 @@ bool ResolveBotCoopRunForAdmission(uint32 botGuid, uint32 nowSec, uint64& outOpp
             {
                 outOppId = r.opportunityId;
                 outTargetMap = r.targetMapId;
+                outDifficulty = r.difficulty;
+                if (auto const* spec =
+                        CompanionLfgBridge::ResolveSupportedLfgDungeon(r.targetMapId, r.difficulty, r.lfgDungeonId))
+                    outLfgDungeonId = spec->lfgDungeonId;
                 outAllEnrolled = allEnr;
                 for (auto const& rm : r.roster)
                     rosterGuids.push_back(rm.characterGuid);
@@ -1390,15 +1438,18 @@ bool CompanionBrain::TryAdmitCompanionLfgJoin(Player const* bot, std::vector<uin
     uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
     uint64 oppId = 0;
     uint32 runMap = 0;
+    uint8 runDiff = 0;
+    uint32 runLfgId = 0;
     bool allEnrolled = false;
     uint32 offlineCount = 0;
-    if (!ResolveBotCoopRunForAdmission(bot->GetGUID().GetCounter(), now, oppId, runMap, allEnrolled, offlineCount))
+    if (!ResolveBotCoopRunForAdmission(bot->GetGUID().GetCounter(), now, oppId, runMap, runDiff, runLfgId, allEnrolled,
+                                       offlineCount))
     {
         if (outReason)
             *outReason = CoopEnabled() ? "no_authorized_opportunity" : "coop_disabled";
         return false;
     }
-    if (targetMapIds.empty() || runMap == 0)
+    if (targetMapIds.empty() || runMap == 0 || runLfgId == 0)
     {
         if (outReason)
             *outReason = "empty_or_unknown_target_map";
@@ -1414,7 +1465,7 @@ bool CompanionBrain::TryAdmitCompanionLfgJoin(Player const* bot, std::vector<uin
             return false;
         }
     }
-    return TryAdmitCoopQueue(oppId, runMap, allEnrolled, offlineCount, outReason);
+    return TryAdmitCoopQueue(oppId, runMap, allEnrolled, offlineCount, outReason, runLfgId);
 }
 
 bool CompanionBrain::TryAdmitCompanionLfgProposal(Player const* bot, uint32 /*proposalId*/, uint32 rawLfgDungeonEntry,
@@ -1444,9 +1495,12 @@ bool CompanionBrain::TryAdmitCompanionLfgProposal(Player const* bot, uint32 /*pr
     uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
     uint64 oppId = 0;
     uint32 runMap = 0;
+    uint8 runDiff = 0;
+    uint32 runLfgId = 0;
     bool allEnrolled = false;
     uint32 offlineCount = 0;
-    if (!ResolveBotCoopRunForAdmission(bot->GetGUID().GetCounter(), now, oppId, runMap, allEnrolled, offlineCount))
+    if (!ResolveBotCoopRunForAdmission(bot->GetGUID().GetCounter(), now, oppId, runMap, runDiff, runLfgId, allEnrolled,
+                                       offlineCount))
     {
         if (outReason)
             *outReason = CoopEnabled() ? "no_authorized_opportunity" : "coop_disabled";
@@ -1467,14 +1521,16 @@ bool CompanionBrain::TryAdmitCompanionLfgProposal(Player const* bot, uint32 /*pr
             *outReason = "unsupported_or_random_proposal_dungeon";
         return false;
     }
+    auto const* propSpec = CompanionLfgBridge::LookupSupportedLfgDungeonById(dungeonId);
     uint32 const propMap = static_cast<uint32>(entry->MapID);
-    if (runMap == 0 || propMap != runMap)
+    if (!propSpec || runMap == 0 || runLfgId == 0 || propMap != runMap || propSpec->mapId != runMap ||
+        propSpec->difficulty != runDiff || propSpec->lfgDungeonId != runLfgId)
     {
         if (outReason)
-            *outReason = "proposal_map_mismatch";
+            *outReason = "proposal_dungeon_mismatch";
         return false;
     }
-    return TryAdmitCoopQueue(oppId, runMap, allEnrolled, offlineCount, outReason);
+    return TryAdmitCoopQueue(oppId, runMap, allEnrolled, offlineCount, outReason, runLfgId);
 }
 
 void CompanionBrain::ReleaseCoopAdmissionToken(uint64 opportunityId)
@@ -1523,7 +1579,7 @@ bool CompanionBrain::AllowBotOnlyLfgProposal(std::vector<uint32> const& candidat
     }
     std::string admitReason;
     if (!TryAdmitCoopQueue(match.opportunityId, match.targetMapId, /*allMembersEnrolled=*/true, offlineCount,
-                           &admitReason))
+                           &admitReason, match.lfgDungeonId))
     {
         LOG_INFO("playerbots", "[CompanionCoop] Bot-only LFG proposal blocked for opp #{} ({})", match.opportunityId,
                  admitReason);
@@ -1587,7 +1643,8 @@ bool CompanionBrain::TryBuildCompanionLfgJoin(Player const* bot, bool shiftEnded
                 hasSelf = true;
         if (!hasSelf)
             continue;
-        if (auto const* spec = CompanionLfgBridge::ResolveSupportedLfgDungeon(run.targetMapId, run.difficulty))
+        if (auto const* spec = CompanionLfgBridge::ResolveSupportedLfgDungeon(run.targetMapId, run.difficulty,
+                                                                          run.lfgDungeonId))
         {
             if (LFGDungeonEntry const* dbc = sLFGDungeonStore.LookupEntry(spec->lfgDungeonId))
             {
@@ -1842,9 +1899,28 @@ CompanionCoopLifecycle::MemberControlDecision CompanionBrain::EvaluateCoopLifecy
     in.opportunityId = opportunityId;
     in.groupId = group->GetGUID().GetCounter();
     in.targetMapId = targetMapId;
+    uint8 expectedDifficulty = 0;
+    uint32 expectedInstanceId = 0;
+    {
+        std::lock_guard<std::mutex> lock(gCoopMutex);
+        for (auto const& run : gCoopRegistry.Runs())
+        {
+            if (run.opportunityId == opportunityId)
+            {
+                in.lfgDungeonId = run.lfgDungeonId;
+                in.difficulty = run.difficulty;
+                expectedDifficulty = run.difficulty;
+                expectedInstanceId = run.expectedInstanceId;
+                break;
+            }
+        }
+    }
     in.isLfgGroup = group->isLFGGroup();
     in.groupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
-    in.botInTargetDungeon = (bot->GetMap() && bot->GetMap()->IsNonRaidDungeon() && bot->GetMapId() == targetMapId);
+    Map const* botMap = bot->FindMap();
+    in.botInTargetDungeon = (botMap && botMap->IsNonRaidDungeon() && bot->GetMapId() == targetMapId &&
+                             static_cast<uint8>(botMap->GetDifficulty()) == expectedDifficulty &&
+                             (expectedInstanceId == 0 || bot->GetInstanceId() == expectedInstanceId));
     in.botInCombat = bot->IsInCombat();
     in.botDead = bot->isDead();
     in.nativeLeaderGuid = group->GetLeaderGUID().GetCounter();
@@ -2836,6 +2912,7 @@ void CompanionBrain::FlushCoopGroupMutations()
         // fail-closed headroom + hysteresis, and atomic group/instance/population caps BEFORE committing a new
         // managed group! Already-committed groups pass through safely without disruption.
         uint32 runTargetMap = 0;
+        uint32 runLfgId = 0;
         bool runAllEnrolled = false;
         bool alreadyCommitted = false;
         std::vector<uint32> rosterGuids;
@@ -2846,6 +2923,9 @@ void CompanionBrain::FlushCoopGroupMutations()
                 if (r.opportunityId != req.opportunityId || r.revision != req.revision)
                     continue;
                 runTargetMap = r.targetMapId;
+                if (auto const* spec =
+                        CompanionLfgBridge::ResolveSupportedLfgDungeon(r.targetMapId, r.difficulty, r.lfgDungeonId))
+                    runLfgId = spec->lfgDungeonId;
                 alreadyCommitted = r.boundToNativeGroup;
                 runAllEnrolled = !r.roster.empty();
                 for (auto const& rm : r.roster)
@@ -2868,7 +2948,8 @@ void CompanionBrain::FlushCoopGroupMutations()
         if (!alreadyCommitted)
         {
             std::string admitReason;
-            if (!TryAdmitCoopQueue(req.opportunityId, runTargetMap, runAllEnrolled, offlineRosterCount, &admitReason))
+            if (!TryAdmitCoopQueue(req.opportunityId, runTargetMap, runAllEnrolled, offlineRosterCount, &admitReason,
+                                   runLfgId))
             {
                 std::lock_guard<std::mutex> lock(gCoopQueueMutex);
                 gFailedBindCooldown[req.opportunityId] = now + COOP_BIND_FAIL_BACKOFF_SEC;
@@ -3019,6 +3100,7 @@ void CompanionBrain::FlushCoopGroupMutations()
 
 void CompanionBrain::ReloadCoopMemberships()
 {
+    ValidateSupportedDungeonTableAgainstDbcOnce();
     CompanionCoopDrain::CoopMode const mode = GetCoopMode();
     uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
     uint32 const drainGraceSec = sConfigMgr->GetOption<uint32>(
@@ -3146,7 +3228,8 @@ void CompanionBrain::ReloadCoopMemberships()
         "i.character_guid, i.role, i.state, i.opportunity_revision, "
         "p.enrolled_coop, p.state, "
         "EXISTS(SELECT 1 FROM companion_persona_characters pc "
-        "  WHERE pc.persona_id = i.persona_id AND pc.character_guid = i.character_guid AND pc.active = 1) "
+        "  WHERE pc.persona_id = i.persona_id AND pc.character_guid = i.character_guid AND pc.active = 1), "
+        "o.lfg_dungeon_id "
         "FROM companion_opportunities o "
         "JOIN ("
         "  SELECT id FROM companion_opportunities "
@@ -3194,6 +3277,7 @@ void CompanionBrain::ReloadCoopMemberships()
                 run.revision = rev;
                 run.targetMapId = mapId;
                 run.difficulty = diff;
+                run.lfgDungeonId = f[17].Get<uint32>();
                 run.expectedGroupId = grpGuid;
                 run.runState = runState;
                 run.assemblyDeadline = baseUntil + assemblyGraceSec;
