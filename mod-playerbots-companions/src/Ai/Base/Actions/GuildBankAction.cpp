@@ -651,6 +651,14 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
     return true;
 }
 
+bool GuildBankAction::OrganizeDue(uint32 guildId)
+{
+    uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
+    std::lock_guard<std::mutex> lock(gOrganizeMutex);
+    auto it = gLastOrganizeSec.find(guildId);
+    return it == gLastOrganizeSec.end() || now - it->second >= ORGANIZE_COOLDOWN_SEC;
+}
+
 bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint32* outMerged, uint32* outSorted)
 {
     if (outPurged)

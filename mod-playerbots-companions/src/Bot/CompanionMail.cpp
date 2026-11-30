@@ -37,7 +37,6 @@ constexpr float SEND_NEED = 140.0f;
 constexpr float COLLECT_NEED = 140.0f;
 constexpr uint32 RETRY_SECONDS = 600;          // after a visit, so a refused move cannot loop
 constexpr uint32 MAX_TAKEN_PER_VISIT = 12;
-constexpr uint32 MIN_FREE_SLOTS = 2;
 
 char const* const WORK_ORDER_SUBJECT = "Guild work order";
 
@@ -176,7 +175,7 @@ void Collect(Player* bot, ObjectGuid mailbox)
     uint32 taken = 0;
     for (auto const& [mailId, info] : parcels)
     {
-        if (taken >= MAX_TAKEN_PER_VISIT || bot->GetFreeInventorySpace() < MIN_FREE_SLOTS)
+        if (taken >= MAX_TAKEN_PER_VISIT)
             break;
         Item* item = bot->GetMItem(info.item_guid);
         if (!item)
@@ -234,7 +233,7 @@ float CompanionMail::Need(Player* bot)
     for (CompanionLife::MailDelivery const& order : CompanionLife::PendingMailDeliveries(bot->GetGUID().GetCounter()))
         if (CanReceive(bot, order.requesterGuid) && !LooseStacks(bot, order.itemEntry).empty())
             return SEND_NEED;
-    return bot->GetFreeInventorySpace() >= MIN_FREE_SLOTS && HasParcelToCollect(bot) ? COLLECT_NEED : 0.0f;
+    return HasParcelToCollect(bot) ? COLLECT_NEED : 0.0f;
 }
 
 bool CompanionMail::QueueVisit(Player* bot, ObjectGuid mailbox)
