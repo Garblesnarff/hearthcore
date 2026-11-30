@@ -369,6 +369,12 @@ bool FirstLog(uint32 low, bool DutyState::*flag)
     return true;
 }
 
+bool IsBankClearer(Player* bot)
+{
+    return CompanionBankPickup::IsClearer(
+        sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Bank.Clearer", "", false), bot->GetName());
+}
+
 // The guild bank duty needs a snapshot and a tab with deposit rights that has a free slot.
 bool BankReady(Player* bot, uint32 low)
 {
@@ -408,7 +414,8 @@ bool BankReady(Player* bot, uint32 low)
     }
     // Break full-bank deadlock: when AutoOrganize is on and the bot has bag space to pull non-whitelisted clutter
     // from viewable bank tabs for vendoring, keep BANK duty active so the bank self-cleans.
-    if (sPlayerbotAIConfig.companionBankAutoOrganize && hasViewRights && bot->GetFreeInventorySpace() >= 3)
+    if (sPlayerbotAIConfig.companionBankAutoOrganize && IsBankClearer(bot) && hasViewRights &&
+        bot->GetFreeInventorySpace() >= 3)
     {
         for (CompanionDuty::BankSlot const& s : slots)
         {
@@ -1092,7 +1099,8 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     float bankNeed = bankOk && bankCount ? std::min(100.0f, bankCount * 5.0f + fullNeed) : 0.0f;
     // If AutoOrganize is on and the guild bank is >= 85% full with purgeable clutter, boost bankNeed so a companion
     // visits the bank to pull junk and vendor it.
-    if (bankOk && bankNeed < 75.0f && sPlayerbotAIConfig.companionBankAutoOrganize && bot->GetFreeInventorySpace() >= 3)
+    if (bankOk && bankNeed < 75.0f && sPlayerbotAIConfig.companionBankAutoOrganize && IsBankClearer(bot) &&
+        bot->GetFreeInventorySpace() >= 3)
     {
         std::vector<CompanionDuty::BankTabUsage> bTabs;
         std::vector<CompanionDuty::BankSlot> bSlots;

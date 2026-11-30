@@ -629,7 +629,9 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
 
     // Auto-organize guild bank (merge split stacks, sort Tab 0 mats vs Tab 1 consumables/recipes/gear, and pull
     // non-whitelisted clutter into free bag slots so the bot vendors it on its next sell visit).
-    if (sPlayerbotAIConfig.companionBankAutoOrganize)
+    if (sPlayerbotAIConfig.companionBankAutoOrganize &&
+        CompanionBankPickup::IsClearer(
+            sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Bank.Clearer", "", false), bot->GetName()))
         OrganizeCompanionBank(false);
 
     // The bank changed: the snapshot is stale until the next refresh.

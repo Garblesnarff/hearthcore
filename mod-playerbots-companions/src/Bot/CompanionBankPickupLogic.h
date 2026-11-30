@@ -8,6 +8,7 @@
 #define PLAYERBOTS_COMPANION_BANK_PICKUP_LOGIC_H
 
 #include <cstdint>
+#include <string_view>
 
 // Pure rules for what a companion takes from the guild bank, and what the organizer may never pull out to vendor.
 // No AzerothCore headers, so a standalone C++17 test compiles it. Numbers are the 3.3.5a item_template values.
@@ -119,6 +120,9 @@ inline std::uint32_t TaxDue(std::uint32_t money, std::uint32_t keepGold)
         return 0;
     return static_cast<std::uint32_t>(money - keep);
 }
+
+// Who clears the guild bank (merge, sort, sell surplus): the named companion, or any companion when none is named.
+inline bool IsClearer(std::string_view clearer, std::string_view bot) { return clearer.empty() || clearer == bot; }
 
 // How many items of one bank stack to take, once Decide chose a kind.
 inline std::uint32_t TakeCount(Kind kind, std::uint32_t carried, std::uint32_t inSlot)

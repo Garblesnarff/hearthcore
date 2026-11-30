@@ -33,6 +33,9 @@ int main()
     CHECK(TaxDue(1100000, 50) == 600000 && TaxDue(500000, 50) == 0 && TaxDue(509999, 50) == 0);
     CHECK(TaxDue(510000, 50) == 10000 && TaxDue(9999999, 0) == 0 && TaxDue(0, 50) == 0);
 
+    // Bank clearing belongs to the named companion; with no name, to anyone
+    CHECK(IsClearer("", "Wren") && IsClearer("Brannoc", "Brannoc") && !IsClearer("Brannoc", "Wren"));
+
     // Never vendored out of the bank: bags, recipes, green+ equipment
     CHECK(NeverPurge(CLASS_CONTAINER, 1) && NeverPurge(CLASS_RECIPE, 1));
     CHECK(NeverPurge(CLASS_ARMOR, 2) && NeverPurge(CLASS_WEAPON, 3));
