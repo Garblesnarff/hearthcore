@@ -30,6 +30,16 @@ int main()
     assert(!w.Note(1, 7, 30.0f, 1000 + STALL_MS + GAP_MS + 1));
     // Block announces once
     assert(w.Block(1, 9, 100) && !w.Block(1, 9, 200));
+    // wipes (issue #76): deaths close together are one wipe; the second wipe halts until reset
+    Wipes x;
+    assert(x.Note(5, 1000) && !x.Note(5, 1010));
+    assert(!x.Halted(5) && x.Pausing(5, 1010 + WIPE_PAUSE_SEC - 1) && !x.Pausing(5, 1010 + WIPE_PAUSE_SEC));
+    assert(!x.Announce(5));
+    assert(x.Note(5, 1010 + WIPE_DEBOUNCE_SEC) && x.Halted(5) && !x.Halted(6));
+    assert(x.Announce(5) && !x.Announce(5));
+    x.Reset(5);
+    assert(!x.Halted(5) && !x.Pausing(5, 1100));
+    assert(LeaveForOwner(true, 10, 20) && LeaveForOwner(false, 25, 20) && !LeaveForOwner(false, 24, 20));
     return 0;
 }
 """

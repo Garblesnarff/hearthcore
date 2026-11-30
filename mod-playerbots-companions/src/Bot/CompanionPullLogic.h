@@ -20,6 +20,70 @@ inline constexpr std::uint32_t GAP_MS = 3000;        // a pause in the approach 
 inline constexpr std::uint32_t BLOCK_MS = 120000;
 inline constexpr float PROGRESS_YARDS = 3.0f;
 
+// Wipes (issue #76): after WIPE_LIMIT wipes in an instance with no boss kill between them, the tank stops pulling on
+// its own until the owner says pull. A wipe also holds the next pull for WIPE_PAUSE_SEC.
+inline constexpr std::uint32_t WIPE_LIMIT = 2;
+inline constexpr std::uint32_t WIPE_PAUSE_SEC = 30;
+inline constexpr std::uint32_t WIPE_DEBOUNCE_SEC = 60;   // deaths this close together are one wipe
+inline constexpr std::uint32_t UNMARKED_LEVELS_ABOVE = 4;
+
+class Wipes
+{
+public:
+    // True when this death, with nobody left alive, counts as a new wipe.
+    bool Note(std::uint32_t instance, std::uint32_t nowSec)
+    {
+        State& s = _state[instance];
+        bool const fresh = !s.lastSec || nowSec - s.lastSec >= WIPE_DEBOUNCE_SEC;
+        s.lastSec = nowSec;
+        if (fresh)
+        {
+            ++s.count;
+            s.announced = false;
+        }
+        return fresh;
+    }
+
+    bool Halted(std::uint32_t instance) const
+    {
+        auto it = _state.find(instance);
+        return it != _state.end() && it->second.count >= WIPE_LIMIT;
+    }
+
+    bool Pausing(std::uint32_t instance, std::uint32_t nowSec) const
+    {
+        auto it = _state.find(instance);
+        return it != _state.end() && it->second.lastSec && nowSec - it->second.lastSec < WIPE_PAUSE_SEC;
+    }
+
+    // True once per halt.
+    bool Announce(std::uint32_t instance)
+    {
+        if (!Halted(instance) || _state[instance].announced)
+            return false;
+        _state[instance].announced = true;
+        return true;
+    }
+
+    // A boss died, or the owner told the tank to pull.
+    void Reset(std::uint32_t instance) { _state.erase(instance); }
+
+private:
+    struct State
+    {
+        std::uint32_t count = 0;
+        std::uint32_t lastSec = 0;
+        bool announced = false;
+    };
+    std::map<std::uint32_t, State> _state;
+};
+
+// What an unmarked pull in an owner-led run leaves alone: bosses and mobs far above the tank.
+inline bool LeaveForOwner(bool boss, std::uint32_t mobLevel, std::uint32_t tankLevel)
+{
+    return boss || mobLevel > tankLevel + UNMARKED_LEVELS_ABOVE;
+}
+
 class Unreachable
 {
 public:
