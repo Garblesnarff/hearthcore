@@ -43,6 +43,7 @@ static_assert(CompanionBankPickup::CLASS_CONTAINER == ITEM_CLASS_CONTAINER, "CLA
 static_assert(CompanionBankPickup::CLASS_WEAPON == ITEM_CLASS_WEAPON, "CLASS_WEAPON mismatch");
 static_assert(CompanionBankPickup::CLASS_ARMOR == ITEM_CLASS_ARMOR, "CLASS_ARMOR mismatch");
 static_assert(CompanionBankPickup::CLASS_RECIPE == ITEM_CLASS_RECIPE, "CLASS_RECIPE mismatch");
+static_assert(CompanionBankPickup::CLASS_PROJECTILE == ITEM_CLASS_PROJECTILE, "CLASS_PROJECTILE mismatch");
 static_assert(CompanionBankPickup::SUBCLASS_GENERAL_BAG == ITEM_SUBCLASS_CONTAINER, "SUBCLASS_GENERAL_BAG mismatch");
 static_assert(CompanionBankPickup::QUALITY_UNCOMMON == ITEM_QUALITY_UNCOMMON, "QUALITY_UNCOMMON mismatch");
 
@@ -196,6 +197,75 @@ bool IsLearnableRecipe(Player* bot, ItemTemplate const* proto)
     uint32 const taught = LearnSpellOf(proto);
     // CanUseItem enforces profession, skill rank, required spell and level.
     return taught && !bot->HasSpell(taught) && bot->BotCanUseItem(proto) == EQUIP_ERR_OK;
+}
+
+template <typename Pred>
+uint32 CountCarried(Player* bot, Pred pred)
+{
+    uint32 total = 0;
+    auto add = [&](Item* item)
+    {
+        if (item && item->GetTemplate() && pred(item->GetTemplate()))
+            total += item->GetCount();
+    };
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        add(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+        if (Bag* bag = bot->GetBagByPos(bagSlot))
+            for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+                add(bag->GetItemByPos(static_cast<uint8>(i)));
+    return total;
+}
+
+CompanionBankPickup::Potion PotionKindOf(ItemTemplate const* proto)
+{
+    if (!proto || proto->Class != ITEM_CLASS_CONSUMABLE || proto->SubClass != ITEM_SUBCLASS_POTION)
+        return CompanionBankPickup::Potion::None;
+    for (uint8 j = 0; j < MAX_ITEM_PROTO_SPELLS; ++j)
+    {
+        SpellInfo const* info = proto->Spells[j].SpellId > 0 ? sSpellMgr->GetSpellInfo(proto->Spells[j].SpellId)
+                                                             : nullptr;
+        if (!info)
+            continue;
+        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        {
+            if (info->Effects[i].Effect == SPELL_EFFECT_HEAL)
+                return CompanionBankPickup::Potion::Healing;
+            if (info->Effects[i].Effect == SPELL_EFFECT_ENERGIZE && info->Effects[i].MiscValue == POWER_MANA)
+                return CompanionBankPickup::Potion::Mana;
+        }
+    }
+    return CompanionBankPickup::Potion::None;
+}
+
+bool IsFishingPole(ItemTemplate const* proto)
+{
+    return proto && proto->Class == ITEM_CLASS_WEAPON && proto->SubClass == ITEM_SUBCLASS_WEAPON_FISHING_POLE;
+}
+
+bool IsToolItem(ItemTemplate const* proto)
+{
+    return proto && (proto->TotemCategory != 0 || IsFishingPole(proto));
+}
+
+// The projectile subclass the equipped ranged weapon fires; 0 for anyone but a hunter with a bow, crossbow or gun.
+uint32 HunterAmmoSubclass(Player* bot)
+{
+    if (bot->getClass() != CLASS_HUNTER)
+        return 0;
+    Item* ranged = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
+    if (!ranged || !ranged->GetTemplate())
+        return 0;
+    switch (ranged->GetTemplate()->SubClass)
+    {
+        case ITEM_SUBCLASS_WEAPON_BOW:
+        case ITEM_SUBCLASS_WEAPON_CROSSBOW:
+            return ITEM_SUBCLASS_ARROW;
+        case ITEM_SUBCLASS_WEAPON_GUN:
+            return ITEM_SUBCLASS_BULLET;
+        default:
+            return 0;
+    }
 }
 
 bool PickupEnabled()
@@ -504,17 +574,14 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
             WithdrawForCompanion(entry, wanted - have, "consumables");
     }
 
-    // Refresh snapshot after deposits & consumable withdrawals, then pick up learnable recipes, bags, and gear upgrades
-    // strictly from tabs the bot can both view AND deposit back into (safe rollback if a slot changed).
-    CompanionDuty::InvalidateBank(guildId);
-    std::vector<CompanionDuty::BankTabUsage> freshTabs;
-    std::vector<CompanionDuty::BankSlot> freshSlots;
+    // Pick up recipes, bags, gear upgrades and supplies, strictly from tabs the bot can both view AND deposit back
+    // into (safe rollback if a slot changed). This uses the visit's snapshot: an invalidated one is only rebuilt on the
+    // next world tick. RunPickup re-checks every slot it moves.
     std::set<uint8> pickupTabs;
     for (uint8 tab : depositTabs)
         if (viewTabs.count(tab))
             pickupTabs.insert(tab);
-    if (CompanionDuty::BankSnapshot(guildId, freshTabs, freshSlots))
-        RunPickup(freshSlots, pickupTabs, deposited);
+    RunPickup(slots, pickupTabs, deposited);
 
     // Auto-organize guild bank (merge split stacks, sort Tab 0 mats vs Tab 1 consumables/recipes/gear, and pull
     // non-whitelisted clutter into free bag slots so the bot vendors it on its next sell visit).
@@ -625,7 +692,7 @@ bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint3
                 continue;
 
             uint32 const reservedQty = CompanionLife::ReservedBankQty(cell.entry, 0);
-            if (CompanionBankPickup::NeverPurge(proto->Class, proto->Quality))
+            if (CompanionBankPickup::NeverPurge(proto->Class, proto->Quality, IsToolItem(proto)))
                 continue;
 
             bool unwanted = !CompanionBrain::IsBankWantedItem(proto);
@@ -852,12 +919,47 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
     c.subClass = proto->SubClass;
     // Cheap class filter first: most bank slots are materials.
     bool const gear = proto->Class == ITEM_CLASS_WEAPON || proto->Class == ITEM_CLASS_ARMOR;
-    if (!gear && proto->Class != ITEM_CLASS_RECIPE && proto->Class != ITEM_CLASS_CONTAINER)
+    c.potion = PotionKindOf(proto);
+    bool const tool = IsToolItem(proto);
+    if (!gear && !tool && c.potion == CompanionBankPickup::Potion::None && proto->Class != ITEM_CLASS_RECIPE &&
+        proto->Class != ITEM_CLASS_CONTAINER && proto->Class != ITEM_CLASS_PROJECTILE)
         return static_cast<uint8>(CompanionBankPickup::Kind::None);
     c.canUse = bot->BotCanUseItem(proto) == EQUIP_ERR_OK;
+    if (!c.canUse)
+        return static_cast<uint8>(CompanionBankPickup::Kind::None);
+
+    if (tool)
+    {
+        std::string const qualifier = std::to_string(proto->ItemId);
+        // "item usage" says SKILL when one of the bot's professions needs the tool.
+        if (botAI->GetAiObjectContext()->GetValue<ItemUsage>("item usage", qualifier)->Get() == ITEM_USAGE_SKILL)
+        {
+            c.isTool = true;
+            c.carried = IsFishingPole(proto) ? CountCarried(bot, IsFishingPole)
+                                             : (bot->HasItemTotemCategory(proto->TotemCategory) ? 1 : 0);
+            return static_cast<uint8>(CompanionBankPickup::Decide(c));
+        }
+        if (!gear)
+            return static_cast<uint8>(CompanionBankPickup::Kind::None);
+    }
+    if (c.potion != CompanionBankPickup::Potion::None)
+    {
+        c.usesMana = bot->GetMaxPower(POWER_MANA) > 0;
+        c.carried = CountCarried(bot, [&](ItemTemplate const* held) { return PotionKindOf(held) == c.potion; });
+        return static_cast<uint8>(CompanionBankPickup::Decide(c));
+    }
+    if (proto->Class == ITEM_CLASS_PROJECTILE)
+    {
+        uint32 const subclass = HunterAmmoSubclass(bot);
+        c.ammoFits = subclass && proto->SubClass == subclass;
+        if (c.ammoFits)
+            c.carried = CountCarried(bot, [&](ItemTemplate const* held)
+                { return held->Class == ITEM_CLASS_PROJECTILE && held->SubClass == subclass; });
+        return static_cast<uint8>(CompanionBankPickup::Decide(c));
+    }
     // Several bags of one entry are normal; one recipe or one piece of gear is enough.
     c.alreadyHolds = proto->Class != ITEM_CLASS_CONTAINER && bot->HasItemCount(bankSlot.entry, 1);
-    if (!c.canUse || c.alreadyHolds)
+    if (c.alreadyHolds)
         return static_cast<uint8>(CompanionBankPickup::Kind::None);
 
     if (proto->Class == ITEM_CLASS_RECIPE)
@@ -1004,7 +1106,20 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
     uint32 recipes = 0;
     uint32 bags = 0;
     uint32 gear = 0;
-    for (CompanionDuty::BankSlot const& bankSlot : slots)
+    uint32 potions = 0;
+    uint32 ammo = 0;
+    uint32 tools = 0;
+    // Highest item level first, so a limited need (potions, ammunition) is filled with the best the bank holds.
+    auto const itemLevel = [](CompanionDuty::BankSlot const& slot)
+    {
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(slot.entry);
+        return proto ? proto->ItemLevel : 0u;
+    };
+    std::vector<CompanionDuty::BankSlot> ordered = slots;
+    std::stable_sort(ordered.begin(), ordered.end(),
+                     [&](CompanionDuty::BankSlot const& a, CompanionDuty::BankSlot const& b)
+                     { return itemLevel(a) > itemLevel(b); });
+    for (CompanionDuty::BankSlot const& bankSlot : ordered)
     {
         if (!viewTabs.count(bankSlot.tab) || deposited.count(bankSlot.entry))
             continue;
@@ -1013,7 +1128,24 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
         if (kind == CompanionBankPickup::Kind::None ||
             (kind == CompanionBankPickup::Kind::Recipe && recipes >= CompanionBankPickup::MAX_RECIPES_PER_VISIT) ||
             (kind == CompanionBankPickup::Kind::Bag && bags >= CompanionBankPickup::MAX_BAGS_PER_VISIT) ||
-            (kind == CompanionBankPickup::Kind::Gear && gear >= CompanionBankPickup::MAX_GEAR_PER_VISIT))
+            (kind == CompanionBankPickup::Kind::Gear && gear >= CompanionBankPickup::MAX_GEAR_PER_VISIT) ||
+            (kind == CompanionBankPickup::Kind::Potion && potions >= CompanionBankPickup::MAX_POTIONS_PER_VISIT) ||
+            (kind == CompanionBankPickup::Kind::Ammo && ammo >= CompanionBankPickup::MAX_AMMO_PER_VISIT) ||
+            (kind == CompanionBankPickup::Kind::Tool && tools >= CompanionBankPickup::MAX_TOOLS_PER_VISIT))
+            continue;
+
+        ItemTemplate const* slotProto = sObjectMgr->GetItemTemplate(bankSlot.entry);
+        if (!slotProto)
+            continue;
+        uint32 carried = 0;
+        if (kind == CompanionBankPickup::Kind::Potion)
+            carried = CountCarried(bot, [&](ItemTemplate const* held)
+                { return PotionKindOf(held) == PotionKindOf(slotProto); });
+        else if (kind == CompanionBankPickup::Kind::Ammo)
+            carried = CountCarried(bot, [&](ItemTemplate const* held)
+                { return held->Class == ITEM_CLASS_PROJECTILE && held->SubClass == slotProto->SubClass; });
+        uint32 const take = CompanionBankPickup::TakeCount(kind, carried, bankSlot.count);
+        if (!take)
             continue;
 
         // Require >= 2 free general slots for gear so equipping 2H over MH+OH never leaves unequipped guild gear loose.
@@ -1037,12 +1169,13 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
             return;         // bags full
         }
 
-        // This exact bank slot, one item. A refused move (rank daily limit) leaves the free slot empty -> stop loop.
+        // This exact bank slot, only what is needed. A refused move (rank daily limit, or a slot this visit already
+        // changed) leaves the free slot empty.
         guild->SwapItemsWithInventory(bot, true, bankSlot.tab, bankSlot.slot, toBag, toSlot,
-                                      bankSlot.count > 1 ? 1 : 0);
+                                      take < bankSlot.count ? take : 0);
         Item* item = bot->GetItemByPos(toBag, toSlot);
         if (!item)
-            break;
+            continue;
         if (item->GetEntry() != bankSlot.entry)
         {
             uint32 const wrongEntry = item->GetEntry();
@@ -1056,11 +1189,23 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
                      returned ? "succeeded" : "FAILED");
             continue;
         }
-        CompanionDuty::RecordLedger(low, "withdraw", bankSlot.entry, 1, bankSlot.tab, "bank pickup");
+        CompanionDuty::RecordLedger(low, "withdraw", bankSlot.entry, item->GetCount(), bankSlot.tab, "bank pickup");
 
         if (kind == CompanionBankPickup::Kind::Recipe)
         {
             ++recipes;   // learned from the bags by LearnCarriedRecipe
+        }
+        else if (kind == CompanionBankPickup::Kind::Potion || kind == CompanionBankPickup::Kind::Tool ||
+                 kind == CompanionBankPickup::Kind::Ammo)
+        {
+            LOG_INFO("playerbots", "[Companion] {} bank pickup: {} {} x{}", bot->GetName(),
+                     kind == CompanionBankPickup::Kind::Potion ? "potion"
+                     : kind == CompanionBankPickup::Kind::Tool ? "tool" : "ammo",
+                     bankSlot.entry, item->GetCount());
+            kind == CompanionBankPickup::Kind::Potion ? ++potions
+            : kind == CompanionBankPickup::Kind::Tool ? ++tools : ++ammo;
+            if (kind == CompanionBankPickup::Kind::Ammo && carried == 0)
+                EquipAction(botAI).EquipItems({bankSlot.entry});
         }
         else if (kind == CompanionBankPickup::Kind::Bag)
         {
