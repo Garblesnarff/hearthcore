@@ -11,6 +11,7 @@
 #include "DBCStores.h"
 #include "Playerbots.h"
 #include "BattleGroundTactics.h"
+#include "Bag.h"
 #include "BattlefieldScript.h"
 #include "Channel.h"
 #include "CheckMountStateAction.h"
@@ -35,6 +36,7 @@
 #include "WorldSession.h"
 #include "WorldSessionMgr.h"
 #include "cmath"
+#include <atomic>
 
 class PlayerbotsDatabaseScript : public DatabaseScript
 {
@@ -127,6 +129,31 @@ public:
     }
 };
 
+namespace
+{
+// A loot hook that runs before ours may destroy the item: mod-junk-to-gold sells grey loot, and DestroyItem frees a
+// new item at once. So `item` may dangle here. Compare addresses only; use it when the player still holds it.
+Item const* FindLiveLootItem(Player const* player, Item const* item)
+{
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < CURRENCYTOKEN_SLOT_END; ++slot)
+        if (player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot) == item)
+            return item;
+
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+        if (Bag const* bag = player->GetBagByPos(bagSlot))
+            for (uint32 slot = 0; slot < bag->GetBagSize(); ++slot)
+                if (bag->GetItemByPos(slot) == item)
+                    return item;
+
+    static std::atomic<uint32> skipped{0};
+    uint32 const total = ++skipped;
+    if (total == 1 || total % 50 == 0)
+        LOG_INFO("playerbots", "[LootHook] {}: looted item already destroyed, skipped (total {})", player->GetName(),
+                 total);
+    return nullptr;
+}
+}  // namespace
+
 class PlayerbotsPlayerScript : public PlayerScript
 {
 public:
@@ -202,15 +229,19 @@ public:
 
     void OnPlayerLootItem(Player* player, Item* item, uint32 count, ObjectGuid /*lootguid*/) override
     {
-        if (player && item && count > 0)
-            CompanionBrain::OnCoopLootReceived(player, item->GetEntry(), count);
+        if (!player || !item || count == 0)
+            return;
+        if (Item const* live = FindLiveLootItem(player, item))
+            CompanionBrain::OnCoopLootReceived(player, live->GetEntry(), count);
     }
 
     void OnPlayerGroupRollRewardItem(Player* player, Item* item, uint32 count, RollVote /*voteType*/,
                                      Roll* /*roll*/) override
     {
-        if (player && item && count > 0)
-            CompanionBrain::OnCoopLootReceived(player, item->GetEntry(), count);
+        if (!player || !item || count == 0)
+            return;
+        if (Item const* live = FindLiveLootItem(player, item))
+            CompanionBrain::OnCoopLootReceived(player, live->GetEntry(), count);
     }
 
     void OnPlayerUpdateSkill(Player* player, uint32 skillId, uint32 value, uint32 /*max*/, uint32 /*step*/,
