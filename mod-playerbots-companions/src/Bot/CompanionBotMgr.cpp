@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBotMgr.h"
+#include "AiFactory.h"
 
 #include "CompanionBrain.h"
 #include "CompanionDangerLogic.h"
@@ -1704,6 +1705,24 @@ void CompanionBotMgr::RepairHeirlooms(Player* bot, std::vector<std::string>& rep
         return;
     }
 
+    // A combat rogue wants swords, maces, axes or fists: its heirloom daggers give way to those. Items that fit only
+    // one slot go first, so a main-hand sword is not blocked by one that could have used the other hand.
+    bool const combatRogue =
+        bot->getClass() == CLASS_ROGUE && AiFactory::GetPlayerSpecTab(bot) == ROGUE_TAB_COMBAT;
+    auto const isDagger = [](ItemTemplate const* proto)
+    { return proto->Class == ITEM_CLASS_WEAPON && proto->SubClass == ITEM_SUBCLASS_WEAPON_DAGGER; };
+    std::stable_sort(heirlooms.begin(), heirlooms.end(), [&](Item* a, Item* b)
+    {
+        auto const rank = [&](Item* item)
+        {
+            ItemTemplate const* proto = item->GetTemplate();
+            if (combatRogue && isDagger(proto))
+                return 2;
+            return proto->InventoryType == INVTYPE_WEAPONMAINHAND ? 0 : 1;
+        };
+        return rank(a) < rank(b);
+    });
+
     for (Item* item : heirlooms)
     {
         ItemTemplate const* proto = item->GetTemplate();
@@ -1711,7 +1730,10 @@ void CompanionBotMgr::RepairHeirlooms(Player* bot, std::vector<std::string>& rep
         int target = -1;
         for (uint8 slot : CandidateSlots(bot, proto))
         {
-            if (!SlotHoldsHeirloom(bot, slot))
+            Item* equipped = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+            bool const daggerGivesWay = combatRogue && equipped && proto->Class == ITEM_CLASS_WEAPON &&
+                                        !isDagger(proto) && isDagger(equipped->GetTemplate());
+            if (!SlotHoldsHeirloom(bot, slot) || daggerGivesWay)
             {
                 target = slot;
                 break;

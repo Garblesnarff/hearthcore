@@ -6,6 +6,7 @@
 
 #include "CompanionDuty.h"
 #include "CompanionMail.h"
+#include "CompanionPoisonLogic.h"
 
 #include <atomic>
 
@@ -679,6 +680,124 @@ CompanionDuty::DutyPoint PointAt(Player* bot, CompanionBotMgr::DutySpot const& s
     return point;
 }
 
+constexpr float POISON_NEED = 90.0f;   // reaches a vendor about 800 yards away
+constexpr uint32 POISON_RETRY_SECONDS = 600;
+std::mutex gPoisonMutex;
+std::unordered_map<uint32, uint32> gNextPoisonSec;   // bot low guid -> earliest next POISON need, game seconds
+
+uint32 CarriedPoison(Player* bot, std::string_view family)
+{
+    uint32 total = 0;
+    auto add = [&](Item* item)
+    {
+        if (item && item->GetTemplate()->Class == ITEM_CLASS_CONSUMABLE &&
+            CompanionPoison::IsRank(item->GetTemplate()->Name1, family))
+            total += item->GetCount();
+    };
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        add(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+        if (Bag* bag = bot->GetBagByPos(bagSlot))
+            for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+                add(bag->GetItemByPos(static_cast<uint8>(i)));
+    return total;
+}
+
+// The vendor slot holding the highest rank of a poison family the rogue can use and afford; -1 when none.
+int32 BestPoisonSlot(Player* bot, VendorItemData const* items, std::string_view family, float discount)
+{
+    int32 best = -1;
+    uint32 bestLevel = 0;
+    for (uint32 i = 0; items && i < items->GetItemCount(); ++i)
+    {
+        VendorItem const* vi = items->GetItem(i);
+        ItemTemplate const* proto = vi && !vi->ExtendedCost ? sObjectMgr->GetItemTemplate(vi->item) : nullptr;
+        if (!proto || proto->Class != ITEM_CLASS_CONSUMABLE || !proto->BuyPrice ||
+            !CompanionPoison::IsRank(proto->Name1, family) || bot->BotCanUseItem(proto) != EQUIP_ERR_OK ||
+            bot->GetMoney() < static_cast<uint32>(proto->BuyPrice * discount) + 1)
+            continue;
+        if (best < 0 || proto->RequiredLevel > bestLevel)
+        {
+            best = static_cast<int32>(i);
+            bestLevel = proto->RequiredLevel;
+        }
+    }
+    return best;
+}
+
+std::vector<std::string_view> WantedPoisons(Player* bot)
+{
+    std::vector<std::string_view> wanted;
+    if (bot->getClass() != CLASS_ROGUE)
+        return wanted;
+    for (std::string_view family : { CompanionPoison::INSTANT, CompanionPoison::DEADLY })
+        if (CompanionPoison::Needs(family, bot->GetLevel(), CarriedPoison(bot, family)))
+            wanted.push_back(family);
+    return wanted;
+}
+
+// The nearest allowed vendor that sells a poison the rogue needs now. Invalid when it needs none or just visited.
+CompanionDuty::DutyPoint PoisonPoint(Player* bot, uint32 low)
+{
+    {
+        std::lock_guard<std::mutex> lock(gPoisonMutex);
+        auto it = gNextPoisonSec.find(low);
+        if (it != gNextPoisonSec.end() && NowSec() < it->second)
+            return CompanionDuty::DutyPoint();
+    }
+    std::vector<std::string_view> const wanted = WantedPoisons(bot);
+    if (wanted.empty())
+        return CompanionDuty::DutyPoint();
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawns(bot, low, DutyKind::Vendor, 0.0f))
+        for (std::string_view family : wanted)
+            if (BestPoisonSlot(bot, sObjectMgr->GetNpcVendorItemList(spot->entry), family, 1.0f) >= 0)
+                return PointAt(bot, *spot);
+    // No seller in reach: do not search again on every evaluation.
+    std::lock_guard<std::mutex> lock(gPoisonMutex);
+    gNextPoisonSec[low] = NowSec() + POISON_RETRY_SECONDS;
+    return CompanionDuty::DutyPoint();
+}
+
+bool BuyPoisons(Player* bot, Creature* vendor)
+{
+    {
+        std::lock_guard<std::mutex> lock(gPoisonMutex);
+        gNextPoisonSec[bot->GetGUID().GetCounter()] = NowSec() + POISON_RETRY_SECONDS;
+    }
+    if (!bot->GetNPCIfCanInteractWith(vendor->GetGUID(), UNIT_NPC_FLAG_VENDOR))
+        return false;
+    bool any = false;
+    float const discount = bot->GetReputationPriceDiscount(vendor);
+    for (std::string_view family : WantedPoisons(bot))
+    {
+        VendorItemData const* items = vendor->GetVendorItems();
+        int32 const slot = BestPoisonSlot(bot, items, family, discount);
+        if (slot < 0)
+            continue;
+        uint32 const entry = items->GetItem(slot)->item;
+        uint32 const before = CarriedPoison(bot, family);
+        uint32 carried = before;
+        while (carried < CompanionPoison::TARGET)
+        {
+            if (!bot->BuyItemFromVendorSlot(vendor->GetGUID(), slot, entry, 1, NULL_BAG, NULL_SLOT))
+                break;
+            uint32 const now = CarriedPoison(bot, family);
+            if (now <= carried)
+                break;
+            carried = now;
+        }
+        if (carried > before)
+        {
+            any = true;
+            LOG_INFO("playerbots", "[Companion] {} restocked poison {} x{} from {} (now {})", bot->GetName(), entry,
+                     carried - before, vendor->GetName(), carried);
+            CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "buy", entry, carried - before, -1,
+                                        "rogue poison");
+        }
+    }
+    return any;
+}
+
 // Nearest far spawn of a kind, as a point. Invalid when none.
 CompanionDuty::DutyPoint FarPoint(Player* bot, uint32 low, DutyKind kind, float minDist)
 {
@@ -768,7 +887,7 @@ bool TakeLease(Player* bot, Candidate const& candidate, bool force)
     policy.cooldownOnSuccess =
         !IsSelfRunDuty(candidate.score.name) &&
         (candidate.point.valid || candidate.score.name == "bank" || candidate.score.name == "train") &&
-        candidate.score.name != "mail";   // CompanionMail has its own retry delay
+        candidate.score.name != "mail" && candidate.score.name != "poison";   // these have their own retry delay
     return CompanionLease::Begin(bot, LeaseOwnerOf(bot->GetGUID().GetCounter(), candidate.score.name), candidate.dest,
                                  0, policy, candidate.score.score, force);
 }
@@ -1039,6 +1158,15 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     else
         Fill(mail, "mail", 0.0f, mailW, travelW, nullptr, bot);
 
+    // POISON: a rogue low on poisons walks to a vendor that sells them.
+    Candidate poison;
+    float const poisonW = CompanionBrain::Weight(low, "poison", CompanionBrain::DutyDefault("poison"));
+    CompanionDuty::DutyPoint const poisonPoint = PoisonPoint(bot, low);
+    if (poisonPoint.valid)
+        FillFar(poison, "poison", POISON_NEED, poisonW, travelW, poisonPoint, bot);
+    else
+        Fill(poison, "poison", 0.0f, poisonW, travelW, nullptr, bot);
+
     bool trainActive = false;
     bool craftActive = false;
     bool fishActive = false;
@@ -1114,7 +1242,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     FillOffer(fish, "fish", fishOffer, fishW, travelW, bot);
     FillOffer(gather, "gather", gatherOffer, gatherW, travelW, bot);
 
-    Candidate* duties[] = {&sell, &repair, &bank, &train, &craft, &fish, &gather, &hearth, &mail};
+    Candidate* duties[] = {&sell, &repair, &bank, &train, &craft, &fish, &gather, &hearth, &mail, &poison};
     Candidate* best = nullptr;
     std::vector<Score> scores;
     // Every duty is listed, valid or not (an invalid one has need 0 and travel 0), so "why" shows the full picture.
@@ -1238,6 +1366,8 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     ReportDuty(low, repair, repairNoNeed, activeName, refusedName, activity, margin);
     ReportDuty(low, bank, bankNoNeed, activeName, refusedName, activity, margin);
     ReportDuty(low, train, trainNoNeed, activeName, refusedName, activity, margin);
+    ReportDuty(low, poison, "not a rogue low on poisons, no reachable vendor sells them, or visited one recently",
+               activeName, refusedName, activity, margin);
     ReportDuty(low, mail, "no work order to send and no item mail to collect (or visited a mailbox recently)",
                activeName, refusedName, activity, margin);
     ReportDuty(low, craft, craftOffer.reason.empty() ? std::string("no need") : craftOffer.reason, activeName,
@@ -1386,6 +1516,11 @@ bool CompanionDuty::PerformDuty(PlayerbotAI* botAI, std::string const& name, Wor
     {
         GameObject* bank = target->ToGameObject();
         return bank && GuildBankAction(botAI).RunCompanionBankDuty(bank);
+    }
+    if (name == "poison")
+    {
+        Creature* vendor = target->ToCreature();
+        return vendor && BuyPoisons(bot, vendor);
     }
     if (name == "mail")
     {

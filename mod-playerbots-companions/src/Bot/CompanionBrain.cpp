@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBrain.h"
+#include "CompanionPoisonLogic.h"
 #include "CompanionBotMgr.h"
 #include "CompanionClassStrategy.h"
 #include "CompanionCoopAdmissionLogic.h"
@@ -489,6 +490,7 @@ std::unordered_map<std::string, float> CompanionBrain::_dutyDefaults = {
     {"repair", 1.0f},
     {"bank", 1.0f},
     {"mail", 1.0f},
+    {"poison", 1.0f},
     {"train", 1.0f},
     {"craft", 1.0f},
     {"fish", 1.0f},
@@ -582,6 +584,11 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         orderBot && !item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(proto) &&
         (CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
          CompanionLife::ReceivedByMail(orderBot->GetGUID().GetCounter(), proto->ItemId)))
+        return ItemClass::KEEP;
+    // A rogue's poisons are bought for use, never sold or banked.
+    if (botAI->GetBot()->getClass() == CLASS_ROGUE && proto->Class == ITEM_CLASS_CONSUMABLE &&
+        (CompanionPoison::IsRank(proto->Name1, CompanionPoison::INSTANT) ||
+         CompanionPoison::IsRank(proto->Name1, CompanionPoison::DEADLY)))
         return ItemClass::KEEP;
     // Class play hook: this companion's consumables list (AiPlayerbot.Companion.<Name>.Consumables) always stays.
     if (CompanionClass::IsKeepItem(botAI->GetBot(), proto->ItemId))
@@ -825,6 +832,10 @@ bool CompanionBrain::IsBankWantedItem(ItemTemplate const* proto)
     {
         if (proto->SubClass == ITEM_SUBCLASS_POTION || proto->SubClass == ITEM_SUBCLASS_ELIXIR ||
             proto->SubClass == ITEM_SUBCLASS_FLASK)
+            return true;
+        // Weapon oils, sharpening stones and armour kits (enhancements, and "other" consumables such as mana oil).
+        if (proto->SubClass == ITEM_SUBCLASS_ITEM_ENHANCEMENT ||
+            (proto->SubClass == ITEM_SUBCLASS_CONSUMABLE_OTHER && proto->Quality > ITEM_QUALITY_POOR))
             return true;
         return !strict && (proto->SubClass == ITEM_SUBCLASS_FOOD || proto->SubClass == ITEM_SUBCLASS_BANDAGE);
     }

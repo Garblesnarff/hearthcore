@@ -13,6 +13,7 @@
 // No AzerothCore headers, so a standalone C++17 test compiles it. Numbers are the 3.3.5a item_template values.
 namespace CompanionBankPickup
 {
+inline constexpr std::uint32_t CLASS_CONSUMABLE = 0;
 inline constexpr std::uint32_t CLASS_CONTAINER = 1;
 inline constexpr std::uint32_t CLASS_WEAPON = 2;
 inline constexpr std::uint32_t CLASS_ARMOR = 4;
@@ -54,10 +55,11 @@ enum class Potion : std::uint8_t
 };
 
 // Owner deposits of these are never vendored by the organizer, whatever the stock limit says. Ammunition and
-// profession tools stay too, because companions take them from the bank.
+// profession tools stay too, because companions take them from the bank. Consumables (potions, oils, poisons, food,
+// bandages) are guild supplies and are never vendored either.
 inline bool NeverPurge(std::uint32_t itemClass, std::uint32_t quality, bool isTool = false)
 {
-    if (isTool || itemClass == CLASS_CONTAINER || itemClass == CLASS_RECIPE || itemClass == CLASS_PROJECTILE)
+    if (isTool || itemClass == CLASS_CONSUMABLE || itemClass == CLASS_CONTAINER || itemClass == CLASS_RECIPE || itemClass == CLASS_PROJECTILE)
         return true;
     return (itemClass == CLASS_WEAPON || itemClass == CLASS_ARMOR) && quality >= QUALITY_UNCOMMON;
 }

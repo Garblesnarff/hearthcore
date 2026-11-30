@@ -281,13 +281,13 @@ std::string Lower(std::string text)
 bool BuiltIn(std::string const& activity)
 {
     return activity == "bank" || activity == "sell" || activity == "repair" || activity == "train" ||
-           activity == "hearth" || activity == "grind" || activity == "gather" || activity == "mail";
+           activity == "hearth" || activity == "grind" || activity == "gather" || activity == "mail" || activity == "poison";
 }
 
 bool IsDuty(std::string const& activity)
 {
     return activity == "bank" || activity == "sell" || activity == "repair" || activity == "train" ||
-           activity == "hearth" || activity == "mail";
+           activity == "hearth" || activity == "mail" || activity == "poison";
 }
 }  // namespace
 
@@ -763,7 +763,7 @@ void CompanionLease::ReportBlock(uint32 lowGuid, std::string const& activity, st
 std::vector<std::string> const& CompanionLease::ActivityNames()
 {
     static std::vector<std::string> const names = {"bank",  "sell",  "repair", "train",  "hearth",
-                                                   "quest", "grind", "craft",  "fish",   "gather", "mail"};
+                                                   "quest", "grind", "craft",  "fish",   "gather", "mail",   "poison"};
     return names;
 }
 
