@@ -24,6 +24,7 @@
 #include "ItemTemplate.h"
 #include "ItemUsageValue.h"
 #include "Log.h"
+#include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
