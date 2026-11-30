@@ -269,6 +269,22 @@ int main()
         assert(!CanCompleteProposal(validProp, 101, 99, 1400));  // wrong crafter GUID
     }
 
+    // Mail delivery: completes without bank tab rights, reserves no bank stock, and the requester keeps it 48 h.
+    {
+        Tracker tr;
+        tr.LoadOrders({MakeOpenOrder(901, 10, 118, 5)});
+        auto noTab = [](std::uint32_t, std::uint8_t tab) { return tab == TAB_MAIL; };
+        assert(tr.RecordProduction(20, "Kelda", 118, 5, 901, true, alwaysInGuild, 9001, 2000).stateChanged);
+        assert(tr.PendingDeliveryQty(20, 118) == 5);
+        assert(!tr.ReceivedByMail(10, 118, 2000));
+        ActionResult m = tr.RecordBankDelivery(20, 118, 5, 5, TAB_MAIL, true, alwaysInGuild, noTab, 9002, 2010);
+        assert(m.ok && m.completedNow && m.order.status == "delivered" && m.order.deliveryTab == TAB_MAIL);
+        assert(tr.PendingDeliveryQty(20, 118) == 0);
+        assert(tr.ReservedBankQty(118, 2010, 99) == 0);
+        assert(tr.ReceivedByMail(10, 118, 2010) && !tr.ReceivedByMail(20, 118, 2010));
+        assert(!tr.ReceivedByMail(10, 118, 2010 + DELIVERY_RESERVE_TTL_SEC + 1));
+    }
+
     std::cout << "ALL_ISSUE27_CPP_TESTS_PASSED\n";
     return 0;
 }

@@ -381,7 +381,7 @@ void CompanionBotMgr::LoadDutySpots()
         if (!onCompanionMap(data.mapid))
             continue;
         GameObjectTemplate const* gInfo = sObjectMgr->GetGameObjectTemplate(data.id);
-        if (!gInfo || gInfo->type != GAMEOBJECT_TYPE_GUILD_BANK)
+        if (!gInfo || (gInfo->type != GAMEOBJECT_TYPE_GUILD_BANK && gInfo->type != GAMEOBJECT_TYPE_MAILBOX))
             continue;
 
         DutySpot spot;
@@ -393,16 +393,38 @@ void CompanionBotMgr::LoadDutySpots()
         spot.y = data.posY;
         spot.z = data.posZ;
         fillZone(spot, data.mapid);
-        _dutySpots[static_cast<size_t>(DutySpotKind::Bank)][data.mapid].push_back(spot);
+        if (gInfo->type == GAMEOBJECT_TYPE_GUILD_BANK)
+        {
+            _dutySpots[static_cast<size_t>(DutySpotKind::Bank)][data.mapid].push_back(spot);
+            continue;
+        }
+        // A mailbox is as hostile as the townsfolk standing next to it. One with none nearby is unknown ground: no
+        // team uses it.
+        bool hasNeighbour = false;
+        for (DutySpotKind kind :
+             { DutySpotKind::Vendor, DutySpotKind::Repair, DutySpotKind::Trainer, DutySpotKind::Innkeeper })
+            for (DutySpot const& npc : _dutySpots[static_cast<size_t>(kind)][data.mapid])
+            {
+                float const dx = npc.x - spot.x;
+                float const dy = npc.y - spot.y;
+                if (dx * dx + dy * dy <= 60.0f * 60.0f)
+                {
+                    spot.hostileMask |= npc.hostileMask;
+                    hasNeighbour = true;
+                }
+            }
+        if (!hasNeighbour)
+            spot.hostileMask = 2u | 4u;
+        _dutySpots[static_cast<size_t>(DutySpotKind::Mailbox)][data.mapid].push_back(spot);
     }
 
-    size_t counts[5] = {0, 0, 0, 0, 0};
+    size_t counts[6] = {0, 0, 0, 0, 0, 0};
     for (size_t kind = 0; kind < _dutySpots.size(); ++kind)
         for (auto const& byMap : _dutySpots[kind])
             counts[kind] += byMap.second.size();
     LOG_INFO("playerbots",
-             "[Companion] duty spawns: {} vendors, {} repairers, {} trainers, {} guild banks, {} innkeepers",
-             counts[0], counts[1], counts[2], counts[3], counts[4]);
+             "[Companion] duty spawns: {} vendors, {} repairers, {} trainers, {} guild banks, {} innkeepers, {} mailboxes",
+             counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]);
     _dutySpotsReady.store(true);
 }
 

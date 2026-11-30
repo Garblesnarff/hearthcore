@@ -33,6 +33,7 @@
 #include "StringFormat.h"
 #include "WorldPacket.h"
 
+#include <set>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -1162,8 +1163,9 @@ void CompanionLife::OnBankDepositVerified(Player* bot, uint32 itemEntry, uint32 
         return guild && reqGuid && guild->GetMember(ObjectGuid::Create<HighGuid::Player>(reqGuid)) != nullptr;
     };
     auto recipientCanAccessTab = [guild](uint32 reqGuid, uint8 tab) -> bool {
-        return HasAccessibleWithdrawRightsLocked(guild, reqGuid, tab);
+        return tab == CompanionWorkOrderLogic::TAB_MAIL || HasAccessibleWithdrawRightsLocked(guild, reqGuid, tab);
     };
+    char const* const where = bankTab == CompanionWorkOrderLogic::TAB_MAIL ? "by mail" : "to guild bank";
 
     CompanionWorkOrderLogic::ActionResult res;
     {
@@ -1212,12 +1214,12 @@ void CompanionLife::OnBankDepositVerified(Player* bot, uint32 itemEntry, uint32 
     }
 
     RecordEventInternal(low, "work_order",
-                        "Delivered " + name + " x" + std::to_string(res.order.receivedQty) + " for " +
+                        "Delivered " + name + " x" + std::to_string(res.order.receivedQty) + " " + where + " for " +
                             res.order.requesterName + " (guild work order)",
                         res.order.requesterGuid, bot->GetZoneId());
     RecordEventInternal(res.order.requesterGuid, "work_order",
                         bot->GetName() + " delivered " + name + " x" + std::to_string(res.order.receivedQty) +
-                            " to guild bank for my work order",
+                            " " + where + " for my work order",
                         low, bot->GetZoneId());
     BumpRelationInternal(low, res.order.requesterGuid, 0, 0, 1, 0, 5,
                          bot->GetName() + " delivered " + name + " x" + std::to_string(res.order.receivedQty) +
@@ -1513,6 +1515,39 @@ uint32 CompanionLife::PendingDeliveryQty(uint32 crafterGuid, uint32 itemEntry)
         return 0;
     std::lock_guard<std::mutex> lock(gLifeMutex);
     return gOrderTracker.PendingDeliveryQty(crafterGuid, itemEntry);
+}
+
+std::vector<CompanionLife::MailDelivery> CompanionLife::PendingMailDeliveries(uint32 crafterGuid)
+{
+    std::vector<MailDelivery> out;
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !crafterGuid)
+        return out;
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    std::set<uint32> seen;   // one per item: a delivery is credited to the first matching order
+    for (CompanionWorkOrderLogic::OrderState const& wo : gOrderTracker.Orders())
+    {
+        if (seen.count(wo.itemEntry))
+            continue;
+        uint32 requester = 0;
+        uint32 const qty = gOrderTracker.PendingDeliveryQty(crafterGuid, wo.itemEntry, &requester);
+        if (!qty || wo.status != "claimed" || wo.crafterGuid != crafterGuid || wo.requesterGuid != requester ||
+            wo.producedQty <= wo.transferredQty)
+            continue;
+        seen.insert(wo.itemEntry);
+        out.push_back({wo.id, wo.itemEntry, qty, requester, wo.requesterName});
+    }
+    return out;
+}
+
+bool CompanionLife::ReceivedByMail(uint32 requesterGuid, uint32 itemEntry)
+{
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !requesterGuid || !itemEntry)
+        return false;
+    uint32 const now = NowSec();
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    return gOrderTracker.ReceivedByMail(requesterGuid, itemEntry, now);
 }
 
 uint32 CompanionLife::ReservedBankQty(uint32 itemEntry, uint32 excludeRequesterGuid)

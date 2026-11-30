@@ -488,6 +488,7 @@ std::unordered_map<std::string, float> CompanionBrain::_dutyDefaults = {
     {"sell", 1.0f},
     {"repair", 1.0f},
     {"bank", 1.0f},
+    {"mail", 1.0f},
     {"train", 1.0f},
     {"craft", 1.0f},
     {"fish", 1.0f},
@@ -575,12 +576,13 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
             if (spell.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID && spell.SpellId > 0 &&
                 !botAI->GetBot()->HasSpell(static_cast<uint32>(spell.SpellId)))
                 return ItemClass::KEEP;
-    // Verified guild work-order delivery (Issue #27): a transferable item crafted for this companion's active
-    // claimed work order must be classified BANK so RunCompanionBankDuty deposits it for verified receipt.
+    // Guild work orders travel by mail (CompanionMail): items still owed stay with the crafter until the MAIL duty
+    // sends them, and items a requester got that way stay with the requester.
     if (Player* const orderBot = botAI->GetBot();
         orderBot && !item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(proto) &&
-        CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId))
-        return ItemClass::BANK;
+        (CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
+         CompanionLife::ReceivedByMail(orderBot->GetGUID().GetCounter(), proto->ItemId)))
+        return ItemClass::KEEP;
     // Class play hook: this companion's consumables list (AiPlayerbot.Companion.<Name>.Consumables) always stays.
     if (CompanionClass::IsKeepItem(botAI->GetBot(), proto->ItemId))
         return ItemClass::KEEP;
