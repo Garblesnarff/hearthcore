@@ -651,12 +651,17 @@ bool CanStore(Player* bot, Item* item)
     return bot->CanBankItem(NULL_BAG, NULL_SLOT, dest, item, false) == EQUIP_ERR_OK;
 }
 
-bool ShouldTakeBack(Player* bot, Item* item)
+bool ShouldTakeBack(PlayerbotAI* botAI, Item* item)
 {
+    Player* bot = botAI->GetBot();
     ItemTemplate const* proto = item->GetTemplate();
     if (!proto || !CompanionBrain::IsStorableSupply(proto))
         return false;
     uint32 const guildId = bot->GetGuildId();
+    // Only what would then be used or deposited: an item that would be stored again straight away stays put.
+    CompanionBrain::ItemClass const cls = CompanionBrain::ClassifyItem(botAI, item);
+    if (cls != CompanionBrain::ItemClass::KEEP && cls != CompanionBrain::ItemClass::BANK)
+        return false;
     return CompanionBankPickup::StashComesBack(
         guildId ? static_cast<uint32>(CompanionDuty::BankStock(guildId, proto->ItemId)) : 0,
         std::max<uint32>(1, proto->GetMaxStackSize()), CompanionCraft::IsKnownReagent(bot, proto->ItemId),
@@ -678,7 +683,7 @@ bool StashWaiting(PlayerbotAI* botAI, std::vector<Item*> const& bagItems)
             return true;
     if (bot->GetFreeInventorySpace() >= 3)
         for (Item* item : PersonalBankItems(bot))
-            if (ShouldTakeBack(bot, item))
+            if (ShouldTakeBack(botAI, item))
                 return true;
     return false;
 }
@@ -697,7 +702,7 @@ bool VisitPersonalBank(PlayerbotAI* botAI, Creature* banker)
     uint32 taken = 0;
     for (Item* item : PersonalBankItems(bot))
     {
-        if (bot->GetFreeInventorySpace() <= 2 || !ShouldTakeBack(bot, item))
+        if (bot->GetFreeInventorySpace() <= 2 || !ShouldTakeBack(botAI, item))
             continue;
         uint32 const entry = item->GetEntry();
         uint32 const count = item->GetCount();
