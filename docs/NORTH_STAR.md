@@ -28,6 +28,7 @@ See [Project Lantern](PROJECT_LANTERN.md) for the enduring educational vision an
 - Agora: emergent guilds, markets, relationships and realm history.
 - Genesis: original content and evolving worlds.
 - Lantern: adaptive experiential learning through persistent adventure companions.
+- Oracle: shared world intelligence, agent tools and natural voice interfaces; see [research charter](ORACLE_VOICE_RESEARCH.md).
 
 ## Guardrails
 
