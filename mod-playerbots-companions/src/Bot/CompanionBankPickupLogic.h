@@ -108,6 +108,18 @@ inline Kind Decide(Candidate const& c)
     return Kind::None;
 }
 
+// Guild tax: a companion hands the guild bank whatever it holds above keepGold, in lumps of at least 1 gold.
+// keepGold 0 turns the tax off. Amounts in copper.
+inline constexpr std::uint32_t COPPER_PER_GOLD = 10000;
+inline constexpr std::uint32_t TAX_VISIT_GOLD = 10;   // this much due is a reason to visit the bank
+inline std::uint32_t TaxDue(std::uint32_t money, std::uint32_t keepGold)
+{
+    std::uint64_t const keep = static_cast<std::uint64_t>(keepGold) * COPPER_PER_GOLD;
+    if (!keepGold || money < keep + COPPER_PER_GOLD)
+        return 0;
+    return static_cast<std::uint32_t>(money - keep);
+}
+
 // How many items of one bank stack to take, once Decide chose a kind.
 inline std::uint32_t TakeCount(Kind kind, std::uint32_t carried, std::uint32_t inSlot)
 {

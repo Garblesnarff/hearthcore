@@ -26,6 +26,7 @@
 #include "CompanionBotMgr.h"
 #include "CompanionBankPickupLogic.h"
 #include "CompanionBrain.h"
+#include "Config.h"
 #include "CompanionClassStrategy.h"
 #include "CompanionCraft.h"
 #include "CompanionLease.h"
@@ -1119,6 +1120,14 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
             }
         }
     }
+
+    // Guild tax due is a reason to visit too.
+    if (bankOk && bankNeed < CONSUMABLE_BANK_NEED &&
+        CompanionBankPickup::TaxDue(bot->GetMoney(),
+                                    sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 50,
+                                                                  false)) >=
+            CompanionBankPickup::TAX_VISIT_GOLD * CompanionBankPickup::COPPER_PER_GOLD)
+        bankNeed = CONSUMABLE_BANK_NEED;
 
     // A buff the companion has run out of and the bank holds is a reason to visit, at most every 30 minutes.
     if (bankOk && bankNeed < CONSUMABLE_BANK_NEED && ConsumableWaiting(bot))

@@ -27,6 +27,8 @@
 #include "ObjectMgr.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
+#include "PlayerbotOperation.h"
+#include "PlayerbotWorldThreadProcessor.h"
 #include "Spell.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
@@ -268,6 +270,43 @@ uint32 HunterAmmoSubclass(Player* bot)
     }
 }
 
+uint32 TaxKeepGold() { return sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 50, false); }
+
+// Guild money is shared state, so the deposit runs on the world thread.
+class CompanionTaxOperation : public PlayerbotOperation
+{
+public:
+    CompanionTaxOperation(ObjectGuid bot) : _bot(bot) {}
+
+    bool Execute() override
+    {
+        Player* bot = ObjectAccessor::FindPlayer(_bot);
+        Guild* guild = bot && bot->GetGuildId() ? sGuildMgr->GetGuildById(bot->GetGuildId()) : nullptr;
+        if (!guild)
+            return false;
+        uint32 const due = CompanionBankPickup::TaxDue(bot->GetMoney(), TaxKeepGold());
+        if (!due)
+            return true;
+        uint32 const before = bot->GetMoney();
+        guild->HandleMemberDepositMoney(bot->GetSession(), due);
+        uint32 const paid = before > bot->GetMoney() ? before - bot->GetMoney() : 0;
+        if (paid)
+        {
+            CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "tax", 0, paid, -1, "guild tax (copper)");
+            LOG_INFO("playerbots", "[Companion] {} paid guild tax {} copper (keeps {} gold)", bot->GetName(), paid,
+                     TaxKeepGold());
+        }
+        return paid > 0;
+    }
+
+    ObjectGuid GetBotGuid() const override { return _bot; }
+    std::string GetName() const override { return "CompanionTax"; }
+    bool IsValid() const override { return ObjectAccessor::FindPlayer(_bot) != nullptr; }
+
+private:
+    ObjectGuid _bot;
+};
+
 bool PickupEnabled()
 {
     return sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.Bank.Pickup", true, false);
@@ -499,6 +538,10 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
             LOG_WARN("playerbots", "[Companion] {} could not deposit {} x{} in any guild bank tab", bot->GetName(),
                      name, count);
     }
+
+    if (botAI->IsCompanion() && CompanionBankPickup::TaxDue(bot->GetMoney(), TaxKeepGold()))
+        PlayerbotWorldThreadProcessor::instance().QueueOperation(
+            std::make_unique<CompanionTaxOperation>(bot->GetGUID()));
 
     // Withdraw: trade goods this bot's professions use, capped at WithdrawCap stacks of each item in the bags. Any tab
     // the bot may view; never an entry deposited in this visit.
