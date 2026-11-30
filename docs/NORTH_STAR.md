@@ -10,6 +10,14 @@ Build a persistent virtual civilization of thousands of artificial players, each
 
 Push the computational cost of artificial player simulation toward its theoretical minimum, using AI-driven research, automated experimentation and architectural innovation to make entire virtual civilizations possible on ordinary consumer hardware.
 
+## Lantern North Star — experiential learning
+
+Build persistent artificial adventure companions that grow alongside a child, understand their evolving abilities and interests, and transform shared experiences into natural opportunities for learning while preserving parental involvement, childhood curiosity and healthy boundaries.
+
+Never interrupt an adventure to teach something that the adventure itself could teach. Independence, curiosity and shared family experiences matter more than optimal gameplay or engagement.
+
+See [Project Lantern](PROJECT_LANTERN.md) for the enduring educational vision and design principles.
+
 ## Research programs
 
 - Persona: persistent player identities, mains, alts, shared experience and one active character per player.
@@ -19,6 +27,7 @@ Push the computational cost of artificial player simulation toward its theoretic
 - Atlas: extreme optimization across Hearthcore, Playerbots, AzerothCore, navigation, database, compiler, OS and client.
 - Agora: emergent guilds, markets, relationships and realm history.
 - Genesis: original content and evolving worlds.
+- Lantern: adaptive experiential learning through persistent adventure companions.
 
 ## Guardrails
 
