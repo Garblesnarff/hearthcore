@@ -1162,8 +1162,10 @@ void CompanionLife::OnBankDepositVerified(Player* bot, uint32 itemEntry, uint32 
     auto recipientInSameGuild = [guild](uint32 reqGuid) -> bool {
         return guild && reqGuid && guild->GetMember(ObjectGuid::Create<HighGuid::Player>(reqGuid)) != nullptr;
     };
-    auto recipientCanAccessTab = [guild](uint32 reqGuid, uint8 tab) -> bool {
-        return tab == CompanionWorkOrderLogic::TAB_MAIL || HasAccessibleWithdrawRightsLocked(guild, reqGuid, tab);
+    bool const bankRouted = PendingDeliveryIsBankRouted(low, itemEntry);   // read before taking gLifeMutex
+    auto recipientCanAccessTab = [guild, bankRouted](uint32 reqGuid, uint8 tab) -> bool {
+        return tab == CompanionWorkOrderLogic::TAB_MAIL || bankRouted ||
+               HasAccessibleWithdrawRightsLocked(guild, reqGuid, tab);
     };
     char const* const where = bankTab == CompanionWorkOrderLogic::TAB_MAIL ? "by mail" : "to guild bank";
 
@@ -1532,12 +1534,39 @@ std::vector<CompanionLife::MailDelivery> CompanionLife::PendingMailDeliveries(ui
         uint32 requester = 0;
         uint32 const qty = gOrderTracker.PendingDeliveryQty(crafterGuid, wo.itemEntry, &requester);
         if (!qty || wo.status != "claimed" || wo.crafterGuid != crafterGuid || wo.requesterGuid != requester ||
-            wo.producedQty <= wo.transferredQty)
+            wo.producedQty <= wo.transferredQty || CompanionWorkOrderLogic::IsBankRouted(wo.story))
             continue;
         seen.insert(wo.itemEntry);
         out.push_back({wo.id, wo.itemEntry, qty, requester, wo.requesterName});
     }
     return out;
+}
+
+bool CompanionLife::PendingDeliveryIsBankRouted(uint32 crafterGuid, uint32 itemEntry)
+{
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !crafterGuid || !itemEntry)
+        return false;
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    return gOrderTracker.PendingDeliveryIsBankRouted(crafterGuid, itemEntry);
+}
+
+bool CompanionLife::HasBankDeliveryWaiting(Player* crafter)
+{
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders || !crafter)
+        return false;
+    uint32 const low = crafter->GetGUID().GetCounter();
+    std::vector<uint32> owed;
+    {
+        std::lock_guard<std::mutex> lock(gLifeMutex);
+        for (CompanionWorkOrderLogic::OrderState const& wo : gOrderTracker.Orders())
+            if (wo.status == "claimed" && wo.crafterGuid == low && gOrderTracker.PendingDeliveryIsBankRouted(low, wo.itemEntry))
+                owed.push_back(wo.itemEntry);
+    }
+    for (uint32 entry : owed)
+        if (crafter->GetItemCount(entry, false))
+            return true;
+    return false;
 }
 
 bool CompanionLife::ReceivedByMail(uint32 requesterGuid, uint32 itemEntry)
@@ -1578,6 +1607,8 @@ bool CompanionLife::RequesterCanAccessBankTab(Guild const* guild, uint32 crafter
     uint32 requesterGuid = 0;
     if (!gOrderTracker.HasPendingDeliveryFor(crafterGuid, itemEntry, &requesterGuid) || !requesterGuid)
         return false;
+    if (gOrderTracker.PendingDeliveryIsBankRouted(crafterGuid, itemEntry))
+        return true;
     return HasAccessibleWithdrawRightsLocked(guild, requesterGuid, bankTab);
 }
 

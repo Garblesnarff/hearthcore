@@ -690,6 +690,29 @@ void NoteBankVisit(Player* bot)
 constexpr float STASH_NEED = 80.0f;
 constexpr uint32 STASH_RETRY_SECONDS = 900;
 constexpr uint32 STASH_TAKE_BACK_ROOM = 6;   // free bag slots needed to take an own reagent back
+// A crafter carrying guild stock owed to the bank walks there, at most every 10 minutes.
+constexpr float ORDER_DEPOSIT_NEED = 140.0f;   // outranks a craft session, like the mail duty
+constexpr uint32 ORDER_DEPOSIT_RETRY_SECONDS = 600;
+std::mutex gOrderDepositMutex;
+std::unordered_map<uint32, uint32> gNextOrderDepositSec;   // bot low guid -> earliest next order deposit need
+
+bool OrderDepositDue(Player* bot)
+{
+    {
+        std::lock_guard<std::mutex> lock(gOrderDepositMutex);
+        auto it = gNextOrderDepositSec.find(bot->GetGUID().GetCounter());
+        if (it != gNextOrderDepositSec.end() && NowSec() < it->second)
+            return false;
+    }
+    return CompanionLife::HasBankDeliveryWaiting(bot);
+}
+
+void NoteOrderDepositVisit(Player* bot)
+{
+    std::lock_guard<std::mutex> lock(gOrderDepositMutex);
+    gNextOrderDepositSec[bot->GetGUID().GetCounter()] = NowSec() + ORDER_DEPOSIT_RETRY_SECONDS;
+}
+
 std::mutex gStashMutex;
 std::unordered_map<uint32, uint32> gNextStashSec;   // bot low guid -> earliest next STASH need, game seconds
 
@@ -1320,6 +1343,9 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         bot->GetFreeInventorySpace() >= 3 && BankNeedsClearing(bot))
         bankNeed = std::max(bankNeed, FULL_BANK_CLEAR_NEED);
 
+    if (bankOk && bankNeed < ORDER_DEPOSIT_NEED && OrderDepositDue(bot))
+        bankNeed = ORDER_DEPOSIT_NEED;
+
     // Guild tax due is a reason to visit too.
     if (bankSeen && bankNeed < CONSUMABLE_BANK_NEED &&
         CompanionBankPickup::TaxDue(bot->GetMoney(),
@@ -1768,6 +1794,7 @@ bool CompanionDuty::PerformDuty(PlayerbotAI* botAI, std::string const& name, Wor
         if (!bank)
             return false;
         NoteBankVisit(bot);
+        NoteOrderDepositVisit(bot);
         return GuildBankAction(botAI).RunCompanionBankDuty(bank);
     }
     if (name == "stash")

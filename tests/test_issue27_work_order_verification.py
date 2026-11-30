@@ -285,6 +285,26 @@ int main()
         assert(!tr.ReceivedByMail(10, 118, 2010 + DELIVERY_RESERVE_TTL_SEC + 1));
     }
 
+    // Guild stock orders go to the guild bank: not reserved for the nominal requester and not kept as mail.
+    {
+        assert(IsBankRouted("Kelda: [P1 Supply] bars") && IsBankRouted("Kelda: [P2 Buff] elixirs"));
+        assert(!IsBankRouted("Kelda: [Need] no elixir") && !IsBankRouted("Kelda needs it"));
+        Tracker tr;
+        OrderState stock = MakeOpenOrder(902, 10, 118, 5);
+        stock.story = "Aldric: [P1 Supply] vault is empty";
+        OrderState need = MakeOpenOrder(903, 11, 119, 5);
+        need.story = "Brannoc: [Need] none carried";
+        tr.LoadOrders({stock, need});
+        assert(tr.RecordProduction(20, "Kelda", 118, 5, 902, true, alwaysInGuild, 9101, 2000).stateChanged);
+        assert(tr.RecordProduction(20, "Kelda", 119, 5, 903, true, alwaysInGuild, 9102, 2000).stateChanged);
+        assert(tr.PendingDeliveryIsBankRouted(20, 118) && !tr.PendingDeliveryIsBankRouted(20, 119));
+        auto anyTab = [](std::uint32_t, std::uint8_t) { return true; };
+        assert(tr.RecordBankDelivery(20, 118, 3, 3, 0, true, alwaysInGuild, anyTab, 9103, 2010).ok);
+        assert(tr.ReservedBankQty(118, 2010, 99) == 0);
+        assert(tr.RecordBankDelivery(20, 118, 2, 2, TAB_MAIL, true, alwaysInGuild, anyTab, 9104, 2020).completedNow);
+        assert(!tr.ReceivedByMail(10, 118, 2020));
+    }
+
     std::cout << "ALL_ISSUE27_CPP_TESTS_PASSED\n";
     return 0;
 }

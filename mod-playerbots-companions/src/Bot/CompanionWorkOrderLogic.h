@@ -25,6 +25,12 @@ inline constexpr std::uint8_t TAB_MAIL = 254;   // delivery_tab of an order deli
 inline constexpr std::size_t MAX_CALLBACK_CACHE = 2048;
 inline constexpr std::uint32_t DELIVERY_RESERVE_TTL_SEC = 172800;   // 48h reservation window for delivered orders
 
+// Guild stock orders (tagged by the Quartermaster) are delivered to the guild bank; a companion's own need is mailed.
+inline bool IsBankRouted(std::string const& story)
+{
+    return story.find("[P1 Supply]") != std::string::npos || story.find("[P2 Buff]") != std::string::npos;
+}
+
 struct OrderState
 {
     std::uint64_t id = 0;
@@ -219,11 +225,21 @@ public:
         return PendingDeliveryQty(crafterGuid, itemEntry, outRequesterGuid) > 0;
     }
 
+    // True when what this crafter still owes of itemEntry goes to the guild bank.
+    bool PendingDeliveryIsBankRouted(std::uint32_t crafterGuid, std::uint32_t itemEntry) const
+    {
+        for (OrderState const& wo : _orders)
+            if (wo.id > 0 && wo.status == "claimed" && wo.crafterGuid == crafterGuid && wo.itemEntry == itemEntry &&
+                wo.producedQty > wo.transferredQty && wo.receivedQty < wo.quantity)
+                return IsBankRouted(wo.story);
+        return false;
+    }
+
     // Items a requester got by mail for an order delivered within the reservation window: it keeps them.
     bool ReceivedByMail(std::uint32_t requesterGuid, std::uint32_t itemEntry, std::uint32_t nowSec) const
     {
         for (OrderState const& wo : _orders)
-            if (wo.id > 0 && wo.requesterGuid == requesterGuid && wo.itemEntry == itemEntry &&
+            if (wo.id > 0 && wo.requesterGuid == requesterGuid && wo.itemEntry == itemEntry && !IsBankRouted(wo.story) &&
                 wo.deliveryTab == TAB_MAIL && wo.receivedQty > 0 && wo.updatedAt + DELIVERY_RESERVE_TTL_SEC >= nowSec)
                 return true;
         return false;
@@ -239,7 +255,8 @@ public:
         std::uint64_t total = 0;
         for (OrderState const& wo : _orders)
         {
-            if (wo.id == 0 || wo.itemEntry != itemEntry || wo.receivedQty == 0 || wo.deliveryTab == TAB_MAIL)
+            if (wo.id == 0 || wo.itemEntry != itemEntry || wo.receivedQty == 0 || wo.deliveryTab == TAB_MAIL ||
+                IsBankRouted(wo.story))   // guild stock is for everyone
                 continue;
             if (excludeRequesterGuid && wo.requesterGuid == excludeRequesterGuid)
                 continue;
