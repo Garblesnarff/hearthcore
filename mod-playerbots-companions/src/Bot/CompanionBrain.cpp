@@ -491,6 +491,7 @@ std::unordered_map<std::string, float> CompanionBrain::_dutyDefaults = {
     {"bank", 1.0f},
     {"mail", 1.0f},
     {"poison", 1.0f},
+    {"stash", 1.0f},
     {"train", 1.0f},
     {"craft", 1.0f},
     {"fish", 1.0f},
@@ -678,7 +679,7 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
              (proto->SubClass == ITEM_SUBCLASS_FOOD || proto->SubClass == ITEM_SUBCLASS_BANDAGE ||
               proto->SubClass == ITEM_SUBCLASS_POTION)))
             return ItemClass::KEEP;
-        return ItemClass::SELL;
+        return IsStorableSupply(proto) ? ItemClass::STASH : ItemClass::SELL;
     }
 
     // 7-8: SELL. SellPrice > 0 is required, otherwise the vendor will not take it and it stays in the bags.
@@ -721,7 +722,7 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         if (requested && reqMin > limit)
             limit = reqMin;
         if (guildId && CompanionDuty::BankStock(guildId, proto->ItemId) >= limit)
-            return proto->SellPrice > 0 ? ItemClass::SELL : ItemClass::KEEP;
+            return ItemClass::STASH;   // the guild bank has enough: the surplus is stored, never sold
         return ItemClass::BANK;
     }
 
@@ -729,14 +730,20 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     if (sPlayerbotAIConfig.companionBankStrictPolicy && proto->SellPrice > 0)
     {
         if (proto->Class == ITEM_CLASS_TRADE_GOODS && proto->Quality <= ITEM_QUALITY_NORMAL)
-            return ItemClass::SELL;
+            return ItemClass::STASH;
         if ((proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON) &&
             proto->Quality >= ITEM_QUALITY_UNCOMMON && proto->Bonding == BIND_WHEN_EQUIPPED)
-            return ItemClass::SELL;
+            return ItemClass::STASH;   // tradable gear another companion may grow into
     }
 
     // 14: default.
     return ItemClass::KEEP;
+}
+
+bool CompanionBrain::IsStorableSupply(ItemTemplate const* proto)
+{
+    return proto && (proto->Class == ITEM_CLASS_TRADE_GOODS || proto->Class == ITEM_CLASS_GEM ||
+                     proto->Class == ITEM_CLASS_REAGENT);
 }
 
 bool CompanionBrain::IsProfessionTool(ItemTemplate const* proto)

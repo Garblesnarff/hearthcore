@@ -36,6 +36,10 @@ int main()
     // Bank clearing belongs to the named companion; with no name, to anyone
     CHECK(IsClearer("", "Wren") && IsClearer("Brannoc", "Brannoc") && !IsClearer("Brannoc", "Wren"));
 
+    // Personal bank: supplies come back when the guild bank has under a stack, or a needed reagent ran out
+    CHECK(StashComesBack(19, 20, false, 0) && !StashComesBack(20, 20, false, 0) && !StashComesBack(0, 20, false, 20));
+    CHECK(StashComesBack(500, 20, true, 0) && !StashComesBack(0, 20, true, 3));
+
     // Never vendored out of the bank: bags, recipes, green+ equipment
     CHECK(NeverPurge(CLASS_CONTAINER, 1) && NeverPurge(CLASS_RECIPE, 1));
     CHECK(NeverPurge(CLASS_ARMOR, 2) && NeverPurge(CLASS_WEAPON, 3));

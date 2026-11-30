@@ -124,6 +124,15 @@ inline std::uint32_t TaxDue(std::uint32_t money, std::uint32_t keepGold)
 // Who clears the guild bank (merge, sort, sell surplus): the named companion, or any companion when none is named.
 inline bool IsClearer(std::string_view clearer, std::string_view bot) { return clearer.empty() || clearer == bot; }
 
+// Personal bank storage. Surplus crafting supplies are stored, never sold; they come back out when the guild bank
+// has less than one stack, or the owner is short of a reagent of its own recipes.
+inline bool StashComesBack(std::uint32_t guildStock, std::uint32_t maxStack, bool ownReagent, std::uint32_t carried)
+{
+    if (carried >= maxStack)
+        return false;
+    return ownReagent ? carried == 0 : guildStock < maxStack;
+}
+
 // How many items of one bank stack to take, once Decide chose a kind.
 inline std::uint32_t TakeCount(Kind kind, std::uint32_t carried, std::uint32_t inSlot)
 {

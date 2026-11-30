@@ -151,6 +151,7 @@ public:
         Bank = 3,
         Innkeeper = 4,   // B13: the bind (spell 3286) creates a hearthstone when the companion has none
         Mailbox = 5,     // work orders travel by mail (CompanionMail)
+        Banker = 6,      // personal bank storage
     };
     struct DutySpot
     {
@@ -323,7 +324,7 @@ private:
     std::unordered_map<uint32, std::vector<QuestGiverSpot>> _questEnderSpots;   // quest id -> ender spawns
     std::unordered_map<uint32, ZoneRange> _zoneLevels;                         // zone id -> mob level range
     std::unordered_map<uint64, uint32> _coarseZoneGrid;                        // (map, cx, cy) 128-yd cell -> zoneId
-    std::array<std::unordered_map<uint32, std::vector<DutySpot>>, 6> _dutySpots;   // kind -> map -> spawns
+    std::array<std::unordered_map<uint32, std::vector<DutySpot>>, 7> _dutySpots;   // kind -> map -> spawns
     std::atomic<bool> _dutySpotsReady{false};   // published after _dutySpots is filled
     std::atomic<bool> _questGiverSpotsReady{false}; // published after the spots, enders and zones are filled
     bool _questGiverSpotsLoaded = false;

@@ -375,6 +375,8 @@ void CompanionBotMgr::LoadDutySpots()
             trainers.push_back(spot);
         if (cInfo->npcflag & UNIT_NPC_FLAG_INNKEEPER)
             _dutySpots[static_cast<size_t>(DutySpotKind::Innkeeper)][data.mapid].push_back(spot);
+        if (cInfo->npcflag & UNIT_NPC_FLAG_BANKER)
+            _dutySpots[static_cast<size_t>(DutySpotKind::Banker)][data.mapid].push_back(spot);
     }
 
     for (auto const& [guid, data] : sObjectMgr->GetAllGOData())
@@ -419,13 +421,13 @@ void CompanionBotMgr::LoadDutySpots()
         _dutySpots[static_cast<size_t>(DutySpotKind::Mailbox)][data.mapid].push_back(spot);
     }
 
-    size_t counts[6] = {0, 0, 0, 0, 0, 0};
+    size_t counts[7] = {0, 0, 0, 0, 0, 0, 0};
     for (size_t kind = 0; kind < _dutySpots.size(); ++kind)
         for (auto const& byMap : _dutySpots[kind])
             counts[kind] += byMap.second.size();
     LOG_INFO("playerbots",
-             "[Companion] duty spawns: {} vendors, {} repairers, {} trainers, {} guild banks, {} innkeepers, {} mailboxes",
-             counts[0], counts[1], counts[2], counts[3], counts[4], counts[5]);
+             "[Companion] duty spawns: {} vendors, {} repairers, {} trainers, {} guild banks, {} innkeepers, {} mailboxes, {} bankers",
+             counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6]);
     _dutySpotsReady.store(true);
 }
 

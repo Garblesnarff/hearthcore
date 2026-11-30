@@ -308,6 +308,18 @@ private:
     ObjectGuid _bot;
 };
 
+bool HasPersonalBankSpace(Player* bot)
+{
+    for (uint8 slot = BANK_SLOT_ITEM_START; slot < BANK_SLOT_ITEM_END; ++slot)
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            return true;
+    for (uint8 bagSlot = BANK_SLOT_BAG_START; bagSlot < BANK_SLOT_BAG_END; ++bagSlot)
+        if (Bag* bag = bot->GetBagByPos(bagSlot))
+            if (bag->GetFreeSlots())
+                return true;
+    return false;
+}
+
 bool PickupEnabled()
 {
     return sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.Bank.Pickup", true, false);
@@ -766,8 +778,9 @@ bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint3
             }
             if (!unwanted)
                 continue;
-            // Only pull items that a vendor will actually buy (or if force, clear unsellable junk too if needed).
-            if (proto->SellPrice == 0 && !force)
+            // Surplus is stored, never sold: only crafting supplies leave the guild bank, and only while the clearer's
+            // own bank has room for them.
+            if (!CompanionBrain::IsStorableSupply(proto) || !HasPersonalBankSpace(bot))
                 continue;
             if (bot->GetFreeInventorySpace() <= 2)
                 break;
@@ -784,10 +797,10 @@ bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint3
             {
                 uint32 const movedCount = haveAfter - haveBefore;
                 LOG_INFO("playerbots",
-                         "[Companion] {} bank organize: pulled junk {} x{} from tab {} slot {} for vendoring",
+                         "[Companion] {} bank organize: pulled surplus {} x{} from tab {} slot {} for storage",
                          bot->GetName(), proto->Name1, movedCount, static_cast<uint32>(tab), static_cast<uint32>(slot));
                 CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "withdraw", cell.entry, movedCount, tab,
-                                            "organize-sell");
+                                            "organize-store");
                 cell.entry = 0;
                 cell.count = 0;
                 ++purged;
