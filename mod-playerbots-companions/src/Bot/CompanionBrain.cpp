@@ -547,6 +547,9 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         return ItemClass::KEEP;
     if (proto->Class == ITEM_CLASS_PROJECTILE || proto->Class == ITEM_CLASS_QUIVER)
         return ItemClass::KEEP;
+    // Tabards stay: a vendored guild tabard is handed out or bought again, then sold again.
+    if (proto->InventoryType == INVTYPE_TABARD)
+        return ItemClass::KEEP;
     // Checked before the container rule, so a mailed bag is not sold as an obsolete small bag.
     // Guild work orders travel by mail (CompanionMail): items still owed stay with the crafter until the MAIL duty
     // sends them, and items a requester got that way stay with the requester.
