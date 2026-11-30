@@ -26,6 +26,7 @@
 #include "CompanionBotMgr.h"
 #include "CompanionBankPickupLogic.h"
 #include "CompanionBrain.h"
+#include "CompanionClassStrategy.h"
 #include "CompanionCraft.h"
 #include "CompanionLease.h"
 #include "CompanionTransport.h"
@@ -58,7 +59,7 @@
 
 namespace
 {
-constexpr float PICKUP_BANK_NEED = 60.0f;
+constexpr float PICKUP_BANK_NEED = 75.0f;   // reaches a guild bank about 500 yards away
 using DutyKind = CompanionBotMgr::DutySpotKind;
 
 // Trainers checked, nearest first, for a far TRAIN candidate and in range. Profession trainers (Cooking, Fishing, First
@@ -589,6 +590,33 @@ void TryBuyHunterAmmo(Player* bot, Creature* vendor)
     }
 }
 
+constexpr float CONSUMABLE_BANK_NEED = 75.0f;
+constexpr uint32 CONSUMABLE_RETRY_SECONDS = 1800;
+std::mutex gConsumableMutex;
+std::unordered_map<uint32, uint32> gNextConsumableSec;   // bot low guid -> earliest next visit for buffs
+
+bool ConsumableWaiting(Player* bot)
+{
+    uint32 const guildId = bot->GetGuildId();
+    if (!guildId)
+        return false;
+    bool waiting = false;
+    for (auto const& [entry, wanted] : CompanionClass::WantedConsumables(bot))
+        if (wanted && !bot->HasItemCount(entry, 1) && CompanionDuty::BankStock(guildId, entry) > 0)
+            waiting = true;
+    if (!waiting)
+        return false;
+    std::lock_guard<std::mutex> lock(gConsumableMutex);
+    auto it = gNextConsumableSec.find(bot->GetGUID().GetCounter());
+    return it == gNextConsumableSec.end() || NowSec() >= it->second;
+}
+
+void NoteBankVisit(Player* bot)
+{
+    std::lock_guard<std::mutex> lock(gConsumableMutex);
+    gNextConsumableSec[bot->GetGUID().GetCounter()] = NowSec() + CONSUMABLE_RETRY_SECONDS;
+}
+
 // Repairs equipped items at a repair NPC. Same calls as RepairAllAction, without the chat line. The cost is the money
 // the purse lost across the calls, not their return values.
 bool RepairAt(Player* bot, Creature* npc)
@@ -1092,6 +1120,10 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         }
     }
 
+    // A buff the companion has run out of and the bank holds is a reason to visit, at most every 30 minutes.
+    if (bankOk && bankNeed < CONSUMABLE_BANK_NEED && ConsumableWaiting(bot))
+        bankNeed = CONSUMABLE_BANK_NEED;
+
     // Use any learnable recipe already carried when idle (stationary & unmounted); then check if the guild bank
     // holds a recipe, bag or gear upgrade worth visiting for.
     GuildBankAction(botAI).LearnCarriedRecipe();
@@ -1515,7 +1547,10 @@ bool CompanionDuty::PerformDuty(PlayerbotAI* botAI, std::string const& name, Wor
     if (name == "bank")
     {
         GameObject* bank = target->ToGameObject();
-        return bank && GuildBankAction(botAI).RunCompanionBankDuty(bank);
+        if (!bank)
+            return false;
+        NoteBankVisit(bot);
+        return GuildBankAction(botAI).RunCompanionBankDuty(bank);
     }
     if (name == "poison")
     {
