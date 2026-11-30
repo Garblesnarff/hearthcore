@@ -547,6 +547,14 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         return ItemClass::KEEP;
     if (proto->Class == ITEM_CLASS_PROJECTILE || proto->Class == ITEM_CLASS_QUIVER)
         return ItemClass::KEEP;
+    // Checked before the container rule, so a mailed bag is not sold as an obsolete small bag.
+    // Guild work orders travel by mail (CompanionMail): items still owed stay with the crafter until the MAIL duty
+    // sends them, and items a requester got that way stay with the requester.
+    if (Player* const orderBot = botAI->GetBot();
+        orderBot && !item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(proto) &&
+        (CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
+         CompanionLife::ReceivedByMail(orderBot->GetGUID().GetCounter(), proto->ItemId)))
+        return ItemClass::KEEP;
     // Protect containers UNLESS the companion already has 4 larger general bags equipped (sell obsolete small bags).
     if (proto->Class == ITEM_CLASS_CONTAINER)
     {
@@ -579,13 +587,6 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
             if (spell.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID && spell.SpellId > 0 &&
                 !botAI->GetBot()->HasSpell(static_cast<uint32>(spell.SpellId)))
                 return ItemClass::KEEP;
-    // Guild work orders travel by mail (CompanionMail): items still owed stay with the crafter until the MAIL duty
-    // sends them, and items a requester got that way stay with the requester.
-    if (Player* const orderBot = botAI->GetBot();
-        orderBot && !item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(proto) &&
-        (CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
-         CompanionLife::ReceivedByMail(orderBot->GetGUID().GetCounter(), proto->ItemId)))
-        return ItemClass::KEEP;
     // A rogue's poisons are bought for use, never sold or banked.
     if (botAI->GetBot()->getClass() == CLASS_ROGUE && proto->Class == ITEM_CLASS_CONSUMABLE &&
         (CompanionPoison::IsRank(proto->Name1, CompanionPoison::INSTANT) ||
