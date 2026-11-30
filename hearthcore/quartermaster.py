@@ -40,6 +40,7 @@ from .budget import (
     extract_usage_meta,
 )
 from .core import Invalid
+from .distribution import fetch_distribution_state, need_order_statements, plan_need_orders
 from .guides import (
     LEVELING_ORDER_CATALOG,
     MAT_CATALOG,
@@ -111,6 +112,21 @@ def fetch_40char_supply_state() -> dict[str, Any]:
     for r in bank_rows:
         if len(r) >= 2:
             vault_counts[int(r[0])] = int(r[1])
+
+    # Supplies companions hold in their own banks (surplus is stored there, not sold) count as supply too.
+    stored_rows = run_sql(f"""
+        SELECT ii.itemEntry, SUM(ii.count)
+        FROM character_inventory ci
+        JOIN item_instance ii ON ii.guid = ci.item
+        JOIN guild_member gm ON gm.guid = ci.guid AND gm.guildid = {HEARTHGUARD_GUILD_ID}
+        WHERE ci.guid IN (SELECT guid FROM characters WHERE name IN (SELECT name FROM companion_schedule))
+          AND ((ci.bag = 0 AND ci.slot BETWEEN 39 AND 66)
+               OR ci.bag IN (SELECT b.item FROM character_inventory b WHERE b.bag = 0 AND b.slot BETWEEN 67 AND 73))
+        GROUP BY ii.itemEntry;
+    """)
+    for r in stored_rows:
+        if len(r) >= 2:
+            vault_counts[int(r[0])] = vault_counts.get(int(r[0]), 0) + int(r[1])
 
     # Currently open/claimed work orders
     open_orders: list[dict[str, Any]] = []
@@ -632,6 +648,21 @@ def _record_quartermaster_run(
         )
 
 
+def distribute_needs(*, apply: bool, sql_exec=None) -> dict[str, Any]:
+    """Order what companions are short of, for them (distribution.py). Never stops the main Quartermaster run."""
+    runner = sql_exec if sql_exec is not None else run_sql
+    try:
+        found = fetch_distribution_state(run_sql, HEARTHGUARD_GUILD_ID)
+        orders = plan_need_orders(found["members"], found["bank"], found["open_entries"],
+                                  found["recently_delivered"], found["open_count"])
+        if apply and orders:
+            runner("\n".join(need_order_statements(orders, _sql_esc, int(time.time()))))
+        return {"orders": orders, "error": ""}
+    except Exception as exc:  # reported in the snapshot and the journal
+        print(f"quartermaster distribution failed: {type(exc).__name__}: {exc}")
+        return {"orders": [], "error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
 def run_quartermaster(
     *,
     provider: str = "anthropic",
@@ -663,6 +694,9 @@ def run_quartermaster(
         }
 
     with acquire_run_lock(runtime_dir, timeout_sec=lock_timeout_sec):
+        distribution: dict[str, Any] = {"orders": [], "error": ""}
+        if state_override is None:
+            distribution = distribute_needs(apply=apply, sql_exec=sql_exec)
         state = state_override if state_override is not None else fetch_40char_supply_state()
         slots_needed = max(0, TARGET_OPEN_ORDERS - len(state["open_orders"]))
         order_menu, bank_menu = build_eligible_menus(state)
@@ -723,6 +757,8 @@ def run_quartermaster(
             "focus_skills": plan["focus_skills"],
             "bank_requests": plan["bank_requests"],
             "orders_added_last_run": orders_added,
+            "need_orders": distribution["orders"],
+            "need_orders_error": distribution["error"],
             "target_open_orders": TARGET_OPEN_ORDERS,
             "budget": budget.summary(),
             "supply": {
@@ -740,6 +776,7 @@ def run_quartermaster(
             "source": source,
             "meta": meta,
             "error_note": err_note,
+            "distribution": distribution,
             "plan": plan,
             "orders_added": orders_added,
             "banks_set": banks_set,
