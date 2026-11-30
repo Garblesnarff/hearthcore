@@ -691,7 +691,8 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     // 7-8: SELL. SellPrice > 0 is required, otherwise the vendor will not take it and it stays in the bags.
     if (proto->Quality == ITEM_QUALITY_POOR && proto->SellPrice > 0)
         return ItemClass::SELL;
-    if (proto->Quality == ITEM_QUALITY_NORMAL && proto->SellPrice > 0 &&
+    // Raw materials are never sold: they go on to the bank or storage rules below.
+    if (proto->Quality == ITEM_QUALITY_NORMAL && proto->SellPrice > 0 && !IsStorableSupply(proto) &&
         (usage == ITEM_USAGE_VENDOR ||
          (bagsTight && (proto->Class == ITEM_CLASS_WEAPON || proto->Class == ITEM_CLASS_ARMOR))))
         return ItemClass::SELL;
