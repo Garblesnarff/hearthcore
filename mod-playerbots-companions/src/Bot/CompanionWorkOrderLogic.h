@@ -60,6 +60,11 @@ inline bool IsReadyBankDelivery(OrderState const& wo)
            wo.producedQty > wo.transferredQty;
 }
 
+// Gear for a named wearer: crafted even without a skill-up, kept by its crafter, worn by the requester.
+inline bool IsGearOrder(std::string const& story) { return story.find("[Gear]") != std::string::npos; }
+// Materials for the requester: whoever already holds them sends them.
+inline bool IsMatsOrder(std::string const& story) { return story.find("[Mats]") != std::string::npos; }
+
 inline constexpr float ORDER_WAIVER_MAX_YARDS = 4000.0f;   // a finished order does not pull a crafter further than this
 
 // Score of a bank trip made to deliver guild stock. A finished order within range is not charged for the distance (a
@@ -258,6 +263,47 @@ public:
         for (OrderState const& wo : _orders)
             if (wo.id > 0 && wo.requesterGuid == requesterGuid && wo.itemEntry == itemEntry && !IsBankRouted(wo.story) &&
                 wo.deliveryTab == TAB_MAIL && wo.receivedQty > 0 && wo.updatedAt + DELIVERY_RESERVE_TTL_SEC >= nowSec)
+                return true;
+        return false;
+    }
+
+    // Pieces of itemEntry this crafter still has to make for gear orders.
+    std::uint32_t GearCraftRemaining(std::uint32_t crafterGuid, std::uint32_t itemEntry) const
+    {
+        std::uint32_t total = 0;
+        for (OrderState const& wo : _orders)
+            if (wo.id > 0 && wo.itemEntry == itemEntry && IsGearOrder(wo.story) && wo.requesterGuid != crafterGuid &&
+                wo.producedQty < wo.quantity &&
+                ((wo.status == "open" && wo.crafterGuid == 0) ||
+                 (wo.status == "claimed" && wo.crafterGuid == crafterGuid)))
+                total += wo.quantity - wo.producedQty;
+        return total;
+    }
+
+    // Materials orders this companion may serve from what it holds: (order id, item, quantity still wanted).
+    struct MatsNeed
+    {
+        std::uint64_t orderId = 0;
+        std::uint32_t itemEntry = 0;
+        std::uint32_t quantity = 0;
+    };
+    std::vector<MatsNeed> MatsNeeds(std::uint32_t holderGuid) const
+    {
+        std::vector<MatsNeed> out;
+        for (OrderState const& wo : _orders)
+            if (wo.id > 0 && IsMatsOrder(wo.story) && wo.requesterGuid != holderGuid && wo.producedQty < wo.quantity &&
+                ((wo.status == "open" && wo.crafterGuid == 0) ||
+                 (wo.status == "claimed" && wo.crafterGuid == holderGuid)))
+                out.push_back({wo.id, wo.itemEntry, wo.quantity - wo.producedQty});
+        return out;
+    }
+
+    // A gear order that reached (or is held in the guild bank for) this requester within the reservation window.
+    bool GearForRequester(std::uint32_t requesterGuid, std::uint32_t itemEntry, std::uint32_t nowSec) const
+    {
+        for (OrderState const& wo : _orders)
+            if (wo.id > 0 && wo.requesterGuid == requesterGuid && wo.itemEntry == itemEntry && IsGearOrder(wo.story) &&
+                wo.status == "delivered" && wo.updatedAt + DELIVERY_RESERVE_TTL_SEC >= nowSec)
                 return true;
         return false;
     }

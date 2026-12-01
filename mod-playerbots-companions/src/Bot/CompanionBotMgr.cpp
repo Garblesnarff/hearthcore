@@ -1360,7 +1360,16 @@ uint32 BestArmorSubclass(uint8 classId, uint32 level)
         case CLASS_HUNTER:
             return level < 40 ? ITEM_SUBCLASS_ARMOR_LEATHER : ITEM_SUBCLASS_ARMOR_MAIL;
         case CLASS_ROGUE:
+        case CLASS_DRUID:
             return ITEM_SUBCLASS_ARMOR_LEATHER;
+        case CLASS_SHAMAN:
+            return level < 40 ? ITEM_SUBCLASS_ARMOR_LEATHER : ITEM_SUBCLASS_ARMOR_MAIL;
+        case CLASS_PRIEST:
+        case CLASS_MAGE:
+        case CLASS_WARLOCK:
+            return ITEM_SUBCLASS_ARMOR_CLOTH;
+        case CLASS_DEATH_KNIGHT:
+            return ITEM_SUBCLASS_ARMOR_PLATE;
         default:
             return 0;
     }

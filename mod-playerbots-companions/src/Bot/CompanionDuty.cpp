@@ -744,6 +744,9 @@ bool ShouldTakeBack(PlayerbotAI* botAI, Item* item)
     ItemTemplate const* proto = item->GetTemplate();
     if (!proto || !CompanionBrain::IsStorableSupply(proto))
         return false;
+    // Somebody ordered this material: it comes out so it can be sent.
+    if (CompanionLife::WantsMats(bot->GetGUID().GetCounter(), proto->ItemId))
+        return true;
     uint32 const guildId = bot->GetGuildId();
     // Only what would then be used or deposited: an item that would be stored again straight away stays put.
     CompanionBrain::ItemClass const cls = CompanionBrain::ClassifyItem(botAI, item);

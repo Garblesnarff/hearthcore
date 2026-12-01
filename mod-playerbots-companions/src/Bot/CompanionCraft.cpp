@@ -50,6 +50,7 @@ namespace
 constexpr uint32 OPTION_REFRESH_MS = 60000;      // config values are re-read at most this often
 constexpr uint32 RESERVE_SECONDS = 1800;         // a guild bank reservation is released after 30 minutes
 constexpr uint32 DEFAULT_BATCH = 20;             // crafts per batch (Craft.BatchSize)
+constexpr uint32 GEAR_ORDER_GAP = 40;            // an ordered recipe counts as at least this skill gap
 constexpr uint32 SECONDS_PER_DAY = 86400;
 constexpr uint32 COPPER_PER_GOLD = 10000;
 constexpr float FISH_HERE_MIN_YARDS = 10.0f;     // stock fishing: water 10..20 yd in front of the bot
@@ -1144,13 +1145,15 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         Color const color = ColorOf(value, ability->TrivialSkillLineRankLow, ability->TrivialSkillLineRankHigh);
         bool const smelting = skillId == SKILL_MINING;
         uint32 const gap = SkillGap(bot, skillId);
+        // A gear order is crafted whether or not it raises the skill.
+        uint32 const ordered = CompanionLife::GearCraftRemaining(low, product);
         // Smelting also runs at no mining gap or grey when a smithing skill has a gap (the bars feed it).
-        if (smelting ? (color == Color::Grey || gap == 0) && !smithGap : gap == 0)
+        if (!ordered && (smelting ? (color == Color::Grey || gap == 0) && !smithGap : gap == 0))
         {
             ++gapless;
             continue;
         }
-        if (color == Color::Grey && !smelting)
+        if (!ordered && color == Color::Grey && !smelting)
         {
             ++grey;
             continue;
@@ -1176,10 +1179,13 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         uint32 const smithGapNow =
             smelting ? std::max(SkillGap(bot, SKILL_BLACKSMITHING), SkillGap(bot, SKILL_JEWELCRAFTING)) : 0u;
         r.gap = std::max(gap, smithGapNow);
+        if (ordered)
+            r.gap = std::max<uint32>(r.gap, GEAR_ORDER_GAP);
         r.focusId = info->RequiresSpellFocus;
 
         // Consumed materials: the most crafts from bags + bank (vendor items are unlimited).
-        uint32 crafts = batch;
+        // Only what was ordered when the recipe is crafted for the order alone.
+        uint32 crafts = ordered && (gap == 0 || color == Color::Grey) ? std::min(batch, ordered) : batch;
         bool materialsOk = true;
         for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
         {
@@ -1373,6 +1379,8 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         else if (CompanionLife::HasOpenWorkOrderFor(product, bot->GetGUID().GetCounter()))
             r.rank += 180.0f;
         r.rank += CompanionLife::WeeklyCraftBonus();
+        if (ordered)
+            r.rank += 400.0f;
         if (sPlayerbotAIConfig.companionCraftGuideAligned)
         {
             if (allGuideMats)

@@ -46,6 +46,7 @@ enum class Kind : std::uint8_t
     Potion = 4,
     Ammo = 5,
     Tool = 6,
+    Glyph = 7,
 };
 
 enum class Potion : std::uint8_t
@@ -77,6 +78,8 @@ struct Candidate
     bool biggerBag = false;       // larger than the smallest equipped general bag
     bool isUpgrade = false;       // item usage says equip / replace
     bool equipAllowed = false;    // companion equip rules (heirlooms, armor type)
+    bool isGlyph = false;
+    bool glyphFits = false;       // a matching glyph slot is unlocked and empty
     bool isTool = false;          // a tool one of its professions needs
     Potion potion = Potion::None;
     bool usesMana = false;
@@ -90,6 +93,8 @@ inline Kind Decide(Candidate const& c)
         return Kind::None;
     if (c.isTool)
         return c.carried == 0 ? Kind::Tool : Kind::None;
+    if (c.isGlyph)
+        return c.glyphFits && !c.alreadyHolds ? Kind::Glyph : Kind::None;
     if (c.potion != Potion::None)
     {
         if (c.potion == Potion::Mana && !c.usesMana)

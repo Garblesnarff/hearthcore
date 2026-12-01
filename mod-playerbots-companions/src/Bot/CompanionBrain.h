@@ -90,6 +90,10 @@ public:
 
     // Crafting supplies (trade goods, gems, reagents): surplus goes to the personal bank.
     static bool IsStorableSupply(ItemTemplate const* proto);
+    // The empty, unlocked glyph slot this companion could put the glyph in, or -1.
+    static int32 GlyphSlotFor(Player* bot, ItemTemplate const* proto);
+    // Equips a carried item now if the companion rules and the core allow it. World or map thread of the bot.
+    static bool WearNow(Player* bot, Item* item);
 
     // Guild bank mat policy: true for standard WotLK 1-450 profession leveling-guide materials.
     static bool IsLevelingGuideMat(uint32 entry);

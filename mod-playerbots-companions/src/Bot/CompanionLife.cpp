@@ -1145,6 +1145,74 @@ void CompanionLife::OnCraftMade(Player* bot, uint32 itemEntry, std::string const
     }
 }
 
+uint32 CompanionLife::GearCraftRemaining(uint32 crafterGuid, uint32 itemEntry)
+{
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !crafterGuid || !itemEntry)
+        return 0;
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    return gOrderTracker.GearCraftRemaining(crafterGuid, itemEntry);
+}
+
+bool CompanionLife::GearForRequester(uint32 requesterGuid, uint32 itemEntry)
+{
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !requesterGuid || !itemEntry)
+        return false;
+    uint32 const now = NowSec();
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    return gOrderTracker.GearForRequester(requesterGuid, itemEntry, now);
+}
+
+std::vector<CompanionLife::MatsNeed> CompanionLife::MatsNeeds(uint32 holderGuid)
+{
+    std::vector<MatsNeed> out;
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !holderGuid)
+        return out;
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    for (auto const& need : gOrderTracker.MatsNeeds(holderGuid))
+        out.push_back({need.orderId, need.itemEntry, need.quantity});
+    return out;
+}
+
+bool CompanionLife::WantsMats(uint32 holderGuid, uint32 itemEntry)
+{
+    for (MatsNeed const& need : MatsNeeds(holderGuid))
+        if (need.itemEntry == itemEntry)
+            return true;
+    return false;
+}
+
+void CompanionLife::CreditHeldMaterials(Player* bot, MatsNeed const& need, uint32 count, uint64 callbackEventId)
+{
+    if (!bot || !count || !sCompanionBotMgr.IsCompanion(bot))
+        return;
+    uint32 const low = bot->GetGUID().GetCounter();
+    uint32 const now = NowSec();
+    bool const transferable = IsGuildBankTransferable(sObjectMgr->GetItemTemplate(need.itemEntry));
+    Guild* guild = bot->GetGuildId() ? sGuildMgr->GetGuildById(bot->GetGuildId()) : nullptr;
+    auto recipientInSameGuild = [guild](uint32 reqGuid) -> bool {
+        return guild && reqGuid && guild->GetMember(ObjectGuid::Create<HighGuid::Player>(reqGuid)) != nullptr;
+    };
+    CompanionWorkOrderLogic::ActionResult res;
+    {
+        std::lock_guard<std::mutex> lock(gLifeMutex);
+        if (!WarnIfMissingVerificationSchema(gOrderVerificationCols))
+            return;
+        res = gOrderTracker.RecordProduction(low, bot->GetName(), need.itemEntry, count, need.orderId, transferable,
+                                             recipientInSameGuild, callbackEventId, now);
+    }
+    if (res.stateChanged)
+    {
+        PersistWorkOrderTransitionSync(res, now);
+        if (ConfirmWorkOrderRowFromDb(res, low))
+            LOG_INFO("playerbots", "[GuildLife] Work order #{} materials ready: {} holds item {} +{} ({}/{})",
+                     res.orderId, bot->GetName(), need.itemEntry, res.creditedQty, res.order.producedQty,
+                     res.order.quantity);
+    }
+}
+
 void CompanionLife::OnBankDepositVerified(Player* bot, uint32 itemEntry, uint32 transferredCount, uint32 receivedCount,
                                           uint8 bankTab, uint64 callbackEventId)
 {

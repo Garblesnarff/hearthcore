@@ -145,6 +145,20 @@ public:
     // The crafter carries finished items of a guild stock order.
     static bool HasBankDeliveryWaiting(Player* crafter, bool* ready = nullptr);
     static bool ReceivedByMail(uint32 requesterGuid, uint32 itemEntry);
+    // Any thread. Gear orders: pieces still to craft, and gear that is meant for this companion to wear.
+    static uint32 GearCraftRemaining(uint32 crafterGuid, uint32 itemEntry);
+    static bool GearForRequester(uint32 requesterGuid, uint32 itemEntry);
+    // Materials orders: (order id, item, quantity) this companion may serve from what it holds.
+    struct MatsNeed
+    {
+        uint64 orderId = 0;
+        uint32 itemEntry = 0;
+        uint32 quantity = 0;
+    };
+    static std::vector<MatsNeed> MatsNeeds(uint32 holderGuid);
+    static bool WantsMats(uint32 holderGuid, uint32 itemEntry);
+    // Records held materials as ready to send against one materials order.
+    static void CreditHeldMaterials(Player* bot, MatsNeed const& need, uint32 count, uint64 callbackEventId);
     static bool IsGuildBankTransferable(ItemTemplate const* proto);
     static bool RequesterCanAccessBankTab(Guild const* guild, uint32 crafterGuid, uint32 itemEntry, uint8 bankTab);
     static float NeighborhoodHubBonus(Player* bot, uint32 hubZoneId);

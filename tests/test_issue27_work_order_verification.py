@@ -326,6 +326,42 @@ int main()
         assert(DeliveryTripScore(140.0f, 1.0f, 100.0f, 1.0f, true, 9000.0f) < 113.0f);
     }
 
+    // Gear orders: crafted for others even without a skill-up; materials orders: served by whoever holds them.
+    {
+        assert(IsGearOrder("Nyx: [Gear] kilt") && !IsGearOrder("Nyx: [Need] kilt"));
+        assert(IsMatsOrder("Wren: [Mats] bars") && !IsBankRouted("Wren: [Mats] bars"));
+        Tracker tr;
+        OrderState gear = MakeOpenOrder(910, 10, 4309, 1);
+        gear.story = "Nyx: [Gear] better legs";
+        OrderState mats = MakeOpenOrder(911, 11, 2840, 6);
+        mats.story = "Wren: [Mats] for rings";
+        tr.LoadOrders({gear, mats});
+        assert(tr.GearCraftRemaining(20, 4309) == 1 && tr.GearCraftRemaining(10, 4309) == 0);
+        assert(tr.GearCraftRemaining(20, 2840) == 0);
+        assert(tr.MatsNeeds(20).size() == 1 && tr.MatsNeeds(20).front().quantity == 6);
+        assert(tr.MatsNeeds(11).empty());
+        assert(tr.RecordProduction(20, "Kelda", 2840, 4, 911, true, alwaysInGuild, 9201, 3000).stateChanged);
+        assert(tr.MatsNeeds(20).front().quantity == 2 && tr.MatsNeeds(21).empty());
+        assert(tr.RecordProduction(20, "Kelda", 4309, 1, 910, true, alwaysInGuild, 9202, 3000).stateChanged);
+        assert(tr.GearCraftRemaining(20, 4309) == 0 && tr.PendingDeliveryQty(20, 4309) == 1);
+        assert(!tr.GearForRequester(10, 4309, 3010));
+        auto anyTab = [](std::uint32_t, std::uint8_t) { return true; };
+        assert(tr.RecordBankDelivery(20, 4309, 1, 1, TAB_MAIL, true, alwaysInGuild, anyTab, 9203, 3020).completedNow);
+        assert(tr.GearForRequester(10, 4309, 3030));
+        assert(!tr.GearForRequester(10, 4309, 3020 + DELIVERY_RESERVE_TTL_SEC + 1));
+        assert(!tr.GearForRequester(11, 4309, 3030));
+        // Gear set aside in the guild bank is reserved against everybody but its wearer.
+        OrderState held = MakeOpenOrder(912, 12, 4321, 1);
+        held.story = "Ashwick: [Gear] set aside in the guild bank";
+        held.status = "delivered";
+        held.receivedQty = 1;
+        held.deliveryTab = 1;
+        held.updatedAt = 3000;
+        tr.LoadOrders({held});
+        assert(tr.GearForRequester(12, 4321, 3100));
+        assert(tr.ReservedBankQty(4321, 3100, 20) == 1 && tr.ReservedBankQty(4321, 3100, 12) == 0);
+    }
+
     std::cout << "ALL_ISSUE27_CPP_TESTS_PASSED\n";
     return 0;
 }
