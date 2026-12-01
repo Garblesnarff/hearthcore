@@ -24,6 +24,7 @@
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
+#include "CompanionNodeClaimLogic.h"
 #include "CompanionSpendLogic.h"
 #include "CompanionTransport.h"
 #include "Config.h"
@@ -137,6 +138,8 @@ struct CraftBotState
     uint32 forceUntil = 0;
 };
 
+std::mutex gClaimMutex;                           // gNodeClaims
+CompanionNodeClaim::Table gNodeClaims;            // gather node claims: one short claim per companion
 std::mutex gMutex;                                // gBots
 std::unordered_map<uint32, CraftBotState> gBots;       // low guid -> state
 
@@ -2187,6 +2190,7 @@ CompanionCraft::Place CompanionCraft::NextGatherSpot(Player* bot, uint32 gatherI
         }
     }
 
+    uint32 const nowSec = NowSec();
     float bestScore = std::numeric_limits<float>::max();
     for (uint32 goEntry : entries)
     {
@@ -2200,20 +2204,25 @@ CompanionCraft::Place CompanionCraft::NextGatherSpot(Player* bot, uint32 gatherI
                 continue;
             if (skipSpawns.count(sp.spawnId))
                 continue;
+            uint32 const zone = sp.zoneId ? sp.zoneId : sCompanionBotMgr.CachedZoneAt(mapId, sp.x, sp.y);
+            uint32 const zNodes = zoneDensity.count(zone) ? zoneDensity[zone] : 0u;
+            float const effScore = d - std::min(static_cast<float>(zNodes) * 6.0f, 600.0f) -
+                                   PrimeFarmZoneBonus(gatherItem, zone);
+            // Score first: the costly checks below run only for a node that would beat the best so far.
+            if (effScore >= bestScore)
+                continue;
+            {
+                std::lock_guard<std::mutex> lock(gClaimMutex);
+                if (gNodeClaims.ClaimedByOther(sp.spawnId, low, nowSec))
+                    continue;
+            }
             if (!CompanionLease::MayTry(low, "gather:" + std::to_string(sp.spawnId)))
                 continue;
-            uint32 const zone = sp.zoneId ? sp.zoneId : sCompanionBotMgr.CachedZoneAt(mapId, sp.x, sp.y);
             if (sCompanionBotMgr.IsZoneTooDangerous(bot, zone))
                 continue;
             if (CompanionTransport::NeedsLegs(bot, mapId, sp.x, sp.y, sp.z, zone))
                 continue;
             if (sCompanionBotMgr.IsPathTooDangerous(bot, mapId, sp.x, sp.y, sp.z))
-                continue;
-
-            uint32 const zNodes = zoneDensity.count(zone) ? zoneDensity[zone] : 0u;
-            float const effScore = d - std::min(static_cast<float>(zNodes) * 6.0f, 600.0f) -
-                                   PrimeFarmZoneBonus(gatherItem, zone);
-            if (effScore >= bestScore)
                 continue;
             bestScore = effScore;
             best.valid = true;
@@ -2225,6 +2234,14 @@ CompanionCraft::Place CompanionCraft::NextGatherSpot(Player* bot, uint32 gatherI
             best.spawnId = sp.spawnId;
             best.entry = sp.entry;
         }
+    }
+    if (best.valid)
+    {
+        // A short claim, visible to the other gatherers. If another companion claimed it since the scan, this one
+        // keeps the pick anyway: the claim only steers the next choices, and it expires by itself.
+        std::lock_guard<std::mutex> lock(gClaimMutex);
+        gNodeClaims.Prune(nowSec);
+        gNodeClaims.Claim(best.spawnId, low, nowSec);
     }
     return best;
 }
