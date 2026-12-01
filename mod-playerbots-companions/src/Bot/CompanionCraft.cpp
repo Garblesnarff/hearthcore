@@ -24,6 +24,7 @@
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
+#include "CompanionSpendLogic.h"
 #include "CompanionTransport.h"
 #include "Config.h"
 #include "DBCEnums.h"
@@ -50,8 +51,6 @@ namespace
 constexpr uint32 OPTION_REFRESH_MS = 60000;      // config values are re-read at most this often
 constexpr uint32 RESERVE_SECONDS = 1800;         // a guild bank reservation is released after 30 minutes
 constexpr uint32 DEFAULT_BATCH = 20;             // crafts per batch (Craft.BatchSize)
-constexpr uint32 SECONDS_PER_DAY = 86400;
-constexpr uint32 COPPER_PER_GOLD = 10000;
 constexpr float FISH_HERE_MIN_YARDS = 10.0f;     // stock fishing: water 10..20 yd in front of the bot
 constexpr float FISH_HERE_MAX_YARDS = 40.0f;
 constexpr float FISH_HERE_STEP_YARDS = 5.0f;
@@ -126,8 +125,7 @@ struct CraftBotState
     CompanionCraft::Run fish;
     CompanionCraft::Run gather;
     std::vector<Reservation> reservations;
-    uint32 spendDay = 0;
-    uint32 spent = 0;
+    CompanionSpend::Budget spend;   // today's vendor spending, loaded from the ledger once per day
     bool weaponsSaved = false;
     std::vector<CompanionCraft::GatherNeed> gatherNeeds;   // Craft.GatherForNeed, from the last evaluation
     uint32 gatherSec = 0;
@@ -815,43 +813,56 @@ void CompanionCraft::ReleaseAll(uint32 lowGuid, char const* note)
         CompanionDuty::RecordLedger(lowGuid, "release", res.entry, res.count, -1, note);
 }
 
+namespace
+{
+// Reads today's crafting vendor spending of one bot from the ledger, once per bot per day (not per tick). The
+// ledger rows are written by NoteSpend (action 'spend', count = copper), so a restart keeps the day's total.
+// Never called with gMutex held: it blocks on the database.
+void EnsureSpendLoaded(uint32 lowGuid, uint32 day)
+{
+    {
+        std::lock_guard<std::mutex> lock(gMutex);
+        if (!CompanionSpend::NeedsLoad(gBots[lowGuid].spend, day))
+            return;
+    }
+    uint64 fromLedger = 0;
+    if (QueryResult res = CharacterDatabase.Query(
+            "SELECT CAST(COALESCE(SUM(`count`), 0) AS UNSIGNED) FROM companion_ledger "
+            "WHERE guid = {} AND action = 'spend' AND UNIX_TIMESTAMP(`time`) >= {}",
+            lowGuid, CompanionSpend::DayStartSec(day)))
+        fromLedger = (*res)[0].Get<uint64>();
+    std::lock_guard<std::mutex> lock(gMutex);
+    CompanionSpend::Load(gBots[lowGuid].spend, day, fromLedger);
+}
+}  // namespace
+
 uint32 CompanionCraft::SpendLeft(Player* bot)
 {
     if (!bot)
         return 0;
-    float gold = Option("AiPlayerbot.Companion.Craft.MaxVendorSpend", 5.0f);
-    if (gold < 0.0f)
-        gold = 0.0f;
-    float cap = gold * COPPER_PER_GOLD;
-    if (bot->GetLevel() < 20)
-        cap = cap * bot->GetLevel() / 20.0f;
-    uint32 const day = NowSec() / SECONDS_PER_DAY;
-    uint32 spent = 0;
-    {
-        std::lock_guard<std::mutex> lock(gMutex);
-        CraftBotState& st = gBots[bot->GetGUID().GetCounter()];
-        if (st.spendDay != day)
-        {
-            st.spendDay = day;
-            st.spent = 0;
-        }
-        spent = st.spent;
-    }
-    uint32 const capCopper = static_cast<uint32>(cap);
-    return capCopper > spent ? capCopper - spent : 0;
+    uint32 const cap =
+        CompanionSpend::CapCopper(Option("AiPlayerbot.Companion.Craft.MaxVendorSpend", 5.0f), bot->GetLevel());
+    uint32 const day = CompanionSpend::DayOf(NowSec());
+    uint32 const low = bot->GetGUID().GetCounter();
+    EnsureSpendLoaded(low, day);
+    std::lock_guard<std::mutex> lock(gMutex);
+    return CompanionSpend::Left(gBots[low].spend, day, cap);
 }
 
 void CompanionCraft::NoteSpend(uint32 lowGuid, uint32 copper)
 {
-    uint32 const day = NowSec() / SECONDS_PER_DAY;
-    std::lock_guard<std::mutex> lock(gMutex);
-    CraftBotState& st = gBots[lowGuid];
-    if (st.spendDay != day)
+    if (!copper)
+        return;
+    uint32 const day = CompanionSpend::DayOf(NowSec());
+    EnsureSpendLoaded(lowGuid, day);
+    bool added = false;
     {
-        st.spendDay = day;
-        st.spent = 0;
+        std::lock_guard<std::mutex> lock(gMutex);
+        added = CompanionSpend::Add(gBots[lowGuid].spend, day, copper);
     }
-    st.spent += copper;
+    // One row per purchase: the ledger is the record that survives a restart.
+    if (added)
+        CompanionDuty::RecordLedger(lowGuid, "spend", 0, copper, -1, "craft vendor");
 }
 
 CompanionCraft::Place CompanionCraft::NearestBank(Player* bot, Origin const* at)
