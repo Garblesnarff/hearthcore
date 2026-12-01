@@ -382,7 +382,9 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
     bank_rows = [(int(r[0]), int(r[1])) for r in run_sql(
         "SELECT i.itemEntry, g.TabId FROM guild_bank_item g JOIN item_instance i ON i.guid = g.item_guid "
         f"WHERE g.guildid = {int(guild_id)} ORDER BY g.TabId, g.SlotId;")]
-    extra = sorted({e for e, _ in bank_rows} - set(items))
+    # Bank items and the herbs asked for instead of pigment are in no recipe, but orders need their names.
+    herbs = {herb for group in MILLED_FROM.values() for herb in group}
+    extra = sorted(({e for e, _ in bank_rows} | herbs) - set(items))
     if extra:
         from .crafted_gear import fetch_items
 
