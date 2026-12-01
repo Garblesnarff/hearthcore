@@ -48,6 +48,10 @@ def main():
     rep.add_argument("--plan-id", type=int, default=1)
 
     commands.add_parser("supply-report", help="Compute 40-char Classic (1-300) profession material deficits vs Guild Bank")
+    gear = commands.add_parser("gear-report", help="Crafted gear and enchants the guild can make for whom (read-only)")
+    gear.add_argument("--crafter", default="", help="Only what this character can make")
+    gear.add_argument("--wearer", default="", help="Only upgrades for this character")
+    gear.add_argument("--limit", type=int, default=12, help="Upgrades listed per crafter")
 
     qm = commands.add_parser("quartermaster-tick", help="Run Claude Guild Quartermaster to plan 12+ orders & bank requests")
     qm.add_argument("--provider", choices=("anthropic", "fallback"), default="anthropic")
@@ -82,6 +86,13 @@ def main():
                 character = profile(slug)
                 if args.command == "roster":
                     print(slug, character["class"], character["status"])
+            return 0
+
+        if args.command == "gear-report":
+            from .crafted_gear import gear_report
+            from .provider import load_env
+            load_env()
+            print(gear_report(crafter=args.crafter, wearer=args.wearer, per_crafter=args.limit))
             return 0
 
         if args.command == "brain-tick":
