@@ -27,6 +27,7 @@
 #include "GameGraveyard.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <cctype>
 #include <cmath>
@@ -2295,6 +2296,18 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
         {
             if (bot->GetVehicle())
                 bot->ExitVehicle();
+            // The quest being worked, read before the reset forgets it: new-rpg's own, or the quest lease's.
+            uint32 stuckQuest = 0;
+            if (auto const* doing = std::get_if<NewRpgInfo::DoQuest>(&botAI->rpgInfo.data))
+                stuckQuest = doing->questId;
+            CompanionLease::Info const lease = CompanionLease::Current(low);
+            if (!stuckQuest && lease.active && lease.owner.rfind("quest:", 0) == 0)
+                stuckQuest = static_cast<uint32>(std::strtoul(lease.owner.c_str() + 6, nullptr, 10));
+            if (stuckQuest)
+            {
+                CompanionQuest::NoteStuck(low, stuckQuest);
+                LOG_INFO("playerbots", "Companion {}: idle-unstuck skips quest {} for 6h", bot->GetName(), stuckQuest);
+            }
             bot->GetMotionMaster()->Clear();
             bot->StopMoving();
             botAI->rpgInfo.ChangeToIdle();
