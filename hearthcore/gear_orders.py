@@ -36,6 +36,7 @@ MAX_BANK_ASSIGNMENTS = 20    # bank gear set aside and not yet collected
 MAX_OPEN_MATS = 8
 MAX_MATS_QUANTITY = 40
 RESERVE_SEC = 172800         # the server forgets a delivered order's reservation after 48 hours
+MATS_REPEAT_SEC = 3 * 3600   # a crafter may ask for the same material again this long after it arrived
 FOCUS_CRAFTERS = ("Wren",)
 JEWELCRAFTING, INSCRIPTION = 755, 773
 _JEWELLERY = frozenset({2, 11})
@@ -296,7 +297,8 @@ def plan_material_orders(requests: list[tuple], members: list[Member], recipes: 
             missing[(crafter.guid, entry)] = missing.get((crafter.guid, entry), 0) + count
 
     def holders_of(entry: int, requester: int) -> list[Member]:
-        return [m for m in members if m.guid != requester and not m.owner and m.held.get(entry, 0)]
+        """Companions logged in now that hold the item: one that is offline cannot send it."""
+        return [m for m in members if m.guid != requester and not m.owner and m.online and m.held.get(entry, 0)]
 
     wanted: list[tuple[int, int, int]] = []
     for (guid, entry), count in missing.items():
@@ -313,7 +315,7 @@ def plan_material_orders(requests: list[tuple], members: list[Member], recipes: 
     for guid, entry, count in wanted:
         if len(open_mats) + len(out) >= MAX_OPEN_MATS:
             break
-        holders = [m for m in members if m.guid != guid and not m.owner and m.held.get(entry, 0)]
+        holders = holders_of(entry, guid)
         if not holders or (guid, entry) in asked or entry in open_items:
             continue
         # One companion is asked, so that only its stash is opened for this order.
@@ -511,6 +513,11 @@ def statements(plan: dict[str, Any], sql_esc, now: int) -> list[str]:
             + [(o, True) for o in plan["bank_assignments"]])
     for order, in_bank in rows:
         guid, entry, quantity = int(order["requester_guid"]), int(order["item_entry"]), int(order["quantity"])
+        # A materials order only collides with another materials order: a slow [Need] order for the same item must not
+        # keep the crafter from getting what a colleague already holds.
+        mats = MATS_TAG in order["story"]
+        same_kind = f" AND o.story LIKE '%{MATS_TAG}%'" if mats else ""
+        quiet = MATS_REPEAT_SEC if mats else RESERVE_SEC     # materials get used up; gear does not
         done = quantity if in_bank else 0
         # Only a materials order reserves who serves it (the guid). A craft order records the planned crafter's name,
         # for the per-crafter limits; whoever makes the item claims it.
@@ -525,9 +532,9 @@ def statements(plan: dict[str, Any], sql_esc, now: int) -> list[str]:
             f"'{sql_esc(order['name'])}', "
             f"{quantity}, {done}, {done}, {done}, {tab}, '{sql_esc(order['story'])}', "
             f"'{'delivered' if in_bank else 'open'}', {now}, {now} FROM DUAL "
-            "WHERE NOT EXISTS (SELECT 1 FROM (SELECT requester_guid, item_entry, status, updated_at FROM "
-            f"companion_work_orders) AS o WHERE o.requester_guid = {guid} AND o.item_entry = {entry} AND "
-            f"(o.status IN ('open', 'claimed') OR (o.status = 'delivered' AND o.updated_at > {now - RESERVE_SEC})));")
+            "WHERE NOT EXISTS (SELECT 1 FROM (SELECT requester_guid, item_entry, status, updated_at, story FROM "
+            f"companion_work_orders) AS o WHERE o.requester_guid = {guid} AND o.item_entry = {entry}{same_kind} AND "
+            f"(o.status IN ('open', 'claimed') OR (o.status = 'delivered' AND o.updated_at > {now - quiet})));")
         stmts.append("SET @qm_gear_added = @qm_gear_added + ROW_COUNT();")
     stmts += ["SELECT @qm_gear_added;", "COMMIT;"]
     return stmts

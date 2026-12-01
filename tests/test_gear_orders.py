@@ -109,6 +109,8 @@ class GearOrderTests(unittest.TestCase):
         self.assertEqual([(o["requester_name"], o["item_entry"], o["quantity"]) for o in found], [("Wren", 20, 3)])
         self.assertIn("[Mats]", found[0]["story"])
         self.assertEqual(plan_material_orders([(wren, recipe)], [wren], {100: recipe}, {}, {}, set(), []), [])
+        miner.online = False
+        self.assertEqual(plan_material_orders([(wren, recipe)], [wren, miner], {100: recipe}, {}, {}, set(), []), [])
 
     def test_scribe_gets_herbs_when_nobody_holds_pigment(self) -> None:
         ink = Recipe(300, 773, "ink", product=60, reagents=((39334, 2),), grey=80)
@@ -152,6 +154,13 @@ class GearOrderTests(unittest.TestCase):
         self.assertIn("'O''Ring', 1, 0, 0, 0, 255, 'A: [Gear] x', 'open'", joined)
         self.assertIn("'n', 1, 1, 1, 1, 1, 'B: [Gear] y', 'delivered'", joined)
         self.assertEqual(joined.count("WHERE NOT EXISTS"), 2)
+        self.assertNotIn("o.story LIKE", joined)
+        mats = {"craft_orders": [], "bank_assignments": [], "material_orders": [
+            {"requester_guid": 1, "requester_name": "A", "item_entry": 2840, "name": "Copper Bar", "quantity": 7,
+             "story": "A: [Mats] bars", "crafter_guid": 3, "crafter": "C"}]}
+        sql = "\n".join(statements(mats, str, 100_000))
+        self.assertIn("AND o.item_entry = 2840 AND o.story LIKE '%[Mats]%'", sql)
+        self.assertIn(f"o.updated_at > {100_000 - 3 * 3600}", sql)
         self.assertEqual((sql[0], sql[-1]), ("START TRANSACTION;", "COMMIT;"))
 
     def test_armor_rule_matches_the_server_with_and_without_the_update(self) -> None:

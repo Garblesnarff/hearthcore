@@ -81,6 +81,7 @@ class Member:
     skill_max: dict[int, int] = field(default_factory=dict)
     armor: tuple[str, ...] = ("best",)            # bots only: AiPlayerbot.Companion.ArmorTypes.<Name>
     bags: list[int] = field(default_factory=list)  # equipped bag items
+    online: bool = True
 
 
 @dataclass
@@ -483,7 +484,7 @@ def fetch_state(run_sql: Callable[[str], list[list[Any]]], guild_id: int, recipe
                 teaches: dict[int, int]) -> dict[str, Any]:
     owners = ",".join(f"'{a}'" for a in OWNER_ACCOUNTS)
     people = run_sql(f"""
-        SELECT c.guid, c.name, c.class, c.race, c.level, a.username IN ({owners})
+        SELECT c.guid, c.name, c.class, c.race, c.level, a.username IN ({owners}), c.online
         FROM characters c
         JOIN acore_auth.account a ON a.id = c.account
         LEFT JOIN guild_member gm ON gm.guid = c.guid AND gm.guildid = {int(guild_id)}
@@ -491,7 +492,7 @@ def fetch_state(run_sql: Callable[[str], list[list[Any]]], guild_id: int, recipe
     """)
     members = {
         int(r[0]): Member(int(r[0]), r[1], int(r[2]), int(r[3]), int(r[4]), _role_for(r[1]),
-                          {}, set(), {}, {}, owner=str(r[5]) == "1")
+                          {}, set(), {}, {}, owner=str(r[5]) == "1", online=str(r[6]) == "1")
         for r in people if int(r[2]) in CLASS_ID_TO_NAME
     }
     guids = _ids(members)
