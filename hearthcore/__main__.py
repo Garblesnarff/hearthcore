@@ -48,6 +48,10 @@ def main():
     rep.add_argument("--plan-id", type=int, default=1)
 
     commands.add_parser("supply-report", help="Compute 40-char Classic (1-300) profession material deficits vs Guild Bank")
+    recap = commands.add_parser("adventure-recap", help="Short read-aloud recap of recorded events (read-only)")
+    recap.add_argument("--who", action="append", required=True, help="Character name (repeatable)")
+    recap.add_argument("--hours", type=int, default=24)
+    recap.add_argument("--sentences", type=int, default=6)
 
     qm = commands.add_parser("quartermaster-tick", help="Run Claude Guild Quartermaster to plan 12+ orders & bank requests")
     qm.add_argument("--provider", choices=("anthropic", "fallback"), default="anthropic")
@@ -188,6 +192,13 @@ def main():
                 skip_db=args.skip_db,
             )
             print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+
+        if args.command == "adventure-recap":
+            from .lantern import adventure_recap
+            from .provider import load_env
+            load_env()
+            print(adventure_recap(args.who, hours=args.hours, limit=args.sentences))
             return 0
 
         if args.command == "supply-report":
