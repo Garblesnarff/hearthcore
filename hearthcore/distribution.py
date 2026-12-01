@@ -193,7 +193,8 @@ def need_order_statements(orders: list[dict[str, Any]], sql_esc, now: int) -> li
             "WHERE (SELECT COUNT(*) FROM (SELECT id FROM companion_work_orders WHERE status IN ('open', 'claimed') "
             "AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%') "
             f"AS open_cnt) < {MAX_OPEN_ORDERS_WITH_NEEDS} AND NOT EXISTS (SELECT 1 FROM (SELECT item_entry FROM "
-            f"companion_work_orders WHERE status IN ('open', 'claimed')) AS open_items WHERE item_entry = {entry});"
+            f"companion_work_orders WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' "
+            f"AND story NOT LIKE '%[Mats]%') AS open_items WHERE item_entry = {entry});"
         )
         stmts.append("SET @qm_need_added = @qm_need_added + ROW_COUNT();")
     stmts += ["SELECT @qm_need_added;", "COMMIT;"]

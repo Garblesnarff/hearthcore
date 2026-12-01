@@ -156,9 +156,17 @@ def plan_glyph_orders(members: list[Member], recipes: dict[int, Recipe], items: 
                       active: list[dict[str, Any]],
                       bank_rows: list[tuple[int, int]] = ()) -> list[dict[str, Any]]:
     """Glyphs for companions with an unlocked empty socket. glyph_info: item -> (glyph id, 0 major / 1 minor)."""
-    in_bank: dict[int, int] = {}
+    promised: dict[int, int] = {}
+    for order in active:
+        if order.get("in_bank"):
+            promised[order["item_entry"]] = promised.get(order["item_entry"], 0) + 1
+    spare: dict[int, list[int]] = {}             # glyph item -> tabs holding a copy nobody is waiting for
     for entry, tab in bank_rows:
-        in_bank.setdefault(entry, tab)
+        if promised.get(entry, 0):
+            promised[entry] -= 1
+        else:
+            spare.setdefault(entry, []).append(tab)
+    in_bank = {entry: tabs for entry, tabs in spare.items() if tabs}
     craftable: dict[int, Member] = {}
     for recipe in recipes.values():
         if recipe.product not in glyph_info:
@@ -180,7 +188,7 @@ def plan_glyph_orders(members: list[Member], recipes: dict[int, Recipe], items: 
             if not empty:
                 continue
             mine = [e for e, (glyph, k) in glyph_info.items()
-                    if k == kind and (e in in_bank or (e in craftable and craftable[e].guid != wearer.guid))
+                    if k == kind and (in_bank.get(e) or (e in craftable and craftable[e].guid != wearer.guid))
                     and glyph not in socketed and items[e].item_subclass == wearer.class_id
                     and items[e].required_level <= wearer.level and not wearer.held.get(e)]
             if kind == 0:
@@ -191,9 +199,9 @@ def plan_glyph_orders(members: list[Member], recipes: dict[int, Recipe], items: 
             if not mine or any((wearer.guid, e) in asked for e in mine):
                 continue
             entry = mine[0]
-            if entry in in_bank:
+            if in_bank.get(entry):
                 out.append(_order(wearer, entry, items[entry].name, 1, f"{GEAR_TAG} glyph {BANK_NOTE}",
-                                  tab=in_bank.pop(entry)))
+                                  tab=in_bank[entry].pop(0)))
             else:
                 out.append(_order(wearer, entry, items[entry].name, 1, f"{GEAR_TAG} glyph for an empty socket",
                                   crafter=craftable[entry].name, skill=INSCRIPTION))
@@ -214,6 +222,8 @@ def plan_craft_orders(suggestions: list[Suggestion], glyph_orders: list[dict[str
     wanted: list[tuple[tuple, dict[str, Any]]] = []
     for s in suggestions:
         if s.later or s.unsure or s.how != "known" or s.item.bonding == 1 or bank.get(s.item.entry):
+            continue
+        if s.crafter == s.wearer:          # the server refuses an order filled by its own requester
             continue
         if s.replaces and s.replaces.item_level > s.item.item_level:
             continue
@@ -471,9 +481,10 @@ def statements(plan: dict[str, Any], sql_esc, now: int) -> list[str]:
     for order, in_bank in rows:
         guid, entry, quantity = int(order["requester_guid"]), int(order["item_entry"]), int(order["quantity"])
         done = quantity if in_bank else 0
-        # Only a materials order names who serves it; craft orders are claimed by whoever makes the item.
+        # Only a materials order reserves who serves it (the guid). A craft order records the planned crafter's name,
+        # for the per-crafter limits; whoever makes the item claims it.
         holder = int(order.get("crafter_guid", 0))
-        holder_name = sql_esc(order.get("crafter", "")) if holder else ""
+        holder_name = "" if in_bank else sql_esc(order.get("crafter", ""))
         tab = int(order.get("tab", 255)) if in_bank else 255
         stmts.append(
             "INSERT INTO companion_work_orders (requester_guid, requester_name, crafter_guid, crafter_name, "

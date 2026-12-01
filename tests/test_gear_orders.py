@@ -92,6 +92,13 @@ class GearOrderTests(unittest.TestCase):
         found = plan_glyph_orders([wren, mage, glyphed, low], recipes, items, {900: (318, 0)},
                                   {3: (5, 0, 0, 0, 0, 0)}, [])
         self.assertEqual([o["requester_name"] for o in found], ["Mage"])
+        # One bank copy is promised once, also across runs.
+        other = member(5, "Other", level=16)
+        found = plan_glyph_orders([mage, other], {}, items, {900: (318, 0)}, {}, [], [(900, 1)])
+        self.assertEqual(len(found), 1)
+        held = [{"requester_guid": found[0]["requester_guid"], "item_entry": 900, "status": "delivered",
+                 "in_bank": True}]
+        self.assertEqual(plan_glyph_orders([mage, other], {}, items, {900: (318, 0)}, {}, held, [(900, 1)]), [])
 
     def test_materials_come_from_other_companions(self) -> None:
         recipe = Recipe(100, 755, "ring", product=1, reagents=((20, 4),))

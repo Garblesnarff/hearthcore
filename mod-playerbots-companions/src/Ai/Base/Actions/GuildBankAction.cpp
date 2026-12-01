@@ -1049,7 +1049,8 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
         c.isGlyph = true;
         // Only a glyph set aside for this companion, and not while another glyph waits in its bags.
         c.glyphFits = assigned && CompanionBrain::GlyphSlotFor(bot, proto) >= 0 &&
-                      !CountCarried(bot, [](ItemTemplate const* held) { return held->Class == ITEM_CLASS_GLYPH; });
+                      !CountCarried(bot, [&](ItemTemplate const* held)
+                          { return held->Class == ITEM_CLASS_GLYPH && held->SubClass == bot->getClass(); });
     }
     else if (proto->Class == ITEM_CLASS_RECIPE)
     {

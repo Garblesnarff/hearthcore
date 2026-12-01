@@ -323,10 +323,11 @@ std::string BuildWorkOrderUpdateSql(CompanionWorkOrderLogic::ActionResult const&
             "UPDATE companion_work_orders SET crafter_guid = {}, crafter_name = '{}', attempt_id = {}, "
             "produced_qty = {}, transferred_qty = {}, received_qty = {}, delivery_tab = {}, status = '{}', "
             "revision = {}, updated_at = {} "
-            "WHERE id = {} AND status = 'open' AND crafter_guid = 0 AND revision = {}",
+            // A materials order is inserted open and already naming its holder.
+            "WHERE id = {} AND status = 'open' AND (crafter_guid = 0 OR crafter_guid = {}) AND revision = {}",
             wo.crafterGuid, SqlEsc(wo.crafterName), wo.attemptId, wo.producedQty, wo.transferredQty,
             wo.receivedQty, static_cast<uint32>(wo.deliveryTab), SqlEsc(wo.status), wo.revision, nowSec,
-            wo.id, res.expectedRevision);
+            wo.id, wo.crafterGuid, res.expectedRevision);
     }
     return Acore::StringFormat(
         "UPDATE companion_work_orders SET produced_qty = {}, transferred_qty = {}, received_qty = {}, "
@@ -709,10 +710,12 @@ void CompanionLife::ReloadAll()
             } while (res->NextRow());
         };
         loadQuery("`status` IN ('open', 'claimed')", "");
-        loadQuery("`status` NOT IN ('open', 'claimed') AND `story` NOT LIKE '%[Gear]%'", "LIMIT 25");
-        // Delivered gear stays reserved for its wearer for 48 hours, however many orders finish after it.
-        loadQuery("`status` = 'delivered' AND `story` LIKE '%[Gear]%' AND `updated_at` > UNIX_TIMESTAMP() - 172800",
-                  "");
+        loadQuery("`status` NOT IN ('open', 'claimed') AND `story` NOT LIKE '%[Gear]%' AND "
+                  "`story` NOT LIKE '%[Mats]%'", "LIMIT 25");
+        // Delivered gear and materials stay reserved for their requester for 48 hours, however many orders finish
+        // after them.
+        loadQuery("`status` = 'delivered' AND (`story` LIKE '%[Gear]%' OR `story` LIKE '%[Mats]%') AND "
+                  "`updated_at` > UNIX_TIMESTAMP() - 172800", "");
     }
 
     uint32 const now = NowSec();

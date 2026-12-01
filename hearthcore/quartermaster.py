@@ -549,7 +549,7 @@ def apply_quartermaster_plan(
             f"SELECT {int(req_guid)}, '{_sql_esc(req_name)}', 0, '', {entry}, "
             f"'{_sql_esc(wo['name'])}', {qty}, '{_sql_esc(story)}', 'open', {now}, {now} FROM DUAL "
             f"WHERE (SELECT COUNT(*) FROM (SELECT id FROM companion_work_orders WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%') AS open_cnt) < {int(target_open_orders)} "
-            f"AND NOT EXISTS (SELECT 1 FROM (SELECT item_entry FROM companion_work_orders WHERE status IN ('open', 'claimed')) AS open_items WHERE item_entry = {entry});"
+            f"AND NOT EXISTS (SELECT 1 FROM (SELECT item_entry FROM companion_work_orders WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%') AS open_items WHERE item_entry = {entry});"
         )
         stmts.append("SET @qm_orders_added = @qm_orders_added + ROW_COUNT();")
 
