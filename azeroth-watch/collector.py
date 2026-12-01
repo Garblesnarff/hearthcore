@@ -46,6 +46,7 @@ PLAYERBOTS_LOG = os.path.join(LOG_DIR, "Playerbots.log")
 LIVE_POS_FILE = os.path.join(LOG_DIR, "live_positions.json")
 AI_PLANS_FILE = os.path.join(_HC_ROOT, "runtime/active_plans.json")
 AI_QM_FILE = os.path.join(_HC_ROOT, "runtime/quartermaster.json")
+GEAR_PLAN_FILE = os.path.join(_HC_ROOT, "runtime/gear_plan.json")
 AI_P2_SHADOW_FILE = os.path.join(_HC_ROOT, "runtime/phase2_shadow.json")
 AI_P2_READY_FILE = os.path.join(_HC_ROOT, "runtime/phase2_readiness.json")
 AI_BRAIN_DB = os.path.join(_HC_ROOT, "runtime/brain.db")
@@ -116,6 +117,16 @@ def _unescape_mysql_field(field: str) -> str:
             out.append(ch)
             i += 1
     return "".join(out)
+
+
+def _read_gear_plan() -> Dict[str, Any]:
+    """The Quartermaster's latest gear plan (runtime/gear_plan.json); empty when there is none or it is unreadable."""
+    try:
+        with open(GEAR_PLAN_FILE, "r", encoding="utf-8") as handle:
+            plan = json.load(handle)
+        return plan if isinstance(plan, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 class PersistentMySQLPipe:
@@ -1482,6 +1493,8 @@ class AzerothCollector:
             "ledger": ledger,
             "events": events,
             "work_orders": work_orders,
+            "order_board": self._order_board(),
+            "gear_plan": _read_gear_plan(),
             "relationships": relationships,
             "shifts": shifts,
             "world_zones": world_zones,
@@ -1493,6 +1506,24 @@ class AzerothCollector:
         with self._lock:
             self._state = snapshot
             self._version += 1
+
+    def _order_board(self) -> List[Dict[str, Any]]:
+        """Every live work order plus the ones finished in the last two days, for the Work Orders tab."""
+        rows = self.db.query("""
+            SELECT id, requester_name, crafter_name, item_name, quantity, produced_qty, received_qty, story, status,
+                   created_at, updated_at
+            FROM acore_characters.companion_work_orders
+            WHERE status IN ('open', 'claimed') OR updated_at > UNIX_TIMESTAMP() - 172800
+            ORDER BY FIELD(status, 'claimed', 'open', 'delivered', 'expired'), updated_at DESC LIMIT 80
+        """)
+        return [
+            {
+                "id": int(r[0]), "requester": r[1], "crafter": r[2], "item": r[3], "qty": int(r[4]),
+                "made": int(r[5]), "received": int(r[6]), "story": r[7], "status": r[8],
+                "created_at": int(r[9]), "updated_at": int(r[10]),
+            }
+            for r in rows
+        ]
 
     def _project(self, box: Dict[str, Any], x: float, y: float) -> Optional[Tuple[float, float]]:
         dx = box["left"] - box["right"]

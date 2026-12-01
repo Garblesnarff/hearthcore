@@ -388,7 +388,8 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
                 "slot": s.slot, "gain": s.gain, "level": s.item.required_level, "later": s.later,
                 "learn": s.how != "known", "farm": named(farm), "buy": named(buy)}
 
-    return {"generated_at": now, "bank_assignments": assignments, "craft_orders": crafts,
+    return {"generated_at": now, "owners": sorted(m.name for m in members if m.owner),
+            "bank_assignments": assignments, "craft_orders": crafts,
             "material_orders": materials, "owner_can_make": [for_owner(s) for s in mine]}
 
 

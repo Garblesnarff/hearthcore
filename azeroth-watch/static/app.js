@@ -87,6 +87,15 @@
     else if (e.key === "2") switchView("vault");
     else if (e.key === "3") switchView("roster");
     else if (e.key === "4") switchView("brain");
+    else if (e.key === "5") switchView("orders");
+  });
+
+  document.querySelectorAll("[data-ofilter]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.orderFilter = b.dataset.ofilter;
+      document.querySelectorAll("[data-ofilter]").forEach((o) => o.classList.toggle("active", o === b));
+      if (state.data) render(state.data);
+    });
   });
 
   $("vault-search").addEventListener("input", (e) => {
@@ -1383,6 +1392,82 @@
     setHtmlIfChanged($("brain-history-list"), histHtml);
   }
 
+  function orderKind(story) {
+    const s = story || "";
+    if (s.includes("[Gear]")) return s.includes("guild bank") ? "Bank gear" : s.includes("glyph") ? "Glyph" : "Gear";
+    if (s.includes("[Mats]")) return "Materials";
+    if (s.includes("[P1 Supply]")) return "Supply";
+    if (s.includes("[P2 Buff]")) return "Buff";
+    if (s.includes("[Need]")) return "Need";
+    return "Order";
+  }
+
+  function ageText(ts) {
+    const mins = Math.max(0, Math.floor((Date.now() / 1000 - ts) / 60));
+    if (mins < 60) return `${mins}m`;
+    return mins < 2880 ? `${Math.floor(mins / 60)}h` : `${Math.floor(mins / 1440)}d`;
+  }
+
+  function stackItem(title, badge, detail) {
+    return `<div class="stack-item"><div style="display:flex;justify-content:space-between;gap:8px">
+      <b>${esc(title)}</b>${badge ? `<span class="act-badge">${esc(badge)}</span>` : ""}</div>
+      <div class="muted">${esc(detail)}</div></div>`;
+  }
+
+  function renderOrdersView(d) {
+    const board = d.order_board || [];
+    const plan = d.gear_plan || {};
+    const owners = plan.owners || [];
+    const live = (w) => w.status === "open" || w.status === "claimed";
+    const filter = state.orderFilter || "active";
+    const shown = board.filter((w) => {
+      if (filter === "done") return !live(w);
+      if (filter === "gear") return /\[Gear\]/.test(w.story);
+      if (filter === "mats") return /\[Mats\]/.test(w.story);
+      return live(w);
+    });
+    $("orders-count").textContent = shown.length;
+    setHtmlIfChanged($("orders-tbody"), shown.length
+      ? shown.map((w) => `<tr>
+          <td><span class="act-badge">${esc(orderKind(w.story))}</span></td>
+          <td title="${esc(w.story)}">${esc(w.item)} ×${w.qty}</td>
+          <td class="num">${w.made}/${w.qty}</td>
+          <td>${esc(w.requester)}</td>
+          <td>${esc(w.crafter || "unclaimed")}</td>
+          <td>${esc(w.status)}</td>
+          <td class="num">${ageText(w.created_at)}</td>
+        </tr>`).join("")
+      : `<tr><td colspan="7" class="muted">Nothing here.</td></tr>`);
+
+    const mine = [];
+    board.filter((w) => live(w) && owners.includes(w.requester)).forEach((w) => {
+      mine.push(stackItem(`${w.item} ×${w.qty}`, "coming to you", `${w.requester}: ${w.made}/${w.qty} ready${w.crafter ? " from " + w.crafter : ""}`));
+    });
+    const makes = plan.owner_can_make || [];
+    const groups = [["You can make now", makes.filter((m) => !m.later && !m.learn)],
+      ["After training or learning a pattern", makes.filter((m) => !m.later && m.learn)],
+      ["Within a couple of levels", makes.filter((m) => m.later)]];
+    groups.forEach(([label, list]) => {
+      if (!list.length) return;
+      mine.push(`<div class="orders-group">${esc(label)}</div>`);
+      list.slice(0, 25).forEach((m) => {
+        const need = [m.farm.length ? "farm " + m.farm.join(", ") : "", m.buy.length ? "buy " + m.buy.join(", ") : ""]
+          .filter(Boolean).join("; ") || "materials in hand or in the guild bank";
+        mine.push(stackItem(`${m.item} for ${m.wearer}`, `+${m.gain}`, `${m.crafter} · ${m.slot}${m.later ? " · level " + m.level : ""} · ${need}`));
+      });
+    });
+    $("orders-mine-badge").textContent = makes.length;
+    setHtmlIfChanged($("orders-mine"), mine.join("") || `<div class="empty-note">No gear plan yet.</div>`);
+
+    $("orders-plan-age").textContent = plan.generated_at ? `plan ${ageText(plan.generated_at)} old` : "";
+    $("orders-plan-state").textContent = plan.generated_at && !plan.enabled ? "preview: not being ordered yet" : "";
+    const next = [];
+    (plan.bank_assignments || []).forEach((o) => next.push(stackItem(`${o.name} → ${o.requester_name}`, "bank gear", "Waiting in the guild bank")));
+    (plan.craft_orders || []).forEach((o) => next.push(stackItem(`${o.name} → ${o.requester_name}`, "craft", `${o.crafter} makes it`)));
+    (plan.material_orders || []).forEach((o) => next.push(stackItem(`${o.name} ×${o.quantity} → ${o.requester_name}`, "materials", "From companions who hold it")));
+    setHtmlIfChanged($("orders-next"), next.join("") || `<div class="empty-note">Nothing planned.</div>`);
+  }
+
   function render(d) {
     if (d && typeof d.view_mode === "string") {
       const nextAuth = d.view_mode === "admin";
@@ -1396,6 +1481,7 @@
     else if (state.view === "vault") renderVaultView(d);
     else if (state.view === "roster") renderRosterView(d);
     else if (state.view === "brain") renderBrainView(d);
+    else if (state.view === "orders") renderOrdersView(d);
   }
 
   let sseSource = null;

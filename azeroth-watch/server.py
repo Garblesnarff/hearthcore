@@ -108,6 +108,8 @@ PUBLIC_TOP_KEYS = (
     "ledger",
     "events",
     "work_orders",
+    "order_board",
+    "gear_plan",
     "relationships",
     "shifts",
     "world_zones",
