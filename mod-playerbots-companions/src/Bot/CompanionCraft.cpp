@@ -746,6 +746,9 @@ uint32 CompanionCraft::BankAvailable(Player* bot, uint32 entry)
 
     uint32 const low = bot->GetGUID().GetCounter();
     uint32 const now = NowSec();
+    // Stock promised to another companion's work order will not be handed out: do not plan with it.
+    uint32 const promised = CompanionLife::ReservedBankQty(entry, low);
+    total = total > promised ? total - promised : 0;
     uint32 reserved = 0;
     std::lock_guard<std::mutex> lock(gMutex);
     for (auto const& [other, st] : gBots)

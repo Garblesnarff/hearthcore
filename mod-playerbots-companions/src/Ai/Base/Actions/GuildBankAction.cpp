@@ -1260,6 +1260,7 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
         gHasPickupUntilSec.erase(low);
     }
 
+    std::unordered_map<uint32, uint32> takenThisVisit;   // the snapshot does not change during the visit
     uint32 recipes = 0;
     uint32 bags = 0;
     uint32 gear = 0;
@@ -1301,7 +1302,14 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
         else if (kind == CompanionBankPickup::Kind::Ammo)
             carried = CountCarried(bot, [&](ItemTemplate const* held)
                 { return held->Class == ITEM_CLASS_PROJECTILE && held->SubClass == slotProto->SubClass; });
-        uint32 const take = CompanionBankPickup::TakeCount(kind, carried, bankSlot.count);
+        uint32 take = CompanionBankPickup::TakeCount(kind, carried, bankSlot.count);
+        // Never more than what is left after other companions' reservations.
+        if (uint32 const reserved = CompanionLife::ReservedBankQty(bankSlot.entry, low))
+        {
+            uint32 const stock = static_cast<uint32>(CompanionDuty::BankStock(bot->GetGuildId(), bankSlot.entry));
+            uint32 const held = reserved + takenThisVisit[bankSlot.entry];
+            take = std::min(take, stock > held ? stock - held : 0u);
+        }
         if (!take)
             continue;
 
@@ -1346,6 +1354,7 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
                      returned ? "succeeded" : "FAILED");
             continue;
         }
+        takenThisVisit[bankSlot.entry] += item->GetCount();
         CompanionDuty::RecordLedger(low, "withdraw", bankSlot.entry, item->GetCount(), bankSlot.tab, "bank pickup");
 
         if (kind == CompanionBankPickup::Kind::Recipe)

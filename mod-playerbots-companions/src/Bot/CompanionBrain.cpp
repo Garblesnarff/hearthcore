@@ -758,8 +758,9 @@ bool CompanionBrain::WouldStash(ItemTemplate const* proto)
 {
     if (!IsStorableSupply(proto))
         return false;
-    // Strict policy stores white-or-lower trade goods (see ClassifyItem); other rarer supplies stay in the guild bank.
-    return !sPlayerbotAIConfig.companionBankStrictPolicy ||
+    // Strict policy stores white-or-lower trade goods and any surplus of a bank-wanted supply (see ClassifyItem);
+    // other rarer supplies stay in the guild bank.
+    return !sPlayerbotAIConfig.companionBankStrictPolicy || IsBankWantedItem(proto) ||
            (proto->SellPrice > 0 && proto->Class == ITEM_CLASS_TRADE_GOODS && proto->Quality <= ITEM_QUALITY_NORMAL);
 }
 

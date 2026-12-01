@@ -675,7 +675,9 @@ bool ConsumableWaiting(Player* bot)
         return false;
     bool waiting = false;
     for (auto const& [entry, wanted] : CompanionClass::WantedConsumables(bot))
-        if (wanted && !bot->HasItemCount(entry, 1) && CompanionDuty::BankStock(guildId, entry) > 0)
+        if (wanted && !bot->HasItemCount(entry, 1) &&
+            static_cast<uint64>(CompanionDuty::BankStock(guildId, entry)) >
+                CompanionLife::ReservedBankQty(entry, bot->GetGUID().GetCounter()))
             waiting = true;
     if (!waiting)
         return false;
@@ -1319,7 +1321,8 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     // If AutoOrganize is on and the guild bank is >= 85% full with purgeable clutter, boost bankNeed so a companion
     // visits the bank to pull junk and vendor it.
     if (bankOk && bankNeed < 75.0f && sPlayerbotAIConfig.companionBankAutoOrganize && IsBankClearer(bot) &&
-        bot->GetFreeInventorySpace() >= 3)
+        bot->GetFreeInventorySpace() >= 3 && HasEmptyBankSlot(bot) &&
+        GuildBankAction::OrganizeDue(bot->GetGuildId()))
     {
         std::vector<CompanionDuty::BankTabUsage> bTabs;
         std::vector<CompanionDuty::BankSlot> bSlots;
@@ -1337,7 +1340,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
                     if (!g || !g->MemberHasTabRights(bot->GetGUID(), s.tab, GUILD_BANK_RIGHT_VIEW_TAB))
                         continue;
                     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(s.entry);
-                    if (proto && CompanionBrain::IsStorableSupply(proto) && !CompanionBrain::IsBankWantedItem(proto) &&
+                    if (proto && CompanionBrain::WouldStash(proto) && !CompanionBrain::IsBankWantedItem(proto) &&
                         !CompanionBankPickup::NeverPurge(proto->Class, proto->Quality, proto->TotemCategory != 0))
                     {
                         bankNeed = 75.0f;
