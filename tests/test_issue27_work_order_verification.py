@@ -305,6 +305,27 @@ int main()
         assert(!tr.ReceivedByMail(10, 118, 2020));
     }
 
+    // A finished guild order pays no travel cost for its bank trip; a part-made one does.
+    {
+        OrderState wo = MakeOpenOrder(904, 10, 118, 5);
+        wo.story = "Aldric: [P1 Supply] vault is empty";
+        wo.status = "claimed";
+        wo.producedQty = 4;
+        assert(!IsReadyBankDelivery(wo));
+        wo.producedQty = 5;
+        wo.transferredQty = 3;
+        assert(IsReadyBankDelivery(wo));
+        wo.transferredQty = 5;
+        assert(!IsReadyBankDelivery(wo));
+        wo.transferredQty = 3;
+        wo.story = "Brannoc: [Need] none carried";
+        assert(!IsReadyBankDelivery(wo));
+        // 140 need, bank far enough for the full travel cost of 100, against a quest holding 93 with margin 20.
+        assert(DeliveryTripScore(140.0f, 1.0f, 100.0f, 1.0f, false, 2100.0f) < 113.0f);
+        assert(DeliveryTripScore(140.0f, 1.0f, 100.0f, 1.0f, true, 2100.0f) > 113.0f);
+        assert(DeliveryTripScore(140.0f, 1.0f, 100.0f, 1.0f, true, 9000.0f) < 113.0f);
+    }
+
     std::cout << "ALL_ISSUE27_CPP_TESTS_PASSED\n";
     return 0;
 }

@@ -143,7 +143,7 @@ public:
     static std::vector<MailDelivery> PendingMailDeliveries(uint32 crafterGuid);
     static bool PendingDeliveryIsBankRouted(uint32 crafterGuid, uint32 itemEntry);
     // The crafter carries finished items of a guild stock order.
-    static bool HasBankDeliveryWaiting(Player* crafter);
+    static bool HasBankDeliveryWaiting(Player* crafter, bool* ready = nullptr);
     static bool ReceivedByMail(uint32 requesterGuid, uint32 itemEntry);
     static bool IsGuildBankTransferable(ItemTemplate const* proto);
     static bool RequesterCanAccessBankTab(Guild const* guild, uint32 crafterGuid, uint32 itemEntry, uint8 bankTab);
