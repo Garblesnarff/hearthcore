@@ -275,7 +275,7 @@ uint32 HunterAmmoSubclass(Player* bot)
     }
 }
 
-uint32 TaxKeepGold() { return sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 50, false); }
+uint32 TaxKeepGold() { return sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 65, false); }
 
 // Guild money is shared state, so the deposit runs on the world thread.
 class CompanionTaxOperation : public PlayerbotOperation
@@ -792,7 +792,7 @@ bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint3
                 continue;
             // Surplus is stored, never sold: only crafting supplies leave the guild bank, and only while the clearer's
             // own bank has room for them.
-            if (!CompanionBrain::IsStorableSupply(proto) || !HasPersonalBankSpace(bot))
+            if (!CompanionBrain::WouldStash(proto) || !HasPersonalBankSpace(bot))
                 continue;
             if (bot->GetFreeInventorySpace() <= 2)
                 break;
@@ -923,6 +923,11 @@ uint32 GuildBankAction::WithdrawForCompanion(uint32 entry, uint32 count, char co
     std::vector<CompanionDuty::BankSlot> slots;
     if (!CompanionDuty::BankSnapshot(guildId, tabs, slots))
         return 0;
+    if (uint32 const reserved = CompanionLife::ReservedBankQty(entry, bot->GetGUID().GetCounter()))
+    {
+        uint32 const stock = static_cast<uint32>(CompanionDuty::BankStock(guildId, entry));
+        count = std::min(count, stock > reserved ? stock - reserved : 0u);
+    }
 
     uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
     uint32 moved = 0;
@@ -979,6 +984,16 @@ uint32 GuildBankAction::WithdrawForCompanion(uint32 entry, uint32 count, char co
     return moved;   // the caller invalidates the bank snapshot after its last move
 }
 
+namespace
+{
+bool ReservedForOthers(Player* bot, uint32 entry)
+{
+    uint32 const reserved = CompanionLife::ReservedBankQty(entry, bot->GetGUID().GetCounter());
+    return reserved && bot->GetGuildId() &&
+           static_cast<uint64>(CompanionDuty::BankStock(bot->GetGuildId(), entry)) <= reserved;
+}
+}  // namespace
+
 uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
 {
     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(bankSlot.entry);
@@ -998,6 +1013,9 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
         return static_cast<uint8>(CompanionBankPickup::Kind::None);
     c.canUse = bot->BotCanUseItem(proto) == EQUIP_ERR_OK;
     if (!c.canUse)
+        return static_cast<uint8>(CompanionBankPickup::Kind::None);
+    // Whatever the kind, stock set aside for other companions is left for them.
+    if (ReservedForOthers(bot, proto->ItemId))
         return static_cast<uint8>(CompanionBankPickup::Kind::None);
 
     if (tool)
@@ -1030,14 +1048,6 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
         return static_cast<uint8>(CompanionBankPickup::Decide(c));
     }
     uint32 const low = bot->GetGUID().GetCounter();
-    // Gear and glyphs set aside for other companions are left for them.
-    if (gear || proto->Class == ITEM_CLASS_GLYPH)
-    {
-        uint32 const reserved = CompanionLife::ReservedBankQty(proto->ItemId, low);
-        if (reserved && bot->GetGuildId() &&
-            static_cast<uint64>(CompanionDuty::BankStock(bot->GetGuildId(), proto->ItemId)) <= reserved)
-            return static_cast<uint8>(CompanionBankPickup::Kind::None);
-    }
     bool const assigned = CompanionLife::GearForRequester(low, proto->ItemId);
     // Several bags of one entry are normal; one recipe or one piece of gear is enough.
     c.alreadyHolds = proto->Class != ITEM_CLASS_CONTAINER && bot->HasItemCount(bankSlot.entry, 1);

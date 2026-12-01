@@ -754,6 +754,15 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     return ItemClass::KEEP;
 }
 
+bool CompanionBrain::WouldStash(ItemTemplate const* proto)
+{
+    if (!IsStorableSupply(proto))
+        return false;
+    // Strict policy stores white-or-lower trade goods (see ClassifyItem); other rarer supplies stay in the guild bank.
+    return !sPlayerbotAIConfig.companionBankStrictPolicy ||
+           (proto->SellPrice > 0 && proto->Class == ITEM_CLASS_TRADE_GOODS && proto->Quality <= ITEM_QUALITY_NORMAL);
+}
+
 bool CompanionBrain::IsStorableSupply(ItemTemplate const* proto)
 {
     return proto && (proto->Class == ITEM_CLASS_TRADE_GOODS || proto->Class == ITEM_CLASS_GEM ||

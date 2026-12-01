@@ -380,11 +380,19 @@ void SetLeadIcon(Group* group, Player* lead, uint8 icon, ObjectGuid targetGuid, 
         localState->botPlacedIcon[icon] = targetGuid;
         return;
     }
-    if (!sPlayerbotAIConfig.companionLeadKillOrder)
-        return;
+    // Recorded with kill order off too: the pull moves only a skull the lead itself placed.
     uint32 const gid = group->GetGUID().GetCounter();
     std::lock_guard<std::mutex> lock(gStateMutex);
     gKillOrders[gid].botPlacedIcon[icon] = targetGuid;
+}
+
+bool LeadPlacedIcon(Group* group, uint8 icon, ObjectGuid targetGuid)
+{
+    if (!group || icon >= 8)
+        return false;
+    std::lock_guard<std::mutex> lock(gStateMutex);
+    auto it = gKillOrders.find(group->GetGUID().GetCounter());
+    return it != gKillOrders.end() && it->second.botPlacedIcon[icon] == targetGuid;
 }
 
 bool IsCastingHeal(Unit* unit)
@@ -1855,6 +1863,9 @@ bool SkullNeedsReplacing(PlayerbotAI* botAI, Group* group)
     if (!unit || !unit->IsAlive() || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId())
         return true;
     if (EngagedWithGroup(unit, group))
+        return false;
+    // A living target marked by somebody else (the owner) stays marked; only the lead's own skull is moved on.
+    if (!LeadPlacedIcon(group, CompanionLead::SKULL_ICON, guid))
         return false;
     return !IsPullable(bot, unit) || PullBlocked(bot, unit);
 }

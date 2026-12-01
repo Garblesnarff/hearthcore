@@ -420,12 +420,14 @@ bool BankNeedsClearing(Player* bot)
     if (used * 100 < tabs.size() * GUILD_BANK_MAX_SLOTS * 95)
         return false;
     std::unordered_map<uint32, uint64> stock;
+    Guild* const guild = sGuildMgr->GetGuildById(bot->GetGuildId());
     for (CompanionDuty::BankSlot const& slot : slots)
-        stock[slot.entry] += slot.count;
+        if (guild && guild->MemberHasTabRights(bot->GetGUID(), slot.tab, GUILD_BANK_RIGHT_VIEW_TAB))
+            stock[slot.entry] += slot.count;
     for (auto const& [entry, count] : stock)
     {
         ItemTemplate const* proto = sObjectMgr->GetItemTemplate(entry);
-        if (!proto || !CompanionBrain::IsStorableSupply(proto))
+        if (!proto || !CompanionBrain::WouldStash(proto))
             continue;
         uint32 requested = 0;
         CompanionBrain::IsRequestedMat(entry, &requested);
@@ -1282,6 +1284,10 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     float margin = CompanionBrain::Weight(low, "switch_margin", CompanionBrain::DutyDefault("switch_margin"));
     float activity = CompanionBrain::Weight(low, "activity", CompanionBrain::DutyDefault("activity"));
 
+    // Use any learnable recipe already carried when idle (stationary & unmounted). First: using an item can destroy
+    // it, so no bag item pointer may be held across this call.
+    GuildBankAction(botAI).LearnCarriedRecipe();
+
     // Bag need. Fullness: 0 at 50% used, 100 at 100%. Each SELL item adds 1 (cap 100). Each BANK item adds 5.
     std::vector<Item*> items;
     uint32 used = 0;
@@ -1354,7 +1360,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     // Guild tax due is a reason to visit too.
     if (bankSeen && bankNeed < CONSUMABLE_BANK_NEED &&
         CompanionBankPickup::TaxDue(bot->GetMoney(),
-                                    sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 50,
+                                    sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 65,
                                                                   false)) >=
             CompanionBankPickup::TAX_VISIT_GOLD * CompanionBankPickup::COPPER_PER_GOLD)
         bankNeed = CONSUMABLE_BANK_NEED;
@@ -1363,9 +1369,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     if (bankSeen && bankNeed < CONSUMABLE_BANK_NEED && ConsumableWaiting(bot))
         bankNeed = CONSUMABLE_BANK_NEED;
 
-    // Use any learnable recipe already carried when idle (stationary & unmounted); then check if the guild bank
-    // holds a recipe, bag or gear upgrade worth visiting for.
-    GuildBankAction(botAI).LearnCarriedRecipe();
+    // Check if the guild bank holds a recipe, bag or gear upgrade worth visiting for.
     if (bankSeen && bankNeed < PICKUP_BANK_NEED && GuildBankAction(botAI).HasPickup())
         bankNeed = PICKUP_BANK_NEED;
 

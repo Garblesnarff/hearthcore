@@ -90,6 +90,9 @@ public:
 
     // Crafting supplies (trade goods, gems, reagents): surplus goes to the personal bank.
     static bool IsStorableSupply(ItemTemplate const* proto);
+    // A supply that, once surplus, goes to a personal bank under the active policy. The guild bank organizer only
+    // takes out what this accepts, so nothing it pulls is left stuck in the bags.
+    static bool WouldStash(ItemTemplate const* proto);
     // The empty, unlocked glyph slot this companion could put the glyph in, or -1.
     static int32 GlyphSlotFor(Player* bot, ItemTemplate const* proto);
     // Equips a carried item now if the companion rules and the core allow it. World or map thread of the bot.
