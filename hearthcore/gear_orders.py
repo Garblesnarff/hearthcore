@@ -14,9 +14,11 @@ from .crafted_gear import (
     Member,
     Recipe,
     Suggestion,
+    bot_will_craft,
     bot_would_wear,
     dbc_dir,
     fetch_state,
+    knows,
     load_recipes,
     missing_materials,
     plan_bags,
@@ -242,9 +244,27 @@ def plan_craft_orders(suggestions: list[Suggestion], glyph_orders: list[dict[str
     return out
 
 
+# What a scribe mills for each pigment (Inscription levels 1-150).
+MILLED_FROM = {39151: (2447, 765, 2449), 39334: (785, 2450, 2452, 2453, 3820), 39338: (3355, 3369, 3356, 3357)}
+FOCUS_RUNS = 5               # crafts of a levelling recipe to gather for
+
+
+def focus_requests(members: list[Member], recipes: dict[int, Recipe]) -> list[tuple[Member, Recipe, int]]:
+    """Materials for the focus crafters' own levelling: jewellery and inscription recipes that still give skill."""
+    out = []
+    for crafter in sorted((m for m in members if m.name in FOCUS_CRAFTERS), key=lambda m: m.name):
+        usable = [r for r in recipes.values() if r.skill in (JEWELCRAFTING, INSCRIPTION) and r.reagents
+                  and knows(crafter, r) and bot_will_craft(crafter, r)]
+        # Closest to turning grey last: those give skill for longest.
+        for recipe in sorted(usable, key=lambda r: (-r.grey, r.spell)):
+            out.append((crafter, recipe, FOCUS_RUNS))
+    return out
+
+
 def plan_material_orders(requests: list[tuple], members: list[Member], recipes: dict[int, Recipe],
                          items: dict[int, CatalogItem], bank: dict[int, int], vendor: set[int],
-                         open_mats: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                         open_mats: list[dict[str, Any]],
+                         substitutes: dict[int, tuple[int, ...]] = MILLED_FROM) -> list[dict[str, Any]]:
     """[Mats] orders for what a crafter is missing and another companion holds.
 
     requests: (crafter, recipe) or (crafter, recipe, times), most wanted first.
@@ -265,8 +285,22 @@ def plan_material_orders(requests: list[tuple], members: list[Member], recipes: 
         for entry, count in farm.items():
             missing[(crafter.guid, entry)] = missing.get((crafter.guid, entry), 0) + count
 
-    out: list[dict[str, Any]] = []
+    def holders_of(entry: int, requester: int) -> list[Member]:
+        return [m for m in members if m.guid != requester and not m.owner and m.held.get(entry, 0)]
+
+    wanted: list[tuple[int, int, int]] = []
     for (guid, entry), count in missing.items():
+        if entry in substitutes and not holders_of(entry, guid):
+            # Nobody holds the pigment: ask for the herb that is held in the largest amount (milled five at a time).
+            herbs = [(sum(m.held[h] for m in holders_of(h, guid)), h) for h in substitutes[entry]]
+            have, herb = max(herbs)
+            if have:
+                wanted.append((guid, herb, max(5, (count * 2 + 4) // 5 * 5)))
+        else:
+            wanted.append((guid, entry, count))
+
+    out: list[dict[str, Any]] = []
+    for guid, entry, count in wanted:
         if len(open_mats) + len(out) >= MAX_OPEN_MATS:
             break
         holders = [m for m in members if m.guid != guid and not m.owner and m.held.get(entry, 0)]
@@ -375,7 +409,7 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
                                {m.name: m.guid for m in members})
 
     wanted_items = {o["item_entry"] for o in crafts} | {o["item_entry"] for o in gear if o["status"] != "delivered"}
-    requests: list[tuple[Member, Recipe]] = []
+    requests: list[tuple] = []
     for item in sorted(wanted_items):
         for recipe in recipes.values():
             if recipe.product != item:
@@ -392,6 +426,7 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
     bags = plan_bags(state, recipes)
     if bags.get("recipe"):       # bags first: the owner wants every companion carrying them
         requests.insert(0, (by_name[bags["crafter"]], bags["recipe"], bags["to_craft"]))
+    requests = focus_requests(members, recipes) + requests
     materials = plan_material_orders(requests, members, recipes, items, state["bank"], state["vendor"], open_mats)
 
     def for_owner(s: Suggestion) -> dict[str, Any]:

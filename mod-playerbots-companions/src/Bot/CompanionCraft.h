@@ -118,6 +118,7 @@ public:
         uint32 campfireSpell = 0;// known spell that summons the focus (0 = walk to a spawn)
         bool partyUse = false;   // bandage, food, potion, elixir, armor kit, sharpening stone, gem, ink, bar, ...
         bool smelting = false;
+        bool keepWhenGrey = false;   // ordered gear or a needed intermediate: finished even when grey
         // B8: an item-targeted spell (Milling, Prospecting): one cast per 5-stack of the material, the results come
         // from the loot window (milling_loot_template / prospecting_loot_template). product = 0.
         bool targetItem = false;

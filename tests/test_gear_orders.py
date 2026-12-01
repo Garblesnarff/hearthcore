@@ -8,6 +8,7 @@ from hearthcore.gear_ambition import CatalogItem
 from hearthcore.gear_orders import (
     BANK_NOTE,
     MAX_OPEN_FOCUS,
+    focus_requests,
     plan_bank_assignments,
     plan_craft_orders,
     plan_glyph_orders,
@@ -100,6 +101,18 @@ class GearOrderTests(unittest.TestCase):
         self.assertEqual([(o["requester_name"], o["item_entry"], o["quantity"]) for o in found], [("Wren", 20, 3)])
         self.assertIn("[Mats]", found[0]["story"])
         self.assertEqual(plan_material_orders([(wren, recipe)], [wren], {100: recipe}, {}, {}, set(), []), [])
+
+    def test_scribe_gets_herbs_when_nobody_holds_pigment(self) -> None:
+        ink = Recipe(300, 773, "ink", product=60, reagents=((39334, 2),), grey=80)
+        scroll = Recipe(301, 773, "scroll", product=61, reagents=((60, 1),), grey=110)
+        wren = member(1, "Wren", cls=4, known={300, 301})
+        wren.skills, wren.skill_max = {773: 81}, {773: 150}
+        herbalist = member(2, "Herbalist", held={785: 40, 2450: 12})
+        requests = focus_requests([wren, herbalist], {300: ink, 301: scroll})
+        self.assertEqual([r[1].spell for r in requests], [301])      # the grey ink itself gives no skill
+        found = plan_material_orders(requests, [wren, herbalist], {300: ink, 301: scroll}, {}, {}, set(), [])
+        self.assertEqual([(o["item_entry"], o["crafter"]) for o in found], [(785, "Herbalist")])
+        self.assertEqual(found[0]["quantity"] % 5, 0)
 
     def test_bags_needed_and_materials_to_make_them(self) -> None:
         pack = Recipe(200, 197, "pack", product=50, reagents=((20, 12), (21, 2)))
