@@ -158,9 +158,9 @@ class GearOrderTests(unittest.TestCase):
         mats = {"craft_orders": [], "bank_assignments": [], "material_orders": [
             {"requester_guid": 1, "requester_name": "A", "item_entry": 2840, "name": "Copper Bar", "quantity": 7,
              "story": "A: [Mats] bars", "crafter_guid": 3, "crafter": "C"}]}
-        sql = "\n".join(statements(mats, str, 100_000))
-        self.assertIn("AND o.item_entry = 2840 AND o.story LIKE '%[Mats]%'", sql)
-        self.assertIn(f"o.updated_at > {100_000 - 3 * 3600}", sql)
+        mats_sql = "\n".join(statements(mats, str, 100_000))
+        self.assertIn("AND o.item_entry = 2840 AND o.story LIKE '%[Mats]%'", mats_sql)
+        self.assertIn(f"o.updated_at > {100_000 - 3 * 3600}", mats_sql)
         self.assertEqual((sql[0], sql[-1]), ("START TRANSACTION;", "COMMIT;"))
 
     def test_armor_rule_matches_the_server_with_and_without_the_update(self) -> None:
