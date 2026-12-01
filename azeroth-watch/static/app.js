@@ -1461,19 +1461,21 @@
           bags.held_by_others.length ? "others already hold " + bags.held_by_others.join(", ") : ""].filter(Boolean).join("; ")));
       }
     }
-    const groups = [["You can make now", makes.filter((m) => !m.later && !m.learn)],
-      ["After training or learning a pattern", makes.filter((m) => !m.later && m.learn)],
-      ["Within a couple of levels", makes.filter((m) => m.later)]];
+    const toMake = makes.filter((m) => !m.in_bank);
+    const groups = [["You can make now", toMake.filter((m) => !m.later && !m.learn)],
+      ["After training or learning a pattern", toMake.filter((m) => !m.later && m.learn)],
+      ["Within a couple of levels", toMake.filter((m) => m.later)],
+      ["Already in the guild bank", makes.filter((m) => m.in_bank)]];
     groups.forEach(([label, list]) => {
       if (!list.length) return;
       mine.push(`<div class="orders-group">${esc(label)}</div>`);
       list.slice(0, 25).forEach((m) => {
-        const need = [m.farm.length ? "farm " + m.farm.join(", ") : "", m.buy.length ? "buy " + m.buy.join(", ") : ""]
+        const need = m.in_bank ? "no need to craft another" : [m.farm.length ? "farm " + m.farm.join(", ") : "", m.buy.length ? "buy " + m.buy.join(", ") : ""]
           .filter(Boolean).join("; ") || "materials in hand or in the guild bank";
         mine.push(stackItem(`${m.item} for ${m.wearer}`, `+${m.gain}`, `${m.crafter} · ${m.slot}${m.later ? " · level " + m.level : ""} · ${need}`));
       });
     });
-    $("orders-mine-badge").textContent = makes.length;
+    $("orders-mine-badge").textContent = toMake.length;
     setHtmlIfChanged($("orders-mine"), mine.join("") || `<div class="empty-note">No gear plan yet.</div>`);
 
     $("orders-plan-age").textContent = plan.generated_at ? `plan ${ageText(plan.generated_at)} old` : "";

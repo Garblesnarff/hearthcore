@@ -438,8 +438,11 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
         requests.insert(0, (by_name[bags["crafter"]], bags["recipe"], bags["to_craft"]))
     requests = focus_requests(members, recipes) + requests
     materials = plan_material_orders(requests, members, recipes, items, state["bank"], state["vendor"], open_mats)
+    names = {m.guid: m.name for m in members}
+    ordered = [dict(o, requester_name=names.get(o["requester_guid"], o.get("requester_name")))
+               for o in gear + assignments + crafts]
 
-    def for_owner(s: Suggestion) -> dict[str, Any]:
+    def for_owner(s: Suggestion, banked: bool) -> dict[str, Any]:
         crafter = by_name[s.crafter]
         stock = dict(state["bank"])
         for entry, count in crafter.held.items():
@@ -451,12 +454,38 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
 
         return {"crafter": s.crafter, "item_entry": s.item.entry, "item": s.item.name, "wearer": s.wearer,
                 "slot": s.slot, "gain": s.gain, "level": s.item.required_level, "later": s.later,
-                "learn": s.how != "known", "farm": named(farm), "buy": named(buy)}
+                "learn": s.how != "known", "in_bank": banked, "farm": named(farm), "buy": named(buy)}
 
     return {"generated_at": now, "owners": sorted(m.name for m in members if m.owner),
             "bank_assignments": assignments, "craft_orders": crafts,
-            "material_orders": materials, "owner_can_make": [for_owner(s) for s in mine],
+            "material_orders": materials, "owner_can_make": [for_owner(s, banked) for s, banked in mark_bank_stock(mine, bank_rows, ordered)],
             "bags": bags_summary(bags, items)}
+
+
+def mark_bank_stock(suggestions: list[Suggestion], bank_rows: list[tuple[int, int]],
+                    ordered: list[dict[str, Any]]) -> list[tuple[Suggestion, bool]]:
+    """(suggestion, already in the guild bank) for what the owner could make.
+
+    Each spare bank copy covers one suggestion, those that can be worn now first. Copies set aside for somebody, and
+    upgrades that are already ordered for that wearer, are not offered again.
+    """
+    spare: dict[int, int] = {}
+    for entry, _ in bank_rows:
+        spare[entry] = spare.get(entry, 0) + 1
+    asked = set()
+    for order in ordered:
+        asked.add((order.get("requester_name"), order["item_entry"]))
+        if order.get("in_bank") and spare.get(order["item_entry"], 0):
+            spare[order["item_entry"]] -= 1
+    out = []
+    for s in sorted(suggestions, key=lambda s: (s.later, -s.gain, s.wearer)):
+        if (s.wearer, s.item.entry) in asked:
+            continue
+        held = spare.get(s.item.entry, 0) > 0
+        if held:
+            spare[s.item.entry] -= 1
+        out.append((s, held))
+    return out
 
 
 def bags_summary(bags: dict[str, Any], items: dict[int, CatalogItem]) -> dict[str, Any]:

@@ -9,6 +9,7 @@ from hearthcore.gear_orders import (
     BANK_NOTE,
     MAX_OPEN_FOCUS,
     focus_requests,
+    mark_bank_stock,
     plan_bank_assignments,
     plan_craft_orders,
     plan_glyph_orders,
@@ -120,6 +121,14 @@ class GearOrderTests(unittest.TestCase):
         found = plan_material_orders(requests, [wren, herbalist], {300: ink, 301: scroll}, {}, {}, set(), [])
         self.assertEqual([(o["item_entry"], o["crafter"]) for o in found], [(785, "Herbalist")])
         self.assertEqual(found[0]["quantity"] % 5, 0)
+
+    def test_owner_is_not_asked_to_craft_what_the_bank_or_an_order_already_covers(self) -> None:
+        now, later = suggestion("A", 10, "Owner", gain=5), suggestion("B", 10, "Owner", gain=50, later=True)
+        other = suggestion("C", 11, "Owner")
+        marked = mark_bank_stock([later, now, other], [(10, 1)], [{"requester_name": "C", "item_entry": 11}])
+        self.assertEqual([(s.wearer, held) for s, held in marked], [("A", True), ("B", False)])
+        marked = mark_bank_stock([now], [(10, 1)], [{"requester_name": "Z", "item_entry": 10, "in_bank": True}])
+        self.assertEqual([held for _, held in marked], [False])
 
     def test_bags_needed_and_materials_to_make_them(self) -> None:
         pack = Recipe(200, 197, "pack", product=50, reagents=((20, 12), (21, 2)))
