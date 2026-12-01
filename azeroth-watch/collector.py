@@ -1229,13 +1229,14 @@ class AzerothCollector:
 
         # 6. World random-bot zone distribution & positions for live maps
         rnd_rows = self.db.query("""
-            SELECT c.guid, c.map, c.zone, c.position_x, c.position_y
+            SELECT c.guid, c.map, c.zone, c.position_x, c.position_y, c.name, c.level, c.class, c.race, c.money
             FROM acore_characters.characters c
             JOIN acore_auth.account a ON a.id = c.account
             WHERE c.online = 1 AND a.username LIKE 'RNDBOT%'
         """)
         zone_counts: Dict[int, int] = collections.defaultdict(int)
         random_units = []
+        random_bots = []
         for r in rnd_rows:
             g = int(r[0])
             lp = live_pos.get(g)
@@ -1245,6 +1246,12 @@ class AzerothCollector:
             y = float(lp["y"]) if lp else float(r[4])
             zone_counts[z] += 1
             random_units.append({"map_id": m, "zone_id": z, "x": x, "y": y})
+            cls = CLASSES.get(int(r[7]), {"name": "?", "short": "?", "color": "#fff"})
+            random_bots.append({
+                "name": r[5], "level": int(r[6]), "class_name": cls["name"], "class_color": cls["color"],
+                "race": RACES.get(int(r[8]), "?"), "zone": zone_name(z), "gold": round(int(r[9]) / 10000.0, 1),
+            })
+        random_bots.sort(key=lambda b: (-b["level"], b["name"]))
         random_total = len(random_units)
         world_zones = [
             {"zone": zone_name(zid), "count": cnt}
@@ -1465,6 +1472,7 @@ class AzerothCollector:
                 "total_online": len(humans) + comp_online + random_total,
             },
             "humans": humans,
+            "random_bots": random_bots,
             "raid": {
                 "stage": raid_stage,
                 "level_cap": raid_cap,

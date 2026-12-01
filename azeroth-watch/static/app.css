@@ -2044,3 +2044,7 @@ body.char-page {
   .orders-grid > .card { min-height: 280px; }
 }
 
+/* RANDOM BOTS */
+.bots-panel { flex: 1; }
+.bots-panel input[type="search"] { background: #0d121c; color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; min-width: 220px; }
+

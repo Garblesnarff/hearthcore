@@ -109,6 +109,7 @@ PUBLIC_TOP_KEYS = (
     "events",
     "work_orders",
     "order_board",
+    "random_bots",
     "gear_plan",
     "relationships",
     "shifts",

@@ -88,6 +88,7 @@
     else if (e.key === "3") switchView("roster");
     else if (e.key === "4") switchView("brain");
     else if (e.key === "5") switchView("orders");
+    else if (e.key === "6") switchView("bots");
   });
 
   document.querySelectorAll("[data-ofilter]").forEach((b) => {
@@ -96,6 +97,11 @@
       document.querySelectorAll("[data-ofilter]").forEach((o) => o.classList.toggle("active", o === b));
       if (state.data) render(state.data);
     });
+  });
+
+  $("bots-search").addEventListener("input", (e) => {
+    state.botSearch = e.target.value.trim().toLowerCase();
+    if (state.data) render(state.data);
   });
 
   $("vault-search").addEventListener("input", (e) => {
@@ -1479,6 +1485,29 @@
     setHtmlIfChanged($("orders-next"), next.join("") || `<div class="empty-note">Nothing planned.</div>`);
   }
 
+  function renderBotsView(d) {
+    const all = d.random_bots || [];
+    const q = state.botSearch || "";
+    const shown = q
+      ? all.filter((b) => [b.name, b.class_name, b.race, b.zone].join(" ").toLowerCase().includes(q))
+      : all;
+    $("bots-count").textContent = all.length;
+    const zones = {};
+    all.forEach((b) => { zones[b.zone] = (zones[b.zone] || 0) + 1; });
+    const top = Object.entries(zones).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([z, n]) => `${z} ${n}`);
+    $("bots-summary").textContent = all.length ? `Busiest zones: ${top.join(" · ")}` : "";
+    setHtmlIfChanged($("bots-tbody"), shown.length
+      ? shown.map((b) => `<tr>
+          <td style="color:${esc(b.class_color)}">${esc(b.name)}</td>
+          <td class="num">${b.level}</td>
+          <td>${esc(b.class_name)}</td>
+          <td>${esc(b.race)}</td>
+          <td>${esc(b.zone)}</td>
+          <td class="num">${b.gold}</td>
+        </tr>`).join("")
+      : `<tr><td colspan="6" class="muted">${all.length ? "No match." : "No random bots online."}</td></tr>`);
+  }
+
   function render(d) {
     if (d && typeof d.view_mode === "string") {
       const nextAuth = d.view_mode === "admin";
@@ -1493,6 +1522,7 @@
     else if (state.view === "roster") renderRosterView(d);
     else if (state.view === "brain") renderBrainView(d);
     else if (state.view === "orders") renderOrdersView(d);
+    else if (state.view === "bots") renderBotsView(d);
   }
 
   let sseSource = null;
