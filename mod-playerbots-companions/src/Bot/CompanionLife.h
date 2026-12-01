@@ -154,8 +154,10 @@ public:
         uint64 orderId = 0;
         uint32 itemEntry = 0;
         uint32 quantity = 0;
+        uint32 requesterGuid = 0;
     };
     static std::vector<MatsNeed> MatsNeeds(uint32 holderGuid);
+    static uint32 PromisedQty(uint32 holderGuid, uint32 itemEntry);
     static bool WantsMats(uint32 holderGuid, uint32 itemEntry);
     // Records held materials as ready to send against one materials order.
     static void CreditHeldMaterials(Player* bot, MatsNeed const& need, uint32 count, uint64 callbackEventId);

@@ -105,7 +105,9 @@ uint32 SpareMaterials(Player* bot, CompanionLife::MatsNeed const& need)
     uint32 held = 0;
     for (Item* item : LooseStacks(bot, need.itemEntry))
         held += item->GetCount();
-    uint32 const promised = CompanionLife::PendingDeliveryQty(bot->GetGUID().GetCounter(), need.itemEntry);
+    if (!CanReceive(bot, need.requesterGuid))
+        return 0;
+    uint32 const promised = CompanionLife::PromisedQty(bot->GetGUID().GetCounter(), need.itemEntry);
     return held > promised ? std::min(held - promised, need.quantity) : 0;
 }
 

@@ -338,6 +338,7 @@ int main()
         tr.LoadOrders({gear, mats});
         assert(tr.GearCraftRemaining(20, 4309) == 1 && tr.GearCraftRemaining(10, 4309) == 0);
         assert(tr.GearCraftRemaining(20, 2840) == 0);
+        assert(tr.GearCraftRemaining(20, 4309, [](std::uint32_t) { return false; }) == 0);
         assert(tr.MatsNeeds(20).size() == 1 && tr.MatsNeeds(20).front().quantity == 6);
         assert(tr.MatsNeeds(11).empty());
         assert(tr.RecordProduction(20, "Kelda", 2840, 4, 911, true, alwaysInGuild, 9201, 3000).stateChanged);
@@ -345,6 +346,17 @@ int main()
         assert(tr.RecordProduction(20, "Kelda", 4309, 1, 910, true, alwaysInGuild, 9202, 3000).stateChanged);
         assert(tr.GearCraftRemaining(20, 4309) == 0 && tr.PendingDeliveryQty(20, 4309) == 1);
         assert(!tr.GearForRequester(10, 4309, 3010));
+        {
+            Tracker named;
+            OrderState order = MakeOpenOrder(913, 11, 2841, 5);
+            order.story = "Wren: [Mats] bars";
+            order.crafterGuid = 21;
+            named.LoadOrders({order});
+            assert(named.MatsNeeds(20).empty() && named.MatsNeeds(21).size() == 1);
+            assert(!named.RecordProduction(20, "Kelda", 2841, 2, 913, true, alwaysInGuild, 9210, 3000).stateChanged);
+            assert(named.RecordProduction(21, "Aldric", 2841, 2, 913, true, alwaysInGuild, 9211, 3000).stateChanged);
+            assert(named.PromisedQty(21, 2841) == 2 && named.PromisedQty(20, 2841) == 0);
+        }
         auto anyTab = [](std::uint32_t, std::uint8_t) { return true; };
         assert(tr.RecordBankDelivery(20, 4309, 1, 1, TAB_MAIL, true, alwaysInGuild, anyTab, 9203, 3020).completedNow);
         assert(tr.GearForRequester(10, 4309, 3030));

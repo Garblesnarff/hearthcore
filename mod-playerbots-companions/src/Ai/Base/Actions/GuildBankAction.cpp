@@ -78,7 +78,9 @@ std::unordered_map<uint32, uint32> gNothingSinceSec;   // bot low guid -> last s
 std::unordered_map<uint32, uint32> gHasPickupUntilSec; // bot low guid -> cached positive scan expiry
 std::unordered_map<uint32, uint32> gLastLearnSec;      // bot low guid -> last recipe use
 std::unordered_map<uint64, uint8> gRecipeFailCount;    // (botGuid << 32 | itemId) -> failed learn attempts
-std::unordered_set<uint32> gHandledOrderItems;         // item guids already worn or socketed this run
+std::unordered_set<uint32> gHandledOrderItems;         // item guids already worn this run
+std::unordered_map<uint32, uint8> gGlyphAttempts;      // item guid -> casts tried
+constexpr uint8 MAX_GLYPH_ATTEMPTS = 3;
 constexpr uint32 RESCAN_SECONDS = 120;                 // duty evaluations must not rescan the bank every time
 constexpr uint32 POSITIVE_CACHE_SECONDS = 30;
 constexpr uint32 LEARN_RETRY_SECONDS = 60;
@@ -1045,7 +1047,9 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
     if (proto->Class == ITEM_CLASS_GLYPH)
     {
         c.isGlyph = true;
-        c.glyphFits = CompanionBrain::GlyphSlotFor(bot, proto) >= 0;
+        // Only a glyph set aside for this companion, and not while another glyph waits in its bags.
+        c.glyphFits = assigned && CompanionBrain::GlyphSlotFor(bot, proto) >= 0 &&
+                      !CountCarried(bot, [](ItemTemplate const* held) { return held->Class == ITEM_CLASS_GLYPH; });
     }
     else if (proto->Class == ITEM_CLASS_RECIPE)
     {
@@ -1118,7 +1122,7 @@ bool GuildBankAction::HasPickup()
     return false;
 }
 
-void GuildBankAction::UseCarriedOrders(std::vector<Item*> const& carried)
+bool GuildBankAction::UseCarriedOrders(std::vector<Item*> const& carried)
 {
     uint32 const low = bot->GetGUID().GetCounter();
     for (Item* item : carried)
@@ -1131,14 +1135,16 @@ void GuildBankAction::UseCarriedOrders(std::vector<Item*> const& carried)
                 continue;
             {
                 std::lock_guard<std::mutex> lock(gPickupMutex);
-                if (!gHandledOrderItems.insert(item->GetGUID().GetCounter()).second)
-                    continue;   // one attempt per item and server run
+                uint8& attempts = gGlyphAttempts[item->GetGUID().GetCounter()];
+                if (attempts >= MAX_GLYPH_ATTEMPTS)
+                    continue;
+                ++attempts;
             }
             SpellCastTargets targets;
             targets.SetUnitTarget(bot);
             LOG_INFO("playerbots", "[Companion] {} using glyph {} in slot {}", bot->GetName(), proto->ItemId, slot);
             bot->CastItemUseSpell(item, targets, 1, static_cast<uint32>(slot));
-            return;   // the item is consumed by the cast
+            return true;   // the item is consumed by the cast
         }
         if (proto->InventoryType == INVTYPE_NON_EQUIP || !CompanionLife::GearForRequester(low, proto->ItemId))
             continue;
@@ -1154,9 +1160,10 @@ void GuildBankAction::UseCarriedOrders(std::vector<Item*> const& carried)
             std::lock_guard<std::mutex> lock(gPickupMutex);
             gHandledOrderItems.insert(guid);
             LOG_INFO("playerbots", "[Companion] {} put on ordered gear {}", bot->GetName(), entry);
-            return;   // the swap moved bag items
+            return false;   // the swap moved bag items; the caller reads them again
         }
     }
+    return false;
 }
 
 void GuildBankAction::LearnCarriedRecipe()
@@ -1175,7 +1182,8 @@ void GuildBankAction::LearnCarriedRecipe()
                 if (Item* item = bag->GetItemByPos(static_cast<uint8>(i)))
                     carried.push_back(item);
 
-    UseCarriedOrders(carried);
+    if (UseCarriedOrders(carried))
+        return;   // a glyph cast is under way
     carried.clear();   // an equip may have moved items: read the bags again
     for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
         if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))

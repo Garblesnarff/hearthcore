@@ -709,7 +709,10 @@ void CompanionLife::ReloadAll()
             } while (res->NextRow());
         };
         loadQuery("`status` IN ('open', 'claimed')", "");
-        loadQuery("`status` NOT IN ('open', 'claimed')", "LIMIT 25");
+        loadQuery("`status` NOT IN ('open', 'claimed') AND `story` NOT LIKE '%[Gear]%'", "LIMIT 25");
+        // Delivered gear stays reserved for its wearer for 48 hours, however many orders finish after it.
+        loadQuery("`status` = 'delivered' AND `story` LIKE '%[Gear]%' AND `updated_at` > UNIX_TIMESTAMP() - 172800",
+                  "");
     }
 
     uint32 const now = NowSec();
@@ -1150,8 +1153,18 @@ uint32 CompanionLife::GearCraftRemaining(uint32 crafterGuid, uint32 itemEntry)
     if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
         !crafterGuid || !itemEntry)
         return 0;
+    // An item that cannot be handed over can never be credited: crafting it would repeat until the order expired.
+    if (!IsGuildBankTransferable(sObjectMgr->GetItemTemplate(itemEntry)))
+        return 0;
+    uint32 const guildId = sCharacterCache->GetCharacterGuildIdByGuid(
+        ObjectGuid::Create<HighGuid::Player>(crafterGuid));
+    auto sameGuild = [guildId](uint32 requester)
+    {
+        return guildId && sCharacterCache->GetCharacterGuildIdByGuid(
+                              ObjectGuid::Create<HighGuid::Player>(requester)) == guildId;
+    };
     std::lock_guard<std::mutex> lock(gLifeMutex);
-    return gOrderTracker.GearCraftRemaining(crafterGuid, itemEntry);
+    return gOrderTracker.GearCraftRemaining(crafterGuid, itemEntry, sameGuild);
 }
 
 bool CompanionLife::GearForRequester(uint32 requesterGuid, uint32 itemEntry)
@@ -1172,8 +1185,14 @@ std::vector<CompanionLife::MatsNeed> CompanionLife::MatsNeeds(uint32 holderGuid)
         return out;
     std::lock_guard<std::mutex> lock(gLifeMutex);
     for (auto const& need : gOrderTracker.MatsNeeds(holderGuid))
-        out.push_back({need.orderId, need.itemEntry, need.quantity});
+        out.push_back({need.orderId, need.itemEntry, need.quantity, need.requesterGuid});
     return out;
+}
+
+uint32 CompanionLife::PromisedQty(uint32 holderGuid, uint32 itemEntry)
+{
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    return gOrderTracker.PromisedQty(holderGuid, itemEntry);
 }
 
 bool CompanionLife::WantsMats(uint32 holderGuid, uint32 itemEntry)

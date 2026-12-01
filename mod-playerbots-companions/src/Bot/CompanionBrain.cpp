@@ -3784,6 +3784,10 @@ bool CompanionBrain::WearNow(Player* bot, Item* item)
     uint16 dest = 0;
     if (bot->CanEquipItem(NULL_SLOT, dest, item, true) != EQUIP_ERR_OK)
         return false;
+    // A shield tank keeps its shield: no weapon goes into the off hand.
+    if ((dest & 255) == EQUIPMENT_SLOT_OFFHAND && !CompanionBotMgr::IsShield(item->GetTemplate()) &&
+        sCompanionBotMgr.TankKeepsShield(bot))
+        return false;
     uint32 const entry = item->GetEntry();
     bot->SwapItem(item->GetPos(), dest);
     Item const* worn = bot->GetItemByPos(dest);

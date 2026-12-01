@@ -268,33 +268,48 @@ public:
     }
 
     // Pieces of itemEntry this crafter still has to make for gear orders.
-    std::uint32_t GearCraftRemaining(std::uint32_t crafterGuid, std::uint32_t itemEntry) const
+    std::uint32_t GearCraftRemaining(std::uint32_t crafterGuid, std::uint32_t itemEntry,
+                                     std::function<bool(std::uint32_t)> const& recipientOk = nullptr) const
     {
         std::uint32_t total = 0;
         for (OrderState const& wo : _orders)
             if (wo.id > 0 && wo.itemEntry == itemEntry && IsGearOrder(wo.story) && wo.requesterGuid != crafterGuid &&
                 wo.producedQty < wo.quantity &&
                 ((wo.status == "open" && wo.crafterGuid == 0) ||
-                 (wo.status == "claimed" && wo.crafterGuid == crafterGuid)))
+                 (wo.status == "claimed" && wo.crafterGuid == crafterGuid)) &&
+                (!recipientOk || recipientOk(wo.requesterGuid)))
                 total += wo.quantity - wo.producedQty;
         return total;
     }
 
-    // Materials orders this companion may serve from what it holds: (order id, item, quantity still wanted).
+    // Everything this holder has recorded for delivery of itemEntry and not yet sent, over all its orders.
+    std::uint32_t PromisedQty(std::uint32_t holderGuid, std::uint32_t itemEntry) const
+    {
+        std::uint32_t total = 0;
+        for (OrderState const& wo : _orders)
+            if (wo.id > 0 && wo.status == "claimed" && wo.crafterGuid == holderGuid && wo.itemEntry == itemEntry &&
+                wo.producedQty > wo.transferredQty)
+                total += wo.producedQty - wo.transferredQty;
+        return total;
+    }
+
+    // Materials orders this companion may serve from what it holds. An order that names a holder is that
+    // companion's alone.
     struct MatsNeed
     {
         std::uint64_t orderId = 0;
         std::uint32_t itemEntry = 0;
         std::uint32_t quantity = 0;
+        std::uint32_t requesterGuid = 0;
     };
     std::vector<MatsNeed> MatsNeeds(std::uint32_t holderGuid) const
     {
         std::vector<MatsNeed> out;
         for (OrderState const& wo : _orders)
             if (wo.id > 0 && IsMatsOrder(wo.story) && wo.requesterGuid != holderGuid && wo.producedQty < wo.quantity &&
-                ((wo.status == "open" && wo.crafterGuid == 0) ||
+                ((wo.status == "open" && (wo.crafterGuid == 0 || wo.crafterGuid == holderGuid)) ||
                  (wo.status == "claimed" && wo.crafterGuid == holderGuid)))
-                out.push_back({wo.id, wo.itemEntry, wo.quantity - wo.producedQty});
+                out.push_back({wo.id, wo.itemEntry, wo.quantity - wo.producedQty, wo.requesterGuid});
         return out;
     }
 
@@ -460,7 +475,7 @@ public:
                 res.reason = "claimed_by_other";
                 return res;
             }
-            if ((pref->status == "open" && pref->crafterGuid == 0) ||
+            if ((pref->status == "open" && (pref->crafterGuid == 0 || pref->crafterGuid == crafterGuid)) ||
                 (pref->status == "claimed" && pref->crafterGuid == crafterGuid))
             {
                 target = pref;

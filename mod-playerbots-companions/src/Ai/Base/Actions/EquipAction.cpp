@@ -6,6 +6,8 @@
 
 #include "CompanionBotMgr.h"
 #include "CompanionLife.h"
+#include "SpellMgr.h"
+#include "SpellInfo.h"
 #include "EquipAction.h"
 #include "Event.h"
 #include "ItemCountValue.h"
@@ -45,6 +47,50 @@ struct GearMilestone
     ItemTemplate const* proto;
     bool wasEquipped;
 };
+}  // namespace
+
+namespace
+{
+// True when the bot knows a spell that creates the item.
+bool CanMake(Player* bot, uint32 itemId)
+{
+    for (auto const& [spellId, spell] : bot->GetSpellMap())
+    {
+        if (!spell || spell->State == PLAYERSPELL_REMOVED || !spell->Active)
+            continue;
+        if (SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId))
+            for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+                if (info->Effects[i].Effect == SPELL_EFFECT_CREATE_ITEM && info->Effects[i].ItemType == itemId)
+                    return true;
+    }
+    return false;
+}
+
+// Gear that was ordered for this companion is only replaced by a higher item level. With two possible slots, an empty
+// one means nothing is replaced.
+bool ReplacesOrderedGear(Player* bot, ItemTemplate const* proto)
+{
+    uint8 const first = bot->FindEquipSlot(proto, NULL_SLOT, true);
+    if (first == NULL_SLOT)
+        return false;
+    uint8 second = NULL_SLOT;
+    if (first == EQUIPMENT_SLOT_FINGER1 || first == EQUIPMENT_SLOT_FINGER2)
+        second = first == EQUIPMENT_SLOT_FINGER1 ? EQUIPMENT_SLOT_FINGER2 : EQUIPMENT_SLOT_FINGER1;
+    else if (first == EQUIPMENT_SLOT_TRINKET1 || first == EQUIPMENT_SLOT_TRINKET2)
+        second = first == EQUIPMENT_SLOT_TRINKET1 ? EQUIPMENT_SLOT_TRINKET2 : EQUIPMENT_SLOT_TRINKET1;
+    bool ordered = false;
+    for (uint8 slot : {first, second})
+    {
+        if (slot == NULL_SLOT)
+            continue;
+        Item const* worn = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (!worn)
+            return false;
+        ordered = ordered || (worn->GetTemplate()->ItemLevel >= proto->ItemLevel &&
+                              CompanionLife::GearForRequester(bot->GetGUID().GetCounter(), worn->GetEntry()));
+    }
+    return ordered;
+}
 }  // namespace
 
 bool EquipAction::Execute(Event event)
@@ -108,13 +154,9 @@ void EquipAction::EquipItem(Item* item)
         uint32 const low = bot->GetGUID().GetCounter();
         // Made for somebody else's order: it stays in the bags until it is delivered.
         if (CompanionLife::HasPendingDeliveryFor(low, itemProto->ItemId) ||
-            CompanionLife::GearCraftRemaining(low, itemProto->ItemId))
+            (CompanionLife::GearCraftRemaining(low, itemProto->ItemId) && CanMake(bot, itemProto->ItemId)))
             return;
-        // Gear that was ordered for this companion is only replaced by a higher item level.
-        uint8 const target = bot->FindEquipSlot(itemProto, NULL_SLOT, true);
-        Item const* worn = target != NULL_SLOT ? bot->GetItemByPos(INVENTORY_SLOT_BAG_0, target) : nullptr;
-        if (worn && worn->GetTemplate()->ItemLevel >= itemProto->ItemLevel &&
-            CompanionLife::GearForRequester(low, worn->GetEntry()))
+        if (ReplacesOrderedGear(bot, itemProto))
             return;
     }
     GearMilestone milestone(botAI, bot, itemProto);

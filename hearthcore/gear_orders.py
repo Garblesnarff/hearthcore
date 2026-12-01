@@ -150,8 +150,12 @@ def _slot_group(slot: str) -> str:
 
 def plan_glyph_orders(members: list[Member], recipes: dict[int, Recipe], items: dict[int, CatalogItem],
                       glyph_info: dict[int, tuple[int, int]], glyphs: dict[int, tuple[int, ...]],
-                      active: list[dict[str, Any]]) -> list[dict[str, Any]]:
+                      active: list[dict[str, Any]],
+                      bank_rows: list[tuple[int, int]] = ()) -> list[dict[str, Any]]:
     """Glyphs for companions with an unlocked empty socket. glyph_info: item -> (glyph id, 0 major / 1 minor)."""
+    in_bank: dict[int, int] = {}
+    for entry, tab in bank_rows:
+        in_bank.setdefault(entry, tab)
     craftable: dict[int, Member] = {}
     for recipe in recipes.values():
         if recipe.product not in glyph_info:
@@ -173,9 +177,9 @@ def plan_glyph_orders(members: list[Member], recipes: dict[int, Recipe], items: 
             if not empty:
                 continue
             mine = [e for e, (glyph, k) in glyph_info.items()
-                    if k == kind and e in craftable and glyph not in socketed
-                    and items[e].item_subclass == wearer.class_id and items[e].required_level <= wearer.level
-                    and craftable[e].guid != wearer.guid and not wearer.held.get(e)]
+                    if k == kind and (e in in_bank or (e in craftable and craftable[e].guid != wearer.guid))
+                    and glyph not in socketed and items[e].item_subclass == wearer.class_id
+                    and items[e].required_level <= wearer.level and not wearer.held.get(e)]
             if kind == 0:
                 wanted = MAJOR_GLYPHS.get((wearer.class_id, wearer.role), ())
                 mine = sorted((e for e in mine if items[e].name in wanted), key=lambda e: wanted.index(items[e].name))
@@ -184,8 +188,12 @@ def plan_glyph_orders(members: list[Member], recipes: dict[int, Recipe], items: 
             if not mine or any((wearer.guid, e) in asked for e in mine):
                 continue
             entry = mine[0]
-            out.append(_order(wearer, entry, items[entry].name, 1, f"{GEAR_TAG} glyph for an empty socket",
-                              crafter=craftable[entry].name, skill=INSCRIPTION))
+            if entry in in_bank:
+                out.append(_order(wearer, entry, items[entry].name, 1, f"{GEAR_TAG} glyph {BANK_NOTE}",
+                                  tab=in_bank.pop(entry)))
+            else:
+                out.append(_order(wearer, entry, items[entry].name, 1, f"{GEAR_TAG} glyph for an empty socket",
+                                  crafter=craftable[entry].name, skill=INSCRIPTION))
     return out
 
 
@@ -257,12 +265,14 @@ def plan_material_orders(requests: list[tuple[Member, Recipe]], members: list[Me
     for (guid, entry), count in missing.items():
         if len(open_mats) + len(out) >= MAX_OPEN_MATS:
             break
-        held = sum(m.held.get(entry, 0) for m in members if m.guid != guid and not m.owner)
-        if not held or (guid, entry) in asked or entry in open_items:
+        holders = [m for m in members if m.guid != guid and not m.owner and m.held.get(entry, 0)]
+        if not holders or (guid, entry) in asked or entry in open_items:
             continue
+        # One companion is asked, so that only its stash is opened for this order.
+        holder = max(holders, key=lambda m: (m.held[entry], m.name))
         name = items[entry].name if entry in items else f"item {entry}"
-        out.append(_order(crafters[guid], entry, name, min(count, held, MAX_MATS_QUANTITY),
-                          f"{MATS_TAG} materials for ordered crafts"))
+        out.append(_order(crafters[guid], entry, name, min(count, holder.held[entry], MAX_MATS_QUANTITY),
+                          f"{MATS_TAG} materials for ordered crafts", crafter_guid=holder.guid, crafter=holder.name))
         open_items.add(entry)
     return out
 
@@ -331,6 +341,7 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
         items.update(fetch_items(run_sql, extra))
 
     glyph_items = {r.product for r in recipes.values() if r.product in items and items[r.product].item_class == 16}
+    glyph_items |= {e for e, _ in bank_rows if e in items and items[e].item_class == 16}
     use_spells = {}
     if glyph_items:
         use_spells = {int(r[0]): int(r[1]) for r in run_sql(
@@ -353,7 +364,9 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
                              can_make=lambda m: not m.owner)
     covered = {(a["requester_name"], a["item_entry"]) for a in assignments}
     bots_make = [s for s in bots_make if (s.wearer, s.item.entry) not in covered]
-    glyph_orders = plan_glyph_orders(members, recipes, items, glyph_info, glyphs, gear)
+    glyph_orders = plan_glyph_orders(members, recipes, items, glyph_info, glyphs, gear, bank_rows)
+    assignments += [o for o in glyph_orders if "tab" in o]
+    glyph_orders = [o for o in glyph_orders if "tab" not in o]
     crafts = plan_craft_orders(bots_make, glyph_orders, state["bank"], gear,
                                {m.name: m.guid for m in members})
 
@@ -403,12 +416,16 @@ def statements(plan: dict[str, Any], sql_esc, now: int) -> list[str]:
     for order, in_bank in rows:
         guid, entry, quantity = int(order["requester_guid"]), int(order["item_entry"]), int(order["quantity"])
         done = quantity if in_bank else 0
+        # Only a materials order names who serves it; craft orders are claimed by whoever makes the item.
+        holder = int(order.get("crafter_guid", 0))
+        holder_name = sql_esc(order.get("crafter", "")) if holder else ""
         tab = int(order.get("tab", 255)) if in_bank else 255
         stmts.append(
             "INSERT INTO companion_work_orders (requester_guid, requester_name, crafter_guid, crafter_name, "
             "item_entry, item_name, quantity, produced_qty, transferred_qty, received_qty, delivery_tab, story, "
             "status, created_at, updated_at) "
-            f"SELECT {guid}, '{sql_esc(order['requester_name'])}', 0, '', {entry}, '{sql_esc(order['name'])}', "
+            f"SELECT {guid}, '{sql_esc(order['requester_name'])}', {holder}, '{holder_name}', {entry}, "
+            f"'{sql_esc(order['name'])}', "
             f"{quantity}, {done}, {done}, {done}, {tab}, '{sql_esc(order['story'])}', "
             f"'{'delivered' if in_bank else 'open'}', {now}, {now} FROM DUAL "
             "WHERE NOT EXISTS (SELECT 1 FROM (SELECT requester_guid, item_entry, status, updated_at FROM "
