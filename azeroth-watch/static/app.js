@@ -1444,6 +1444,17 @@
       mine.push(stackItem(`${w.item} ×${w.qty}`, "coming to you", `${w.requester}: ${w.made}/${w.qty} ready${w.crafter ? " from " + w.crafter : ""}`));
     });
     const makes = plan.owner_can_make || [];
+    const bags = plan.bags || {};
+    if (bags.needed) {
+      mine.push(`<div class="orders-group">Bags</div>`);
+      mine.push(stackItem(bags.item ? `${bags.to_craft} × ${bags.item}` : "No crafter for these yet", bags.crafter || "",
+        `${bags.bots} companions need ${bags.needed} bags of ${bags.target}+ slots; ${bags.in_bank} in the guild bank`));
+      if (bags.farm) {
+        mine.push(stackItem("Materials", "", [bags.farm.length ? "farm " + bags.farm.join(", ") : "",
+          bags.buy.length ? "buy " + bags.buy.join(", ") : "",
+          bags.held_by_others.length ? "others already hold " + bags.held_by_others.join(", ") : ""].filter(Boolean).join("; ")));
+      }
+    }
     const groups = [["You can make now", makes.filter((m) => !m.later && !m.learn)],
       ["After training or learning a pattern", makes.filter((m) => !m.later && m.learn)],
       ["Within a couple of levels", makes.filter((m) => m.later)]];

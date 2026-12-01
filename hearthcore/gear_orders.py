@@ -19,6 +19,7 @@ from .crafted_gear import (
     fetch_state,
     load_recipes,
     missing_materials,
+    plan_bags,
     slot_gain,
     suggest_gear,
 )
@@ -241,23 +242,26 @@ def plan_craft_orders(suggestions: list[Suggestion], glyph_orders: list[dict[str
     return out
 
 
-def plan_material_orders(requests: list[tuple[Member, Recipe]], members: list[Member], recipes: dict[int, Recipe],
+def plan_material_orders(requests: list[tuple], members: list[Member], recipes: dict[int, Recipe],
                          items: dict[int, CatalogItem], bank: dict[int, int], vendor: set[int],
                          open_mats: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """[Mats] orders for what a crafter is missing and another companion holds. requests: (crafter, recipe)."""
+    """[Mats] orders for what a crafter is missing and another companion holds.
+
+    requests: (crafter, recipe) or (crafter, recipe, times), most wanted first.
+    """
     asked = {(o["requester_guid"], o["item_entry"]) for o in open_mats}
     open_items = {o["item_entry"] for o in open_mats}
     missing: dict[tuple[int, int], int] = {}
     crafters: dict[int, Member] = {}
     stock: dict[int, dict[int, int]] = {}
     shared = dict(bank)
-    for crafter, recipe in requests:
+    for crafter, recipe, *times in requests:
         have = stock.setdefault(crafter.guid, {**shared})
         if crafter.guid not in crafters:
             crafters[crafter.guid] = crafter
             for entry, count in crafter.held.items():
                 have[entry] = have.get(entry, 0) + count
-        farm, _ = missing_materials(recipe, crafter, recipes, have, vendor)
+        farm, _ = missing_materials(recipe, crafter, recipes, have, vendor, times=times[0] if times else 1)
         for entry, count in farm.items():
             missing[(crafter.guid, entry)] = missing.get((crafter.guid, entry), 0) + count
 
@@ -385,6 +389,9 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
     mine = suggest_gear(members, recipes, items, state["trainer"], state["patterns"], state["bank"],
                         can_make=lambda m: m.owner)
     requests += [(by_name[s.crafter], s.recipe) for s in mine if s.how == "known" and not s.later][:6]
+    bags = plan_bags(state, recipes)
+    if bags.get("recipe"):       # bags first: the owner wants every companion carrying them
+        requests.insert(0, (by_name[bags["crafter"]], bags["recipe"], bags["to_craft"]))
     materials = plan_material_orders(requests, members, recipes, items, state["bank"], state["vendor"], open_mats)
 
     def for_owner(s: Suggestion) -> dict[str, Any]:
@@ -403,7 +410,20 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
 
     return {"generated_at": now, "owners": sorted(m.name for m in members if m.owner),
             "bank_assignments": assignments, "craft_orders": crafts,
-            "material_orders": materials, "owner_can_make": [for_owner(s) for s in mine]}
+            "material_orders": materials, "owner_can_make": [for_owner(s) for s in mine],
+            "bags": bags_summary(bags, items)}
+
+
+def bags_summary(bags: dict[str, Any], items: dict[int, CatalogItem]) -> dict[str, Any]:
+    """The bag plan with item names instead of ids, for the dashboard."""
+    def named(counts: dict[int, int]) -> list[str]:
+        return [f"{n} {items[i].name if i in items else f'item {i}'}" for i, n in sorted(counts.items())]
+
+    out = {k: v for k, v in bags.items() if k not in ("recipe", "farm", "buy", "held_by_others")}
+    if "farm" in bags:
+        held = {i: min(n, bags["farm"][i]) for i, n in bags["held_by_others"].items() if n}
+        out.update(farm=named(bags["farm"]), buy=named(bags["buy"]), held_by_others=named(held))
+    return out
 
 
 def statements(plan: dict[str, Any], sql_esc, now: int) -> list[str]:

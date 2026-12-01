@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from hearthcore.crafted_gear import Member, Recipe, Suggestion, best_armor
+from hearthcore.crafted_gear import Member, Recipe, Suggestion, best_armor, plan_bags
 from hearthcore.gear_ambition import CatalogItem
 from hearthcore.gear_orders import (
     BANK_NOTE,
@@ -100,6 +100,18 @@ class GearOrderTests(unittest.TestCase):
         self.assertEqual([(o["requester_name"], o["item_entry"], o["quantity"]) for o in found], [("Wren", 20, 3)])
         self.assertIn("[Mats]", found[0]["story"])
         self.assertEqual(plan_material_orders([(wren, recipe)], [wren], {100: recipe}, {}, {}, set(), []), [])
+
+    def test_bags_needed_and_materials_to_make_them(self) -> None:
+        pack = Recipe(200, 197, "pack", product=50, reagents=((20, 12), (21, 2)))
+        tailor = member(1, "Tailor", known={200}, held={20: 6}, owner=True)
+        bare = member(2, "Bare")
+        half = member(3, "Half")
+        half.bags = [50, 50, 40]
+        state = {"members": [tailor, bare, half], "bank": {50: 1, 21: 4}, "vendor": set(),
+                 "bag_sizes": {50: ("Small Silk Pack", 10), 40: ("Pouch", 6)}}
+        bags = plan_bags(state, {200: pack})
+        self.assertEqual((bags["bots"], bags["needed"], bags["in_bank"], bags["to_craft"]), (2, 6, 1, 5))
+        self.assertEqual((bags["crafter"], bags["farm"]), ("Tailor", {20: 54, 21: 6}))
 
     def test_inserts_are_guarded_and_bank_rows_are_delivered(self) -> None:
         plan = {"craft_orders": [{"requester_guid": 1, "requester_name": "A", "item_entry": 5, "name": "O'Ring",
