@@ -27,6 +27,7 @@
 #include "GameGraveyard.h"
 
 #include <algorithm>
+#include <fstream>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -1966,6 +1967,25 @@ void CompanionBotMgr::CheckCombatStuck(PlayerbotAI* botAI, Player* bot, bool gro
         SendMilestone(botAI, "unstuck", "I was stuck in a fight, so I left it and went to the nearest graveyard.");
 }
 
+namespace
+{
+// Linux pressure stall averages (some avg10) when a tick was slow: tells a busy machine from slow companion logic
+// (Issue #49). Empty where the kernel does not offer them. Read only on the slow path.
+std::string PressureNote()
+{
+    std::string note;
+    for (char const* resource : {"cpu", "memory", "io"})
+    {
+        std::ifstream file(std::string("/proc/pressure/") + resource);
+        std::string kind;
+        std::string average;
+        if (file >> kind >> average && kind == "some" && average.rfind("avg10=", 0) == 0)
+            note += std::string(" psi_") + resource + "=" + average.substr(6);
+    }
+    return note;
+}
+}  // namespace
+
 void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
 {
     Player* bot = botAI->GetBot();
@@ -2325,9 +2345,9 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
     uint32 const s4 = getMSTime();
     uint32 const tot = getMSTimeDiff(s0, s4);
     if (tot >= 200)
-        LOG_WARN("playerbots", "[SlowTickBot] {} total={}ms lease={}ms combat={}ms duty={}ms quest={}ms",
+        LOG_WARN("playerbots", "[SlowTickBot] {} total={}ms lease={}ms combat={}ms duty={}ms quest={}ms{}",
                  bot->GetName(), tot, getMSTimeDiff(s0, s1), getMSTimeDiff(s1, s2), getMSTimeDiff(s2, s3),
-                 getMSTimeDiff(s3, s4));
+                 getMSTimeDiff(s3, s4), PressureNote());
 }
 
 void CompanionBotMgr::EnsureClassSpells(Player* player)
