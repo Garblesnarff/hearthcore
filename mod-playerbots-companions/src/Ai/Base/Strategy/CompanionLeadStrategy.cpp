@@ -1018,8 +1018,10 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
         bool announce = false;
         {
             std::lock_guard<std::mutex> lock(gStateMutex);
-            halted = gWipes.Halted(bot->GetInstanceId());
-            announce = halted && gWipes.Announce(bot->GetInstanceId());
+            uint32 const uptime = static_cast<uint32>(GameTime::GetUptime().count());
+            // Only an owner-led run waits for the owner: a bot-only run has its own retry limit.
+            halted = sCompanionBotMgr.IsGroupedWithOwner(bot) && gWipes.Halted(bot->GetInstanceId(), uptime);
+            announce = halted && gWipes.Announce(bot->GetInstanceId(), uptime);
         }
         if (announce)
             botAI->SayToParty("We keep wiping. I'll wait: say pull when you want me to go again.");

@@ -26,6 +26,8 @@ inline constexpr std::uint32_t WIPE_LIMIT = 2;
 inline constexpr std::uint32_t WIPE_PAUSE_SEC = 30;
 inline constexpr std::uint32_t WIPE_DEBOUNCE_SEC = 60;   // deaths this close together are one wipe
 inline constexpr std::uint32_t UNMARKED_LEVELS_ABOVE = 4;
+// A halt is forgotten this long after the last wipe: instance ids are reused, and a later run must not inherit it.
+inline constexpr std::uint32_t WIPE_FORGET_SEC = 1800;
 
 class Wipes
 {
@@ -34,6 +36,8 @@ public:
     bool Note(std::uint32_t instance, std::uint32_t nowSec)
     {
         State& s = _state[instance];
+        if (s.lastSec && nowSec - s.lastSec >= WIPE_FORGET_SEC)
+            s = State();
         bool const fresh = !s.lastSec || nowSec - s.lastSec >= WIPE_DEBOUNCE_SEC;
         s.lastSec = nowSec;
         if (fresh)
@@ -44,10 +48,10 @@ public:
         return fresh;
     }
 
-    bool Halted(std::uint32_t instance) const
+    bool Halted(std::uint32_t instance, std::uint32_t nowSec) const
     {
         auto it = _state.find(instance);
-        return it != _state.end() && it->second.count >= WIPE_LIMIT;
+        return it != _state.end() && it->second.count >= WIPE_LIMIT && nowSec - it->second.lastSec < WIPE_FORGET_SEC;
     }
 
     bool Pausing(std::uint32_t instance, std::uint32_t nowSec) const
@@ -57,9 +61,9 @@ public:
     }
 
     // True once per halt.
-    bool Announce(std::uint32_t instance)
+    bool Announce(std::uint32_t instance, std::uint32_t nowSec)
     {
-        if (!Halted(instance) || _state[instance].announced)
+        if (!Halted(instance, nowSec) || _state[instance].announced)
             return false;
         _state[instance].announced = true;
         return true;
