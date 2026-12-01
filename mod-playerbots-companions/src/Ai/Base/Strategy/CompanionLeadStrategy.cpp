@@ -102,6 +102,7 @@ bool EngagedWithGroup(Unit* unit, Group* group)
 
 std::mutex gUnreachableMutex;
 CompanionPull::Unreachable gUnreachable;   // pull targets each tank could not get to (issue #78)
+CompanionPull::Wipes gWipes;               // per instance (issue #76), guarded by gStateMutex
 
 bool PullBlocked(Player* bot, Unit* unit)
 {
@@ -240,6 +241,11 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
     Player* healer = sPlayerbotAIConfig.companionLeadHealerTetherEnabled ? FindGroupHealer(bot, group) : nullptr;
     uint32 now = static_cast<uint32>(GameTime::GetUptime().count());
     uint32 low = bot->GetGUID().GetCounter();
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        if (gWipes.Pausing(bot->GetInstanceId(), now))
+            return false;
+    }
     bool ready = true;
     uint32 presentInDungeon = 0;
     // P0-5 & P1-A: Resolve each member strictly via map-local ObjectAccessor::GetPlayer(*bot, slot.guid) so
@@ -605,6 +611,16 @@ Unit* PackOnPath(Movement::PointsArray const& points, std::vector<Unit*> const& 
     return nullptr;
 }
 
+// In an owner-led run the tank does not open on a boss or a far higher mob without a mark.
+bool SkipUnmarked(Player* bot, Unit* unit)
+{
+    if (!sCompanionBotMgr.IsGroupedWithOwner(bot))
+        return false;   // bot-only runs have to take bosses
+    Creature* creature = unit->ToCreature();
+    return creature && CompanionPull::LeaveForOwner(creature->IsDungeonBoss() || creature->isWorldBoss(),
+                                                    creature->GetLevel(), bot->GetLevel());
+}
+
 // Pullable units within the search range, ranked by path distance (the 6 nearest in straight line get a path check).
 Unit* FindFarPull(PlayerbotAI* botAI)
 {
@@ -641,6 +657,8 @@ Unit* FindFarPull(PlayerbotAI* botAI)
         Unit* target = candidate;
         if (Unit* pack = PackOnPath(points, pullables, candidate))
             target = pack;   // never walk through a pack: the nearer pack is pulled first
+        if (SkipUnmarked(bot, target))
+            continue;
         if (!best || len < bestLen)
         {
             best = target;
@@ -933,8 +951,45 @@ Player* MeleeFollowTarget(PlayerbotAI* botAI)
     return tank;
 }
 
+void NoteDeath(Player* victim)
+{
+    if (!victim || !victim->GetMap() || !victim->GetMap()->IsDungeon())
+        return;
+    Group* group = victim->GetGroup();
+    if (!group)
+        return;
+    // Map-local lookups only; a released ghost is on another map and so counts as dead.
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        if (slot.guid == victim->GetGUID())
+            continue;
+        Player* member = ObjectAccessor::GetPlayer(*victim, slot.guid);
+        if (member && member->IsInWorld() && member->IsAlive())
+            return;
+    }
+    uint32 const now = static_cast<uint32>(GameTime::GetUptime().count());
+    std::lock_guard<std::mutex> lock(gStateMutex);
+    if (gWipes.Note(victim->GetInstanceId(), now))
+        LOG_INFO("playerbots", "[Companion] wipe in instance {} (last death: {})", victim->GetInstanceId(),
+                 victim->GetName());
+}
+
+void NoteBossKill(Player* killer, Creature* killed)
+{
+    if (!killer || !killed || !(killed->IsDungeonBoss() || killed->isWorldBoss()))
+        return;
+    std::lock_guard<std::mutex> lock(gStateMutex);
+    gWipes.Reset(killed->GetInstanceId());
+}
+
 bool NotifyOwnerPullCommand(PlayerbotAI* botAI, Player* requester)
 {
+    // The owner saying pull clears a wipe halt.
+    if (botAI && botAI->GetBot() && (!requester || sCompanionBotMgr.IsOwner(requester)))
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        gWipes.Reset(botAI->GetBot()->GetInstanceId());
+    }
     if (!botAI || !sPlayerbotAIConfig.companionLeadHealerTetherEnabled)
         return false;
     Player* bot = botAI->GetBot();
@@ -966,6 +1021,21 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
     Player* bot = botAI->GetBot();
     if (!bot || !IsGroupLead(bot) || !ReadyToPull(botAI, false))
         return nullptr;
+    {
+        bool halted = false;
+        bool announce = false;
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            uint32 const uptime = static_cast<uint32>(GameTime::GetUptime().count());
+            // Only an owner-led run waits for the owner: a bot-only run has its own retry limit.
+            halted = sCompanionBotMgr.IsGroupedWithOwner(bot) && gWipes.Halted(bot->GetInstanceId(), uptime);
+            announce = halted && gWipes.Announce(bot->GetInstanceId(), uptime);
+        }
+        if (announce)
+            botAI->SayToParty("We keep wiping. I'll wait: say pull when you want me to go again.");
+        if (halted)
+            return nullptr;
+    }
 
     Unit* chosen = nullptr;
     bool chosenFar = false;
@@ -999,7 +1069,7 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                     continue;
                 float dist = bot->GetDistance(unit);
                 if (dist > bestDist || !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
-                    !bot->IsWithinLOSInMap(unit))
+                    !bot->IsWithinLOSInMap(unit) || SkipUnmarked(bot, unit))
                     continue;
                 best = unit;
                 bestDist = dist;

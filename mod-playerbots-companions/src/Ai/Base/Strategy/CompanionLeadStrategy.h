@@ -57,6 +57,10 @@ bool GroupHasActiveFight(Group* group);
 Player* MeleeFollowTarget(PlayerbotAI* botAI);
 // Lead mode v2: owner "pull" command releases the soft healer tether wait. Returns true if tank was waiting on tether.
 bool NotifyOwnerPullCommand(PlayerbotAI* botAI, Player* requester);
+// Wipe handling (issue #76). NoteDeath counts a wipe when no group member is left alive in the instance;
+// NoteBossKill clears the count.
+void NoteDeath(Player* victim);
+void NoteBossKill(Player* killer, Creature* killed);
 // Non-lead companion in lead mode: true when the unit (the raid icon's target) is not engaged with any group member,
 // so it must not be a damage target yet. False for the elected group lead and outside lead mode.
 bool IconHeldUnengaged(PlayerbotAI* botAI, ObjectGuid guid);
