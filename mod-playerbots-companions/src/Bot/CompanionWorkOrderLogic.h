@@ -53,6 +53,23 @@ struct OrderState
     std::uint32_t updatedAt = 0;
 };
 
+// A guild stock order that is fully crafted but not yet in the bank.
+inline bool IsReadyBankDelivery(OrderState const& wo)
+{
+    return wo.status == "claimed" && IsBankRouted(wo.story) && wo.producedQty >= wo.quantity &&
+           wo.producedQty > wo.transferredQty;
+}
+
+inline constexpr float ORDER_WAIVER_MAX_YARDS = 4000.0f;   // a finished order does not pull a crafter further than this
+
+// Score of a bank trip made to deliver guild stock. A finished order within range is not charged for the distance (a
+// far bank would otherwise lose to any quest); anything else is, so it goes along when the bank is near.
+inline float DeliveryTripScore(float need, float weight, float travel, float travelWeight, bool ready, float yards)
+{
+    bool const waived = ready && yards <= ORDER_WAIVER_MAX_YARDS;
+    return need * weight - (waived ? 0.0f : travel * travelWeight);
+}
+
 struct ProposalState
 {
     std::uint64_t proposalId = 0;

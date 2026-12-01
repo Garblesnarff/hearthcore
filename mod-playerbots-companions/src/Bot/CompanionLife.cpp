@@ -1551,22 +1551,27 @@ bool CompanionLife::PendingDeliveryIsBankRouted(uint32 crafterGuid, uint32 itemE
     return gOrderTracker.PendingDeliveryIsBankRouted(crafterGuid, itemEntry);
 }
 
-bool CompanionLife::HasBankDeliveryWaiting(Player* crafter)
+bool CompanionLife::HasBankDeliveryWaiting(Player* crafter, bool* ready)
 {
     if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders || !crafter)
         return false;
     uint32 const low = crafter->GetGUID().GetCounter();
-    std::vector<uint32> owed;
+    std::vector<std::pair<uint32, bool>> owed;   // item, order fully crafted
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
         for (CompanionWorkOrderLogic::OrderState const& wo : gOrderTracker.Orders())
             if (wo.status == "claimed" && wo.crafterGuid == low && gOrderTracker.PendingDeliveryIsBankRouted(low, wo.itemEntry))
-                owed.push_back(wo.itemEntry);
+                owed.emplace_back(wo.itemEntry, CompanionWorkOrderLogic::IsReadyBankDelivery(wo));
     }
-    for (uint32 entry : owed)
+    bool waiting = false;
+    for (auto const& [entry, done] : owed)
         if (crafter->GetItemCount(entry, false))
-            return true;
-    return false;
+        {
+            waiting = true;
+            if (done && ready)
+                *ready = true;
+        }
+    return waiting;
 }
 
 bool CompanionLife::ReceivedByMail(uint32 requesterGuid, uint32 itemEntry)
