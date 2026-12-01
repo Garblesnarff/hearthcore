@@ -160,7 +160,8 @@ def fetch_distribution_state(run_sql, guild_id: int) -> dict[str, Any]:
         "SELECT ii.itemEntry, SUM(ii.count) FROM guild_bank_item g JOIN item_instance ii ON ii.guid = g.item_guid "
         f"WHERE g.guildid = {int(guild_id)} GROUP BY ii.itemEntry;"
     )}
-    open_rows = run_sql("SELECT item_entry FROM companion_work_orders WHERE status IN ('open', 'claimed');")
+    open_rows = run_sql("SELECT item_entry FROM companion_work_orders WHERE status IN ('open', 'claimed') "
+                        "AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%';")
     recent = run_sql(
         "SELECT requester_guid, item_entry FROM companion_work_orders WHERE status = 'delivered' "
         f"AND updated_at > {int(time.time()) - REORDER_COOLDOWN_SEC};"
@@ -189,7 +190,8 @@ def need_order_statements(orders: list[dict[str, Any]], sql_esc, now: int) -> li
             "status, created_at, updated_at) "
             f"SELECT {int(wo['requester_guid'])}, '{name}', 0, '', {entry}, '{sql_esc(wo['name'])}', "
             f"{int(wo['quantity'])}, '{story}', 'open', {now}, {now} FROM DUAL "
-            "WHERE (SELECT COUNT(*) FROM (SELECT id FROM companion_work_orders WHERE status IN ('open', 'claimed')) "
+            "WHERE (SELECT COUNT(*) FROM (SELECT id FROM companion_work_orders WHERE status IN ('open', 'claimed') "
+            "AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%') "
             f"AS open_cnt) < {MAX_OPEN_ORDERS_WITH_NEEDS} AND NOT EXISTS (SELECT 1 FROM (SELECT item_entry FROM "
             f"companion_work_orders WHERE status IN ('open', 'claimed')) AS open_items WHERE item_entry = {entry});"
         )

@@ -53,6 +53,10 @@ def main():
     gear.add_argument("--wearer", default="", help="Only upgrades for this character")
     gear.add_argument("--limit", type=int, default=12, help="Upgrades listed per crafter")
 
+    orders = commands.add_parser("gear-orders", help="Plan gear, glyph and material orders and save the dashboard plan")
+    orders.add_argument("--apply", action="store_true",
+                        help="Write the orders (only with HEARTHCORE_GEAR_ORDERS=1)")
+
     qm = commands.add_parser("quartermaster-tick", help="Run Claude Guild Quartermaster to plan 12+ orders & bank requests")
     qm.add_argument("--provider", choices=("anthropic", "fallback"), default="anthropic")
     qm.add_argument("--shadow", action="store_true", help="Compute & log without writing DB")
@@ -93,6 +97,16 @@ def main():
             from .provider import load_env
             load_env()
             print(gear_report(crafter=args.crafter, wearer=args.wearer, per_crafter=args.limit))
+            return 0
+
+        if args.command == "gear-orders":
+            from .bridge import run_sql
+            from .gear_orders import run_gear_orders
+            from .provider import load_env
+            from .quartermaster import HEARTHGUARD_GUILD_ID, _sql_esc
+            load_env()
+            print(json.dumps(run_gear_orders(apply=args.apply, run_sql=run_sql, guild_id=HEARTHGUARD_GUILD_ID,
+                                             sql_esc=_sql_esc), indent=1))
             return 0
 
         if args.command == "brain-tick":
