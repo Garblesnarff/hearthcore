@@ -1,0 +1,223 @@
+/*
+ * Pure C++17 centralized item-instance disposition & protection policy (Issue #40).
+ *
+ * Enforces explicit precedence across vendor, guild bank, personal stash, and disenchant routes:
+ *   0. Ambiguous / invalid state -> fail closed (KEEP; no destructive actions)
+ *   1. Owner / core protected (heirlooms, enchanted gear, hearthstone, quest items, tools, tabards,
+ *      BoP-tradeable/refundable items, tank's needed shield)
+ *   2. Active commitments (work-order deliveries, mailed parcels, commissioned gear, reserved/planned mats)
+ *   3. Current & future gear (uncommon+ usable future-level upgrades, alternate-role gear)
+ *   4. Ordinary disposition (fallback to existing bank/stash/sell rules)
+ *
+ * All matching tiers AND their allow* flags together so a higher tier never loosens a lower tier's guard,
+ * while non-destructive commitment routing (BANK for guild stock orders, KEEP for mail deliveries) is preserved.
+ *
+ * No AzerothCore dependencies so this header compiles and runs in standalone C++17 unit tests.
+ */
+#ifndef HEARTHCORE_COMPANION_ITEM_DISPOSITION_H
+#define HEARTHCORE_COMPANION_ITEM_DISPOSITION_H
+
+#include <cstdint>
+
+namespace CompanionItemDisposition
+{
+enum class ProtectionTier : uint8_t
+{
+    NONE = 0,
+    CURRENT_OR_FUTURE_GEAR = 1,
+    COMMITMENT = 2,
+    OWNER_PROTECTED = 3,
+    AMBIGUOUS_FAIL_CLOSED = 4,
+};
+
+enum class DispositionAction : uint8_t
+{
+    DEFER_TO_ORDINARY = 0, // Not protected by tiers 0-3; caller applies ordinary sell/bank/stash rules
+    KEEP = 1,
+    BANK = 2,
+    STASH = 3,
+};
+
+struct ItemContext
+{
+    uint32_t itemEntry = 0;
+    uint32_t count = 1;
+    uint32_t botLevel = 1;
+    uint32_t requiredLevel = 0;
+    uint32_t quality = 1;              // 0=Poor, 1=Normal, 2=Uncommon, 3=Rare, 4=Epic, 7=Heirloom
+    uint32_t permEnchantId = 0;
+    bool isEquipment = false;          // armor or weapon
+    bool isHeirloom = false;
+    bool isHearthstone = false;
+    bool isQuestItem = false;
+    bool isProjectileOrQuiver = false;
+    bool isTabard = false;
+    bool isProfessionTool = false;
+    bool isSoulbound = false;
+    bool isBopTradable = false;
+    bool isRefundable = false;
+    bool isOwnerProtected = false;     // explicit owner-keep / class-keep consumable
+    bool isNeededTankShield = false;   // shield in bags while a shield tank does not yet have a shield equipped
+    bool isAlternateRoleGear = false;  // kept for secondary/alternate role
+    bool isUsableByBotClass = true;    // class can legally use this armor/weapon type
+
+    // Active guild / craft commitments
+    bool isPendingOrderDelivery = false;
+    bool pendingDeliveryIsBankRouted = false;
+    bool isReceivedByMail = false;
+    bool isCommissionedGear = false;
+    bool isWantedOrderMat = false;
+    bool isPlannedCraftMat = false;
+    bool isGuildBankTransferable = true;
+
+    // Inventory pressure & ambiguity
+    bool bagsTight = false;
+    bool ambiguousState = false;
+};
+
+struct DispositionDecision
+{
+    DispositionAction action = DispositionAction::DEFER_TO_ORDINARY;
+    ProtectionTier tier = ProtectionTier::NONE;
+    bool allowSell = true;
+    bool allowDisenchant = true;
+    bool allowGuildBank = true;
+    bool allowPersonalStash = true;
+};
+
+// Future-level gear lookahead window (levels above bot's current level to keep in bags before stashing).
+inline constexpr uint32_t FUTURE_GEAR_BAG_LOOKAHEAD = 6;
+inline constexpr uint32_t QUALITY_UNCOMMON = 2;
+
+// Evaluates centralized item-instance protection precedence.
+// Any protected tier strictly forbids destructive actions (allowSell = false, allowDisenchant = false).
+inline DispositionDecision EvaluateProtection(ItemContext const& ctx)
+{
+    DispositionDecision out;
+
+    // 0. Fail closed on ambiguous or invalid item state: never sell or disenchant.
+    if (ctx.ambiguousState || ctx.itemEntry == 0 || ctx.count == 0)
+    {
+        out.action = DispositionAction::KEEP;
+        out.tier = ProtectionTier::AMBIGUOUS_FAIL_CLOSED;
+        out.allowSell = false;
+        out.allowDisenchant = false;
+        out.allowGuildBank = false;
+        out.allowPersonalStash = false;
+        return out;
+    }
+
+    // 1. Active bank-routed or mail work-order commitments (checked before tools/keep-list so guild stock
+    //    orders like crafted tools/consumables/shields still deposit to the bank instead of stalling).
+    bool const hasOrderCommitment =
+        !ctx.isSoulbound && ctx.isGuildBankTransferable &&
+        (ctx.isPendingOrderDelivery || ctx.isReceivedByMail || ctx.isCommissionedGear || ctx.isWantedOrderMat);
+
+    // 2. Owner / core protected items.
+    bool const coreProtected =
+        ctx.isOwnerProtected || ctx.isHeirloom || ctx.isHearthstone || ctx.isQuestItem ||
+        ctx.isProjectileOrQuiver || ctx.isTabard || ctx.isProfessionTool ||
+        ctx.isBopTradable || ctx.isRefundable || ctx.isNeededTankShield;
+
+    bool const enchantedGear = ctx.isEquipment && ctx.permEnchantId != 0;
+
+    if (hasOrderCommitment)
+    {
+        out.tier = coreProtected ? ProtectionTier::OWNER_PROTECTED : ProtectionTier::COMMITMENT;
+        out.action = (ctx.isPendingOrderDelivery && ctx.pendingDeliveryIsBankRouted && !ctx.isHeirloom && !ctx.isHearthstone && !ctx.isQuestItem)
+                         ? DispositionAction::BANK
+                         : DispositionAction::KEEP;
+        out.allowSell = false;
+        out.allowDisenchant = false;
+        out.allowGuildBank = (out.action == DispositionAction::BANK);
+        out.allowPersonalStash = false; // never stash an item committed to delivery/mail
+        return out;
+    }
+
+    if (coreProtected)
+    {
+        out.action = DispositionAction::KEEP;
+        out.tier = ProtectionTier::OWNER_PROTECTED;
+        out.allowSell = false;
+        out.allowDisenchant = false;
+        out.allowGuildBank = false;
+        out.allowPersonalStash = false;
+        return out;
+    }
+
+    if (enchantedGear)
+    {
+        // Enchanted equipment is never sold or disenchanted; stashes only if bags are tight.
+        out.action = ctx.bagsTight ? DispositionAction::STASH : DispositionAction::KEEP;
+        out.tier = ProtectionTier::OWNER_PROTECTED;
+        out.allowSell = false;
+        out.allowDisenchant = false;
+        out.allowGuildBank = false;
+        out.allowPersonalStash = true;
+        return out;
+    }
+
+    if (ctx.isPlannedCraftMat)
+    {
+        out.action = DispositionAction::KEEP;
+        out.tier = ProtectionTier::COMMITMENT;
+        out.allowSell = false;
+        out.allowDisenchant = false;
+        out.allowGuildBank = false;
+        out.allowPersonalStash = false;
+        return out;
+    }
+
+    // 3. Current / future gear (uncommon+ usable future-level upgrades & alternate-role sets): never sell or disenchant.
+    if (ctx.isEquipment && ctx.isAlternateRoleGear)
+    {
+        out.action = ctx.bagsTight ? DispositionAction::STASH : DispositionAction::KEEP;
+        out.tier = ProtectionTier::CURRENT_OR_FUTURE_GEAR;
+        out.allowSell = false;
+        out.allowDisenchant = false;
+        out.allowGuildBank = false;
+        out.allowPersonalStash = true;
+        return out;
+    }
+
+    if (ctx.isEquipment && ctx.quality >= QUALITY_UNCOMMON && ctx.isUsableByBotClass &&
+        ctx.requiredLevel > ctx.botLevel)
+    {
+        bool const nearFuture = (ctx.requiredLevel - ctx.botLevel) <= FUTURE_GEAR_BAG_LOOKAHEAD;
+        if (ctx.isSoulbound || nearFuture)
+        {
+            out.action = (ctx.bagsTight || !nearFuture) ? DispositionAction::STASH : DispositionAction::KEEP;
+            out.tier = ProtectionTier::CURRENT_OR_FUTURE_GEAR;
+            out.allowSell = false;
+            out.allowDisenchant = false;
+            out.allowGuildBank = false;
+            out.allowPersonalStash = true;
+            return out;
+        }
+        // Far-future BoE uncommon+ gear defers to ordinary guild-bank/stash rules (never sold by strict policy).
+    }
+
+    // 4. Ordinary disposition: defer to caller's standard rules.
+    return out;
+}
+
+// Execution-time revalidation before any destructive vendor/disenchant action.
+inline bool CanExecuteSell(ItemContext const& ctx, uint32_t expectedEntry, uint32_t expectedCount)
+{
+    if (expectedEntry == 0 || expectedCount == 0)
+        return false;
+    if (ctx.itemEntry != expectedEntry || ctx.count < expectedCount)
+        return false;
+    return EvaluateProtection(ctx).allowSell;
+}
+
+inline bool CanExecuteDisenchant(ItemContext const& ctx, uint32_t expectedEntry)
+{
+    if (expectedEntry == 0 || ctx.itemEntry != expectedEntry || ctx.count == 0)
+        return false;
+    return EvaluateProtection(ctx).allowDisenchant;
+}
+
+}  // namespace CompanionItemDisposition
+
+#endif  // HEARTHCORE_COMPANION_ITEM_DISPOSITION_H

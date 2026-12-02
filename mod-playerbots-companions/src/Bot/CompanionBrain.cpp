@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBrain.h"
+#include "CompanionItemDisposition.h"
 #include "CompanionPoisonLogic.h"
 #include "CompanionBotMgr.h"
 #include "CompanionClassStrategy.h"
@@ -542,42 +543,91 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     if (!proto)
         return ItemClass::KEEP;
 
-    // 1-5: protected by the template alone. The hearthstone is KEEP before any switch or usage rule (B13a).
+    // Fast-path zero-cost core protections (hearthstone B13a, heirlooms, quest items, ammo/quivers, tabards).
     if (proto->ItemId == ITEM_HEARTHSTONE_ENTRY || proto->Quality == ITEM_QUALITY_HEIRLOOM)
         return ItemClass::KEEP;
     if (proto->Class == ITEM_CLASS_QUEST || proto->Bonding == BIND_QUEST_ITEM || proto->StartQuest != 0)
         return ItemClass::KEEP;
     if (proto->Class == ITEM_CLASS_PROJECTILE || proto->Class == ITEM_CLASS_QUIVER)
         return ItemClass::KEEP;
-    // Tabards stay: a vendored guild tabard is handed out or bought again, then sold again.
     if (proto->InventoryType == INVTYPE_TABARD)
         return ItemClass::KEEP;
-    // Checked before the container rule, so a mailed bag is not sold as an obsolete small bag.
-    // Guild work orders: guild stock owed is deposited by the bank duty. A companion's own need travels by mail
-    // (CompanionMail): it stays with the crafter until sent, and the requester keeps what arrived.
-    if (Player* const orderBot = botAI->GetBot();
-        orderBot && !item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(proto) &&
-        (CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
-         CompanionLife::ReceivedByMail(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
-         CompanionLife::GearForRequester(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
-         CompanionLife::WantsMats(orderBot->GetGUID().GetCounter(), proto->ItemId)))
-        return CompanionLife::PendingDeliveryIsBankRouted(orderBot->GetGUID().GetCounter(), proto->ItemId)
-                   ? ItemClass::BANK
-                   : ItemClass::KEEP;
+
+    Player* const bot = botAI->GetBot();
+    if (!bot)
+        return ItemClass::KEEP;
+
+    // Count only general-purpose backpack + container slots (exclude Quivers/Ammo Pouches/Soul Bags).
+    uint32 generalFree = 0;
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            ++generalFree;
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
+        if (!bag || !bag->GetTemplate() || bag->GetTemplate()->Class != ITEM_CLASS_CONTAINER ||
+            bag->GetTemplate()->SubClass != ITEM_SUBCLASS_CONTAINER)
+            continue;
+        for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+            if (!bag->GetItemByPos(i))
+                ++generalFree;
+    }
+    bool const bagsTight = generalFree <= 2;
+
+    // Issue #40: Centralized item-instance protection & precedence contract:
+    //   ambiguous fail-closed > owner/core protected > active commitments > current/future gear > ordinary.
+    Item* const equippedOffhand = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+    bool const alreadyHasShieldEquipped = equippedOffhand && CompanionBotMgr::IsShield(equippedOffhand->GetTemplate());
+
+    CompanionItemDisposition::ItemContext dctx;
+    dctx.itemEntry = proto->ItemId;
+    dctx.count = item->GetCount();
+    dctx.botLevel = bot->GetLevel();
+    dctx.requiredLevel = proto->RequiredLevel;
+    dctx.quality = proto->Quality;
+    dctx.permEnchantId = item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT);
+    dctx.isEquipment = (proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON);
+    dctx.isProfessionTool = IsProfessionTool(proto);
+    dctx.isSoulbound = item->IsSoulBound();
+    dctx.isBopTradable = item->IsBOPTradable();
+    dctx.isRefundable = item->IsRefundable();
+    dctx.isOwnerProtected = CompanionClass::IsKeepItem(bot, proto->ItemId);
+    dctx.isNeededTankShield = !alreadyHasShieldEquipped && sCompanionBotMgr.TankKeepsShield(bot) && CompanionBotMgr::IsShield(proto);
+    dctx.isUsableByBotClass = dctx.isEquipment && sCompanionBotMgr.ArmorTypeAllowed(bot, proto) &&
+                              (proto->Class != ITEM_CLASS_WEAPON || bot->CanUseItem(proto) == EQUIP_ERR_OK ||
+                               proto->RequiredLevel > bot->GetLevel());
+    dctx.isGuildBankTransferable = CompanionLife::IsGuildBankTransferable(proto);
+    uint32 const low = bot->GetGUID().GetCounter();
+    dctx.isPendingOrderDelivery = CompanionLife::HasPendingDeliveryFor(low, proto->ItemId);
+    dctx.pendingDeliveryIsBankRouted = dctx.isPendingOrderDelivery && CompanionLife::PendingDeliveryIsBankRouted(low, proto->ItemId);
+    dctx.isReceivedByMail = CompanionLife::ReceivedByMail(low, proto->ItemId);
+    dctx.isCommissionedGear = CompanionLife::GearForRequester(low, proto->ItemId);
+    dctx.isWantedOrderMat = CompanionLife::WantsMats(low, proto->ItemId);
+    dctx.isPlannedCraftMat = CompanionCraft::IsPlannedMaterial(low, proto->ItemId);
+    dctx.bagsTight = bagsTight;
+    dctx.ambiguousState = (item->GetOwnerGUID() != bot->GetGUID());
+
+    auto const protection = CompanionItemDisposition::EvaluateProtection(dctx);
+    if (protection.action == CompanionItemDisposition::DispositionAction::KEEP)
+        return ItemClass::KEEP;
+    if (protection.action == CompanionItemDisposition::DispositionAction::BANK)
+        return ItemClass::BANK;
+    if (protection.action == CompanionItemDisposition::DispositionAction::STASH)
+        return ItemClass::STASH;
+
     // A glyph this companion can still socket stays with it.
-    if (proto->Class == ITEM_CLASS_GLYPH && GlyphSlotFor(botAI->GetBot(), proto) >= 0)
+    if (proto->Class == ITEM_CLASS_GLYPH && GlyphSlotFor(bot, proto) >= 0)
         return ItemClass::KEEP;
     // Protect containers UNLESS the companion already has 4 larger general bags equipped (sell obsolete small bags).
     if (proto->Class == ITEM_CLASS_CONTAINER)
     {
-        Player* const b = botAI->GetBot();
-        if (b && proto->SubClass == ITEM_SUBCLASS_CONTAINER && proto->SellPrice > 0)
+        if (bot && proto->SubClass == ITEM_SUBCLASS_CONTAINER && proto->SellPrice > 0)
         {
             uint32 smallestEquipped = 999;
             uint32 equippedCount = 0;
             for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
             {
-                Bag* eqBag = static_cast<Bag*>(b->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
+                Bag* eqBag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
                 if (eqBag && eqBag->GetTemplate() && eqBag->GetTemplate()->Class == ITEM_CLASS_CONTAINER &&
                     eqBag->GetTemplate()->SubClass == ITEM_SUBCLASS_CONTAINER)
                 {
@@ -590,46 +640,18 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         }
         return ItemClass::KEEP;
     }
-    if (IsProfessionTool(proto))
-        return ItemClass::KEEP;
     // A recipe this companion can learn now stays until it is used (it is otherwise banked or sold).
     if (proto->Class == ITEM_CLASS_RECIPE && botAI->IsCompanion() &&
-        botAI->GetBot()->BotCanUseItem(proto) == EQUIP_ERR_OK)
+        bot->BotCanUseItem(proto) == EQUIP_ERR_OK)
         for (auto const& spell : proto->Spells)
             if (spell.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID && spell.SpellId > 0 &&
-                !botAI->GetBot()->HasSpell(static_cast<uint32>(spell.SpellId)))
+                !bot->HasSpell(static_cast<uint32>(spell.SpellId)))
                 return ItemClass::KEEP;
     // A rogue's poisons are bought for use, never sold or banked.
-    if (botAI->GetBot()->getClass() == CLASS_ROGUE && proto->Class == ITEM_CLASS_CONSUMABLE &&
+    if (bot->getClass() == CLASS_ROGUE && proto->Class == ITEM_CLASS_CONSUMABLE &&
         (CompanionPoison::IsRank(proto->Name1, CompanionPoison::INSTANT) ||
          CompanionPoison::IsRank(proto->Name1, CompanionPoison::DEADLY)))
         return ItemClass::KEEP;
-    // Class play hook: this companion's consumables list (AiPlayerbot.Companion.<Name>.Consumables) always stays.
-    if (CompanionClass::IsKeepItem(botAI->GetBot(), proto->ItemId))
-        return ItemClass::KEEP;
-    // Phase 2: a material of the companion's craft plan stays (no withdraw / deposit ping-pong).
-    if (CompanionCraft::IsPlannedMaterial(botAI->GetBot()->GetGUID().GetCounter(), proto->ItemId))
-        return ItemClass::KEEP;
-    Player* const bot = botAI->GetBot();
-    // Count only general-purpose backpack + container slots (exclude Quivers/Ammo Pouches/Soul Bags).
-    uint32 generalFree = 0;
-    if (bot)
-    {
-        for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
-            if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
-                ++generalFree;
-        for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
-        {
-            Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
-            if (!bag || !bag->GetTemplate() || bag->GetTemplate()->Class != ITEM_CLASS_CONTAINER ||
-                bag->GetTemplate()->SubClass != ITEM_SUBCLASS_CONTAINER)
-                continue;
-            for (uint32 i = 0; i < bag->GetBagSize(); ++i)
-                if (!bag->GetItemByPos(i))
-                    ++generalFree;
-        }
-    }
-    bool const bagsTight = bot && generalFree <= 2;
 
     // Non-mana classes (Warrior, Rogue, Death Knight) never need drinks: sell them instead of wasting bag slots.
     if (bot && bot->getPowerType() != POWER_MANA && proto->Class == ITEM_CLASS_CONSUMABLE &&
