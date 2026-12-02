@@ -47,6 +47,7 @@ LIVE_POS_FILE = os.path.join(LOG_DIR, "live_positions.json")
 AI_PLANS_FILE = os.path.join(_HC_ROOT, "runtime/active_plans.json")
 AI_QM_FILE = os.path.join(_HC_ROOT, "runtime/quartermaster.json")
 GEAR_PLAN_FILE = os.path.join(_HC_ROOT, "runtime/gear_plan.json")
+GEAR_PLAN_COMPLETED_FILE = os.path.join(_HC_ROOT, "runtime/gear_plan_completed.json")
 AI_P2_SHADOW_FILE = os.path.join(_HC_ROOT, "runtime/phase2_shadow.json")
 AI_P2_READY_FILE = os.path.join(_HC_ROOT, "runtime/phase2_readiness.json")
 AI_BRAIN_DB = os.path.join(_HC_ROOT, "runtime/brain.db")
@@ -120,13 +121,31 @@ def _unescape_mysql_field(field: str) -> str:
 
 
 def _read_gear_plan() -> Dict[str, Any]:
-    """The Quartermaster's latest gear plan (runtime/gear_plan.json); empty when there is none or it is unreadable."""
+    """The Quartermaster's latest gear plan (runtime/gear_plan.json); filters out items marked completed."""
     try:
         with open(GEAR_PLAN_FILE, "r", encoding="utf-8") as handle:
             plan = json.load(handle)
-        return plan if isinstance(plan, dict) else {}
+        if not isinstance(plan, dict):
+            return {}
     except (OSError, ValueError):
         return {}
+    completed: set[str] = set()
+    try:
+        with open(GEAR_PLAN_COMPLETED_FILE, "r", encoding="utf-8") as handle:
+            raw = json.load(handle)
+        if isinstance(raw, dict):
+            completed = set(str(k) for k in raw.keys())
+        elif isinstance(raw, list):
+            completed = set(str(k) for k in raw)
+    except (OSError, ValueError):
+        pass
+    if completed and isinstance(plan.get("owner_can_make"), list):
+        plan = dict(plan)
+        plan["owner_can_make"] = [
+            m for m in plan["owner_can_make"]
+            if f"{m.get('crafter', '')}|{m.get('wearer', '')}|{m.get('item_entry', 0)}" not in completed
+        ]
+    return plan
 
 
 class PersistentMySQLPipe:

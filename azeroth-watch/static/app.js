@@ -100,6 +100,94 @@
     });
   });
 
+  if ($("orders-tbody")) {
+    $("orders-tbody").addEventListener("click", async (e) => {
+      const btn = e.target.closest(".order-complete-btn");
+      if (!btn || btn.disabled) return;
+      const oid = Number(btn.dataset.orderId || 0);
+      if (!oid) return;
+      btn.disabled = true;
+      btn.textContent = "…";
+      try {
+        const res = await fetch("/api/work-orders/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ order_id: oid }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          btn.disabled = false;
+          btn.textContent = "Complete";
+          if ($("btn-admin-auth")) $("btn-admin-auth").click();
+          return;
+        }
+        if (!res.ok || !data.ok) {
+          btn.disabled = false;
+          btn.textContent = "Complete";
+          showBrainToast(data.error || `Failed (${res.status})`, true);
+          return;
+        }
+        const row = btn.closest("tr");
+        if (row) row.remove();
+        showBrainToast(`Work order #${oid} marked delivered.`);
+        const st = await fetch("/api/state", { cache: "no-store" });
+        if (st.ok) {
+          state.data = await st.json();
+          render(state.data);
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = "Complete";
+        showBrainToast(`Error: ${err.message}`, true);
+      }
+    });
+  }
+
+  if ($("orders-mine")) {
+    $("orders-mine").addEventListener("click", async (e) => {
+      const btn = e.target.closest(".plan-complete-btn");
+      if (!btn || btn.disabled) return;
+      const crafter = btn.dataset.crafter || "";
+      const wearer = btn.dataset.wearer || "";
+      const itemEntry = Number(btn.dataset.itemEntry || 0);
+      if (!crafter || !wearer || !itemEntry) return;
+      btn.disabled = true;
+      btn.textContent = "…";
+      try {
+        const res = await fetch("/api/work-orders/complete-plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ crafter, wearer, item_entry: itemEntry }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          btn.disabled = false;
+          btn.textContent = "Complete";
+          if ($("btn-admin-auth")) $("btn-admin-auth").click();
+          return;
+        }
+        if (!res.ok || !data.ok) {
+          btn.disabled = false;
+          btn.textContent = "Complete";
+          showBrainToast(data.error || `Failed (${res.status})`, true);
+          return;
+        }
+        const card = btn.closest(".stack-item");
+        if (card) card.remove();
+        showBrainToast(`Marked ${wearer}'s craft complete.`);
+        const st = await fetch("/api/state", { cache: "no-store" });
+        if (st.ok) {
+          state.data = await st.json();
+          render(state.data);
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = "Complete";
+        showBrainToast(`Error: ${err.message}`, true);
+      }
+    });
+  }
+
   $("bots-search").addEventListener("input", (e) => {
     state.botSearch = e.target.value.trim().toLowerCase();
     if (state.data) render(state.data);
@@ -925,7 +1013,7 @@
               (w) => `
               <div class="stack-item">
                 <div style="display:flex;justify-content:space-between">
-                  <b>${esc(w.item)} ×${w.qty}</b>
+                  <b><span class="mono muted">#${w.id}</span> ${esc(w.item)} ×${w.qty}</b>
                   <span class="act-badge">${esc(w.status)}</span>
                 </div>
                 <div class="muted">${esc(w.requester)}${w.crafter ? " ← " + esc(w.crafter) : ""}${w.story ? " · " + esc(w.story) : ""}</div>
@@ -1436,6 +1524,7 @@
     $("orders-count").textContent = shown.length;
     setHtmlIfChanged($("orders-tbody"), shown.length
       ? shown.map((w) => `<tr>
+          <td class="num mono muted">#${w.id}</td>
           <td><span class="act-badge">${esc(orderKind(w.story))}</span></td>
           <td title="${esc(w.story)}">${esc(w.item)} ×${w.qty}</td>
           <td class="num">${w.made}/${w.qty}</td>
@@ -1443,12 +1532,15 @@
           <td>${esc(w.crafter || "unclaimed")}</td>
           <td>${esc(w.status)}</td>
           <td class="num">${ageText(w.created_at)}</td>
+          <td>${live(w) ? `<button class="chip order-complete-btn" data-order-id="${w.id}" title="Mark work order #${w.id} delivered">Complete</button>` : ""}</td>
         </tr>`).join("")
-      : `<tr><td colspan="7" class="muted">Nothing here.</td></tr>`);
+      : `<tr><td colspan="9" class="muted">Nothing here.</td></tr>`);
 
-    const mine = [];
+    const mine = [
+      `<div class="muted" style="font-size:12px;margin-bottom:8px">Deliver crafted items by mailing them directly to the character in-game (or dropping bags in the Guild Bank) — companions collect mail and equip upgrades automatically.</div>`,
+    ];
     board.filter((w) => live(w) && owners.includes(w.requester)).forEach((w) => {
-      mine.push(stackItem(`${w.item} ×${w.qty}`, "coming to you", `${w.requester}: ${w.made}/${w.qty} ready${w.crafter ? " from " + w.crafter : ""}`));
+      mine.push(stackItem(`#${w.id} ${w.item} ×${w.qty}`, "coming to you", `${w.requester}: ${w.made}/${w.qty} ready${w.crafter ? " from " + w.crafter : ""}`));
     });
     const makes = plan.owner_can_make || [];
     const bags = plan.bags || {};
@@ -1473,7 +1565,13 @@
       list.slice(0, 25).forEach((m) => {
         const need = m.in_bank ? "no need to craft another" : [m.farm.length ? "farm " + m.farm.join(", ") : "", m.buy.length ? "buy " + m.buy.join(", ") : ""]
           .filter(Boolean).join("; ") || "materials in hand or in the guild bank";
-        mine.push(stackItem(`${m.item} for ${m.wearer}`, `+${m.gain}`, `${m.crafter} · ${m.slot}${m.later ? " · level " + m.level : ""} · ${need}`));
+        const doneBtn = !m.in_bank && m.item_entry
+          ? `<button class="chip plan-complete-btn" data-crafter="${esc(m.crafter)}" data-wearer="${esc(m.wearer)}" data-item-entry="${m.item_entry}" title="Mark crafted & hide">Complete</button>`
+          : "";
+        mine.push(`<div class="stack-item"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <b>${esc(`${m.item} for ${m.wearer}`)}</b>
+          <span style="display:flex;align-items:center;gap:6px"><span class="act-badge">+${m.gain}</span>${doneBtn}</span></div>
+          <div class="muted">${esc(`${m.crafter} · ${m.slot}${m.later ? " · level " + m.level : ""} · ${need}`)}</div></div>`);
       });
     });
     $("orders-mine-badge").textContent = toMake.length;

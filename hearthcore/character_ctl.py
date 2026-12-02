@@ -1474,6 +1474,54 @@ def create_character_work_order(
     }
 
 
+def complete_work_order(
+    order_id: int,
+    *,
+    sql_exec=None,
+    now_ts: int | None = None,
+) -> dict[str, Any]:
+    """Mark an open or claimed guild work order as delivered from the dashboard."""
+    runner = sql_exec if sql_exec is not None else run_operator_sql
+    try:
+        oid = int(order_id)
+    except (TypeError, ValueError):
+        raise Invalid("Invalid order_id")
+    if oid <= 0:
+        raise Invalid("Invalid order_id")
+
+    rows = parse_mysql_tsv(
+        runner(
+            "SELECT id, requester_name, crafter_name, item_name, quantity, status "
+            f"FROM companion_work_orders WHERE id = {oid} LIMIT 1;\n"
+        )
+    )
+    if not rows:
+        raise KeyError(f"Work order #{oid} not found")
+
+    _, requester_name, crafter_name, item_name, qty_raw, status = rows[0]
+    if status not in ("open", "claimed"):
+        raise Invalid(f"Work order #{oid} is already {status}")
+
+    ts = int(now_ts if now_ts is not None else time.time())
+    runner(
+        "UPDATE companion_work_orders "
+        "SET status = 'delivered', "
+        "produced_qty = GREATEST(produced_qty, quantity), "
+        "received_qty = GREATEST(received_qty, quantity), "
+        f"updated_at = {ts} "
+        f"WHERE id = {oid} AND status IN ('open', 'claimed');\n"
+    )
+    return {
+        "ok": True,
+        "order_id": oid,
+        "requester_name": requester_name,
+        "crafter_name": crafter_name,
+        "item_name": item_name,
+        "quantity": int(qty_raw) if str(qty_raw).isdigit() else 1,
+        "status": "delivered",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Control 5b: Shift Schedule & Always-Online Toggle
 # ---------------------------------------------------------------------------

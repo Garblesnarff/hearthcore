@@ -610,10 +610,10 @@ def make_handler(
             return self._client_ip() in ("127.0.0.1", "::1")
 
         def _is_local_char_write_trusted(self, path: str, *, require_origin: bool = True) -> bool:
-            """Narrow loopback-only write trust scoped STRICTLY to /api/character/* routes with Origin check."""
+            """Narrow loopback-only write trust scoped STRICTLY to /api/character/* and /api/work-orders/* routes with Origin check."""
             if not (local_writes_ok and self._is_loopback()):
                 return False
-            if not path.startswith("/api/character/"):
+            if not (path.startswith("/api/character/") or path.startswith("/api/work-orders/")):
                 return False
             if require_origin and not (self.headers.get("Origin") or "").strip():
                 return False
@@ -935,6 +935,68 @@ def make_handler(
                 _audit_log(ip, path, 200, f"started={unit}", audit_path=audit_path)
                 resp = json.dumps({"ok": True, "started": unit}).encode("utf-8")
                 self._send_bytes(200, "application/json; charset=utf-8", resp)
+                return
+
+            if path == "/api/work-orders/complete":
+                try:
+                    oid = int(body.get("order_id") or 0)
+                except (TypeError, ValueError):
+                    self._send_bytes(400, "application/json; charset=utf-8", b'{"ok":false,"error":"Invalid order_id"}')
+                    return
+                try:
+                    ctl = character_ctl if character_ctl is not None else _load_character_ctl()
+                    res = ctl.complete_work_order(oid)
+                except Exception as exc:
+                    ename = type(exc).__name__
+                    if ename in ("KeyError", "NotFound"):
+                        msg_txt = exc.args[0] if exc.args else str(exc)
+                        self._send_bytes(404, "application/json; charset=utf-8", json.dumps({"ok": False, "error": str(msg_txt)}).encode("utf-8"))
+                        return
+                    if ename == "Invalid":
+                        self._send_bytes(400, "application/json; charset=utf-8", json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"))
+                        return
+                    _audit_log(ip, path, 500, f"order_complete_err:{ename}", audit_path=audit_path)
+                    self._send_bytes(500, "application/json; charset=utf-8", b'{"ok":false,"error":"Failed to complete work order"}')
+                    return
+                _trigger_collector_refresh()
+                _audit_log(ip, path, 200, f"order_id={oid} item={res.get('item_name')}", audit_path=audit_path)
+                self._send_bytes(200, "application/json; charset=utf-8", json.dumps(res).encode("utf-8"))
+                return
+
+            if path == "/api/work-orders/complete-plan":
+                crafter = str(body.get("crafter") or "").strip()[:48]
+                wearer = str(body.get("wearer") or "").strip()[:48]
+                try:
+                    item_entry = int(body.get("item_entry") or 0)
+                except (TypeError, ValueError):
+                    item_entry = 0
+                if not crafter or not wearer or item_entry <= 0:
+                    self._send_bytes(400, "application/json; charset=utf-8", b'{"ok":false,"error":"crafter, wearer, and item_entry required"}')
+                    return
+                key = f"{crafter}|{wearer}|{item_entry}"
+                comp_path = Path(_default_hearthcore_root()) / "runtime" / "gear_plan_completed.json"
+                try:
+                    comp_path.parent.mkdir(parents=True, exist_ok=True)
+                    with _CTL_LOCK:
+                        existing = {}
+                        if comp_path.exists():
+                            try:
+                                loaded = json.loads(comp_path.read_text(encoding="utf-8"))
+                                if isinstance(loaded, dict):
+                                    existing = loaded
+                            except ValueError:
+                                existing = {}
+                        existing[key] = int(time.time())
+                        tmp = comp_path.with_suffix(".tmp")
+                        tmp.write_text(json.dumps(existing, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                        os.replace(tmp, comp_path)
+                except OSError:
+                    _audit_log(ip, path, 500, "complete_plan_io_err", audit_path=audit_path)
+                    self._send_bytes(500, "application/json; charset=utf-8", b'{"ok":false,"error":"Failed to save completion"}')
+                    return
+                _trigger_collector_refresh()
+                _audit_log(ip, path, 200, f"plan_done={key}", audit_path=audit_path)
+                self._send_bytes(200, "application/json; charset=utf-8", json.dumps({"ok": True, "key": key}).encode("utf-8"))
                 return
 
             m_char = _CHAR_POST_RE.match(path)
