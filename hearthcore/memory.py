@@ -499,6 +499,28 @@ class MemoryEngine:
     # ------------------------------------------------------------------
     # Open Intentions (reconciled against authoritative DB state)
     # ------------------------------------------------------------------
+    ACTIVE_WORK_ORDER_STATUSES = frozenset({"open", "claimed"})
+    TERMINAL_WORK_ORDER_STATUSES = frozenset({"delivered", "expired", "cancelled", "failed", "rejected", "missing"})
+
+    def list_open_work_order_intention_ids(self, character_id: str | None = None) -> set[int]:
+        """Return exact work-order IDs held as open intentions (no row limit; Issue #34/#58)."""
+        with self._conn() as db:
+            if character_id:
+                rows = db.execute(
+                    "SELECT target_key FROM intentions WHERE kind = 'work_order' AND status = 'open' AND character_id = ?",
+                    (character_id,),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT target_key FROM intentions WHERE kind = 'work_order' AND status = 'open'"
+                ).fetchall()
+        out: set[int] = set()
+        for r in rows:
+            parts = str(r["target_key"] or "").split(":")
+            if len(parts) == 2 and parts[1].isdigit():
+                out.add(int(parts[1]))
+        return out
+
     def reconcile_intentions(
         self,
         comp: dict[str, Any],
@@ -506,13 +528,18 @@ class MemoryEngine:
         now_ts: int,
         *,
         mutate: bool = True,
+        order_statuses: dict[int, str] | None = None,
     ) -> list[dict[str, Any]]:
         """Close fulfilled intentions against authoritative MySQL state & seed natural next tier.
 
+        Issue #34/#58 contract: absence from a bounded view (`open_order_ids`) is NEVER completion.
+        A `work_order` intention closes ONLY when `order_statuses` reports an observed terminal
+        status (`delivered`, `expired`, `cancelled`, `failed`, `rejected`) for that exact order ID.
         When mutate=False (shadow mode, Issue #7), reads open intentions without mutating DB.
         """
         slug = comp["slug"]
         skills = comp.get("skills") or {}
+        _ = open_order_ids  # kept for signature compatibility; absence from bounded set never closes intentions
 
         with self._conn() as db:
             rows = db.execute(
@@ -530,6 +557,7 @@ class MemoryEngine:
                 kind = r["kind"]
                 tkey = r["target_key"]
                 done_reason = ""
+                next_status = "completed"
                 if kind == "skill_tier":
                     parts = tkey.split(":")
                     if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
@@ -539,15 +567,25 @@ class MemoryEngine:
                             done_reason = f"Reached {SKILL_NAMES.get(sid, sid)} {cur_val}/{target_val}"
                 elif kind == "work_order":
                     parts = tkey.split(":")
-                    if len(parts) == 2 and parts[1].isdigit():
+                    if len(parts) == 2 and parts[1].isdigit() and order_statuses is not None:
                         oid = int(parts[1])
-                        if oid not in open_order_ids:
-                            done_reason = f"Order #{oid} closed/delivered"
+                        if oid in order_statuses:
+                            observed = str(order_statuses[oid] or "").strip().lower()
+                            if observed and observed not in self.ACTIVE_WORK_ORDER_STATUSES:
+                                if observed == "delivered":
+                                    next_status = "completed"
+                                    done_reason = f"Order #{oid} delivered"
+                                elif observed == "expired":
+                                    next_status = "expired"
+                                    done_reason = f"Order #{oid} expired"
+                                else:
+                                    next_status = "cancelled"
+                                    done_reason = f"Order #{oid} {observed}"
 
                 if done_reason:
                     db.execute(
-                        "UPDATE intentions SET status = 'completed', updated_at = ?, evidence = ? WHERE id = ?",
-                        (now_ts, done_reason, int(r["id"])),
+                        "UPDATE intentions SET status = ?, updated_at = ?, evidence = ? WHERE id = ?",
+                        (next_status, now_ts, done_reason, int(r["id"])),
                     )
                 else:
                     open_items.append({
@@ -764,8 +802,13 @@ class MemoryEngine:
     ) -> dict[str, Any]:
         """Build the bounded, strictly grounded Memory packet for one companion."""
         open_order_ids = {int(wo["id"]) for wo in world_ctx.get("work_orders", [])}
+        order_statuses = world_ctx.get("work_order_statuses")
         intentions = self.reconcile_intentions(
-            comp, open_order_ids, now_ts, mutate=mutate_intentions
+            comp,
+            open_order_ids,
+            now_ts,
+            mutate=mutate_intentions,
+            order_statuses=order_statuses if isinstance(order_statuses, dict) else None,
         )
         recent = self.analyze_recent_plans(comp["slug"], now_ts)
 
