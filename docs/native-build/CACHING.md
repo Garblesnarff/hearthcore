@@ -10,6 +10,7 @@ cloud container on 2026-12-02. Times include contention from other agents on the
 | Case | Result | Source |
 |---|---|---|
 | Cold full build of `worldserver` | **2061 s** wall (34.4 min), 1813 ninja steps, 6938 s user, 839 s sys, peak 1.56 GiB RSS for the largest process, 0 errors | `out/build-gcc-release.usage.json` |
+| Cold full build, profile `docker-parity` (clang 18.1.3, `RelWithDebInfo`, `WITH_WARNINGS=ON`, static Boost) | **1653 s** wall (27.6 min, `nice` 10 so less contention), 6023 s user, peak 1.55 GiB RSS, **0 errors, 1 warning** (`-Woverloaded-virtual`, `CompanionClassStrategy.cpp:760`), binary 558 MB (debug info), `--version` prints `RelWithDebInfo, Static` | `evidence/build-docker-parity.usage.json`, `evidence/manifest-docker-parity.json` |
 | ccache on the cold build | 1574 cacheable misses, 0 hits; 223 calls uncacheable ("could not use precompiled header") until the PCH sloppiness setting took effect | `ccache -s` |
 | `touch` one companion `.cpp`, relink | **4.1 s** (1 ccache direct hit) | `out/incremental-touch-one-file.usage.json` |
 | Comment-only edit of one companion `.cpp` | 4.9 s (ccache "preprocessed" hit: same code after preprocessing) | `out/incremental-edit-one-file.usage.json` |

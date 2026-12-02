@@ -25,6 +25,10 @@ Evidence levels: Dockerfile and compose facts are **source inspection** of the p
   `-march=native` in the cloud host would bake in the **cloud** CPU: never use it for an Acer binary.
 * Cloud host CPU: see `manifest.json` (`host_cpus`); `/proc/cpuinfo` flags differ from the Acer's.
 
+## Measured parity build (cloud, 2026-12-02)
+
+Profile `docker-parity` (clang 18.1.3, `RelWithDebInfo`, `WITH_WARNINGS=ON`, `Boost_USE_STATIC_LIBS=ON`, the Dockerfile's flags except `APPS_BUILD=world-only`) built and linked the same tree in 1653 s with 0 errors. The binary links **no shared Boost** (static, as the Dockerfile intends), prints `RelWithDebInfo, Static`, has 0 AVX-512 lines and 4 AVX2 lines, and is 558 MB because of debug info (the Docker image strips nothing; check image size before any export). This is still the reconstructed tree, not the installed server.
+
 ## Shared library compatibility
 
 | Library | Cloud build (measured) | Acer container (inferred from Dockerfile) | Risk |
