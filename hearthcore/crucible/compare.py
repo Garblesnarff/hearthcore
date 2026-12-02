@@ -7,7 +7,7 @@ import statistics
 from typing import Any
 
 from . import SYNTHETIC_BANNER
-from .spec import LOWER_IS_BETTER
+from .spec import LOWER_IS_BETTER, PERF_METRICS, REPORT_ONLY_METRICS
 
 MIN_N = 3
 
@@ -44,6 +44,49 @@ def perm_pvalue(a: list[float], b: list[float], *, seed: int = 0, max_exact: int
     return (ge + 1) / (mc + 1)
 
 
+def tradeoff_guard(result: dict[str, Any]) -> dict[str, Any]:
+    """Flag a candidate that improves cost metrics while degrading, or not measuring, gameplay quality.
+
+    ``block``: a cost metric improved and a gameplay metric (or the success rate) got worse.
+    ``inconclusive``: a cost metric improved but no gameplay metric had enough data to judge.
+    ``warn``: gameplay got worse with no cost gain. ``ok``: neither problem.
+    A cheaper bot that plays worse is not an optimisation.
+    """
+    findings: list[str] = []
+    by_point: dict[Any, list[dict]] = {}
+    for r in result["metrics"]:
+        by_point.setdefault(r["point"], []).append(r)
+    status = "ok"
+    rank = {"ok": 0, "warn": 1, "inconclusive": 2, "block": 3}
+
+    def bump(s: str) -> None:
+        nonlocal status
+        if rank[s] > rank[status]:
+            status = s
+
+    for pt, rows in by_point.items():
+        improved = [r["metric"] for r in rows if r["kind"] == "cost" and r["verdict"] == "candidate_better"]
+        degraded = [r["metric"] for r in rows if r["kind"] == "gameplay" and r["verdict"] == "candidate_worse"]
+        measured = [r for r in rows if r["kind"] == "gameplay" and r["verdict"] != "insufficient_data"]
+        label = f"point {pt}" if pt is not None else "run"
+        if improved and degraded:
+            findings.append(f"{label}: improved {improved} but degraded gameplay {degraded}")
+            bump("block")
+        elif improved and result.get("correctness_regression"):
+            findings.append(f"{label}: improved {improved} but the success rate dropped")
+            bump("block")
+        elif improved and not measured:
+            findings.append(f"{label}: improved {improved}; no gameplay metric had enough data to judge quality")
+            bump("inconclusive")
+        elif degraded:
+            findings.append(f"{label}: gameplay degraded {degraded}")
+            bump("warn")
+    if result.get("correctness_regression") and status == "ok":
+        findings.append("success rate dropped")
+        bump("warn")
+    return {"status": status, "findings": findings}
+
+
 def compare_runs(baseline: list[dict], candidate: list[dict], *, alpha: float = 0.05,
                  min_effect_rel: float = 0.05) -> dict[str, Any]:
     """Compare repeated runs (different seeds) of the *same* scenario digest."""
@@ -69,7 +112,8 @@ def compare_runs(baseline: list[dict], candidate: list[dict], *, alpha: float = 
     for pt in points:
         for name in names:
             a, b = _metric_values(baseline, name, pt), _metric_values(candidate, name, pt)
-            row: dict[str, Any] = {"metric": name, "point": pt, "n_baseline": len(a), "n_candidate": len(b)}
+            row: dict[str, Any] = {"metric": name, "point": pt, "n_baseline": len(a), "n_candidate": len(b),
+                                   "kind": "cost" if name in PERF_METRICS else "gameplay"}
             if len(a) < MIN_N or len(b) < MIN_N:
                 row["verdict"] = "insufficient_data"
                 out["metrics"].append(row)
@@ -82,11 +126,15 @@ def compare_runs(baseline: list[dict], candidate: list[dict], *, alpha: float = 
             row["p_value"] = round(p, 5)
             material = ma != 0 and abs((mb - ma) / ma) >= min_effect_rel
             if p < alpha and material:
-                better = (mb < ma) == LOWER_IS_BETTER.get(name, True)
-                row["verdict"] = "candidate_better" if better else "candidate_worse"
+                if name in REPORT_ONLY_METRICS:
+                    row["verdict"] = "changed_report_only"
+                else:
+                    better = (mb < ma) == LOWER_IS_BETTER.get(name, True)
+                    row["verdict"] = "candidate_better" if better else "candidate_worse"
             else:
                 row["verdict"] = "no_detectable_difference"
             out["metrics"].append(row)
+    out["guard"] = tradeoff_guard(out)
     out["notice"] = ("Synthetic inputs: differences reflect the injected fixture model only. "
                      "They prove the comparison workflow, never a gameplay or performance improvement."
                      if synthetic else

@@ -41,6 +41,9 @@ def write_bundle(result: dict[str, Any], scenario: dict[str, Any], out_root: str
         "environment.json": (canonical_json({"python": sys.version.split()[0], "platform": platform.platform(),
                                              "executor": result["executor"], "synthetic": result["synthetic"]}) + "\n").encode(),
     }
+    if any(p.get("telemetry") for p in result["points"]):
+        files["telemetry.json"] = (canonical_json([{"point": p["point"], "report": p.get("telemetry"), "counters": p.get("counters", []),
+                                                   "capture_meta": p.get("capture_meta", {})} for p in result["points"]]) + "\n").encode()
     for name, data in files.items():
         if SECRET_RE.search(data.decode("utf-8", "replace")):
             raise ValueError(f"secret-like content refused in {name}")

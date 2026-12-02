@@ -9,10 +9,35 @@ def _matches(ev: dict, where: dict | None) -> bool:
     return all(ev.get(k) == v for k, v in (where or {}).items())
 
 
+def _mark_time(events: list[dict], label: str) -> float | None:
+    """Time of the first ``scenario_mark`` event whose detail is ``label`` (the GM marks the procedure steps)."""
+    for e in events:
+        if e.get("type") == "scenario_mark" and e.get("detail") == label:
+            return float(e.get("t", 0))
+    return None
+
+
+def _window(events: list[dict], win: dict | None) -> tuple[list[dict], str | None]:
+    """Events inside ``{"start_mark", "end_mark"}``. A missing mark means the procedure was not followed."""
+    if not win:
+        return events, None
+    t0 = _mark_time(events, win["start_mark"])
+    if t0 is None:
+        return [], f"mark '{win['start_mark']}' missing"
+    t1 = _mark_time(events, win["end_mark"]) if win.get("end_mark") else float("inf")
+    if t1 is None:
+        return [], f"mark '{win['end_mark']}' missing"
+    return [e for e in events if t0 <= float(e.get("t", 0)) <= t1], None
+
+
 def evaluate_expected(outcomes: list[dict], events: list[dict]) -> list[dict]:
     res = []
     for o in outcomes:
-        hits = [e for e in events if e.get("type") == o["event"] and _matches(e, o.get("where"))]
+        scope, missing = _window(events, o.get("window"))
+        if missing:
+            res.append({"id": o["id"], "met": False, "count": 0, "required": int(o.get("min_count", 1)), "missing_input": missing})
+            continue
+        hits = [e for e in scope if e.get("type") == o["event"] and _matches(e, o.get("where"))]
         if o.get("within_sec") is not None:
             hits = [e for e in hits if float(e.get("t", 0)) <= float(o["within_sec"])]
         need = int(o.get("min_count", 1))
@@ -25,7 +50,11 @@ def evaluate_invariants(invariants: list[dict], events: list[dict]) -> list[dict
     for v in invariants:
         t = v["type"]
         ok, detail = True, ""
-        of = [e for e in events if e.get("type") == v.get("event")]
+        scope, missing = _window(events, v.get("window"))
+        if missing:
+            res.append({"id": v["id"], "ok": False, "detail": missing, "missing_input": True})
+            continue
+        of = [e for e in scope if e.get("type") == v.get("event") and _matches(e, v.get("where"))]
         if t == "event_absent":
             ok = not of
             detail = f"{len(of)} forbidden event(s)"
@@ -63,6 +92,17 @@ def evaluate_invariants(invariants: list[dict], events: list[dict]) -> list[dict
             ok = not dup
             detail = f"duplicate {v['field']}: {sorted(map(str, set(dup)))}" if dup else ""
         res.append({"id": v["id"], "ok": ok, "detail": detail})
+    return res
+
+
+def evaluate_counters(expected: list[dict], counters: dict | None) -> list[dict]:
+    """``expected_counters``: {id, key, min_total}. ``key`` may end in ``*`` for a prefix. Guid 0 is integrity data."""
+    res = []
+    for c in expected:
+        key = c["key"]
+        total = sum(v for (g, k), v in (counters or {}).items()
+                    if g != 0 and (k.startswith(key[:-1]) if key.endswith("*") else k == key))
+        res.append({"id": c["id"], "met": total >= int(c["min_total"]), "count": total, "required": int(c["min_total"])})
     return res
 
 

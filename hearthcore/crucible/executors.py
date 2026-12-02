@@ -1,12 +1,16 @@
 """Pluggable executors. The synthetic executor is deterministic; the native executor is honest."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import random
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..benchmark import _find_worldserver_pid
+from .telemetry import (counters_to_dict, derive_events, load_capture, normalize_rows, validate_stream)
 
 REF_TS = 1_700_000_000  # fixed reference clock for synthetic telemetry (determinism)
 
@@ -19,6 +23,10 @@ class ExecResult:
     duration_sec: float = 0.0
     reasons: list[str] = field(default_factory=list)
     now_ts: int = REF_TS
+    artifact: dict[str, Any] | None = None   # a real benchmark artifact (native captures only)
+    counters: dict[tuple[int, str], int] | None = None
+    telemetry: dict[str, Any] | None = None  # TelemetryReport.as_dict()
+    meta: dict[str, Any] = field(default_factory=dict)
 
 
 class Executor(Protocol):
@@ -108,24 +116,64 @@ class SyntheticExecutor:
 
 
 class NativeExecutor:
-    """Placeholder for a real worldserver. It never fabricates results.
+    """Native gameplay evidence. It never fabricates results.
 
-    A real driver needs an isolated AzerothCore realm with owner-supplied client data
-    (see docs/crucible/NATIVE_STAGING_FEASIBILITY.md). Until then every run is reported as
-    ``unsupported_environment`` with the exact missing preconditions.
+    Without a capture it reports ``unsupported_environment`` with the exact missing prerequisites.
+    With ``capture_dir`` it reads an ACTUAL capture exported from a staging realm
+    (``telemetry.jsonl`` from ``companion_telemetry_*``, ``benchmark.json`` from ``hearthcore.benchmark``,
+    ``capture.json`` provenance) and classifies it with the same checks as every other run.
+    Provenance is owner supplied: the bundle says so. For a sweep scenario each point reads ``point-<n>/``.
     """
 
     name = "native"
     synthetic = False
+    banner = "ACTUAL CAPTURE (owner-supplied; unverified provenance)"
+
+    def __init__(self, capture_dir: str | os.PathLike | None = None):
+        self.capture_dir = Path(capture_dir) if capture_dir else (
+            Path(os.environ["HEARTHCORE_CRUCIBLE_CAPTURE_DIR"]) if os.environ.get("HEARTHCORE_CRUCIBLE_CAPTURE_DIR") else None)
+        self.identity = ""
+
+    def _dir(self, scenario, point):
+        d = self.capture_dir
+        if d is not None and scenario.get("sweep") and point is not None:
+            d = d / f"point-{point}"
+        return d
 
     def preflight(self, scenario):
+        if self.capture_dir is not None:
+            return []
         problems = []
         if os.environ.get("HEARTHCORE_CRUCIBLE_NATIVE") != "1":
             problems.append("HEARTHCORE_CRUCIBLE_NATIVE=1 not set (explicit opt-in to an isolated staging realm)")
         if _find_worldserver_pid() is None:
             problems.append("no local 'worldserver' process found")
-        problems.append("native scenario driver not implemented: use ops/crucible/ capture + 'ingest' (see docs)")
+        problems.append("no capture given: run the scenario on a staging realm, export it with "
+                        "ops/crucible/export-telemetry.sh, then pass --capture-dir (see docs/crucible/NATIVE_EXPERIMENT_GUIDE.md)")
         return problems
 
     def execute(self, scenario, *, seed, profile, point):
-        return ExecResult("unsupported", reasons=self.preflight(scenario))
+        d = self._dir(scenario, point)
+        if d is None:
+            return ExecResult("unsupported", reasons=self.preflight(scenario))
+        try:
+            cap = load_capture(d)
+        except (OSError, json.JSONDecodeError) as exc:
+            return ExecResult("unsupported", reasons=[f"capture unreadable: {exc}"])
+        meta = cap["meta"]
+        if meta.get("scenario_id") not in (None, scenario["scenario_id"]):
+            return ExecResult("unsupported", reasons=[f"capture is for scenario {meta.get('scenario_id')!r}, not {scenario['scenario_id']!r}"])
+        pins = scenario["requires"]["server_revision"]
+        bad = [f"{k}: capture {meta.get(k + '_sha')!r} != required {v!r}" for k, v in pins.items()
+               if v != "any" and meta.get(k + "_sha") != v]
+        if bad:
+            return ExecResult("unsupported", reasons=["revision pin not met: " + "; ".join(bad)])
+        required = list((scenario.get("native") or {}).get("telemetry_required", []))
+        counters = counters_to_dict(cap["counters"])
+        rep = validate_stream(cap["rows"], counters, scenario_id=scenario["scenario_id"], required_events=required)
+        events = derive_events(normalize_rows(cap["rows"]))
+        end = next((e["t"] for e in events if e["type"] == "run_end"), 0.0)
+        raw = (d / "telemetry.jsonl").read_bytes()
+        self.identity = hashlib.sha256(raw).hexdigest()[:12]
+        return ExecResult("completed", events, [], float(end), artifact=cap["benchmark"], counters=counters,
+                          telemetry=rep.as_dict(), meta=meta)

@@ -8,9 +8,18 @@ from pathlib import Path
 from typing import Any
 
 from . import SPEC_VERSION
+from .telemetry import CAPABILITIES, GAMEPLAY_METRICS
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,63}$")
 INVARIANT_TYPES = {"event_absent", "event_max_count", "event_order", "field_sum_max", "field_unique"}
+
+
+def _check_window(w, where: str, errs: list[str]) -> None:
+    if w is None:
+        return
+    if not (isinstance(w, dict) and isinstance(w.get("start_mark"), str) and set(w) <= {"start_mark", "end_mark"}
+            and isinstance(w.get("end_mark", ""), str)):
+        errs.append(f"{where}.window must be {{start_mark, end_mark?}} (marks come from `.companion telemetry mark`)")
 ROLES = {"tank", "healer", "damage", "ranged", "melee", "crafter", "requester", "gatherer", "quester", "load"}
 CATEGORIES = {"dungeon", "combat", "economy", "quest", "performance"}
 TIMEOUT_CLASSES = {"aborted", "legitimate_gameplay_failure"}
@@ -20,8 +29,14 @@ KNOWN_METRICS = {
     "worldserver_pss_mib_mean", "worldserver_cpu_pct_mean", "mem_avail_mib_min", "swap_delta_mib",
     "sql_query_ms_mean",
 }
+PERF_METRICS = frozenset(KNOWN_METRICS)  # cost metrics from hearthcore.benchmark
+KNOWN_METRICS = KNOWN_METRICS | set(GAMEPLAY_METRICS)  # plus gameplay metrics derived from native telemetry
 LOWER_IS_BETTER = {m: True for m in KNOWN_METRICS}
 LOWER_IS_BETTER["mem_avail_mib_min"] = False
+for _m, _dir in GAMEPLAY_METRICS.items():
+    LOWER_IS_BETTER[_m] = _dir != "higher"
+REPORT_ONLY_METRICS = frozenset(m for m, d in GAMEPLAY_METRICS.items() if d == "report")
+NATIVE_EVENTS = set(CAPABILITIES) | {"pull_without_healer"}  # the last one is derived from tank_pull
 
 
 class SpecError(ValueError):
@@ -123,6 +138,7 @@ def validate_scenario(s: Any) -> list[str]:
             if not (isinstance(o, dict) and isinstance(o.get("id"), str) and isinstance(o.get("event"), str)):
                 errs.append(f"expected_outcomes[{i}] needs id and event")
                 continue
+            _check_window(o.get("window"), f"expected_outcomes[{i}]", errs)
             if not isinstance(o.get("min_count", 1), int) or o.get("min_count", 1) < 1:
                 errs.append(f"expected_outcomes[{i}].min_count must be >= 1")
             w = o.get("within_sec")
@@ -138,12 +154,20 @@ def validate_scenario(s: Any) -> list[str]:
                 errs.append(f"invariants[{i}] needs id and type in {sorted(INVARIANT_TYPES)}")
                 continue
             t = v["type"]
+            _check_window(v.get("window"), f"invariants[{i}]", errs)
             need = {"event_absent": ["event"], "event_max_count": ["event", "max"], "event_order": ["before", "after"],
                     "field_sum_max": ["event", "field", "max_field"], "field_unique": ["event", "field"]}[t]
             for k in need:
                 if k not in v:
                     errs.append(f"invariants[{i}] ({t}) missing '{k}'")
 
+    ecs = s.get("expected_counters")
+    if ecs is not None:
+        if not isinstance(ecs, list) or not all(
+                isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("key"), str)
+                and isinstance(c.get("min_total"), int) and not isinstance(c.get("min_total"), bool) and c["min_total"] >= 1
+                for c in ecs):
+            errs.append("expected_counters must be a list of {id, key, min_total>=1}")
     mets = s.get("metrics")
     if not isinstance(mets, list):
         errs.append("metrics must be a list")
@@ -187,12 +211,24 @@ def validate_scenario(s: Any) -> list[str]:
         elif isinstance(safety, dict) and max(sw["values"]) > safety.get("max_bots", 0):
             errs.append("sweep value exceeds safety.max_bots")
 
+    nat = s.get("native")
+    if nat is not None:
+        if not isinstance(nat, dict) or set(nat) - {"telemetry_required", "gm_setup", "config", "assertions_note"}:
+            errs.append("native must be an object with telemetry_required, gm_setup, config, assertions_note")
+        else:
+            tr = nat.get("telemetry_required", [])
+            if not (isinstance(tr, list) and all(isinstance(x, str) and x in NATIVE_EVENTS for x in tr)):
+                errs.append(f"native.telemetry_required must list event names from {sorted(NATIVE_EVENTS)}")
+            if not (isinstance(nat.get("gm_setup", []), list) and all(isinstance(x, str) for x in nat.get("gm_setup", []))):
+                errs.append("native.gm_setup must be a list of strings")
+            if not isinstance(nat.get("config", {}), dict):
+                errs.append("native.config must be an object")
     syn = s.get("synthetic")
     if syn is not None and not isinstance(syn, dict):
         errs.append("synthetic must be an object when present")
     unknown = set(s) - {"spec_version", "scenario_id", "title", "category", "description", "requires", "initial_state",
                         "participants", "preconditions", "seed", "max_duration_sec", "expected_outcomes",
-                        "invariants", "metrics", "safety", "artifacts", "classification", "sweep", "synthetic"}
+                        "invariants", "metrics", "safety", "artifacts", "classification", "sweep", "synthetic", "native", "expected_counters"}
     if unknown:
         errs.append(f"unknown top-level keys: {sorted(unknown)}")
     return errs
