@@ -13,6 +13,7 @@
 #include "CompanionCoopDrainLogic.h"
 #include "CompanionCoopLifecycleLogic.h"
 #include "CompanionLfgBridgeLogic.h"
+#include "CompanionScheduleLogic.h"
 #include "CompanionCraft.h"
 #include "CompanionClassStrategy.h"
 #include "CompanionGatherStrategy.h"
@@ -996,20 +997,9 @@ bool CompanionBotMgr::IsScheduledOnline(std::string const& name, Player const* b
     std::time_t const now = std::time(nullptr);
     std::tm localTm{};
     localtime_r(&now, &localTm);
-    // daysMask names the day a shift starts. An overnight shift's after-midnight hours belong to the shift that
-    // started on the previous weekday, so they consult the previous day's bit.
-    uint8 const dayBit = static_cast<uint8>(1u << localTm.tm_wday);
-    uint8 const prevDayBit = static_cast<uint8>(1u << ((localTm.tm_wday + 6) % 7));
-    uint8 const hr = static_cast<uint8>(localTm.tm_hour);
-    if (entry.startHour == entry.endHour)
-        return (entry.daysMask & dayBit) != 0;
-    if (entry.startHour < entry.endHour)
-        return (entry.daysMask & dayBit) != 0 && hr >= entry.startHour && hr < entry.endHour;
-    if (hr >= entry.startHour)
-        return (entry.daysMask & dayBit) != 0;
-    if (hr < entry.endHour)
-        return (entry.daysMask & prevDayBit) != 0;
-    return false;
+    // daysMask names the day a shift starts; CompanionScheduleLogic.h holds the rule and its tests.
+    return CompanionSchedule::IsOnShift(entry.startHour, entry.endHour, entry.daysMask, localTm.tm_wday,
+                                        localTm.tm_hour);
 }
 
 std::string CompanionBotMgr::ScheduleSummary() const

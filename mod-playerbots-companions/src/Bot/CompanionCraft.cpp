@@ -24,6 +24,8 @@
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
+#include "CompanionNodeClaimLogic.h"
+#include "CompanionSpendLogic.h"
 #include "CompanionTransport.h"
 #include "Config.h"
 #include "DBCEnums.h"
@@ -52,8 +54,6 @@ constexpr uint32 RESERVE_SECONDS = 1800;         // a guild bank reservation is 
 constexpr uint32 DEFAULT_BATCH = 20;             // crafts per batch (Craft.BatchSize)
 constexpr uint32 GEAR_ORDER_GAP = 40;            // an ordered recipe counts as at least this skill gap
 constexpr uint32 INTERMEDIATE_RUNS = 3;          // a grey intermediate covers this many crafts of what it feeds
-constexpr uint32 SECONDS_PER_DAY = 86400;
-constexpr uint32 COPPER_PER_GOLD = 10000;
 constexpr float FISH_HERE_MIN_YARDS = 10.0f;     // stock fishing: water 10..20 yd in front of the bot
 constexpr float FISH_HERE_MAX_YARDS = 40.0f;
 constexpr float FISH_HERE_STEP_YARDS = 5.0f;
@@ -128,8 +128,7 @@ struct CraftBotState
     CompanionCraft::Run fish;
     CompanionCraft::Run gather;
     std::vector<Reservation> reservations;
-    uint32 spendDay = 0;
-    uint32 spent = 0;
+    CompanionSpend::Budget spend;   // today's vendor spending, loaded from the ledger once per day
     bool weaponsSaved = false;
     std::vector<CompanionCraft::GatherNeed> gatherNeeds;   // Craft.GatherForNeed, from the last evaluation
     uint32 gatherSec = 0;
@@ -141,6 +140,8 @@ struct CraftBotState
     uint32 forceUntil = 0;
 };
 
+std::mutex gClaimMutex;                           // gNodeClaims
+CompanionNodeClaim::Table gNodeClaims;            // gather node claims: one short claim per companion
 std::mutex gMutex;                                // gBots
 std::unordered_map<uint32, CraftBotState> gBots;       // low guid -> state
 
@@ -820,43 +821,56 @@ void CompanionCraft::ReleaseAll(uint32 lowGuid, char const* note)
         CompanionDuty::RecordLedger(lowGuid, "release", res.entry, res.count, -1, note);
 }
 
+namespace
+{
+// Reads today's crafting vendor spending of one bot from the ledger, once per bot per day (not per tick). The
+// ledger rows are written by NoteSpend (action 'spend', count = copper), so a restart keeps the day's total.
+// Never called with gMutex held: it blocks on the database.
+void EnsureSpendLoaded(uint32 lowGuid, uint32 day)
+{
+    {
+        std::lock_guard<std::mutex> lock(gMutex);
+        if (!CompanionSpend::NeedsLoad(gBots[lowGuid].spend, day))
+            return;
+    }
+    uint64 fromLedger = 0;
+    if (QueryResult res = CharacterDatabase.Query(
+            "SELECT CAST(COALESCE(SUM(`count`), 0) AS UNSIGNED) FROM companion_ledger "
+            "WHERE guid = {} AND action = 'spend' AND UNIX_TIMESTAMP(`time`) >= {}",
+            lowGuid, CompanionSpend::DayStartSec(day)))
+        fromLedger = (*res)[0].Get<uint64>();
+    std::lock_guard<std::mutex> lock(gMutex);
+    CompanionSpend::Load(gBots[lowGuid].spend, day, fromLedger);
+}
+}  // namespace
+
 uint32 CompanionCraft::SpendLeft(Player* bot)
 {
     if (!bot)
         return 0;
-    float gold = Option("AiPlayerbot.Companion.Craft.MaxVendorSpend", 5.0f);
-    if (gold < 0.0f)
-        gold = 0.0f;
-    float cap = gold * COPPER_PER_GOLD;
-    if (bot->GetLevel() < 20)
-        cap = cap * bot->GetLevel() / 20.0f;
-    uint32 const day = NowSec() / SECONDS_PER_DAY;
-    uint32 spent = 0;
-    {
-        std::lock_guard<std::mutex> lock(gMutex);
-        CraftBotState& st = gBots[bot->GetGUID().GetCounter()];
-        if (st.spendDay != day)
-        {
-            st.spendDay = day;
-            st.spent = 0;
-        }
-        spent = st.spent;
-    }
-    uint32 const capCopper = static_cast<uint32>(cap);
-    return capCopper > spent ? capCopper - spent : 0;
+    uint32 const cap =
+        CompanionSpend::CapCopper(Option("AiPlayerbot.Companion.Craft.MaxVendorSpend", 5.0f), bot->GetLevel());
+    uint32 const day = CompanionSpend::DayOf(NowSec());
+    uint32 const low = bot->GetGUID().GetCounter();
+    EnsureSpendLoaded(low, day);
+    std::lock_guard<std::mutex> lock(gMutex);
+    return CompanionSpend::Left(gBots[low].spend, day, cap);
 }
 
 void CompanionCraft::NoteSpend(uint32 lowGuid, uint32 copper)
 {
-    uint32 const day = NowSec() / SECONDS_PER_DAY;
-    std::lock_guard<std::mutex> lock(gMutex);
-    CraftBotState& st = gBots[lowGuid];
-    if (st.spendDay != day)
+    if (!copper)
+        return;
+    uint32 const day = CompanionSpend::DayOf(NowSec());
+    EnsureSpendLoaded(lowGuid, day);
+    bool added = false;
     {
-        st.spendDay = day;
-        st.spent = 0;
+        std::lock_guard<std::mutex> lock(gMutex);
+        added = CompanionSpend::Add(gBots[lowGuid].spend, day, copper);
     }
-    st.spent += copper;
+    // One row per purchase: the ledger is the record that survives a restart.
+    if (added)
+        CompanionDuty::RecordLedger(lowGuid, "spend", 0, copper, -1, "craft vendor");
 }
 
 CompanionCraft::Place CompanionCraft::NearestBank(Player* bot, Origin const* at)
@@ -2227,6 +2241,7 @@ CompanionCraft::Place CompanionCraft::NextGatherSpot(Player* bot, uint32 gatherI
         }
     }
 
+    uint32 const nowSec = NowSec();
     float bestScore = std::numeric_limits<float>::max();
     for (uint32 goEntry : entries)
     {
@@ -2240,20 +2255,25 @@ CompanionCraft::Place CompanionCraft::NextGatherSpot(Player* bot, uint32 gatherI
                 continue;
             if (skipSpawns.count(sp.spawnId))
                 continue;
+            uint32 const zone = sp.zoneId ? sp.zoneId : sCompanionBotMgr.CachedZoneAt(mapId, sp.x, sp.y);
+            uint32 const zNodes = zoneDensity.count(zone) ? zoneDensity[zone] : 0u;
+            float const effScore = d - std::min(static_cast<float>(zNodes) * 6.0f, 600.0f) -
+                                   PrimeFarmZoneBonus(gatherItem, zone);
+            // Score first: the costly checks below run only for a node that would beat the best so far.
+            if (effScore >= bestScore)
+                continue;
+            {
+                std::lock_guard<std::mutex> lock(gClaimMutex);
+                if (gNodeClaims.ClaimedByOther(sp.spawnId, low, nowSec))
+                    continue;
+            }
             if (!CompanionLease::MayTry(low, "gather:" + std::to_string(sp.spawnId)))
                 continue;
-            uint32 const zone = sp.zoneId ? sp.zoneId : sCompanionBotMgr.CachedZoneAt(mapId, sp.x, sp.y);
             if (sCompanionBotMgr.IsZoneTooDangerous(bot, zone))
                 continue;
             if (CompanionTransport::NeedsLegs(bot, mapId, sp.x, sp.y, sp.z, zone))
                 continue;
             if (sCompanionBotMgr.IsPathTooDangerous(bot, mapId, sp.x, sp.y, sp.z))
-                continue;
-
-            uint32 const zNodes = zoneDensity.count(zone) ? zoneDensity[zone] : 0u;
-            float const effScore = d - std::min(static_cast<float>(zNodes) * 6.0f, 600.0f) -
-                                   PrimeFarmZoneBonus(gatherItem, zone);
-            if (effScore >= bestScore)
                 continue;
             bestScore = effScore;
             best.valid = true;
@@ -2265,6 +2285,14 @@ CompanionCraft::Place CompanionCraft::NextGatherSpot(Player* bot, uint32 gatherI
             best.spawnId = sp.spawnId;
             best.entry = sp.entry;
         }
+    }
+    if (best.valid)
+    {
+        // A short claim, visible to the other gatherers. If another companion claimed it since the scan, this one
+        // keeps the pick anyway: the claim only steers the next choices, and it expires by itself.
+        std::lock_guard<std::mutex> lock(gClaimMutex);
+        gNodeClaims.Prune(nowSec);
+        gNodeClaims.Claim(best.spawnId, low, nowSec);
     }
     return best;
 }

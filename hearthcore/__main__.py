@@ -52,6 +52,10 @@ def main():
     gear.add_argument("--crafter", default="", help="Only what this character can make")
     gear.add_argument("--wearer", default="", help="Only upgrades for this character")
     gear.add_argument("--limit", type=int, default=12, help="Upgrades listed per crafter")
+    stalls = commands.add_parser("stall-report", help="Baseline of slow companion ticks from Playerbots.log (read-only)")
+    stalls.add_argument("--log", default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log"))
+    stalls.add_argument("--since", default="", help="Only events from this ISO date or time")
+    stalls.add_argument("--window", action="append", default=[], help="Compare 'label,begin,end' (repeatable)")
 
     orders = commands.add_parser("gear-orders", help="Plan gear, glyph and material orders and save the dashboard plan")
     orders.add_argument("--apply", action="store_true",
@@ -213,6 +217,11 @@ def main():
                 skip_db=args.skip_db,
             )
             print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+
+        if args.command == "stall-report":
+            from .stall_report import stall_report
+            print(stall_report(Path(args.log), since=args.since, windows=args.window))
             return 0
 
         if args.command == "supply-report":

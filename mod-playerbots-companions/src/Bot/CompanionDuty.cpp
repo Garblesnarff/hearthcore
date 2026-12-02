@@ -26,6 +26,7 @@
 #include "Chat.h"
 #include "CompanionBotMgr.h"
 #include "CompanionBankPickupLogic.h"
+#include "CompanionRepairLogic.h"
 #include "CompanionBrain.h"
 #include "Config.h"
 #include "CompanionClassStrategy.h"
@@ -95,6 +96,7 @@ struct DutyState
     bool noTabLogged = false;
     bool noRightsLogged = false;
     bool bankFullLogged = false;
+    CompanionRepair::Stall repairStall;                 // last repair visit that restored nothing (funds or vendor)
 };
 
 struct GuildBankSnapshot
@@ -220,6 +222,23 @@ float DurabilityPct(Player* bot)
         minPct = std::min(minPct, pct);
     }
     return minPct;
+}
+
+// Durability points missing over the equipped items (max - current), the unit repair visits are judged in.
+uint32 MissingDurability(Player* bot)
+{
+    uint32 missing = 0;
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (!item)
+            continue;
+        uint32 const maxDur = item->GetUInt32Value(ITEM_FIELD_MAXDURABILITY);
+        uint32 const dur = item->GetUInt32Value(ITEM_FIELD_DURABILITY);
+        if (maxDur > dur)
+            missing += maxDur - dur;
+    }
+    return missing;
 }
 
 // Creatures on the bot's map within range that carry one of the flags, nearest first.
@@ -842,25 +861,42 @@ bool VisitPersonalBank(PlayerbotAI* botAI, Creature* banker)
 }
 
 // Repairs equipped items at a repair NPC. Same calls as RepairAllAction, without the chat line. The cost is the money
-// the purse lost across the calls, not their return values.
+// the purse lost across the calls, not their return values. The visit is judged by durability before and after: only
+// a visit that restored durability (or found nothing damaged) is a success. A visit that restored nothing blocks
+// repair duty until the purse grows or time passes, so a bot that cannot pay does not loop to the vendor.
 bool RepairAt(Player* bot, Creature* npc)
 {
+    uint32 const low = bot->GetGUID().GetCounter();
     if (!bot->GetNPCIfCanInteractWith(npc->GetGUID(), UNIT_NPC_FLAG_REPAIR))
         return false;
 
     float discountMod = bot->GetReputationPriceDiscount(npc);
     uint32 const moneyBefore = bot->GetMoney();
-    bot->DurabilityRepair(EQUIPMENT_SLOT_MAINHAND, true, discountMod, false);
-    bot->DurabilityRepair(EQUIPMENT_SLOT_RANGED, true, discountMod, false);
-    bot->DurabilityRepair(EQUIPMENT_SLOT_OFFHAND, true, discountMod, false);
-    bot->DurabilityRepairAll(true, discountMod, false);
+    uint32 const missingBefore = MissingDurability(bot);
+    if (missingBefore > 0)
+    {
+        bot->DurabilityRepair(EQUIPMENT_SLOT_MAINHAND, true, discountMod, false);
+        bot->DurabilityRepair(EQUIPMENT_SLOT_RANGED, true, discountMod, false);
+        bot->DurabilityRepair(EQUIPMENT_SLOT_OFFHAND, true, discountMod, false);
+        bot->DurabilityRepairAll(true, discountMod, false);
+    }
     uint32 const moneyAfter = bot->GetMoney();
+    uint32 const missingAfter = MissingDurability(bot);
     uint32 const totalCost = moneyBefore > moneyAfter ? moneyBefore - moneyAfter : 0;
 
-    LOG_INFO("playerbots", "[Companion] {} repaired at {} for {} copper", bot->GetName(), npc->GetName(), totalCost);
+    CompanionRepair::Outcome const outcome = CompanionRepair::Classify(true, missingBefore, missingAfter);
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        gStates[low].repairStall = CompanionRepair::Record(outcome, NowSec(), moneyAfter);
+    }
+
+    LOG_INFO("playerbots",
+             "[Companion] {} repair at {}: outcome {} missing durability {} -> {}, {} copper spent ({} copper held{})",
+             bot->GetName(), npc->GetName(), static_cast<int>(outcome), missingBefore, missingAfter, totalCost,
+             moneyAfter, CompanionRepair::LikelyInsufficientFunds(outcome, moneyBefore, moneyAfter) ? ", short of funds" : "");
     if (totalCost)
         CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "repair", 0, totalCost, -1, "repair duty");
-    return true;
+    return CompanionRepair::IsProgress(outcome);
 }
 
 // True while a far walk to the spawn key is on cooldown. Caller holds gStateMutex.
@@ -1380,7 +1416,23 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     // URGENT_REPAIR_PCT the repair ignores the travel cost and wins over every other duty and the activity.
     float const durPct = DurabilityPct(bot);
     float repairNeed = std::clamp((60.0f - durPct) * 100.0f / 60.0f, 0.0f, 100.0f);
-    bool const urgentRepair = durPct < URGENT_REPAIR_PCT;
+    bool urgentRepair = durPct < URGENT_REPAIR_PCT;
+    {
+        // A repair visit that restored nothing (not enough gold) blocks repair, urgent too, until funds grow or time
+        // passes. The bot then sells, gathers or does other duty to earn the money; none is added.
+        CompanionRepair::Stall stall;
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto it = gStates.find(low);
+            if (it != gStates.end())
+                stall = it->second.repairStall;
+        }
+        if (!CompanionRepair::MayRepair(stall, NowSec(), bot->GetMoney()))
+        {
+            repairNeed = 0.0f;
+            urgentRepair = false;
+        }
+    }
     float const repairTravelW = urgentRepair ? 0.0f : travelW;
 
     // In range first (the normal search). A spawn further away is a far point: the duty walks there on the same map.
