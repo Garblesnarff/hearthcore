@@ -64,6 +64,60 @@ inline bool IsReadyBankDelivery(OrderState const& wo)
 inline bool IsGearOrder(std::string const& story) { return story.find("[Gear]") != std::string::npos; }
 // Materials for the requester: whoever already holds them sends them.
 inline bool IsMatsOrder(std::string const& story) { return story.find("[Mats]") != std::string::npos; }
+// Demand invented by the guild-life pulse from a curated template catalog (Issue #51). It is not a measured need,
+// so it never outranks real demand and never unlocks grey/capped production (Issue #32).
+inline constexpr char const* SYNTHETIC_TAG = "[Auto]";
+inline bool IsSyntheticOrder(std::string const& story) { return story.find(SYNTHETIC_TAG) != std::string::npos; }
+
+// Terminal state set by the dashboard "Close" button. It is an administrative decision, NOT proof that any item was
+// crafted, moved or equipped, so the native tracker never counts it as production, delivery or a reservation.
+inline constexpr char const* STATUS_ADMIN_CLOSED = "admin_closed";
+
+// Order lifetime policy (Issue #34). A fixed two-day clock used to destroy claimed work and delivered stock. Now:
+//  - an unclaimed order lapses after OPEN_TTL_SEC from creation (nobody wanted it);
+//  - a claimed order lapses only when idle (no state change) for CLAIM_IDLE_TTL_SEC;
+//  - a claimed order whose crafter still holds finished, undelivered product gets HELD_PRODUCT_TTL_SEC;
+//  - a claimed order with bank stock already received by the requester never lapses by clock alone.
+inline constexpr std::uint32_t OPEN_TTL_SEC = 172800;           // 2 days, unchanged for unclaimed orders
+inline constexpr std::uint32_t CLAIM_IDLE_TTL_SEC = 604800;     // 7 days without any progress
+inline constexpr std::uint32_t HELD_PRODUCT_TTL_SEC = 1209600;  // 14 days when finished product is in a crafter's bags
+// At most this many synthetic orders are open at once; real demand takes the remaining slots first.
+inline constexpr std::uint32_t SYNTHETIC_MAX_OPEN = 2;
+
+inline std::uint32_t SaturatingSub(std::uint32_t a, std::uint32_t b) { return a > b ? a - b : 0u; }
+
+// True when the lifetime policy above lets this order lapse at nowSec. Only open/claimed orders can lapse.
+inline bool ShouldExpire(OrderState const& wo, std::uint32_t nowSec)
+{
+    if (wo.status == "open")
+        return wo.crafterGuid == 0 && wo.createdAt < SaturatingSub(nowSec, OPEN_TTL_SEC);
+    if (wo.status != "claimed" || wo.receivedQty > 0)
+        return false;
+    std::uint32_t const ttl = wo.producedQty > wo.transferredQty ? HELD_PRODUCT_TTL_SEC : CLAIM_IDLE_TTL_SEC;
+    return wo.updatedAt < SaturatingSub(nowSec, ttl);
+}
+
+// The same policy as an SQL predicate for the synchronous expiry UPDATE (needs the verification columns).
+// tests/test_nexus_native_policy.py runs this text against ShouldExpire on a row matrix.
+inline std::string ExpirySqlWhere(std::uint32_t nowSec)
+{
+    auto cut = [&](std::uint32_t ttl) { return std::to_string(SaturatingSub(nowSec, ttl)); };
+    return "(`status` = 'open' AND `crafter_guid` = 0 AND `created_at` < " + cut(OPEN_TTL_SEC) +
+           ") OR (`status` = 'claimed' AND `received_qty` = 0 AND ((`produced_qty` > `transferred_qty` AND "
+           "`updated_at` < " + cut(HELD_PRODUCT_TTL_SEC) + ") OR (`produced_qty` <= `transferred_qty` AND "
+           "`updated_at` < " + cut(CLAIM_IDLE_TTL_SEC) + ")))";
+}
+
+// How many synthetic orders the pulse may still create: real demand fills the target first, synthetic never
+// exceeds SYNTHETIC_MAX_OPEN, and none are created while real demand alone already meets the target.
+inline std::uint32_t SyntheticSlots(std::uint32_t realActive, std::uint32_t syntheticActive, std::uint32_t targetOpen)
+{
+    if (realActive >= targetOpen)
+        return 0;
+    std::uint32_t const room = SaturatingSub(targetOpen - realActive, syntheticActive);
+    return std::min(room, SaturatingSub(SYNTHETIC_MAX_OPEN, syntheticActive));
+}
+
 
 inline constexpr float ORDER_WAIVER_MAX_YARDS = 4000.0f;   // a finished order does not pull a crafter further than this
 
@@ -280,6 +334,32 @@ public:
                 (!recipientOk || recipientOk(wo.requesterGuid)))
                 total += wo.quantity - wo.producedQty;
         return total;
+    }
+
+    // Pieces of itemEntry this crafter still has to make for REAL orders (gear, guild stock, buffs, hand-made GM
+    // orders): everything except Mats, synthetic template demand and admin-closed rows (Issues #32, #51). A skill-capped
+    // or grey recipe may be crafted for these: they are verified, outstanding quantities, not a rank bonus.
+    std::uint32_t GenuineCraftRemaining(std::uint32_t crafterGuid, std::uint32_t itemEntry,
+                                        std::function<bool(std::uint32_t)> const& recipientOk = nullptr) const
+    {
+        std::uint32_t total = 0;
+        for (OrderState const& wo : _orders)
+            if (wo.id > 0 && wo.itemEntry == itemEntry && !IsMatsOrder(wo.story) && !IsSyntheticOrder(wo.story) &&
+                wo.requesterGuid != crafterGuid && wo.producedQty < wo.quantity &&
+                ((wo.status == "open" && wo.crafterGuid == 0) ||
+                 (wo.status == "claimed" && wo.crafterGuid == crafterGuid)) &&
+                (!recipientOk || recipientOk(wo.requesterGuid)))
+                total += wo.quantity - wo.producedQty;
+        return total;
+    }
+
+    // Open/claimed orders split by provenance, for the pulse slot calculation.
+    void CountActive(std::uint32_t& real, std::uint32_t& synthetic) const
+    {
+        real = synthetic = 0;
+        for (OrderState const& wo : _orders)
+            if (wo.id > 0 && (wo.status == "open" || wo.status == "claimed"))
+                (IsSyntheticOrder(wo.story) ? synthetic : real) += 1;
     }
 
     // Everything this holder has recorded for delivery of itemEntry and not yet sent, over all its orders.

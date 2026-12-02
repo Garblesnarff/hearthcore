@@ -1,0 +1,173 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "economy",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Demand is cancelled after a claim, and a second order lapses idle. Neither may produce a delivery or history row.",
+  "expected_outcomes": [
+    {
+      "event": "order_released",
+      "id": "released",
+      "where": {
+        "order_id": 9
+      }
+    },
+    {
+      "event": "order_expired",
+      "id": "expired",
+      "where": {
+        "order_id": 10
+      }
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 30,
+        "name": "Synth-Requester",
+        "role": "requester",
+        "synthetic": true
+      },
+      {
+        "class": "warrior",
+        "level": 30,
+        "name": "Synth-Crafter",
+        "role": "crafter",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "order_delivered",
+      "id": "no_delivery",
+      "type": "event_absent"
+    },
+    {
+      "event": "history_recorded",
+      "id": "no_history",
+      "type": "event_absent"
+    },
+    {
+      "after": "order_released",
+      "before": "demand_cancelled",
+      "id": "cancel_before_release",
+      "type": "event_order"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Requester",
+      "role": "requester"
+    },
+    {
+      "character": "Synth-Crafter",
+      "role": "crafter"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Crafter knows the recipe (legitimate eligibility)",
+      "id": "recipe"
+    },
+    {
+      "description": "Materials exist or are gatherable; reservations honoured (#33)",
+      "id": "mats"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "synthetic",
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 2,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "nexus-changed-demand-and-stale-order",
+  "seed": 1803,
+  "spec_version": 1,
+  "synthetic": {
+    "duration_sec": 900,
+    "events": [
+      {
+        "order_id": 9,
+        "t": 5,
+        "type": "need_identified"
+      },
+      {
+        "order_id": 9,
+        "origin": "real",
+        "t": 10,
+        "type": "order_open"
+      },
+      {
+        "order_id": 9,
+        "t": 60,
+        "type": "order_claimed"
+      },
+      {
+        "order_id": 9,
+        "t": 120,
+        "type": "demand_cancelled"
+      },
+      {
+        "order_id": 9,
+        "t": 180,
+        "type": "order_released"
+      },
+      {
+        "order_id": 10,
+        "origin": "real",
+        "t": 240,
+        "type": "order_open"
+      },
+      {
+        "order_id": 10,
+        "t": 780,
+        "type": "order_expired"
+      }
+    ],
+    "perf": {
+      "bots": 5,
+      "mem_avail_mib": 1800,
+      "rss_mib": 2000,
+      "tick_mean_ms": 12,
+      "tick_sd_ms": 2
+    }
+  },
+  "title": "Cancelled demand and a stale order stop the project"
+}

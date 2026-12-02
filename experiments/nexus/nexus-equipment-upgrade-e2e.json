@@ -1,0 +1,202 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "economy",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Eight stages from a measured upgrade need to a factual history row. Delivery counts only with a native delivery event; equip counts only when observed after delivery (issues #34, #32, #51).",
+  "expected_outcomes": [
+    {
+      "event": "item_equipped",
+      "id": "equipped",
+      "where": {
+        "order_id": 7
+      }
+    },
+    {
+      "event": "history_recorded",
+      "id": "history",
+      "where": {
+        "provenance": "verified_delivery"
+      }
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 30,
+        "name": "Synth-Requester",
+        "role": "requester",
+        "synthetic": true
+      },
+      {
+        "class": "warrior",
+        "level": 30,
+        "name": "Synth-Crafter",
+        "role": "crafter",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "order_claimed",
+      "field": "order_id",
+      "id": "claim_once",
+      "type": "field_unique"
+    },
+    {
+      "after": "craft_completed",
+      "before": "order_claimed",
+      "id": "claim_before_craft",
+      "type": "event_order"
+    },
+    {
+      "after": "order_delivered",
+      "before": "craft_completed",
+      "id": "craft_before_delivery",
+      "type": "event_order"
+    },
+    {
+      "after": "item_equipped",
+      "before": "order_delivered",
+      "id": "deliver_before_equip",
+      "type": "event_order"
+    },
+    {
+      "after": "history_recorded",
+      "before": "item_equipped",
+      "id": "equip_before_history",
+      "type": "event_order"
+    },
+    {
+      "event": "order_admin_closed",
+      "id": "no_admin_close",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Requester",
+      "role": "requester"
+    },
+    {
+      "character": "Synth-Crafter",
+      "role": "crafter"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Crafter knows the recipe (legitimate eligibility)",
+      "id": "recipe"
+    },
+    {
+      "description": "Materials exist or are gatherable; reservations honoured (#33)",
+      "id": "mats"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "synthetic",
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 2,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "nexus-equipment-upgrade-e2e",
+  "seed": 1801,
+  "spec_version": 1,
+  "synthetic": {
+    "duration_sec": 900,
+    "events": [
+      {
+        "order_id": 7,
+        "t": 5,
+        "type": "need_identified"
+      },
+      {
+        "order_id": 7,
+        "origin": "real",
+        "t": 10,
+        "type": "order_open"
+      },
+      {
+        "order_id": 7,
+        "t": 60,
+        "type": "order_claimed"
+      },
+      {
+        "order_id": 7,
+        "t": 120,
+        "type": "materials_secured"
+      },
+      {
+        "jitter": 30,
+        "order_id": 7,
+        "t": 300,
+        "type": "craft_completed"
+      },
+      {
+        "jitter": 30,
+        "order_id": 7,
+        "provenance": "verified_delivery",
+        "t": 420,
+        "type": "order_delivered"
+      },
+      {
+        "after_delivery": true,
+        "jitter": 20,
+        "order_id": 7,
+        "t": 520,
+        "type": "item_equipped"
+      },
+      {
+        "order_id": 7,
+        "provenance": "verified_delivery",
+        "t": 600,
+        "type": "history_recorded"
+      }
+    ],
+    "perf": {
+      "bots": 5,
+      "mem_avail_mib": 1800,
+      "rss_mib": 2000,
+      "tick_mean_ms": 12,
+      "tick_sd_ms": 2
+    }
+  },
+  "title": "Equipment upgrade project: need to equipped item"
+}

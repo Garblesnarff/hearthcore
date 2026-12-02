@@ -1278,7 +1278,10 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         bool const smelting = skillId == SKILL_MINING;
         uint32 const gap = SkillGap(bot, skillId);
         // A gear order is crafted whether or not it raises the skill.
-        uint32 const ordered = CompanionLife::GearCraftRemaining(low, product);
+        uint32 const gearOrdered = CompanionLife::GearCraftRemaining(low, product);
+        // Issue #32: a verified outstanding quantity on any REAL order (not only gear) also unlocks grey/capped recipes.
+        // Synthetic template demand does not, so leveling and production stay separate.
+        uint32 const ordered = gearOrdered ? gearOrdered : CompanionLife::GenuineCraftRemaining(low, product);
         auto const feeds = shortOf.find(product);
         bool const intermediate = feeds != shortOf.end();
         // Smelting also runs at no mining gap or grey when a smithing skill has a gap (the bars feed it).
@@ -1518,7 +1521,7 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         else if (CompanionLife::HasOpenWorkOrderFor(product, bot->GetGUID().GetCounter()))
             r.rank += 180.0f;
         r.rank += CompanionLife::WeeklyCraftBonus();
-        if (ordered)
+        if (gearOrdered)
             r.rank += 400.0f;
         else if (intermediate && noSkillUp)
             r.rank += 200.0f;
