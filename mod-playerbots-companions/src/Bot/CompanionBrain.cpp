@@ -551,13 +551,15 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     if (proto->InventoryType == INVTYPE_TABARD)
         return ItemClass::KEEP;
     // Checked before the container rule, so a mailed bag is not sold as an obsolete small bag.
-    // Guild work orders travel by mail (CompanionMail): items still owed stay with the crafter until the MAIL duty
-    // sends them, and items a requester got that way stay with the requester.
+    // Guild work orders: guild stock owed is deposited by the bank duty. A companion's own need travels by mail
+    // (CompanionMail): it stays with the crafter until sent, and the requester keeps what arrived.
     if (Player* const orderBot = botAI->GetBot();
         orderBot && !item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(proto) &&
         (CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
          CompanionLife::ReceivedByMail(orderBot->GetGUID().GetCounter(), proto->ItemId)))
-        return ItemClass::KEEP;
+        return CompanionLife::PendingDeliveryIsBankRouted(orderBot->GetGUID().GetCounter(), proto->ItemId)
+                   ? ItemClass::BANK
+                   : ItemClass::KEEP;
     // Protect containers UNLESS the companion already has 4 larger general bags equipped (sell obsolete small bags).
     if (proto->Class == ITEM_CLASS_CONTAINER)
     {

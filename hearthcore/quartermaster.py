@@ -69,11 +69,13 @@ def _sql_esc(text: str) -> str:
 
 def fetch_40char_supply_state() -> dict[str, Any]:
     """Fetch all 40 Hearthguard characters' skills, Guild Bank counts, and currently open work orders."""
-    char_rows = run_sql("""
+    # Guild members only: an order for anyone else can never be claimed.
+    char_rows = run_sql(f"""
         SELECT c.guid, c.name, c.level, c.online
         FROM characters c
-        WHERE c.name IN (SELECT name FROM companion_schedule)
-           OR c.name IN ('Wonky', 'Logan')
+        WHERE (c.name IN (SELECT name FROM companion_schedule)
+           OR c.name IN ('Wonky', 'Logan'))
+          AND c.guid IN (SELECT guid FROM guild_member WHERE guildid = {HEARTHGUARD_GUILD_ID})
         ORDER BY c.level DESC, c.name;
     """)
     chars_by_guid: dict[int, dict[str, Any]] = {}
