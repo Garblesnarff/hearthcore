@@ -1,0 +1,151 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "combat",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Holy paladin keeps tank and a damage-dealing ally alive through a scripted damage curve, and dispels a debuff. NATIVE-ONLY. Asserted events are proposed in docs/intel/COMPETENCE_EVENTS.md and are not emitted by the stock server; UNVERIFIED until native instrumentation exists and a native run is recorded.",
+  "expected_outcomes": [
+    {
+      "event": "heal_cast",
+      "id": "ev_heal",
+      "min_count": 5
+    },
+    {
+      "event": "heal_cast_on_tank",
+      "id": "ev_heal_tank",
+      "min_count": 3
+    },
+    {
+      "event": "dispel_cast",
+      "id": "ev_dispel",
+      "min_count": 1
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "paladin",
+        "level": 80,
+        "name": "Synth-Subject",
+        "role": "healer",
+        "spec": "holy",
+        "synthetic": true
+      },
+      {
+        "class": "warrior",
+        "level": 80,
+        "name": "Synth-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 80,
+        "name": "Synth-Dps1",
+        "role": "ranged",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 80,
+        "name": "Synth-Dps2",
+        "role": "melee",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "healer_idle_with_injured_ally",
+      "id": "no_idle_with_injured",
+      "type": "event_absent"
+    },
+    {
+      "event": "overheal_cast",
+      "id": "no_dead_ally_unhealed_overheal_spam",
+      "max": 6,
+      "type": "event_max_count"
+    },
+    {
+      "event": "subject_died",
+      "id": "no_subject_death",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 300,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Subject",
+      "role": "healer"
+    },
+    {
+      "character": "Synth-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Synth-Dps1",
+      "role": "ranged"
+    },
+    {
+      "character": "Synth-Dps2",
+      "role": "melee"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Flat open-world test area with no other players or hostile spawns within 100 yards.",
+      "id": "open_area"
+    },
+    {
+      "description": "Three level-80 elite test mobs spawned by a GM script at a fixed point; damage curve is fixed by the scenario seed.",
+      "id": "scripted_pack"
+    },
+    {
+      "description": "All characters are synthetic and equipped by an explicit test fixture; no live character is used.",
+      "id": "gear_synthetic"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 4,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "healer-holy-paladin",
+  "seed": 5103,
+  "spec_version": 1,
+  "title": "Competence: holy paladin (healer)"
+}

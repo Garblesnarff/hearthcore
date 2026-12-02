@@ -1,0 +1,3792 @@
+{
+ "extracted_by": "python -m hearthcore.intel.strategy_catalog",
+ "generic": {
+  "files": {
+   "Druid/Strategy/GenericDruidStrategy.cpp": {
+    "default_actions": [],
+    "file": "Druid/Strategy/GenericDruidStrategy.cpp",
+    "triggers": [
+     {
+      "actions": [
+       {
+        "action": "barkskin",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 58,
+      "trigger": "almost full health"
+     },
+     {
+      "actions": [
+       {
+        "action": "rebirth",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 67,
+      "trigger": "predator's swiftness and combat party member dead"
+     },
+     {
+      "actions": [
+       {
+        "action": "rebirth",
+        "expr": "28.5f",
+        "priority": 28.5
+       }
+      ],
+      "line": 69,
+      "trigger": "combat party member dead"
+     },
+     {
+      "actions": [
+       {
+        "action": "rebirth",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 75,
+      "trigger": "combat party member dead"
+     },
+     {
+      "actions": [
+       {
+        "action": "nature's grasp",
+        "expr": "39.0f",
+        "priority": 39.0
+       }
+      ],
+      "line": 79,
+      "trigger": "being attacked"
+     },
+     {
+      "actions": [
+       {
+        "action": "abolish poison on party",
+        "expr": "51.0f",
+        "priority": 51.0
+       }
+      ],
+      "line": 86,
+      "trigger": "party member cure poison"
+     },
+     {
+      "actions": [
+       {
+        "action": "remove curse on party",
+        "expr": "57.0f",
+        "priority": 57.0
+       }
+      ],
+      "line": 90,
+      "trigger": "party member remove curse"
+     },
+     {
+      "actions": [
+       {
+        "action": "force of nature",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 102,
+      "trigger": "force of nature"
+     },
+     {
+      "actions": [
+       {
+        "action": "set pet stance",
+        "expr": "60.0f",
+        "priority": 60.0
+       }
+      ],
+      "line": 103,
+      "trigger": "new pet"
+     },
+     {
+      "actions": [
+       {
+        "action": "berserk",
+        "expr": "27.5f",
+        "priority": 27.5
+       }
+      ],
+      "line": 108,
+      "trigger": "berserk"
+     },
+     {
+      "actions": [
+       {
+        "action": "cyclone on cc",
+        "expr": "42.0f",
+        "priority": 42.0
+       }
+      ],
+      "line": 119,
+      "trigger": "cyclone"
+     },
+     {
+      "actions": [
+       {
+        "action": "hibernate on cc",
+        "expr": "41.0f",
+        "priority": 41.0
+       }
+      ],
+      "line": 121,
+      "trigger": "hibernate"
+     },
+     {
+      "actions": [
+       {
+        "action": "entangling roots on cc",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 123,
+      "trigger": "entangling roots"
+     },
+     {
+      "actions": [
+       {
+        "action": "cyclone on cc",
+        "expr": "42.0f",
+        "priority": 42.0
+       }
+      ],
+      "line": 130,
+      "trigger": "predator's swiftness and cyclone"
+     },
+     {
+      "actions": [
+       {
+        "action": "hibernate on cc",
+        "expr": "41.0f",
+        "priority": 41.0
+       }
+      ],
+      "line": 132,
+      "trigger": "predator's swiftness and hibernate"
+     },
+     {
+      "actions": [
+       {
+        "action": "entangling roots on cc",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 134,
+      "trigger": "predator's swiftness and entangling roots"
+     },
+     {
+      "actions": [
+       {
+        "action": "cyclone on cc",
+        "expr": "42.0f",
+        "priority": 42.0
+       }
+      ],
+      "line": 139,
+      "trigger": "cyclone"
+     },
+     {
+      "actions": [
+       {
+        "action": "hibernate on cc",
+        "expr": "41.0f",
+        "priority": 41.0
+       }
+      ],
+      "line": 141,
+      "trigger": "hibernate"
+     },
+     {
+      "actions": [
+       {
+        "action": "entangling roots on cc",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 143,
+      "trigger": "entangling roots"
+     },
+     {
+      "actions": [
+       {
+        "action": "cancel tree form",
+        "expr": "5.4f",
+        "priority": 5.4
+       },
+       {
+        "action": "moonfire",
+        "expr": "5.3f",
+        "priority": 5.3
+       },
+       {
+        "action": "wrath",
+        "expr": "5.2f",
+        "priority": 5.2
+       },
+       {
+        "action": "starfire",
+        "expr": "5.1f",
+        "priority": 5.1
+       }
+      ],
+      "line": 152,
+      "trigger": "healer should attack and not blanketing"
+     },
+     {
+      "actions": [
+       {
+        "action": "cancel channel",
+        "expr": "22.0f",
+        "priority": 22.0
+       }
+      ],
+      "line": 168,
+      "trigger": "hurricane channel check"
+     },
+     {
+      "actions": [
+       {
+        "action": "starfall",
+        "expr": "28.5f",
+        "priority": 28.5
+       }
+      ],
+      "line": 169,
+      "trigger": "starfall"
+     },
+     {
+      "actions": [
+       {
+        "action": "hurricane",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 170,
+      "trigger": "medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "typhoon",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 171,
+      "trigger": "enemy within melee"
+     },
+     {
+      "actions": [
+       {
+        "action": "insect swarm on attacker",
+        "expr": "5.2f",
+        "priority": 5.2
+       }
+      ],
+      "line": 172,
+      "trigger": "insect swarm on attacker"
+     },
+     {
+      "actions": [
+       {
+        "action": "moonfire on attacker",
+        "expr": "5.1f",
+        "priority": 5.1
+       }
+      ],
+      "line": 173,
+      "trigger": "moonfire on attacker"
+     },
+     {
+      "actions": [
+       {
+        "action": "cancel channel",
+        "expr": "22.0f",
+        "priority": 22.0
+       }
+      ],
+      "line": 178,
+      "trigger": "hurricane channel check"
+     },
+     {
+      "actions": [
+       {
+        "action": "hurricane",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 179,
+      "trigger": "medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "insect swarm on attacker",
+        "expr": "5.2f",
+        "priority": 5.2
+       }
+      ],
+      "line": 180,
+      "trigger": "insect swarm on attacker"
+     },
+     {
+      "actions": [
+       {
+        "action": "moonfire on attacker",
+        "expr": "5.1f",
+        "priority": 5.1
+       }
+      ],
+      "line": 181,
+      "trigger": "moonfire on attacker"
+     },
+     {
+      "actions": [
+       {
+        "action": "swipe (cat)",
+        "expr": "25.5f",
+        "priority": 25.5
+       }
+      ],
+      "line": 186,
+      "trigger": "clearcasting and medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "swipe (cat)",
+        "expr": "25.0f",
+        "priority": 25.0
+       }
+      ],
+      "line": 187,
+      "trigger": "medium aoe"
+     }
+    ],
+    "unparsed_lines": []
+   },
+   "Hunter/Strategy/GenericHunterStrategy.cpp": {
+    "default_actions": [],
+    "file": "Hunter/Strategy/GenericHunterStrategy.cpp",
+    "triggers": [
+     {
+      "actions": [
+       {
+        "action": "equip upgrades packet action",
+        "expr": "30.0f",
+        "priority": 30.0
+       }
+      ],
+      "line": 61,
+      "trigger": "no ammo"
+     },
+     {
+      "actions": [
+       {
+        "action": "hunter's mark",
+        "expr": "29.5f",
+        "priority": 29.5
+       }
+      ],
+      "line": 62,
+      "trigger": "hunter's mark"
+     },
+     {
+      "actions": [
+       {
+        "action": "rapid fire",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 63,
+      "trigger": "rapid fire"
+     },
+     {
+      "actions": [
+       {
+        "action": "aspect of the viper",
+        "expr": "28.0f",
+        "priority": 28.0
+       }
+      ],
+      "line": 64,
+      "trigger": "aspect of the viper"
+     },
+     {
+      "actions": [
+       {
+        "action": "concussive shot",
+        "expr": "20.0f",
+        "priority": 20.0
+       }
+      ],
+      "line": 67,
+      "trigger": "has aggro"
+     },
+     {
+      "actions": [
+       {
+        "action": "misdirection on main tank",
+        "expr": "27.0f",
+        "priority": 27.0
+       }
+      ],
+      "line": 68,
+      "trigger": "low tank threat"
+     },
+     {
+      "actions": [
+       {
+        "action": "deterrence",
+        "expr": "35.0f",
+        "priority": 35.0
+       }
+      ],
+      "line": 69,
+      "trigger": "low health"
+     },
+     {
+      "actions": [
+       {
+        "action": "concussive shot",
+        "expr": "20.0f",
+        "priority": 20.0
+       }
+      ],
+      "line": 70,
+      "trigger": "concussive shot on snare target"
+     },
+     {
+      "actions": [
+       {
+        "action": "feign death",
+        "expr": "35.0f",
+        "priority": 35.0
+       }
+      ],
+      "line": 71,
+      "trigger": "medium threat"
+     },
+     {
+      "actions": [
+       {
+        "action": "mend pet",
+        "expr": "22.0f",
+        "priority": 22.0
+       }
+      ],
+      "line": 72,
+      "trigger": "hunters pet medium health"
+     },
+     {
+      "actions": [
+       {
+        "action": "mend pet",
+        "expr": "21.0f",
+        "priority": 21.0
+       }
+      ],
+      "line": 73,
+      "trigger": "hunters pet low health"
+     },
+     {
+      "actions": [
+       {
+        "action": "tranquilizing shot",
+        "expr": "61.0f",
+        "priority": 61.0
+       }
+      ],
+      "line": 76,
+      "trigger": "tranquilizing shot enrage"
+     },
+     {
+      "actions": [
+       {
+        "action": "tranquilizing shot",
+        "expr": "61.0f",
+        "priority": 61.0
+       }
+      ],
+      "line": 77,
+      "trigger": "tranquilizing shot magic"
+     },
+     {
+      "actions": [
+       {
+        "action": "explosive trap",
+        "expr": "37.0f",
+        "priority": 37.0
+       },
+       {
+        "action": "mongoose bite",
+        "expr": "22.0f",
+        "priority": 22.0
+       },
+       {
+        "action": "wing clip",
+        "expr": "21.0f",
+        "priority": 21.0
+       }
+      ],
+      "line": 80,
+      "trigger": "enemy within melee"
+     },
+     {
+      "actions": [
+       {
+        "action": "disengage",
+        "expr": "35.0f",
+        "priority": 35.0
+       },
+       {
+        "action": "flee",
+        "expr": "34.0f",
+        "priority": 34.0
+       }
+      ],
+      "line": 84,
+      "trigger": "enemy too close for auto shot"
+     },
+     {
+      "actions": [
+       {
+        "action": "cancel channel",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 93,
+      "trigger": "volley channel check"
+     },
+     {
+      "actions": [
+       {
+        "action": "volley",
+        "expr": "22.0f",
+        "priority": 22.0
+       }
+      ],
+      "line": 94,
+      "trigger": "medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "multi-shot",
+        "expr": "21.0f",
+        "priority": 21.0
+       }
+      ],
+      "line": 95,
+      "trigger": "light aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "scare beast on cc",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 100,
+      "trigger": "scare beast"
+     },
+     {
+      "actions": [
+       {
+        "action": "freezing trap on cc",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 101,
+      "trigger": "freezing trap"
+     },
+     {
+      "actions": [
+       {
+        "action": "reach melee",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 106,
+      "trigger": "immolation trap no cd"
+     }
+    ],
+    "unparsed_lines": []
+   },
+   "Mage/Strategy/GenericMageStrategy.cpp": {
+    "default_actions": [],
+    "file": "Mage/Strategy/GenericMageStrategy.cpp",
+    "triggers": [
+     {
+      "actions": [
+       {
+        "action": "mirror image",
+        "expr": "60.0f",
+        "priority": 60.0
+       }
+      ],
+      "line": 96,
+      "trigger": "high threat"
+     },
+     {
+      "actions": [
+       {
+        "action": "invisibility",
+        "expr": "30.0f",
+        "priority": 30.0
+       }
+      ],
+      "line": 97,
+      "trigger": "medium threat"
+     },
+     {
+      "actions": [
+       {
+        "action": "ice block",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 100,
+      "trigger": "critical health"
+     },
+     {
+      "actions": [
+       {
+        "action": "mana shield",
+        "expr": "85.0f",
+        "priority": 85.0
+       }
+      ],
+      "line": 101,
+      "trigger": "low health"
+     },
+     {
+      "actions": [
+       {
+        "action": "fire ward",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 102,
+      "trigger": "fire ward"
+     },
+     {
+      "actions": [
+       {
+        "action": "frost ward",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 103,
+      "trigger": "frost ward"
+     },
+     {
+      "actions": [
+       {
+        "action": "frost nova",
+        "expr": "50.0f",
+        "priority": 50.0
+       }
+      ],
+      "line": 104,
+      "trigger": "enemy is close and no firestarter strategy"
+     },
+     {
+      "actions": [
+       {
+        "action": "blink back",
+        "expr": "35.0f",
+        "priority": 35.0
+       }
+      ],
+      "line": 105,
+      "trigger": "enemy too close for spell and no firestarter strategy"
+     },
+     {
+      "actions": [
+       {
+        "action": "use mana sapphire",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 110,
+      "trigger": "high mana"
+     },
+     {
+      "actions": [
+       {
+        "action": "use mana emerald",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 112,
+      "trigger": "high mana"
+     },
+     {
+      "actions": [
+       {
+        "action": "use mana ruby",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 114,
+      "trigger": "high mana"
+     },
+     {
+      "actions": [
+       {
+        "action": "use mana citrine",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 116,
+      "trigger": "high mana"
+     },
+     {
+      "actions": [
+       {
+        "action": "use mana jade",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 118,
+      "trigger": "high mana"
+     },
+     {
+      "actions": [
+       {
+        "action": "use mana agate",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 120,
+      "trigger": "high mana"
+     },
+     {
+      "actions": [
+       {
+        "action": "evocation",
+        "expr": "90.0f",
+        "priority": 90.0
+       }
+      ],
+      "line": 122,
+      "trigger": "low mana"
+     },
+     {
+      "actions": [
+       {
+        "action": "spellsteal",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 125,
+      "trigger": "spellsteal"
+     },
+     {
+      "actions": [
+       {
+        "action": "counterspell on enemy healer",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 126,
+      "trigger": "counterspell on enemy healer"
+     },
+     {
+      "actions": [
+       {
+        "action": "remove curse",
+        "expr": "41.0f",
+        "priority": 41.0
+       }
+      ],
+      "line": 131,
+      "trigger": "remove curse"
+     },
+     {
+      "actions": [
+       {
+        "action": "remove curse on party",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 132,
+      "trigger": "remove curse on party"
+     },
+     {
+      "actions": [
+       {
+        "action": "arcane power",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 142,
+      "trigger": "arcane power"
+     },
+     {
+      "actions": [
+       {
+        "action": "icy veins",
+        "expr": "28.5f",
+        "priority": 28.5
+       }
+      ],
+      "line": 143,
+      "trigger": "icy veins"
+     },
+     {
+      "actions": [
+       {
+        "action": "mirror image",
+        "expr": "28.0f",
+        "priority": 28.0
+       }
+      ],
+      "line": 144,
+      "trigger": "mirror image"
+     },
+     {
+      "actions": [
+       {
+        "action": "combustion",
+        "expr": "18.0f",
+        "priority": 18.0
+       }
+      ],
+      "line": 150,
+      "trigger": "combustion"
+     },
+     {
+      "actions": [
+       {
+        "action": "icy veins",
+        "expr": "17.5f",
+        "priority": 17.5
+       }
+      ],
+      "line": 151,
+      "trigger": "icy veins"
+     },
+     {
+      "actions": [
+       {
+        "action": "mirror image",
+        "expr": "17.0f",
+        "priority": 17.0
+       }
+      ],
+      "line": 152,
+      "trigger": "mirror image"
+     },
+     {
+      "actions": [
+       {
+        "action": "combustion",
+        "expr": "18.0f",
+        "priority": 18.0
+       }
+      ],
+      "line": 156,
+      "trigger": "combustion"
+     },
+     {
+      "actions": [
+       {
+        "action": "mirror image",
+        "expr": "17.5f",
+        "priority": 17.5
+       }
+      ],
+      "line": 157,
+      "trigger": "mirror image"
+     },
+     {
+      "actions": [
+       {
+        "action": "cold snap",
+        "expr": "28.0f",
+        "priority": 28.0
+       }
+      ],
+      "line": 162,
+      "trigger": "cold snap"
+     },
+     {
+      "actions": [
+       {
+        "action": "icy veins",
+        "expr": "27.5f",
+        "priority": 27.5
+       }
+      ],
+      "line": 163,
+      "trigger": "icy veins"
+     },
+     {
+      "actions": [
+       {
+        "action": "mirror image",
+        "expr": "26.0f",
+        "priority": 26.0
+       }
+      ],
+      "line": 164,
+      "trigger": "mirror image"
+     },
+     {
+      "actions": [
+       {
+        "action": "polymorph",
+        "expr": "30.0f",
+        "priority": 30.0
+       }
+      ],
+      "line": 170,
+      "trigger": "polymorph"
+     },
+     {
+      "actions": [
+       {
+        "action": "cancel channel",
+        "expr": "26.0f",
+        "priority": 26.0
+       }
+      ],
+      "line": 175,
+      "trigger": "blizzard channel check"
+     },
+     {
+      "actions": [
+       {
+        "action": "blizzard",
+        "expr": "24.0f",
+        "priority": 24.0
+       }
+      ],
+      "line": 182,
+      "trigger": "flamestrike active and medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "flamestrike",
+        "expr": "23.0f",
+        "priority": 23.0
+       },
+       {
+        "action": "blizzard",
+        "expr": "22.0f",
+        "priority": 22.0
+       }
+      ],
+      "line": 183,
+      "trigger": "medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "dragon's breath",
+        "expr": "39.0f",
+        "priority": 39.0
+       },
+       {
+        "action": "blast wave",
+        "expr": "38.0f",
+        "priority": 38.0
+       },
+       {
+        "action": "flamestrike",
+        "expr": "23.0f",
+        "priority": 23.0
+       },
+       {
+        "action": "blizzard",
+        "expr": "22.0f",
+        "priority": 22.0
+       }
+      ],
+      "line": 190,
+      "trigger": "medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "blizzard",
+        "expr": "24.0f",
+        "priority": 24.0
+       }
+      ],
+      "line": 196,
+      "trigger": "flamestrike active and medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "flamestrike",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 197,
+      "trigger": "firestarter"
+     },
+     {
+      "actions": [
+       {
+        "action": "living bomb on attackers",
+        "expr": "21.0f",
+        "priority": 21.0
+       }
+      ],
+      "line": 198,
+      "trigger": "living bomb on attackers"
+     },
+     {
+      "actions": [
+       {
+        "action": "blizzard",
+        "expr": "24.0f",
+        "priority": 24.0
+       }
+      ],
+      "line": 202,
+      "trigger": "flamestrike active and medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "flamestrike",
+        "expr": "23.0f",
+        "priority": 23.0
+       },
+       {
+        "action": "blizzard",
+        "expr": "22.0f",
+        "priority": 22.0
+       }
+      ],
+      "line": 203,
+      "trigger": "medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "cone of cold",
+        "expr": "21.0f",
+        "priority": 21.0
+       }
+      ],
+      "line": 206,
+      "trigger": "light aoe"
+     }
+    ],
+    "unparsed_lines": []
+   },
+   "Paladin/Strategy/GenericPaladinStrategy.cpp": {
+    "default_actions": [],
+    "file": "Paladin/Strategy/GenericPaladinStrategy.cpp",
+    "triggers": [
+     {
+      "actions": [
+       {
+        "action": "hammer of justice",
+        "expr": "ACTION_INTERRUPT",
+        "priority": 40.0
+       }
+      ],
+      "line": 19,
+      "trigger": "hammer of justice interrupt"
+     },
+     {
+      "actions": [
+       {
+        "action": "hammer of justice on enemy healer",
+        "expr": "ACTION_INTERRUPT",
+        "priority": 40.0
+       }
+      ],
+      "line": 21,
+      "trigger": "hammer of justice on enemy healer"
+     },
+     {
+      "actions": [
+       {
+        "action": "hammer of justice on snare target",
+        "expr": "ACTION_INTERRUPT",
+        "priority": 40.0
+       }
+      ],
+      "line": 23,
+      "trigger": "hammer of justice on snare target"
+     },
+     {
+      "actions": [
+       {
+        "action": "divine shield",
+        "expr": "ACTION_EMERGENCY",
+        "priority": 90.0
+       }
+      ],
+      "line": 25,
+      "trigger": "critical health"
+     },
+     {
+      "actions": [
+       {
+        "action": "lay on hands",
+        "expr": "ACTION_EMERGENCY + 1",
+        "priority": 91.0
+       }
+      ],
+      "line": 26,
+      "trigger": "critical health"
+     },
+     {
+      "actions": [
+       {
+        "action": "lay on hands on party",
+        "expr": "ACTION_EMERGENCY + 2",
+        "priority": 92.0
+       }
+      ],
+      "line": 27,
+      "trigger": "party member critical health"
+     },
+     {
+      "actions": [
+       {
+        "action": "flash of light",
+        "expr": "ACTION_EMERGENCY + 3",
+        "priority": 93.0
+       },
+       {
+        "action": "holy light",
+        "expr": "ACTION_EMERGENCY + 2",
+        "priority": 92.0
+       }
+      ],
+      "line": 29,
+      "trigger": "divine shield low health"
+     },
+     {
+      "actions": [
+       {
+        "action": "hand of protection on party",
+        "expr": "ACTION_EMERGENCY + 3",
+        "priority": 93.0
+       }
+      ],
+      "line": 31,
+      "trigger": "protect party member"
+     },
+     {
+      "actions": [
+       {
+        "action": "divine plea",
+        "expr": "ACTION_HIGH",
+        "priority": 20.0
+       }
+      ],
+      "line": 33,
+      "trigger": "high mana"
+     },
+     {
+      "actions": [
+       {
+        "action": "hand of freedom on party",
+        "expr": "ACTION_HIGH + 4",
+        "priority": 24.0
+       }
+      ],
+      "line": 34,
+      "trigger": "hand of freedom on party"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse disease",
+        "expr": "ACTION_DISPEL + 2",
+        "priority": 52.0
+       }
+      ],
+      "line": 40,
+      "trigger": "cleanse cure disease"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse disease on party",
+        "expr": "ACTION_DISPEL + 1",
+        "priority": 51.0
+       }
+      ],
+      "line": 43,
+      "trigger": "cleanse party member cure disease"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse poison",
+        "expr": "ACTION_DISPEL + 2",
+        "priority": 52.0
+       }
+      ],
+      "line": 45,
+      "trigger": "cleanse cure poison"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse poison on party",
+        "expr": "ACTION_DISPEL + 1",
+        "priority": 51.0
+       }
+      ],
+      "line": 48,
+      "trigger": "cleanse party member cure poison"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse magic",
+        "expr": "ACTION_DISPEL + 2",
+        "priority": 52.0
+       }
+      ],
+      "line": 50,
+      "trigger": "cleanse cure magic"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse magic on party",
+        "expr": "ACTION_DISPEL + 1",
+        "priority": 51.0
+       }
+      ],
+      "line": 53,
+      "trigger": "cleanse party member cure magic"
+     },
+     {
+      "actions": [
+       {
+        "action": "divine favor",
+        "expr": "// ACTION_HIGH + 1",
+        "priority": 21.0
+       }
+      ],
+      "line": 59,
+      "trigger": "divine favor"
+     },
+     {
+      "actions": [
+       {
+        "action": "turn undead",
+        "expr": "ACTION_HIGH + 1",
+        "priority": 21.0
+       }
+      ],
+      "line": 66,
+      "trigger": "turn undead"
+     },
+     {
+      "actions": [
+       {
+        "action": "hammer of wrath",
+        "expr": "ACTION_DEFAULT + 0.6f",
+        "priority": 5.6
+       },
+       {
+        "action": "holy shock",
+        "expr": "ACTION_DEFAULT + 0.5f",
+        "priority": 5.5
+       },
+       {
+        "action": "shield of righteousness",
+        "expr": "ACTION_DEFAULT + 0.4f",
+        "priority": 5.4
+       },
+       {
+        "action": "judgement of light",
+        "expr": "ACTION_DEFAULT + 0.3f",
+        "priority": 5.3
+       },
+       {
+        "action": "consecration",
+        "expr": "ACTION_DEFAULT + 0.2f",
+        "priority": 5.2
+       },
+       {
+        "action": "exorcism",
+        "expr": "ACTION_DEFAULT+ 0.1f",
+        "priority": 5.1
+       }
+      ],
+      "line": 72,
+      "trigger": "healer should attack"
+     }
+    ],
+    "unparsed_lines": []
+   },
+   "Shaman/Strategy/GenericShamanStrategy.cpp": {
+    "default_actions": [],
+    "file": "Shaman/Strategy/GenericShamanStrategy.cpp",
+    "triggers": [
+     {
+      "actions": [
+       {
+        "action": "wind shear",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 118,
+      "trigger": "wind shear"
+     },
+     {
+      "actions": [
+       {
+        "action": "wind shear on enemy healer",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 119,
+      "trigger": "wind shear on enemy healer"
+     },
+     {
+      "actions": [
+       {
+        "action": "purge",
+        "expr": "ACTION_DISPEL",
+        "priority": 50.0
+       }
+      ],
+      "line": 120,
+      "trigger": "purge"
+     },
+     {
+      "actions": [
+       {
+        "action": "set pet stance",
+        "expr": "65.0f",
+        "priority": 65.0
+       }
+      ],
+      "line": 121,
+      "trigger": "new pet"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse spirit",
+        "expr": "24.0f",
+        "priority": 24.0
+       }
+      ],
+      "line": 126,
+      "trigger": "cleanse spirit poison"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse spirit poison on party",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 127,
+      "trigger": "party member cleanse spirit poison"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse spirit",
+        "expr": "24.0f",
+        "priority": 24.0
+       }
+      ],
+      "line": 128,
+      "trigger": "cleanse spirit disease"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse spirit disease on party",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 129,
+      "trigger": "party member cleanse spirit disease"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse spirit",
+        "expr": "24.0f",
+        "priority": 24.0
+       }
+      ],
+      "line": 130,
+      "trigger": "cleanse spirit curse"
+     },
+     {
+      "actions": [
+       {
+        "action": "cleanse spirit curse on party",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 131,
+      "trigger": "party member cleanse spirit curse"
+     },
+     {
+      "actions": [
+       {
+        "action": "heroism",
+        "expr": "30.0f",
+        "priority": 30.0
+       }
+      ],
+      "line": 136,
+      "trigger": "heroism"
+     },
+     {
+      "actions": [
+       {
+        "action": "bloodlust",
+        "expr": "30.0f",
+        "priority": 30.0
+       }
+      ],
+      "line": 137,
+      "trigger": "bloodlust"
+     },
+     {
+      "actions": [
+       {
+        "action": "fire elemental totem",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 144,
+      "trigger": "fire elemental totem"
+     },
+     {
+      "actions": [
+       {
+        "action": "fire elemental totem melee",
+        "expr": "24.0f",
+        "priority": 24.0
+       }
+      ],
+      "line": 148,
+      "trigger": "fire elemental totem"
+     },
+     {
+      "actions": [
+       {
+        "action": "fire nova",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 160,
+      "trigger": "medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "chain lightning",
+        "expr": "5.6f",
+        "priority": 5.6
+       }
+      ],
+      "line": 161,
+      "trigger": "chain lightning no cd"
+     },
+     {
+      "actions": [
+       {
+        "action": "fire nova",
+        "expr": "23.0f",
+        "priority": 23.0
+       }
+      ],
+      "line": 165,
+      "trigger": "medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "chain lightning",
+        "expr": "22.0f",
+        "priority": 22.0
+       }
+      ],
+      "line": 166,
+      "trigger": "maelstrom weapon 5 and medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "chain lightning",
+        "expr": "21.0f",
+        "priority": 21.0
+       }
+      ],
+      "line": 167,
+      "trigger": "maelstrom weapon 4 and medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "fire nova",
+        "expr": "5.1f",
+        "priority": 5.1
+       }
+      ],
+      "line": 168,
+      "trigger": "enemy within melee"
+     }
+    ],
+    "unparsed_lines": []
+   },
+   "Warlock/Strategy/GenericWarlockStrategy.cpp": {
+    "default_actions": [],
+    "file": "Warlock/Strategy/GenericWarlockStrategy.cpp",
+    "triggers": [
+     {
+      "actions": [
+       {
+        "action": "life tap",
+        "expr": "95.0f",
+        "priority": 95.0
+       }
+      ],
+      "line": 24,
+      "trigger": "low mana"
+     },
+     {
+      "actions": [
+       {
+        "action": "soulshatter",
+        "expr": "55.0f",
+        "priority": 55.0
+       }
+      ],
+      "line": 32,
+      "trigger": "medium threat"
+     },
+     {
+      "actions": [
+       {
+        "action": "spell lock",
+        "expr": "40.0f",
+        "priority": 40.0
+       }
+      ],
+      "line": 40,
+      "trigger": "spell lock"
+     },
+     {
+      "actions": [
+       {
+        "action": "create soul shard",
+        "expr": "60.0f",
+        "priority": 60.0
+       }
+      ],
+      "line": 48,
+      "trigger": "no soul shard"
+     },
+     {
+      "actions": [
+       {
+        "action": "destroy soul shard",
+        "expr": "60.0f",
+        "priority": 60.0
+       }
+      ],
+      "line": 56,
+      "trigger": "too many soul shards"
+     },
+     {
+      "actions": [
+       {
+        "action": "devour magic purge",
+        "expr": "50.0f",
+        "priority": 50.0
+       }
+      ],
+      "line": 64,
+      "trigger": "devour magic purge"
+     },
+     {
+      "actions": [
+       {
+        "action": "devour magic cleanse",
+        "expr": "50.0f",
+        "priority": 50.0
+       }
+      ],
+      "line": 72,
+      "trigger": "devour magic cleanse"
+     },
+     {
+      "actions": [
+       {
+        "action": "immolation aura",
+        "expr": "26.0f",
+        "priority": 26.0
+       },
+       {
+        "action": "shadowfury",
+        "expr": "23.0f",
+        "priority": 23.0
+       },
+       {
+        "action": "shadowflame",
+        "expr": "22.5f",
+        "priority": 22.5
+       },
+       {
+        "action": "seed of corruption on attacker",
+        "expr": "22.0f",
+        "priority": 22.0
+       },
+       {
+        "action": "seed of corruption",
+        "expr": "21.5f",
+        "priority": 21.5
+       },
+       {
+        "action": "rain of fire",
+        "expr": "21.0f",
+        "priority": 21.0
+       }
+      ],
+      "line": 86,
+      "trigger": "medium aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "cancel channel",
+        "expr": "21.5f",
+        "priority": 21.5
+       }
+      ],
+      "line": 100,
+      "trigger": "rain of fire channel check"
+     },
+     {
+      "actions": [
+       {
+        "action": "banish on cc",
+        "expr": "33.0f",
+        "priority": 33.0
+       }
+      ],
+      "line": 121,
+      "trigger": "banish"
+     },
+     {
+      "actions": [
+       {
+        "action": "fear on cc",
+        "expr": "32.0f",
+        "priority": 32.0
+       }
+      ],
+      "line": 129,
+      "trigger": "fear"
+     },
+     {
+      "actions": [
+       {
+        "action": "curse of agony on attacker",
+        "expr": "18.5f",
+        "priority": 18.5
+       }
+      ],
+      "line": 145,
+      "trigger": "curse of agony on attacker"
+     },
+     {
+      "actions": [
+       {
+        "action": "curse of agony",
+        "expr": "17.0f",
+        "priority": 17.0
+       }
+      ],
+      "line": 153,
+      "trigger": "curse of agony"
+     },
+     {
+      "actions": [
+       {
+        "action": "curse of the elements",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 169,
+      "trigger": "curse of the elements"
+     },
+     {
+      "actions": [
+       {
+        "action": "curse of doom",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 185,
+      "trigger": "curse of doom"
+     },
+     {
+      "actions": [
+       {
+        "action": "curse of exhaustion",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 201,
+      "trigger": "curse of exhaustion"
+     },
+     {
+      "actions": [
+       {
+        "action": "curse of tongues",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 217,
+      "trigger": "curse of tongues"
+     },
+     {
+      "actions": [
+       {
+        "action": "curse of weakness",
+        "expr": "29.0f",
+        "priority": 29.0
+       }
+      ],
+      "line": 233,
+      "trigger": "curse of weakness"
+     }
+    ],
+    "unparsed_lines": []
+   },
+   "Warlock/Strategy/TankWarlockStrategy.cpp": {
+    "default_actions": [
+     {
+      "action": "shadow ward",
+      "expr": "27.5f",
+      "line": 17,
+      "priority": 27.5
+     },
+     {
+      "action": "searing pain",
+      "expr": "27.0f",
+      "line": 18,
+      "priority": 27.0
+     }
+    ],
+    "file": "Warlock/Strategy/TankWarlockStrategy.cpp",
+    "triggers": [],
+    "unparsed_lines": []
+   },
+   "Warrior/Strategy/GenericWarriorStrategy.cpp": {
+    "default_actions": [],
+    "file": "Warrior/Strategy/GenericWarriorStrategy.cpp",
+    "triggers": [
+     {
+      "actions": [
+       {
+        "action": "reach melee",
+        "expr": "ACTION_HIGH + 1",
+        "priority": 21.0
+       }
+      ],
+      "line": 35,
+      "trigger": "enemy out of melee"
+     },
+     {
+      "actions": [
+       {
+        "action": "berserker rage",
+        "expr": "ACTION_EMERGENCY + 1",
+        "priority": 91.0
+       }
+      ],
+      "line": 37,
+      "trigger": "fear sleep sap"
+     },
+     {
+      "actions": [
+       {
+        "action": "sweeping strikes",
+        "expr": "ACTION_HIGH + 7",
+        "priority": 27.0
+       },
+       {
+        "action": "bladestorm",
+        "expr": "ACTION_HIGH + 6",
+        "priority": 26.0
+       },
+       {
+        "action": "thunder clap",
+        "expr": "ACTION_HIGH + 5",
+        "priority": 25.0
+       },
+       {
+        "action": "shockwave",
+        "expr": "ACTION_HIGH + 4",
+        "priority": 24.0
+       },
+       {
+        "action": "demoralizing shout without life time check",
+        "expr": "ACTION_HIGH + 1",
+        "priority": 21.0
+       },
+       {
+        "action": "cleave",
+        "expr": "ACTION_HIGH",
+        "priority": 20.0
+       }
+      ],
+      "line": 60,
+      "trigger": "light aoe"
+     },
+     {
+      "actions": [
+       {
+        "action": "shockwave on snare target",
+        "expr": "ACTION_HIGH + 5",
+        "priority": 25.0
+       }
+      ],
+      "line": 68,
+      "trigger": "shockwave on snare target"
+     }
+    ],
+    "unparsed_lines": []
+   }
+  },
+  "root": "/home/user/ext/mod-playerbots/src/Ai/Class"
+ },
+ "source": "mod-playerbots/mod-playerbots master 86d1a19c774a",
+ "specs": {
+  "Druid/Strategy/BearDruidStrategy.cpp": {
+   "default_actions": [
+    {
+     "action": "maul",
+     "expr": "5.2f",
+     "line": 104,
+     "priority": 5.2
+    },
+    {
+     "action": "enrage",
+     "expr": "5.1f",
+     "line": 105,
+     "priority": 5.1
+    },
+    {
+     "action": "melee",
+     "expr": "5.0f",
+     "line": 106,
+     "priority": 5.0
+    }
+   ],
+   "file": "Druid/Strategy/BearDruidStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "dire bear form",
+       "expr": "28.0f",
+       "priority": 28.0
+      }
+     ],
+     "line": 115,
+     "trigger": "bear form"
+    },
+    {
+     "actions": [
+      {
+       "action": "frenzied regeneration",
+       "expr": "27.0f",
+       "priority": 27.0
+      }
+     ],
+     "line": 121,
+     "trigger": "medium health"
+    },
+    {
+     "actions": [
+      {
+       "action": "mangle (bear)",
+       "expr": "17.5f",
+       "priority": 17.5
+      }
+     ],
+     "line": 126,
+     "trigger": "mangle (bear)"
+    },
+    {
+     "actions": [
+      {
+       "action": "faerie fire (feral)",
+       "expr": "17.0f",
+       "priority": 17.0
+      }
+     ],
+     "line": 129,
+     "trigger": "faerie fire (feral)"
+    },
+    {
+     "actions": [
+      {
+       "action": "lacerate",
+       "expr": "16.0f",
+       "priority": 16.0
+      }
+     ],
+     "line": 132,
+     "trigger": "lacerate"
+    },
+    {
+     "actions": [
+      {
+       "action": "demoralizing roar",
+       "expr": "15.5f",
+       "priority": 15.5
+      }
+     ],
+     "line": 135,
+     "trigger": "demoralizing roar"
+    },
+    {
+     "actions": [
+      {
+       "action": "challenging roar",
+       "expr": "26.5f",
+       "priority": 26.5
+      }
+     ],
+     "line": 138,
+     "trigger": "high aoe"
+    },
+    {
+     "actions": [
+      {
+       "action": "growl",
+       "expr": "26.0f",
+       "priority": 26.0
+      },
+      {
+       "action": "faerie fire (feral)",
+       "expr": "25.5f",
+       "priority": 25.5
+      }
+     ],
+     "line": 139,
+     "trigger": "lose aggro"
+    },
+    {
+     "actions": [
+      {
+       "action": "mangle (bear)",
+       "expr": "25.0f",
+       "priority": 25.0
+      }
+     ],
+     "line": 145,
+     "trigger": "berserk active"
+    },
+    {
+     "actions": [
+      {
+       "action": "demoralizing roar",
+       "expr": "24.5f",
+       "priority": 24.5
+      },
+      {
+       "action": "swipe (bear)",
+       "expr": "24.0f",
+       "priority": 24.0
+      }
+     ],
+     "line": 147,
+     "trigger": "medium aoe"
+    },
+    {
+     "actions": [
+      {
+       "action": "swipe (bear)",
+       "expr": "24.0f",
+       "priority": 24.0
+      }
+     ],
+     "line": 156,
+     "trigger": "light aoe"
+    },
+    {
+     "actions": [
+      {
+       "action": "bash",
+       "expr": "42.0f",
+       "priority": 42.0
+      }
+     ],
+     "line": 162,
+     "trigger": "bash"
+    },
+    {
+     "actions": [
+      {
+       "action": "bash on enemy healer",
+       "expr": "41.0f",
+       "priority": 41.0
+      }
+     ],
+     "line": 168,
+     "trigger": "bash on enemy healer"
+    }
+   ],
+   "unparsed_lines": []
+  },
+  "Druid/Strategy/RestoDruidStrategy.cpp": {
+   "default_actions": [],
+   "file": "Druid/Strategy/RestoDruidStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "tree form",
+       "expr": "5.0f",
+       "priority": 5.0
+      }
+     ],
+     "line": 19,
+     "trigger": "no healer dps strategy"
+    },
+    {
+     "actions": [
+      {
+       "action": "reach party member to heal",
+       "expr": "39.0f",
+       "priority": 39.0
+      }
+     ],
+     "line": 22,
+     "trigger": "party member to heal out of spell range"
+    },
+    {
+     "actions": [
+      {
+       "action": "tree form",
+       "expr": "34.1f",
+       "priority": 34.1
+      },
+      {
+       "action": "swiftmend on party",
+       "expr": "34.0f",
+       "priority": 34.0
+      },
+      {
+       "action": "wild growth on party",
+       "expr": "33.0f",
+       "priority": 33.0
+      },
+      {
+       "action": "nourish on party",
+       "expr": "32.0f",
+       "priority": 32.0
+      },
+      {
+       "action": "regrowth on party",
+       "expr": "31.0f",
+       "priority": 31.0
+      },
+      {
+       "action": "healing touch on party",
+       "expr": "30.0f",
+       "priority": 30.0
+      }
+     ],
+     "line": 27,
+     "trigger": "party member critical health"
+    },
+    {
+     "actions": [
+      {
+       "action": "nature's swiftness",
+       "expr": "58.0f",
+       "priority": 58.0
+      }
+     ],
+     "line": 38,
+     "trigger": "party member critical health"
+    },
+    {
+     "actions": [
+      {
+       "action": "healing touch on party",
+       "expr": "55.0f",
+       "priority": 55.0
+      }
+     ],
+     "line": 41,
+     "trigger": "nature's swiftness active"
+    },
+    {
+     "actions": [
+      {
+       "action": "lifebloom on main tank",
+       "expr": "13.0f",
+       "priority": 13.0
+      }
+     ],
+     "line": 45,
+     "trigger": "clearcasting"
+    },
+    {
+     "actions": [
+      {
+       "action": "tree form",
+       "expr": "21.5f",
+       "priority": 21.5
+      },
+      {
+       "action": "swiftmend on party",
+       "expr": "21.4f",
+       "priority": 21.4
+      },
+      {
+       "action": "wild growth on party",
+       "expr": "21.3f",
+       "priority": 21.3
+      },
+      {
+       "action": "nourish on party",
+       "expr": "21.2f",
+       "priority": 21.2
+      },
+      {
+       "action": "regrowth on party",
+       "expr": "21.1f",
+       "priority": 21.1
+      },
+      {
+       "action": "healing touch on party",
+       "expr": "21.0f",
+       "priority": 21.0
+      }
+     ],
+     "line": 50,
+     "trigger": "party member low health"
+    },
+    {
+     "actions": [
+      {
+       "action": "tree form",
+       "expr": "20.5f",
+       "priority": 20.5
+      },
+      {
+       "action": "swiftmend on party",
+       "expr": "20.4f",
+       "priority": 20.4
+      },
+      {
+       "action": "wild growth on party",
+       "expr": "20.3f",
+       "priority": 20.3
+      },
+      {
+       "action": "nourish on party",
+       "expr": "20.2f",
+       "priority": 20.2
+      },
+      {
+       "action": "regrowth on party",
+       "expr": "20.1f",
+       "priority": 20.1
+      },
+      {
+       "action": "healing touch on party",
+       "expr": "20.0f",
+       "priority": 20.0
+      }
+     ],
+     "line": 62,
+     "trigger": "party member medium health"
+    },
+    {
+     "actions": [
+      {
+       "action": "wild growth on party",
+       "expr": "10.3f",
+       "priority": 10.3
+      },
+      {
+       "action": "rejuvenation on party",
+       "expr": "10.2f",
+       "priority": 10.2
+      },
+      {
+       "action": "regrowth on party",
+       "expr": "10.1f",
+       "priority": 10.1
+      }
+     ],
+     "line": 74,
+     "trigger": "party member almost full health"
+    },
+    {
+     "actions": [
+      {
+       "action": "innervate",
+       "expr": "25.0f",
+       "priority": 25.0
+      }
+     ],
+     "line": 82,
+     "trigger": "medium mana"
+    },
+    {
+     "actions": [
+      {
+       "action": "flee",
+       "expr": "39.0f",
+       "priority": 39.0
+      }
+     ],
+     "line": 84,
+     "trigger": "enemy too close for spell"
+    },
+    {
+     "actions": [
+      {
+       "action": "tree form",
+       "expr": "30.6f",
+       "priority": 30.6
+      },
+      {
+       "action": "tranquility",
+       "expr": "30.5f",
+       "priority": 30.5
+      }
+     ],
+     "line": 90,
+     "trigger": "medium group heal setting"
+    },
+    {
+     "actions": [
+      {
+       "action": "wild growth blanket",
+       "expr": "8.0f",
+       "priority": 8.0
+      }
+     ],
+     "line": 128,
+     "trigger": "wild growth blanket"
+    },
+    {
+     "actions": [
+      {
+       "action": "rejuvenation blanket",
+       "expr": "6.0f",
+       "priority": 6.0
+      }
+     ],
+     "line": 130,
+     "trigger": "rejuvenation blanket"
+    }
+   ],
+   "unparsed_lines": []
+  },
+  "Hunter/Strategy/BeastMasteryHunterStrategy.cpp": {
+   "default_actions": [
+    {
+     "action": "bestial wrath",
+     "expr": "19.0f",
+     "line": 19,
+     "priority": 19.0
+    },
+    {
+     "action": "kill command",
+     "expr": "5.7f",
+     "line": 20,
+     "priority": 5.7
+    },
+    {
+     "action": "kill shot",
+     "expr": "5.6f",
+     "line": 21,
+     "priority": 5.6
+    },
+    {
+     "action": "serpent sting",
+     "expr": "5.5f",
+     "line": 22,
+     "priority": 5.5
+    },
+    {
+     "action": "aimed shot",
+     "expr": "5.4f",
+     "line": 23,
+     "priority": 5.4
+    },
+    {
+     "action": "arcane shot",
+     "expr": "5.3f",
+     "line": 24,
+     "priority": 5.3
+    },
+    {
+     "action": "steady shot",
+     "expr": "5.2f",
+     "line": 25,
+     "priority": 5.2
+    },
+    {
+     "action": "auto shot",
+     "expr": "5.1f",
+     "line": 26,
+     "priority": 5.1
+    }
+   ],
+   "file": "Hunter/Strategy/BeastMasteryHunterStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "intimidation",
+       "expr": "40.0f",
+       "priority": 40.0
+      }
+     ],
+     "line": 35,
+     "trigger": "intimidation"
+    },
+    {
+     "actions": [
+      {
+       "action": "kill command",
+       "expr": "18.5f",
+       "priority": 18.5
+      }
+     ],
+     "line": 43,
+     "trigger": "kill command"
+    },
+    {
+     "actions": [
+      {
+       "action": "kill shot",
+       "expr": "18.0f",
+       "priority": 18.0
+      }
+     ],
+     "line": 51,
+     "trigger": "target critical health"
+    },
+    {
+     "actions": [
+      {
+       "action": "viper sting",
+       "expr": "17.5f",
+       "priority": 17.5
+      }
+     ],
+     "line": 59,
+     "trigger": "low mana"
+    },
+    {
+     "actions": [
+      {
+       "action": "serpent sting",
+       "expr": "17.0f",
+       "priority": 17.0
+      }
+     ],
+     "line": 67,
+     "trigger": "no stings"
+    },
+    {
+     "actions": [
+      {
+       "action": "serpent sting on attacker",
+       "expr": "16.5f",
+       "priority": 16.5
+      }
+     ],
+     "line": 75,
+     "trigger": "serpent sting on attacker"
+    }
+   ],
+   "unparsed_lines": []
+  },
+  "Mage/Strategy/FrostMageStrategy.cpp": {
+   "default_actions": [
+    {
+     "action": "frostbolt",
+     "expr": "5.4f",
+     "line": 19,
+     "priority": 5.4
+    },
+    {
+     "action": "ice lance",
+     "expr": "5.3f",
+     "line": 20,
+     "priority": 5.3
+    },
+    {
+     "action": "fire blast",
+     "expr": "5.2f",
+     "line": 21,
+     "priority": 5.2
+    },
+    {
+     "action": "shoot",
+     "expr": "5.1f",
+     "line": 22,
+     "priority": 5.1
+    },
+    {
+     "action": "fireball",
+     "expr": "5.0f",
+     "line": 23,
+     "priority": 5.0
+    }
+   ],
+   "file": "Mage/Strategy/FrostMageStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "summon water elemental",
+       "expr": "30.0f",
+       "priority": 30.0
+      }
+     ],
+     "line": 34,
+     "trigger": "no pet"
+    },
+    {
+     "actions": [
+      {
+       "action": "toggle pet spell",
+       "expr": "60.0f",
+       "priority": 60.0
+      }
+     ],
+     "line": 42,
+     "trigger": "has pet"
+    },
+    {
+     "actions": [
+      {
+       "action": "set pet stance",
+       "expr": "60.0f",
+       "priority": 60.0
+      }
+     ],
+     "line": 50,
+     "trigger": "new pet"
+    },
+    {
+     "actions": [
+      {
+       "action": "ice barrier",
+       "expr": "29.0f",
+       "priority": 29.0
+      }
+     ],
+     "line": 58,
+     "trigger": "medium health"
+    },
+    {
+     "actions": [
+      {
+       "action": "ice barrier",
+       "expr": "29.0f",
+       "priority": 29.0
+      }
+     ],
+     "line": 66,
+     "trigger": "being attacked"
+    },
+    {
+     "actions": [
+      {
+       "action": "frostfire bolt",
+       "expr": "19.5f",
+       "priority": 19.5
+      }
+     ],
+     "line": 76,
+     "trigger": "brain freeze"
+    },
+    {
+     "actions": [
+      {
+       "action": "deep freeze",
+       "expr": "19.0f",
+       "priority": 19.0
+      },
+      {
+       "action": "frostbolt",
+       "expr": "18.0f",
+       "priority": 18.0
+      }
+     ],
+     "line": 84,
+     "trigger": "fingers of frost"
+    },
+    {
+     "actions": [
+      {
+       "action": "deep freeze",
+       "expr": "19.0f",
+       "priority": 19.0
+      },
+      {
+       "action": "frostbolt",
+       "expr": "18.0f",
+       "priority": 18.0
+      }
+     ],
+     "line": 93,
+     "trigger": "frostbite on target"
+    },
+    {
+     "actions": [
+      {
+       "action": "deep freeze",
+       "expr": "19.0f",
+       "priority": 19.0
+      },
+      {
+       "action": "frostbolt",
+       "expr": "18.0f",
+       "priority": 18.0
+      }
+     ],
+     "line": 102,
+     "trigger": "frost nova on target"
+    }
+   ],
+   "unparsed_lines": []
+  },
+  "Paladin/Strategy/HealPaladinStrategy.cpp": {
+   "default_actions": [
+    {
+     "action": "judgement of light",
+     "expr": "ACTION_DEFAULT",
+     "line": 18,
+     "priority": 5.0
+    }
+   ],
+   "file": "Paladin/Strategy/HealPaladinStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "seal of wisdom",
+       "expr": "ACTION_HIGH",
+       "priority": 20.0
+      }
+     ],
+     "line": 26,
+     "trigger": "seal"
+    },
+    {
+     "actions": [
+      {
+       "action": "divine illumination",
+       "expr": "ACTION_HIGH + 2",
+       "priority": 22.0
+      }
+     ],
+     "line": 34,
+     "trigger": "medium mana"
+    },
+    {
+     "actions": [
+      {
+       "action": "divine favor",
+       "expr": "ACTION_HIGH + 1",
+       "priority": 21.0
+      }
+     ],
+     "line": 42,
+     "trigger": "low mana"
+    },
+    {
+     "actions": [
+      {
+       "action": "reach party member to heal",
+       "expr": "ACTION_EMERGENCY + 3",
+       "priority": 93.0
+      }
+     ],
+     "line": 50,
+     "trigger": "party member to heal out of spell range"
+    },
+    {
+     "actions": [
+      {
+       "action": "divine sacrifice",
+       "expr": "ACTION_CRITICAL_HEAL + 5",
+       "priority": 35.0
+      },
+      {
+       "action": "avenging wrath",
+       "expr": "ACTION_HIGH + 4",
+       "priority": 24.0
+      }
+     ],
+     "line": 58,
+     "trigger": "medium group heal setting"
+    },
+    {
+     "actions": [
+      {
+       "action": "holy shock on party",
+       "expr": "ACTION_CRITICAL_HEAL + 6",
+       "priority": 36.0
+      },
+      {
+       "action": "divine sacrifice",
+       "expr": "ACTION_CRITICAL_HEAL + 5",
+       "priority": 35.0
+      },
+      {
+       "action": "holy light on party",
+       "expr": "ACTION_CRITICAL_HEAL + 4",
+       "priority": 34.0
+      }
+     ],
+     "line": 67,
+     "trigger": "party member critical health"
+    },
+    {
+     "actions": [
+      {
+       "action": "holy light on party",
+       "expr": "ACTION_MEDIUM_HEAL + 5",
+       "priority": 25.0
+      }
+     ],
+     "line": 77,
+     "trigger": "party member low health"
+    },
+    {
+     "actions": [
+      {
+       "action": "holy light on party",
+       "expr": "ACTION_LIGHT_HEAL + 9",
+       "priority": 19.0
+      },
+      {
+       "action": "flash of light on party",
+       "expr": "ACTION_LIGHT_HEAL + 8",
+       "priority": 18.0
+      }
+     ],
+     "line": 85,
+     "trigger": "party member medium health"
+    },
+    {
+     "actions": [
+      {
+       "action": "flash of light on party",
+       "expr": "ACTION_LIGHT_HEAL + 3",
+       "priority": 13.0
+      }
+     ],
+     "line": 95,
+     "trigger": "party member almost full health"
+    },
+    {
+     "actions": [
+      {
+       "action": "beacon of light on main tank",
+       "expr": "ACTION_CRITICAL_HEAL + 7",
+       "priority": 37.0
+      }
+     ],
+     "line": 104,
+     "trigger": "beacon of light on main tank"
+    },
+    {
+     "actions": [
+      {
+       "action": "sacred shield on main tank",
+       "expr": "ACTION_CRITICAL_HEAL + 6",
+       "priority": 36.0
+      }
+     ],
+     "line": 113,
+     "trigger": "sacred shield on main tank"
+    }
+   ],
+   "unparsed_lines": []
+  },
+  "Paladin/Strategy/TankPaladinStrategy.cpp": {
+   "default_actions": [
+    {
+     "action": "shield of righteousness",
+     "expr": "ACTION_DEFAULT + 0.6f",
+     "line": 71,
+     "priority": 5.6
+    },
+    {
+     "action": "hammer of the righteous",
+     "expr": "ACTION_DEFAULT + 0.5f",
+     "line": 72,
+     "priority": 5.5
+    },
+    {
+     "action": "judgement of wisdom",
+     "expr": "ACTION_DEFAULT + 0.4f",
+     "line": 73,
+     "priority": 5.4
+    },
+    {
+     "action": "melee",
+     "expr": "ACTION_DEFAULT",
+     "line": 74,
+     "priority": 5.0
+    }
+   ],
+   "file": "Paladin/Strategy/TankPaladinStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "seal of corruption",
+       "expr": "ACTION_HIGH",
+       "priority": 20.0
+      }
+     ],
+     "line": 83,
+     "trigger": "seal"
+    },
+    {
+     "actions": [
+      {
+       "action": "seal of wisdom",
+       "expr": "ACTION_HIGH + 9",
+       "priority": 29.0
+      }
+     ],
+     "line": 91,
+     "trigger": "low mana"
+    },
+    {
+     "actions": [
+      {
+       "action": "avenger's shield",
+       "expr": "ACTION_HIGH + 5",
+       "priority": 25.0
+      }
+     ],
+     "line": 99,
+     "trigger": "light aoe"
+    },
+    {
+     "actions": [
+      {
+       "action": "consecration",
+       "expr": "ACTION_HIGH + 7",
+       "priority": 27.0
+      },
+      {
+       "action": "avenger's shield",
+       "expr": "ACTION_HIGH + 6",
+       "priority": 26.0
+      }
+     ],
+     "line": 107,
+     "trigger": "medium aoe"
+    },
+    {
+     "actions": [
+      {
+       "action": "hand of reckoning",
+       "expr": "ACTION_HIGH + 7",
+       "priority": 27.0
+      }
+     ],
+     "line": 116,
+     "trigger": "lose aggro"
+    },
+    {
+     "actions": [
+      {
+       "action": "holy shield",
+       "expr": "ACTION_HIGH + 10",
+       "priority": 30.0
+      }
+     ],
+     "line": 124,
+     "trigger": "holy shield"
+    },
+    {
+     "actions": [
+      {
+       "action": "avenging wrath",
+       "expr": "ACTION_HIGH + 2",
+       "priority": 22.0
+      }
+     ],
+     "line": 132,
+     "trigger": "avenging wrath"
+    },
+    {
+     "actions": [
+      {
+       "action": "hammer of wrath",
+       "expr": "ACTION_CRITICAL_HEAL",
+       "priority": 30.0
+      }
+     ],
+     "line": 140,
+     "trigger": "target critical health"
+    },
+    {
+     "actions": [
+      {
+       "action": "righteous fury",
+       "expr": "ACTION_HIGH + 8",
+       "priority": 28.0
+      }
+     ],
+     "line": 148,
+     "trigger": "righteous fury"
+    },
+    {
+     "actions": [
+      {
+       "action": "divine sacrifice",
+       "expr": "ACTION_HIGH + 5",
+       "priority": 25.0
+      }
+     ],
+     "line": 156,
+     "trigger": "medium group heal setting"
+    },
+    {
+     "actions": [
+      {
+       "action": "consecration",
+       "expr": "ACTION_HIGH + 4",
+       "priority": 24.0
+      }
+     ],
+     "line": 164,
+     "trigger": "enough mana"
+    },
+    {
+     "actions": [
+      {
+       "action": "set facing",
+       "expr": "ACTION_NORMAL + 7",
+       "priority": 17.0
+      }
+     ],
+     "line": 172,
+     "trigger": "not facing target"
+    },
+    {
+     "actions": [
+      {
+       "action": "reach melee",
+       "expr": "ACTION_HIGH + 1",
+       "priority": 21.0
+      }
+     ],
+     "line": 180,
+     "trigger": "enemy out of melee"
+    }
+   ],
+   "unparsed_lines": []
+  },
+  "Shaman/Strategy/ElementalShamanStrategy.cpp": {
+   "default_actions": [
+    {
+     "action": "lava burst",
+     "expr": "5.2f",
+     "line": 19,
+     "priority": 5.2
+    },
+    {
+     "action": "lightning bolt",
+     "expr": "5.0f",
+     "line": 20,
+     "priority": 5.0
+    }
+   ],
+   "file": "Shaman/Strategy/ElementalShamanStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "call of the elements",
+       "expr": "60.0f",
+       "priority": 60.0
+      }
+     ],
+     "line": 31,
+     "trigger": "call of the elements"
+    },
+    {
+     "actions": [
+      {
+       "action": "stoneclaw totem",
+       "expr": "40.0f",
+       "priority": 40.0
+      }
+     ],
+     "line": 39,
+     "trigger": "low health"
+    },
+    {
+     "actions": [
+      {
+       "action": "elemental mastery",
+       "expr": "29.0f",
+       "priority": 29.0
+      }
+     ],
+     "line": 49,
+     "trigger": "elemental mastery"
+    },
+    {
+     "actions": [
+      {
+       "action": "earth shock",
+       "expr": "5.5f",
+       "priority": 5.5
+      }
+     ],
+     "line": 59,
+     "trigger": "earth shock execute"
+    },
+    {
+     "actions": [
+      {
+       "action": "flame shock",
+       "expr": "5.3f",
+       "priority": 5.3
+      }
+     ],
+     "line": 67,
+     "trigger": "flame shock"
+    },
+    {
+     "actions": [
+      {
+       "action": "water shield",
+       "expr": "19.5f",
+       "priority": 19.5
+      }
+     ],
+     "line": 77,
+     "trigger": "water shield"
+    },
+    {
+     "actions": [
+      {
+       "action": "thunderstorm",
+       "expr": "19.0f",
+       "priority": 19.0
+      }
+     ],
+     "line": 85,
+     "trigger": "high mana"
+    },
+    {
+     "actions": [
+      {
+       "action": "thunderstorm",
+       "expr": "19.0f",
+       "priority": 19.0
+      }
+     ],
+     "line": 95,
+     "trigger": "enemy is close"
+    }
+   ],
+   "unparsed_lines": []
+  },
+  "Shaman/Strategy/RestoShamanStrategy.cpp": {
+   "default_actions": [],
+   "file": "Shaman/Strategy/RestoShamanStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "call of the elements",
+       "expr": "60.0f",
+       "priority": 60.0
+      }
+     ],
+     "line": 21,
+     "trigger": "call of the elements"
+    },
+    {
+     "actions": [
+      {
+       "action": "stoneclaw totem",
+       "expr": "40.0f",
+       "priority": 40.0
+      }
+     ],
+     "line": 22,
+     "trigger": "low health"
+    },
+    {
+     "actions": [
+      {
+       "action": "mana tide totem",
+       "expr": "ACTION_HIGH + 5",
+       "priority": 25.0
+      }
+     ],
+     "line": 23,
+     "trigger": "medium mana"
+    },
+    {
+     "actions": [
+      {
+       "action": "riptide on party",
+       "expr": "27.0f",
+       "priority": 27.0
+      },
+      {
+       "action": "chain heal on party",
+       "expr": "26.0f",
+       "priority": 26.0
+      }
+     ],
+     "line": 26,
+     "trigger": "group heal setting"
+    },
+    {
+     "actions": [
+      {
+       "action": "riptide on party",
+       "expr": "25.0f",
+       "priority": 25.0
+      },
+      {
+       "action": "healing wave on party",
+       "expr": "24.0f",
+       "priority": 24.0
+      },
+      {
+       "action": "lesser healing wave on party",
+       "expr": "23.0f",
+       "priority": 23.0
+      }
+     ],
+     "line": 29,
+     "trigger": "party member critical health"
+    },
+    {
+     "actions": [
+      {
+       "action": "riptide on party",
+       "expr": "19.0f",
+       "priority": 19.0
+      },
+      {
+       "action": "healing wave on party",
+       "expr": "18.0f",
+       "priority": 18.0
+      },
+      {
+       "action": "lesser healing wave on party",
+       "expr": "17.0f",
+       "priority": 17.0
+      }
+     ],
+     "line": 33,
+     "trigger": "party member low health"
+    },
+    {
+     "actions": [
+      {
+       "action": "riptide on party",
+       "expr": "16.0f",
+       "priority": 16.0
+      },
+      {
+       "action": "healing wave on party",
+       "expr": "15.0f",
+       "priority": 15.0
+      },
+      {
+       "action": "lesser healing wave on party",
+       "expr": "14.0f",
+       "priority": 14.0
+      }
+     ],
+     "line": 37,
+     "trigger": "party member medium health"
+    },
+    {
+     "actions": [
+      {
+       "action": "riptide on party",
+       "expr": "12.0f",
+       "priority": 12.0
+      },
+      {
+       "action": "lesser healing wave on party",
+       "expr": "11.0f",
+       "priority": 11.0
+      }
+     ],
+     "line": 41,
+     "trigger": "party member almost full health"
+    },
+    {
+     "actions": [
+      {
+       "action": "earth shield on main tank",
+       "expr": "ACTION_HIGH + 7",
+       "priority": 27.0
+      }
+     ],
+     "line": 44,
+     "trigger": "earth shield on main tank"
+    },
+    {
+     "actions": [
+      {
+       "action": "cleanse spirit poison on party",
+       "expr": "ACTION_DISPEL + 2",
+       "priority": 52.0
+      }
+     ],
+     "line": 47,
+     "trigger": "party member cleanse spirit poison"
+    },
+    {
+     "actions": [
+      {
+       "action": "cleanse spirit disease on party",
+       "expr": "ACTION_DISPEL + 2",
+       "priority": 52.0
+      }
+     ],
+     "line": 48,
+     "trigger": "party member cleanse spirit disease"
+    },
+    {
+     "actions": [
+      {
+       "action": "cleanse spirit curse on party",
+       "expr": "ACTION_DISPEL + 2",
+       "priority": 52.0
+      }
+     ],
+     "line": 49,
+     "trigger": "party member cleanse spirit curse"
+    },
+    {
+     "actions": [
+      {
+       "action": "flee",
+       "expr": "ACTION_MOVE + 9",
+       "priority": 39.0
+      }
+     ],
+     "line": 52,
+     "trigger": "enemy too close for spell"
+    },
+    {
+     "actions": [
+      {
+       "action": "reach party member to heal",
+       "expr": "ACTION_CRITICAL_HEAL + 1",
+       "priority": 31.0
+      }
+     ],
+     "line": 53,
+     "trigger": "party member to heal out of spell range"
+    },
+    {
+     "actions": [
+      {
+       "action": "water shield",
+       "expr": "19.5f",
+       "priority": 19.5
+      }
+     ],
+     "line": 54,
+     "trigger": "water shield"
+    },
+    {
+     "actions": [
+      {
+       "action": "flame shock",
+       "expr": "ACTION_DEFAULT + 0.2f",
+       "priority": 5.2
+      },
+      {
+       "action": "lava burst",
+       "expr": "ACTION_DEFAULT + 0.1f",
+       "priority": 5.1
+      },
+      {
+       "action": "lightning bolt",
+       "expr": "ACTION_DEFAULT",
+       "priority": 5.0
+      }
+     ],
+     "line": 59,
+     "trigger": "healer should attack"
+    },
+    {
+     "actions": [
+      {
+       "action": "chain lightning",
+       "expr": "ACTION_DEFAULT + 0.3f",
+       "priority": 5.3
+      }
+     ],
+     "line": 63,
+     "trigger": "medium aoe and healer should attack"
+    }
+   ],
+   "unparsed_lines": []
+  },
+  "Warlock/Strategy/DestructionWarlockStrategy.cpp": {
+   "default_actions": [
+    {
+     "action": "immolate",
+     "expr": "5.9f",
+     "line": 19,
+     "priority": 5.9
+    },
+    {
+     "action": "conflagrate",
+     "expr": "5.8f",
+     "line": 20,
+     "priority": 5.8
+    },
+    {
+     "action": "chaos bolt",
+     "expr": "5.7f",
+     "line": 21,
+     "priority": 5.7
+    },
+    {
+     "action": "incinerate",
+     "expr": "5.6f",
+     "line": 22,
+     "priority": 5.6
+    },
+    {
+     "action": "corruption",
+     "expr": "5.3f",
+     "line": 23,
+     "priority": 5.3
+    },
+    {
+     "action": "shadow bolt",
+     "expr": "5.2f",
+     "line": 24,
+     "priority": 5.2
+    },
+    {
+     "action": "shoot",
+     "expr": "5.0f",
+     "line": 25,
+     "priority": 5.0
+    }
+   ],
+   "file": "Warlock/Strategy/DestructionWarlockStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "immolate",
+       "expr": "20.0f",
+       "priority": 20.0
+      }
+     ],
+     "line": 36,
+     "trigger": "immolate"
+    },
+    {
+     "actions": [
+      {
+       "action": "conflagrate",
+       "expr": "19.5f",
+       "priority": 19.5
+      }
+     ],
+     "line": 44,
+     "trigger": "conflagrate"
+    },
+    {
+     "actions": [
+      {
+       "action": "chaos bolt",
+       "expr": "19.0f",
+       "priority": 19.0
+      }
+     ],
+     "line": 52,
+     "trigger": "chaos bolt"
+    },
+    {
+     "actions": [
+      {
+       "action": "corruption on attacker",
+       "expr": "5.5f",
+       "priority": 5.5
+      }
+     ],
+     "line": 62,
+     "trigger": "corruption on attacker"
+    },
+    {
+     "actions": [
+      {
+       "action": "corruption",
+       "expr": "5.4f",
+       "priority": 5.4
+      }
+     ],
+     "line": 70,
+     "trigger": "corruption"
+    },
+    {
+     "actions": [
+      {
+       "action": "shadowburn",
+       "expr": "18.0f",
+       "priority": 18.0
+      }
+     ],
+     "line": 80,
+     "trigger": "target critical health"
+    },
+    {
+     "actions": [
+      {
+       "action": "life tap",
+       "expr": "29.5f",
+       "priority": 29.5
+      }
+     ],
+     "line": 90,
+     "trigger": "life tap glyph buff"
+    },
+    {
+     "actions": [
+      {
+       "action": "life tap",
+       "expr": "5.1f",
+       "priority": 5.1
+      }
+     ],
+     "line": 98,
+     "trigger": "life tap"
+    },
+    {
+     "actions": [
+      {
+       "action": "flee",
+       "expr": "39.0f",
+       "priority": 39.0
+      }
+     ],
+     "line": 107,
+     "trigger": "enemy too close for spell"
+    }
+   ],
+   "unparsed_lines": []
+  },
+  "Warrior/Strategy/TankWarriorStrategy.cpp": {
+   "default_actions": [
+    {
+     "action": "devastate",
+     "expr": "ACTION_DEFAULT + 0.3f",
+     "line": 115,
+     "priority": 5.3
+    },
+    {
+     "action": "revenge",
+     "expr": "ACTION_DEFAULT + 0.2f",
+     "line": 116,
+     "priority": 5.2
+    },
+    {
+     "action": "demoralizing shout",
+     "expr": "ACTION_DEFAULT + 0.1f",
+     "line": 117,
+     "priority": 5.1
+    },
+    {
+     "action": "melee",
+     "expr": "ACTION_DEFAULT",
+     "line": 118,
+     "priority": 5.0
+    }
+   ],
+   "file": "Warrior/Strategy/TankWarriorStrategy.cpp",
+   "triggers": [
+    {
+     "actions": [
+      {
+       "action": "vigilance",
+       "expr": "ACTION_HIGH + 7",
+       "priority": 27.0
+      }
+     ],
+     "line": 127,
+     "trigger": "vigilance"
+    },
+    {
+     "actions": [
+      {
+       "action": "heroic throw",
+       "expr": "ACTION_MOVE + 11",
+       "priority": 41.0
+      },
+      {
+       "action": "charge",
+       "expr": "ACTION_MOVE + 10",
+       "priority": 40.0
+      }
+     ],
+     "line": 135,
+     "trigger": "enemy out of melee"
+    },
+    {
+     "actions": [
+      {
+       "action": "thunder clap",
+       "expr": "ACTION_MOVE + 11",
+       "priority": 41.0
+      }
+     ],
+     "line": 145,
+     "trigger": "thunder clap and rage"
+    },
+    {
+     "actions": [
+      {
+       "action": "defensive stance",
+       "expr": "ACTION_HIGH + 9",
+       "priority": 29.0
+      }
+     ],
+     "line": 153,
+     "trigger": "defensive stance"
+    },
+    {
+     "actions": [
+      {
+       "action": "commanding shout",
+       "expr": "ACTION_HIGH + 8",
+       "priority": 28.0
+      }
+     ],
+     "line": 161,
+     "trigger": "commanding shout"
+    },
+    {
+     "actions": [
+      {
+       "action": "bloodrage",
+       "expr": "ACTION_HIGH + 2",
+       "priority": 22.0
+      }
+     ],
+     "line": 169,
+     "trigger": "bloodrage"
+    },
+    {
+     "actions": [
+      {
+       "action": "devastate",
+       "expr": "ACTION_HIGH + 2",
+       "priority": 22.0
+      }
+     ],
+     "line": 177,
+     "trigger": "sunder armor"
+    },
+    {
+     "actions": [
+      {
+       "action": "shield slam",
+       "expr": "ACTION_HIGH + 2",
+       "priority": 22.0
+      },
+      {
+       "action": "devastate",
+       "expr": "ACTION_HIGH + 1",
+       "priority": 21.0
+      }
+     ],
+     "line": 185,
+     "trigger": "medium rage available"
+    },
+    {
+     "actions": [
+      {
+       "action": "shield block",
+       "expr": "ACTION_INTERRUPT + 1",
+       "priority": 41.0
+      }
+     ],
+     "line": 194,
+     "trigger": "shield block"
+    },
+    {
+     "actions": [
+      {
+       "action": "revenge",
+       "expr": "ACTION_HIGH + 2",
+       "priority": 22.0
+      }
+     ],
+     "line": 202,
+     "trigger": "revenge"
+    },
+    {
+     "actions": [
+      {
+       "action": "disarm",
+       "expr": "ACTION_HIGH + 1",
+       "priority": 21.0
+      }
+     ],
+     "line": 210,
+     "trigger": "disarm"
+    },
+    {
+     "actions": [
+      {
+       "action": "taunt",
+       "expr": "ACTION_INTERRUPT + 1",
+       "priority": 41.0
+      }
+     ],
+     "line": 218,
+     "trigger": "lose aggro"
+    },
+    {
+     "actions": [
+      {
+       "action": "heroic throw on snare target",
+       "expr": "ACTION_INTERRUPT",
+       "priority": 40.0
+      }
+     ],
+     "line": 226,
+     "trigger": "taunt on snare target"
+    },
+    {
+     "actions": [
+      {
+       "action": "shield wall",
+       "expr": "ACTION_MEDIUM_HEAL",
+       "priority": 20.0
+      }
+     ],
+     "line": 234,
+     "trigger": "low health"
+    },
+    {
+     "actions": [
+      {
+       "action": "last stand",
+       "expr": "ACTION_EMERGENCY + 3",
+       "priority": 93.0
+      },
+      {
+       "action": "enraged regeneration",
+       "expr": "ACTION_EMERGENCY + 2",
+       "priority": 92.0
+      }
+     ],
+     "line": 242,
+     "trigger": "critical health"
+    },
+    {
+     "actions": [
+      {
+       "action": "challenging shout",
+       "expr": "ACTION_HIGH + 3",
+       "priority": 23.0
+      }
+     ],
+     "line": 251,
+     "trigger": "high aoe"
+    },
+    {
+     "actions": [
+      {
+       "action": "concussion blow",
+       "expr": "ACTION_INTERRUPT",
+       "priority": 40.0
+      }
+     ],
+     "line": 259,
+     "trigger": "concussion blow"
+    },
+    {
+     "actions": [
+      {
+       "action": "shield bash",
+       "expr": "ACTION_INTERRUPT",
+       "priority": 40.0
+      }
+     ],
+     "line": 267,
+     "trigger": "shield bash"
+    },
+    {
+     "actions": [
+      {
+       "action": "shield bash on enemy healer",
+       "expr": "ACTION_INTERRUPT",
+       "priority": 40.0
+      }
+     ],
+     "line": 275,
+     "trigger": "shield bash on enemy healer"
+    },
+    {
+     "actions": [
+      {
+       "action": "spell reflection",
+       "expr": "ACTION_INTERRUPT + 1",
+       "priority": 41.0
+      }
+     ],
+     "line": 283,
+     "trigger": "spell reflection"
+    },
+    {
+     "actions": [
+      {
+       "action": "victory rush",
+       "expr": "ACTION_INTERRUPT",
+       "priority": 40.0
+      }
+     ],
+     "line": 291,
+     "trigger": "victory rush"
+    },
+    {
+     "actions": [
+      {
+       "action": "shield slam",
+       "expr": "ACTION_INTERRUPT",
+       "priority": 40.0
+      }
+     ],
+     "line": 299,
+     "trigger": "sword and board"
+    },
+    {
+     "actions": [
+      {
+       "action": "rend",
+       "expr": "ACTION_NORMAL + 1",
+       "priority": 11.0
+      }
+     ],
+     "line": 307,
+     "trigger": "rend"
+    },
+    {
+     "actions": [
+      {
+       "action": "rend on attacker",
+       "expr": "ACTION_NORMAL + 1",
+       "priority": 11.0
+      }
+     ],
+     "line": 315,
+     "trigger": "rend on attacker"
+    },
+    {
+     "actions": [
+      {
+       "action": "heroic strike",
+       "expr": "ACTION_HIGH",
+       "priority": 20.0
+      }
+     ],
+     "line": 323,
+     "trigger": "high rage available"
+    },
+    {
+     "actions": [
+      {
+       "action": "thunder clap",
+       "expr": "ACTION_HIGH + 1",
+       "priority": 21.0
+      }
+     ],
+     "line": 331,
+     "trigger": "medium rage available"
+    }
+   ],
+   "unparsed_lines": []
+  }
+ }
+}

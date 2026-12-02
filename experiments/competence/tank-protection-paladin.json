@@ -1,0 +1,152 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "combat",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Protection paladin holds three mobs; probes the taunt priority tie (taunt at 27.0 in the strategy table). NATIVE-ONLY. Asserted events are proposed in docs/intel/COMPETENCE_EVENTS.md and are not emitted by the stock server; UNVERIFIED until native instrumentation exists and a native run is recorded.",
+  "expected_outcomes": [
+    {
+      "event": "tank_threat_acquired",
+      "id": "ev_threat_acquired",
+      "min_count": 1,
+      "within_sec": 10
+    },
+    {
+      "event": "taunt_cast",
+      "id": "ev_taunt",
+      "min_count": 1
+    },
+    {
+      "event": "mitigation_cooldown_used",
+      "id": "ev_mitigation",
+      "min_count": 1
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "paladin",
+        "level": 80,
+        "name": "Synth-Subject",
+        "role": "tank",
+        "spec": "protection",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 80,
+        "name": "Synth-Healer",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 80,
+        "name": "Synth-Dps1",
+        "role": "ranged",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 80,
+        "name": "Synth-Dps2",
+        "role": "melee",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "aggro_on_healer",
+      "id": "no_aggro_loss_on_healer",
+      "max": 0,
+      "type": "event_max_count"
+    },
+    {
+      "event": "tank_idle_in_combat",
+      "id": "no_tank_idle_in_combat",
+      "type": "event_absent"
+    },
+    {
+      "event": "subject_died",
+      "id": "no_subject_death",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 300,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Subject",
+      "role": "tank"
+    },
+    {
+      "character": "Synth-Healer",
+      "role": "healer"
+    },
+    {
+      "character": "Synth-Dps1",
+      "role": "ranged"
+    },
+    {
+      "character": "Synth-Dps2",
+      "role": "melee"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Flat open-world test area with no other players or hostile spawns within 100 yards.",
+      "id": "open_area"
+    },
+    {
+      "description": "Three level-80 elite test mobs spawned by a GM script at a fixed point; damage curve is fixed by the scenario seed.",
+      "id": "scripted_pack"
+    },
+    {
+      "description": "All characters are synthetic and equipped by an explicit test fixture; no live character is used.",
+      "id": "gear_synthetic"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 4,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "tank-protection-paladin",
+  "seed": 5101,
+  "spec_version": 1,
+  "title": "Competence: protection paladin (tank)"
+}
