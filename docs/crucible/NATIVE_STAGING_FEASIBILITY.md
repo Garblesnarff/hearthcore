@@ -35,7 +35,7 @@ The clone and build live in `/home/user/scratch` (outside the repository). Nothi
 2. **Databases.** Auth, characters and world databases from the upstream SQL (`data/sql`) plus updates. The world DB is large. The `mysql:8.4` image is available.
 3. **Module and companion code.** Build `mod-playerbots` and apply the Hearthguard companion patch at the revisions you intend to test. This was not attempted.
 4. **A driver.** Nothing starts a group, enters a dungeon or exports events. See `FIRST_DUNGEON_EXPERIMENT.md`.
-5. **Time.** Mmaps generation alone takes hours. A full dungeon at bot speed takes 20–30 minutes (see `estimated_minutes` in `dungeons.py`).
+5. **Time.** Mmaps generation typically takes hours (not measured here). `dungeons.py` estimates 30–45 minutes per low-level dungeon (`estimated_minutes`).
 
 ## Verdict
 
