@@ -5,6 +5,7 @@
  */
 
 #include "CompanionCraft.h"
+#include "CompanionPerf.h"
 
 #include <algorithm>
 #include <array>
@@ -762,6 +763,7 @@ uint32 CompanionCraft::SkillGap(Player* bot, uint32 skillId)
 
 uint32 CompanionCraft::BankAvailable(Player* bot, uint32 entry)
 {
+    HC_PERF_SCOPE(BANK_INSPECT);   // Atlas
     uint32 const guildId = bot ? bot->GetGuildId() : 0;
     if (!guildId || !entry)
         return 0;
@@ -1145,6 +1147,7 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
                                                     std::vector<Recipe>* perSkill, Force forced,
                                                     std::vector<GatherNeed>* gatherWant)
 {
+    HC_PERF_SCOPE(RECIPE_SELECT);   // Atlas
     Recipe best;
     reason.clear();
     if (perSkill)
