@@ -1983,7 +1983,7 @@ function C.command(rest)
 		msg("arrows " .. (c.arrows and "ON" or "OFF") .. " (nameplates are switched on/off with it).")
 	elseif cmd == "skin" then
 		if LoganReadsProf and LoganReadsProf.command then
-			LoganReadsProf.command(arg)
+			LoganReadsProf.command(arg .. " " .. arg2)
 		else
 			msg("profession module not loaded.")
 		end
