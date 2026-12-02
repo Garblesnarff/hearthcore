@@ -55,6 +55,8 @@ def main(argv=None) -> int:
     ap.add_argument("file", type=Path)
     ap.add_argument("--build", type=Path, default=Path(os.environ.get("HC_NATIVE_DIR", "/home/user/native")) / "build")
     ap.add_argument("--object", action="store_true", help="emit an object to a temp file instead of -fsyntax-only")
+    ap.add_argument("--extra", default="", help="extra compiler flags, e.g. '-Wall -Wextra' (space separated)")
+    ap.add_argument("--compiler", default="", help="replace the compiler executable (e.g. clang++)")
     args = ap.parse_args(argv)
     db = load_db(args.build)
     f = args.file.resolve()
@@ -72,6 +74,11 @@ def main(argv=None) -> int:
             return 2
     obj = tempfile.mktemp(suffix=".o") if args.object else None
     cmd = build_command(entry, source, obj)
+    if args.compiler:
+        cmd[0] = args.compiler
+    if args.extra:
+        cmd = [c for c in cmd if c != "-w"]  # AzerothCore adds -w unless WITH_WARNINGS=ON
+        cmd = cmd[:1] + shlex.split(args.extra) + cmd[1:]
     t0 = time.time()
     r = subprocess.run(cmd, cwd=entry["directory"])
     print(f"compile-tu: {f.name} rc={r.returncode} {time.time()-t0:.1f}s", file=sys.stderr)

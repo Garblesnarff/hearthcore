@@ -1,0 +1,24 @@
+# same, WITH gap-fill (final)
+# rc file
+0 Ai_Base_Actions_AcceptInvitationAction.cpp
+0 Ai_Base_Actions_EquipAction.cpp
+0 Ai_Base_Actions_GuildBankAction.cpp
+0 Ai_Base_Actions_LfgActions.cpp
+0 Ai_Base_Actions_ReviveFromCorpseAction.cpp
+0 Ai_Base_Strategy_CompanionClassStrategy.cpp
+0 Ai_Base_Strategy_CompanionCraftStrategy.cpp
+0 Ai_Base_Strategy_CompanionLeadStrategy.cpp
+0 Ai_World_Rpg_Strategy_CompanionQuestStrategy.cpp
+0 Bot_CompanionBrain.cpp
+0 Bot_CompanionCraft.cpp
+0 Bot_CompanionDuty.cpp
+0 Bot_CompanionLease.cpp
+0 Bot_CompanionLife.cpp
+0 Bot_CompanionMail.cpp
+0 Bot_CompanionQuest.cpp
+0 Bot_CompanionRoute.cpp
+0 Bot_CompanionTransport.cpp
+0 Bot_CompanionTrip.cpp
+0 Script_PlayerbotCommandScript.cpp
+0 Script_Playerbots.cpp
+1 Bot_CompanionBotMgr.cpp

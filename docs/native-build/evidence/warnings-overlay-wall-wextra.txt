@@ -1,0 +1,6 @@
+# -Wall -Wextra, -fsyntax-only, 22 overlay .cpp, pinned tree + gap-fill, 2026-12-02 (warnings not suppressed: no -w in compile command)
+## g++ 13.3.0
+src/Ai/Base/Actions/GuildBankAction.cpp:1325:36: warning: enumerated and non-enumerated type in conditional expression [-Wextra]
+src/Bot/CompanionBrain.cpp:899:36: warning: enumerated and non-enumerated type in conditional expression [-Wextra]
+## clang++ 18.1.3
+src/Ai/Base/Strategy/CompanionClassStrategy.cpp:760:18: warning: '(anonymous namespace)::ClassTrigger::Check' hides overloaded virtual function [-Woverloaded-virtual]
