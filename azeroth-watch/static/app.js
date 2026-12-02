@@ -37,6 +37,7 @@
   const SHIFT_LABELS = {
     "core-wonky": "Core Wonky",
     "core-logan": "Core Logan",
+    "core-kaleb": "Core Kaleb",
     "prime-time": "Prime Time",
     "weekend-raiders": "Weekend Raiders",
     "afternoon-crew": "Afternoon Crew",
@@ -503,7 +504,7 @@
       setHtmlIfChanged(root, `<div class="empty-note">Waiting for companions to log in...</div>`);
       return;
     }
-    const groupOrder = ["core-wonky", "core-logan", "prime-time", "weekend-raiders", "afternoon-crew", "midday-crew", "early-birds", "night-owls"];
+    const groupOrder = ["core-wonky", "core-logan", "core-kaleb", "prime-time", "weekend-raiders", "afternoon-crew", "midday-crew", "early-birds", "night-owls"];
     const byGroup = {};
     online.forEach((c) => {
       (byGroup[c.shift_group] = byGroup[c.shift_group] || []).push(c);

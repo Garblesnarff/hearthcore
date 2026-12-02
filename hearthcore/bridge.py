@@ -1320,7 +1320,7 @@ def build_snapshot(
         q_desc = f"Complete quests and turn-ins around {zone} (Lv {lvl}, 1 level below cap {cap_lvl}; still earns XP)"
     else:
         q_score = 78 if lvl < 20 else 72
-        if comp["shift_group"] in ("core-wonky", "core-logan"):
+        if comp["shift_group"] in ("core-wonky", "core-logan", "core-kaleb"):
             q_score = min(92, q_score + 8)
         q_desc = f"Complete quests and turn-ins around {zone} (Lv {lvl})"
     candidates.append({

@@ -301,6 +301,7 @@ ZONE_NAMES = {
 SHIFT_SCHEDULE = [
     {"id": "core-wonky", "label": "Core Wonky", "start": 0, "end": 24, "days": "Daily", "always": True},
     {"id": "core-logan", "label": "Core Logan", "start": 0, "end": 24, "days": "Daily", "always": True},
+    {"id": "core-kaleb", "label": "Core Kaleb", "start": 0, "end": 24, "days": "Daily", "always": True},
     {"id": "night-owls", "label": "Night Owls", "start": 0, "end": 5, "days": "Daily", "always": False},
     {"id": "early-birds", "label": "Early Birds", "start": 5, "end": 10, "days": "Daily", "always": False},
     {"id": "midday-crew", "label": "Midday Crew", "start": 10, "end": 15, "days": "Daily", "always": False},

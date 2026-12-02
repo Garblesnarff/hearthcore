@@ -1464,6 +1464,8 @@ class AzerothCollector:
         avg_core_w = round(sum(c["level"] for c in core_wonky) / max(1, len(core_wonky)), 1)
         core_logan = [c for c in companions if c["shift_group"] == "core-logan"]
         avg_core_l = round(sum(c["level"] for c in core_logan) / max(1, len(core_logan)), 1)
+        core_kaleb = [c for c in companions if c["shift_group"] == "core-kaleb"]
+        avg_core_k = round(sum(c["level"] for c in core_kaleb) / max(1, len(core_kaleb)), 1)
 
         db_ok = bool(self.db.last_ok and realm_rows)
         if db_ok:
@@ -1506,6 +1508,7 @@ class AzerothCollector:
                 "avg_guild_level": avg_all,
                 "avg_core_wonky": avg_core_w,
                 "avg_core_logan": avg_core_l,
+                "avg_core_kaleb": avg_core_k,
                 "rep_goals": rep_goals,
             },
             "companions": companions,

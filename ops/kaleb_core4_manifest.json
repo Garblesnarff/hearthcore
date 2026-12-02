@@ -1,0 +1,146 @@
+{
+  "issue": 161,
+  "shift_group": "core-kaleb",
+  "owner_character_name": "Kaleb",
+  "owner_account_id_expected": 157,
+  "companion_account": "PARTY2",
+  "companion_account_id": 172,
+  "parity_reference": [
+    "Brannoc (core-wonky Prot Paladin)",
+    "Bramblepaw, Tidecaller, Ashwick, Flintlock (core-logan)"
+  ],
+  "schedule_policy": {
+    "shift_group": "core-kaleb",
+    "start_hour": 0,
+    "end_hour": 24,
+    "days_mask": 127,
+    "always_online": 1
+  },
+  "bags_standard": {
+    "item_entry": 51809,
+    "item_name": "Portable Hole",
+    "count": 4,
+    "slots": [19, 20, 21, 22]
+  },
+  "characters": [
+    {
+      "slug": "stoneward",
+      "name": "Stoneward",
+      "race": "draenei",
+      "race_id": 11,
+      "gender": "female",
+      "gender_id": 1,
+      "class": "paladin",
+      "class_id": 2,
+      "primary_spec": "Protection",
+      "role": "tank",
+      "professions": ["Mining", "Blacksmithing"],
+      "schedule_note": "Kaleb core protection paladin tank",
+      "equipment": [
+        {"slot": 2,  "slot_name": "shoulders", "item_entry": 42949, "item_name": "Polished Spaulders of Valor", "enchant_id": 0},
+        {"slot": 4,  "slot_name": "chest",     "item_entry": 48685, "item_name": "Polished Breastplate of Valor", "enchant_id": 1891, "enchant_name": "+4 All Stats"},
+        {"slot": 10, "slot_name": "finger1",   "item_entry": 50255, "item_name": "Dread Pirate Ring", "enchant_id": 0},
+        {"slot": 12, "slot_name": "trinket1",  "item_entry": 42991, "item_name": "Swift Hand of Justice", "enchant_id": 0},
+        {"slot": 13, "slot_name": "trinket2",  "item_entry": 44098, "item_name": "Inherited Insignia of the Alliance", "enchant_id": 0},
+        {"slot": 15, "slot_name": "main_hand", "item_entry": 48716, "item_name": "Venerable Mass of McGowan", "enchant_id": 1898, "enchant_name": "Lifestealing"},
+        {"slot": 16, "slot_name": "off_hand",  "item_entry": 2362,  "item_name": "Worn Wooden Shield", "enchant_id": 0}
+      ],
+      "tools": [
+        {"item_entry": 2901, "item_name": "Mining Pick", "qty": 1},
+        {"item_entry": 5956, "item_name": "Blacksmith Hammer", "qty": 1}
+      ],
+      "supplies": [
+        {"item_entry": 117, "item_name": "Tough Jerky", "qty": 20},
+        {"item_entry": 159, "item_name": "Refreshing Spring Water", "qty": 20}
+      ]
+    },
+    {
+      "slug": "willowbloom",
+      "name": "Willowbloom",
+      "race": "night elf",
+      "race_id": 4,
+      "gender": "female",
+      "gender_id": 1,
+      "class": "druid",
+      "class_id": 11,
+      "primary_spec": "Restoration",
+      "role": "healer",
+      "professions": ["Herbalism", "Alchemy"],
+      "schedule_note": "Kaleb core restoration druid healer",
+      "equipment": [
+        {"slot": 2,  "slot_name": "shoulders", "item_entry": 42984, "item_name": "Preened Ironfeather Shoulders", "enchant_id": 0},
+        {"slot": 4,  "slot_name": "chest",     "item_entry": 48687, "item_name": "Preened Ironfeather Breastplate", "enchant_id": 1891, "enchant_name": "+4 All Stats"},
+        {"slot": 10, "slot_name": "finger1",   "item_entry": 50255, "item_name": "Dread Pirate Ring", "enchant_id": 0},
+        {"slot": 12, "slot_name": "trinket1",  "item_entry": 42992, "item_name": "Discerning Eye of the Beast", "enchant_id": 0},
+        {"slot": 13, "slot_name": "trinket2",  "item_entry": 44098, "item_name": "Inherited Insignia of the Alliance", "enchant_id": 0},
+        {"slot": 15, "slot_name": "main_hand", "item_entry": 42947, "item_name": "Dignified Headmaster's Charge", "enchant_id": 2504, "enchant_name": "+30 Spell Power"}
+      ],
+      "tools": [],
+      "supplies": [
+        {"item_entry": 117, "item_name": "Tough Jerky", "qty": 20},
+        {"item_entry": 159, "item_name": "Refreshing Spring Water", "qty": 20}
+      ]
+    },
+    {
+      "slug": "stormhoof",
+      "name": "Stormhoof",
+      "race": "draenei",
+      "race_id": 11,
+      "gender": "male",
+      "gender_id": 0,
+      "class": "shaman",
+      "class_id": 7,
+      "primary_spec": "Elemental",
+      "role": "ranged_dps",
+      "professions": ["Jewelcrafting", "Engineering"],
+      "schedule_note": "Kaleb core elemental shaman",
+      "equipment": [
+        {"slot": 2,  "slot_name": "shoulders", "item_entry": 42951, "item_name": "Mystical Pauldrons of Elements", "enchant_id": 0},
+        {"slot": 4,  "slot_name": "chest",     "item_entry": 48683, "item_name": "Mystical Vest of Elements", "enchant_id": 1891, "enchant_name": "+4 All Stats"},
+        {"slot": 10, "slot_name": "finger1",   "item_entry": 50255, "item_name": "Dread Pirate Ring", "enchant_id": 0},
+        {"slot": 12, "slot_name": "trinket1",  "item_entry": 42992, "item_name": "Discerning Eye of the Beast", "enchant_id": 0},
+        {"slot": 13, "slot_name": "trinket2",  "item_entry": 44098, "item_name": "Inherited Insignia of the Alliance", "enchant_id": 0},
+        {"slot": 15, "slot_name": "main_hand", "item_entry": 42948, "item_name": "Devout Aurastone Hammer", "enchant_id": 2504, "enchant_name": "+30 Spell Power"},
+        {"slot": 16, "slot_name": "off_hand",  "item_entry": 2362,  "item_name": "Worn Wooden Shield", "enchant_id": 0}
+      ],
+      "tools": [
+        {"item_entry": 20815, "item_name": "Jeweler's Kit", "qty": 1},
+        {"item_entry": 5956,  "item_name": "Blacksmith Hammer", "qty": 1},
+        {"item_entry": 6219,  "item_name": "Arclight Spanner", "qty": 1}
+      ],
+      "supplies": [
+        {"item_entry": 117, "item_name": "Tough Jerky", "qty": 20},
+        {"item_entry": 159, "item_name": "Refreshing Spring Water", "qty": 20}
+      ]
+    },
+    {
+      "slug": "snowwhistle",
+      "name": "Snowwhistle",
+      "race": "gnome",
+      "race_id": 7,
+      "gender": "male",
+      "gender_id": 0,
+      "class": "mage",
+      "class_id": 8,
+      "primary_spec": "Frost",
+      "role": "ranged_dps",
+      "professions": ["Tailoring", "Enchanting"],
+      "schedule_note": "Kaleb core frost mage",
+      "equipment": [
+        {"slot": 2,  "slot_name": "shoulders", "item_entry": 42985, "item_name": "Tattered Dreadmist Mantle", "enchant_id": 0},
+        {"slot": 4,  "slot_name": "chest",     "item_entry": 48691, "item_name": "Tattered Dreadmist Robe", "enchant_id": 1891, "enchant_name": "+4 All Stats"},
+        {"slot": 10, "slot_name": "finger1",   "item_entry": 50255, "item_name": "Dread Pirate Ring", "enchant_id": 0},
+        {"slot": 12, "slot_name": "trinket1",  "item_entry": 42992, "item_name": "Discerning Eye of the Beast", "enchant_id": 0},
+        {"slot": 13, "slot_name": "trinket2",  "item_entry": 44098, "item_name": "Inherited Insignia of the Alliance", "enchant_id": 0},
+        {"slot": 15, "slot_name": "main_hand", "item_entry": 42947, "item_name": "Dignified Headmaster's Charge", "enchant_id": 2504, "enchant_name": "+30 Spell Power"}
+      ],
+      "tools": [
+        {"item_entry": 6218, "item_name": "Runed Copper Rod", "qty": 1}
+      ],
+      "supplies": [
+        {"item_entry": 117, "item_name": "Tough Jerky", "qty": 20},
+        {"item_entry": 159, "item_name": "Refreshing Spring Water", "qty": 20}
+      ]
+    }
+  ]
+}
