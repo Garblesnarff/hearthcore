@@ -57,6 +57,7 @@
 #include "WorldPacket.h"
 #include "ItemTemplate.h"
 #include "GameTime.h"
+#include "CompanionUnstuckLogic.h"
 #include "LFGMgr.h"
 #include "Log.h"
 #include "Opcodes.h"
@@ -1962,53 +1963,65 @@ Player* CompanionBotMgr::FindOwnerOnline() const
     return ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(ownerLow));
 }
 
-// Combat stuck (G1). The combat clock is per companion: the first TickBot sample that sees it in combat starts it, and
-// any sample out of combat or dead resets it. When the clock passes CombatStuck.Seconds on a companion that is alive,
-// not grouped with the owner and not in an instance or battleground, it clears combat (CombatStop, threat lists) and
-// teleports to the nearest graveyard of its team when that graveyard is on its own map. At most one unstuck per 10
-// minutes; three in an hour log a warning. Log: "Companion <Name>: combat stuck unstuck sec=<n> map=<m> from=x,y,z
-// to=x,y,z zone=<z> attackers=<n> maxAttLevel=<n> action=<teleport|clear>". Companions only (TickBot).
+// Combat stuck (G1, issue #43). The clock is per companion and PROGRESS-aware (CompanionUnstuck::CombatWatch): a fight
+// is stuck only when the attackers' total health stops falling and their number stops changing for
+// CombatStuck.Seconds. Out of combat or dead ends the fight, so the clock never spans two fights. A long productive
+// elite fight is never touched. Recovery escalates: first Clear (CombatStop + threat lists), a rescue teleport to the
+// nearest graveyard of its team only after a second full window with attackers still present, at most twice per hour
+// (then one "exhausted" warning). Not for companions grouped with the owner, or in an instance or battleground.
+// Log: "Companion <Name>: combat stuck unstuck sec=<n> map=<m> from=x,y,z to=x,y,z zone=<z> attackers=<n>
+// maxAttLevel=<n> attHealth=<h> action=<teleport|clear>". Companions only (TickBot).
 void CompanionBotMgr::CheckCombatStuck(PlayerbotAI* botAI, Player* bot, bool groupedWithOwner, uint32 nowSec)
 {
     uint32 const low = bot->GetGUID().GetCounter();
-    bool const inCombat = bot->IsAlive() && bot->IsInCombat();
-    bool const eligible = !groupedWithOwner && !bot->GetMap()->Instanceable() && !bot->InBattleground();
+    CompanionUnstuck::CombatInput in;
+    in.nowSec = nowSec;
+    in.alive = bot->IsAlive();
+    in.inCombat = in.alive && bot->IsInCombat();
+    in.eligible = sPlayerbotAIConfig.companionCombatStuckEnabled && !groupedWithOwner &&
+                  !bot->GetMap()->Instanceable() && !bot->InBattleground();
+
+    // Attackers and their level, read before the fight is cleared.
+    uint32 maxAttLevel = 0;
+    if (in.inCombat)
+    {
+        for (Unit* attacker : bot->getAttackers())
+        {
+            ++in.attackers;
+            in.attackerHealth += attacker->GetHealth();
+            maxAttLevel = std::max<uint32>(maxAttLevel, attacker->GetLevel());
+        }
+    }
+
+    CompanionUnstuck::CombatConfig cfg;
+    cfg.noProgressSec = std::max<uint32>(1, sPlayerbotAIConfig.companionCombatStuckSeconds);
+    CompanionUnstuck::Step step;
     uint32 combatSec = 0;
     {
         std::lock_guard<std::mutex> lock(_stateMutex);
         CombatStuckState& st = _combatStuck[low];
-        if (!inCombat)
+        step = st.watch.Sample(in, cfg, st.budget);
+        combatSec = st.watch.NoProgressSec(nowSec);
+        if (step == CompanionUnstuck::Step::Clear || step == CompanionUnstuck::Step::Teleport)
         {
-            st.combatSince = 0;
-            return;
+            st.unstuckTimes.erase(std::remove_if(st.unstuckTimes.begin(), st.unstuckTimes.end(),
+                                                 [nowSec](uint32 t) { return nowSec - t >= 3600; }),
+                                  st.unstuckTimes.end());
+            st.unstuckTimes.push_back(nowSec);
+            if (st.unstuckTimes.size() >= 3)
+                LOG_WARN("playerbots", "Companion {}: combat stuck unstuck {} times in the last hour (map={} zone={})",
+                         bot->GetName(), st.unstuckTimes.size(), bot->GetMapId(), bot->GetZoneId());
         }
-        if (!st.combatSince)
-            st.combatSince = nowSec;
-        if (!sPlayerbotAIConfig.companionCombatStuckEnabled || !eligible)
-            return;
-        combatSec = nowSec - st.combatSince;
-        if (combatSec < sPlayerbotAIConfig.companionCombatStuckSeconds)
-            return;
-        if (st.lastUnstuck && nowSec - st.lastUnstuck < 600)
-            return;
-        st.lastUnstuck = nowSec;
-        st.combatSince = 0;
-        st.unstuckTimes.erase(std::remove_if(st.unstuckTimes.begin(), st.unstuckTimes.end(),
-                                             [nowSec](uint32 t) { return nowSec - t >= 3600; }),
-                              st.unstuckTimes.end());
-        st.unstuckTimes.push_back(nowSec);
-        if (st.unstuckTimes.size() >= 3)
-            LOG_WARN("playerbots", "Companion {}: combat stuck unstuck {} times in the last hour (map={} zone={})",
-                     bot->GetName(), st.unstuckTimes.size(), bot->GetMapId(), bot->GetZoneId());
     }
-
-    // Attackers and their level, read before the fight is cleared.
-    uint32 attackers = 0;
-    uint32 maxAttLevel = 0;
-    for (Unit* attacker : bot->getAttackers())
+    if (step == CompanionUnstuck::Step::None)
+        return;
+    if (step == CompanionUnstuck::Step::Exhausted)
     {
-        ++attackers;
-        maxAttLevel = std::max<uint32>(maxAttLevel, attacker->GetLevel());
+        LOG_WARN("playerbots",
+                 "Companion {}: combat stuck recovery exhausted (no rescue teleport left this hour) map={} zone={} "
+                 "attackers={} noProgress={}s",
+                 bot->GetName(), bot->GetMapId(), bot->GetZoneId(), in.attackers, combatSec);
+        return;
     }
 
     float const fromX = bot->GetPositionX(), fromY = bot->GetPositionY(), fromZ = bot->GetPositionZ();
@@ -2016,23 +2029,26 @@ void CompanionBotMgr::CheckCombatStuck(PlayerbotAI* botAI, Player* bot, bool gro
     bot->GetThreatMgr().ClearAllThreat();
     bot->CombatStop(true);
 
-    GraveyardStruct const* grave = sGraveyard->GetClosestGraveyard(bot, bot->GetTeamId());
     bool teleported = false;
     float toX = fromX, toY = fromY, toZ = fromZ;
-    if (grave && grave->Map == bot->GetMapId())
+    if (step == CompanionUnstuck::Step::Teleport)
     {
-        toX = grave->x;
-        toY = grave->y;
-        toZ = grave->z;
-        bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-        teleported = bot->TeleportTo(grave->Map, toX, toY, toZ, bot->GetOrientation());
+        GraveyardStruct const* grave = sGraveyard->GetClosestGraveyard(bot, bot->GetTeamId());
+        if (grave && grave->Map == bot->GetMapId())
+        {
+            toX = grave->x;
+            toY = grave->y;
+            toZ = grave->z;
+            bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
+            teleported = bot->TeleportTo(grave->Map, toX, toY, toZ, bot->GetOrientation());
+        }
     }
 
     LOG_INFO("playerbots",
              "Companion {}: combat stuck unstuck sec={} map={} from={:.1f},{:.1f},{:.1f} to={:.1f},{:.1f},{:.1f} "
-             "zone={} attackers={} maxAttLevel={} action={}",
+             "zone={} attackers={} maxAttLevel={} attHealth={} action={}",
              bot->GetName(), combatSec, bot->GetMapId(), fromX, fromY, fromZ, toX, toY, toZ, bot->GetZoneId(),
-             attackers, maxAttLevel, teleported ? "teleport" : "clear");
+             in.attackers, maxAttLevel, in.attackerHealth, teleported ? "teleport" : "clear");
     if (teleported)
         SendMilestone(botAI, "unstuck", "I was stuck in a fight, so I left it and went to the nearest graveyard.");
 }
@@ -2314,55 +2330,63 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
     if (botAI->GetMaster() != owner)
         botAI->SetMaster(owner);
 
-    // Motionless-companion unstuck watchdog: if an alive, out-of-combat autonomous companion has not moved >= 3 yd
-    // for 15 minutes (and is not crafting or fishing), exit any vehicle (e.g. holiday chair) and teleport cleanly
-    // to its homebind (or nearest graveyard) so it can never freeze on terrain/props for hours.
-    if (bot->IsAlive() && !bot->IsInCombat() && bot->IsInWorld() && bot->GetMap() && !bot->GetMap()->Instanceable())
+    // Motionless-companion unstuck watchdog (issue #43, CompanionUnstuck::IdleWatch). An alive, out-of-combat autonomous
+    // companion that has not moved >= 3 yd for IdleUnstuck.Seconds (default 900) and has no legitimate reason to stand
+    // still (crafting, fishing, resting, casting, vendor/trainer/trade, a transport wait, a dungeon queue; each has
+    // its own cap) is recovered in two bounded steps: (1) Clear = exit any vehicle, stop motion, reset the AI, end the
+    // lease neutrally; (2) only if it still has not moved after half a window, the rescue teleport to homebind or the
+    // nearest graveyard. At most two rescue teleports per hour (shared with the combat watchdog), then one
+    // "exhausted" warning. A fight, death or logout resets the clock, so time spent in combat is never "idle".
     {
-        struct MotionWatch
-        {
-            uint32 mapId = 0;
-            float x = 0.0f;
-            float y = 0.0f;
-            uint32 sinceSec = 0;
-            uint32 lastUnstuckSec = 0;
-        };
-        static std::mutex sMotionMutex;
-        static std::unordered_map<uint32, MotionWatch> sMotion;
-
         uint32 const low = bot->GetGUID().GetCounter();
         uint32 const nowSec = static_cast<uint32>(GameTime::GetGameTime().count());
         uint32 const idleLimit = std::max<uint32>(
             180, sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.IdleUnstuck.Seconds", 900));
-        std::string const activeDuty = CompanionDuty::ActiveName(low);
-        bool const legitStill = (activeDuty == "craft" || activeDuty == "fish");
+        bool const watching =
+            bot->IsAlive() && !bot->IsInCombat() && bot->IsInWorld() && bot->GetMap() && !bot->GetMap()->Instanceable();
 
-        bool doUnstuck = false;
-        uint32 stuckFor = 0;
+        CompanionUnstuck::IdleInput in;
+        in.nowSec = nowSec;
+        in.eligible = watching;
+        if (watching)
         {
-            std::lock_guard<std::mutex> lock(sMotionMutex);
-            MotionWatch& w = sMotion[low];
-            float const dx = bot->GetPositionX() - w.x;
-            float const dy = bot->GetPositionY() - w.y;
-            bool const moved = (w.sinceSec == 0) || (w.mapId != bot->GetMapId()) || (dx * dx + dy * dy >= 9.0f);
-            if (moved || legitStill)
-            {
-                w.mapId = bot->GetMapId();
-                w.x = bot->GetPositionX();
-                w.y = bot->GetPositionY();
-                w.sinceSec = nowSec;
-            }
-            else if (nowSec > w.sinceSec && nowSec - w.sinceSec >= idleLimit &&
-                     (w.lastUnstuckSec == 0 || nowSec - w.lastUnstuckSec >= idleLimit))
-            {
-                stuckFor = nowSec - w.sinceSec;
-                w.sinceSec = nowSec;
-                w.lastUnstuckSec = nowSec;
-                doUnstuck = true;
-            }
+            in.mapId = bot->GetMapId();
+            in.x = bot->GetPositionX();
+            in.y = bot->GetPositionY();
+            std::string const activeDuty = CompanionDuty::ActiveName(low);
+            CompanionLease::Info const lease = CompanionLease::Current(low);
+            if (activeDuty == "craft")
+                in.still = CompanionUnstuck::Still::Craft;
+            else if (activeDuty == "fish")
+                in.still = CompanionUnstuck::Still::Fish;
+            else if (bot->IsSitState() || bot->getStandState() != UNIT_STAND_STATE_STAND)
+                in.still = CompanionUnstuck::Still::Rest;
+            else if (bot->IsNonMeleeSpellCast(false))
+                in.still = CompanionUnstuck::Still::Casting;
+            else if (bot->GetTrader())
+                in.still = CompanionUnstuck::Still::Interaction;
+            else if (sLFGMgr->GetState(bot->GetGUID()) == lfg::LFG_STATE_QUEUED)
+                in.still = CompanionUnstuck::Still::Queue;
+            else if (lease.active && lease.lastProgressSec + 60 >= nowSec)
+                in.still = CompanionUnstuck::Still::Transport;   // a planned wait calls KeepAlive every tick
         }
-        if (doUnstuck)
+
+        CompanionUnstuck::IdleConfig cfg;
+        cfg.idleLimitSec = idleLimit;
+        CompanionUnstuck::Step step;
         {
+            std::lock_guard<std::mutex> lock(_stateMutex);
+            CombatStuckState& st = _combatStuck[low];
+            step = st.idle.Sample(in, cfg, st.budget);
+        }
+        if (step == CompanionUnstuck::Step::Exhausted)
+            LOG_WARN("playerbots",
+                     "Companion {}: idle-unstuck recovery exhausted (no rescue teleport left this hour) map={} "
+                     "({:.1f},{:.1f})",
+                     bot->GetName(), bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY());
+        if (step == CompanionUnstuck::Step::Clear || step == CompanionUnstuck::Step::Teleport)
+        {
+            bool const rescue = step == CompanionUnstuck::Step::Teleport;
             if (bot->GetVehicle())
                 bot->ExitVehicle();
             // The quest being worked, read before the reset forgets it: new-rpg's own, or the quest lease's.
@@ -2384,13 +2408,19 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
             CompanionDuty::CompleteDuty(low, "cleared: idle-unstuck", CompanionDuty::DutyEnd::Interrupted,
                                         "idle-unstuck");
             CompanionLease::End(low, "", "idle-unstuck", CompanionLease::Outcome::Neutral);
+            if (!rescue)
+            {
+                LOG_INFO("playerbots", "Companion {}: idle-unstuck clear map={} ({:.1f},{:.1f}) action=clear",
+                         bot->GetName(), bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY());
+                return;
+            }
             if (bot->m_homebindMapId != MAPID_INVALID)
             {
                 bool const alreadyHome = (bot->GetMapId() == bot->m_homebindMapId) &&
                                          (bot->GetDistance2d(bot->m_homebindX, bot->m_homebindY) <= 15.0f);
                 LOG_INFO("playerbots",
-                         "Companion {}: idle-unstuck motionless {}s at map={} ({:.1f},{:.1f}) -> {} map={} ({:.1f},{:.1f})",
-                         bot->GetName(), stuckFor, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
+                         "Companion {}: idle-unstuck motionless at map={} ({:.1f},{:.1f}) -> {} map={} ({:.1f},{:.1f})",
+                         bot->GetName(), bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
                          alreadyHome ? "reset-at-homebind" : "homebind",
                          bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY);
                 if (!alreadyHome)
@@ -2403,8 +2433,8 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
             if (GraveyardStruct const* grave = sGraveyard->GetClosestGraveyard(bot, bot->GetTeamId()))
             {
                 LOG_INFO("playerbots",
-                         "Companion {}: idle-unstuck motionless {}s at map={} ({:.1f},{:.1f}) -> graveyard map={} ({:.1f},{:.1f})",
-                         bot->GetName(), stuckFor, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
+                         "Companion {}: idle-unstuck motionless at map={} ({:.1f},{:.1f}) -> graveyard map={} ({:.1f},{:.1f})",
+                         bot->GetName(), bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
                          grave->Map, grave->x, grave->y);
                 bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
                 bot->TeleportTo(grave->Map, grave->x, grave->y, grave->z, 0.0f);
