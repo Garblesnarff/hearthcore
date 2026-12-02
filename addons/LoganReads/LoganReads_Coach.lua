@@ -1,6 +1,7 @@
--- LoganReads coach (version 2 — Arms Warrior Lv 1-80): teaches Logan to play an Arms Warrior and find keys.
+-- LoganReads coach (version 2 — Multi-Class: Arms Warrior & Beast Mastery Hunter Lv 1-80):
+-- Teaches Logan (Warrior) and Kaleb (Hunter) to play their class and find keys.
 -- Works only while LoganReads is ON (/lr on). Commands: /lr coach ...
--- The coach never auto-casts and never presses a key for him. It shows, speaks, binds optional letter keys, and counts.
+-- The coach never auto-casts and never presses a key for them. It shows, speaks, binds optional keys, and counts.
 -- Target: WoW 3.3.5a (interface 30300, Lua 5.1).
 
 LoganReadsCoach = {}
@@ -27,27 +28,307 @@ local BOOKTYPE_SPELL = "spell"                    -- same value as SpellBookFram
 -- binding sets: ACCOUNT_BINDINGS / CHARACTER_BINDINGS live in load-on-demand Blizzard_BindingUI
 local ACCOUNT_SET, CHARACTER_SET = 1, 2
 
--- ============ PART 1: Arms Warrior Lv 1-80 key & action-bar table ============
--- Uses Logan's 1-6 number row + C/R/T/V/H letters.
--- NEVER touches W A S D Q E (movement), 3 (Logan's Shoot key), B (Bags), or M (World Map).
--- Battle Shout has key = nil (clicked on BottomLeft slot 12).
--- barButton = ActionButtonN (main bar, Battle Stance only); fixedSlot = MultiBarBottomLeft slot (61-72).
--- Keys and bar slots are only applied once Logan actually learns the ability in his spellbook.
-local ABILITIES = {
-	{ name = "Charge",        key = "C", color = { 1.00, 0.55, 0.10 }, slug = "charge",       melee = false, startAttackAfter = true, fixedSlot = 61 },
-	{ name = "Rend",          key = "R", color = { 0.90, 0.20, 0.20 }, slug = "rend",         melee = true,  fixedSlot = 62 },
-	{ name = "Thunder Clap",  key = "T", color = { 0.70, 0.35, 1.00 }, slug = "thunderclap",  melee = true,  fixedSlot = 63 },
-	{ name = "Victory Rush",  key = "V", color = { 0.30, 0.90, 0.35 }, slug = "victoryrush",  melee = true,  fixedSlot = 64 },
-	{ name = "Hamstring",     key = "H", color = { 0.95, 0.55, 0.85 }, slug = "hamstring",    melee = true,  fixedSlot = 65 },
-	{ name = "Heroic Strike", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "heroicstrike", melee = true,  queued = true, barButton = 1 },
-	{ name = "Overpower",     key = "2", color = { 1.00, 0.72, 0.15 }, slug = "overpower",    melee = true,  barButton = 2 },
-	-- Key 3 / ActionButton3 is reserved for Logan's Shoot!
-	{ name = "Execute",       key = "4", color = { 1.00, 0.18, 0.18 }, slug = "execute",      melee = true,  barButton = 4 },
-	{ name = "Mortal Strike", key = "5", color = { 0.95, 0.32, 0.12 }, slug = "mortalstrike", melee = true,  barButton = 5 },
-	{ name = "Bladestorm",    key = "6", color = { 0.25, 0.88, 1.00 }, slug = "bladestorm",   melee = true,  barButton = 6 },
-	{ name = "Battle Shout",  key = nil, color = { 0.30, 0.60, 1.00 }, slug = "battleshout",  melee = false, fixedSlot = 72 }, -- clicked
+-- ============ PART 1: Class profiles (Arms Warrior & Hunter Lv 1-80) ============
+-- Uses 1-6 number row + C/R/T/V/H letters.
+-- NEVER touches W A S D Q E (movement), B (Bags), or M (World Map).
+-- Warrior also reserves 3 (Logan's Shoot key).
+-- barButton = ActionButtonN (main bar); fixedSlot = MultiBarBottomLeft slot (61-72).
+-- Keys and bar slots are only applied once the character actually learns the ability in their spellbook.
+
+local TAB_ENTRY    = { name = "Find a foe!",  key = "TAB", color = { 1.00, 1.00, 1.00 }, icon = TEX_TAB,    voice = "tab" }
+local EAT_ENTRY    = { name = "Eat!",         key = nil,   color = { 0.40, 1.00, 0.40 }, icon = TEX_FOOD,   voice = "eat" }
+local CLOSER_ENTRY = { name = "Move closer!", key = nil,   color = { 1.00, 0.78, 0.25 }, icon = TEX_CLOSER, voice = "closer" }
+local STANCE_ENTRY = { name = "Battle Stance!", key = nil, color = { 0.95, 0.65, 0.25 }, icon = TEX_STANCE, voice = "stance" }
+
+local STAGE_RANK = { A = 1, B = 2, C = 3, D = 4 }
+
+local PROFILES = {
+	WARRIOR = {
+		label = "Arms Warrior",
+		usesStanceBar = true,
+		stageBDesc = " (keys + Tab + Eat + Move Closer + Battle Stance)",
+		barsNote = "; slot 3 Shoot untouched",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, ["3"] = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "V", "H", "1", "2", "4", "5", "6" },
+		-- Only true 5-yd targeted melee spells (NEVER on-next-melee spells like Heroic Strike!)
+		meleeProbes = { "Rend", "Hamstring", "Overpower", "Mortal Strike", "Victory Rush" },
+		rangedProbes = {},
+		queuedSpell = "Heroic Strike",
+		abilities = {
+			{ name = "Charge",        key = "C", color = { 1.00, 0.55, 0.10 }, slug = "charge",       melee = false, startAttackAfter = true, fixedSlot = 61 },
+			{ name = "Rend",          key = "R", color = { 0.90, 0.20, 0.20 }, slug = "rend",         melee = true,  fixedSlot = 62 },
+			{ name = "Thunder Clap",  key = "T", color = { 0.70, 0.35, 1.00 }, slug = "thunderclap",  melee = true,  fixedSlot = 63 },
+			{ name = "Victory Rush",  key = "V", color = { 0.30, 0.90, 0.35 }, slug = "victoryrush",  melee = true,  fixedSlot = 64 },
+			{ name = "Hamstring",     key = "H", color = { 0.95, 0.55, 0.85 }, slug = "hamstring",    melee = true,  fixedSlot = 65 },
+			{ name = "Heroic Strike", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "heroicstrike", melee = true,  queued = true, barButton = 1 },
+			{ name = "Overpower",     key = "2", color = { 1.00, 0.72, 0.15 }, slug = "overpower",    melee = true,  barButton = 2 },
+			-- Key 3 / ActionButton3 is reserved for Logan's Shoot!
+			{ name = "Execute",       key = "4", color = { 1.00, 0.18, 0.18 }, slug = "execute",      melee = true,  barButton = 4 },
+			{ name = "Mortal Strike", key = "5", color = { 0.95, 0.32, 0.12 }, slug = "mortalstrike", melee = true,  barButton = 5 },
+			{ name = "Bladestorm",    key = "6", color = { 0.25, 0.88, 1.00 }, slug = "bladestorm",   melee = true,  barButton = 6 },
+			{ name = "Battle Shout",  key = nil, color = { 0.30, 0.60, 1.00 }, slug = "battleshout",  melee = false, fixedSlot = 72 }, -- clicked
+		},
+		rules = {
+			-- 1. Combat target acquisition & out-of-combat recovery (Stage B)
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+
+			-- 2. Arms Warrior stance check (Battle Stance = form 1; prevents silent coach if he accidentally swaps stance!)
+			{ id = "stance", stage = 2, needTarget = true, entry = STANCE_ENTRY,
+			  test = function(x)
+				return x.hostile and x.knowsBattleStance and x.stance ~= 1 and x.stance ~= 0
+			  end },
+
+			-- 3. Charge opener (8-25 yd) — IsUsableSpell automatically supports Juggernaut in-combat Charge at Lv 40+!
+			{ id = "charge", stage = 1, needTarget = true, ab = "Charge",
+			  test = function(x)
+				return x.hostile and IsSpellInRange("Charge", "target") == 1
+					and x.ready("Charge") and x.res("Charge")
+			  end },
+
+			-- 4. Battle Shout (+AP buff, keep active when fighting)
+			{ id = "battleshout", stage = 1, needTarget = true, ab = "Battle Shout",
+			  test = function(x)
+				return x.hostile and (not x.hasBuffPlayer("Battle Shout")) and x.ready("Battle Shout") and x.res("Battle Shout")
+			  end },
+
+			-- 5. Out of melee range & cannot Charge -> tell him to move closer instead of falsely suggesting melee spells!
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and (not x.inMelee) end },
+
+			-- 6. Victory Rush (free massive hit after a kill — always use before it expires!)
+			{ id = "victoryrush", stage = 1, needTarget = true, ab = "Victory Rush",
+			  test = function(x) return x.hostile and x.inMelee and x.ready("Victory Rush") and x.res("Victory Rush") end },
+
+			-- 7. Bladestorm (Lv 60 iconic Arms cooldown — AoE 2+ mobs or healthy enemy!)
+			{ id = "bladestorm", stage = 1, needTarget = true, ab = "Bladestorm",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.inCombat and x.ready("Bladestorm") and x.res("Bladestorm")
+					and (x.attackers >= 2 or x.tHealth > 0.65)
+			  end },
+
+			-- 8. Execute (Lv 24+ finisher at <=20% HP OR Sudden Death proc!)
+			{ id = "execute", stage = 1, needTarget = true, ab = "Execute",
+			  test = function(x) return x.hostile and x.inMelee and x.ready("Execute") and x.res("Execute") end },
+
+			-- 9. Overpower (Lv 12+ huge Arms proc on dodge or Taste for Blood — 5 rage, +50% crit!)
+			{ id = "overpower", stage = 1, needTarget = true, ab = "Overpower",
+			  test = function(x) return x.hostile and x.inMelee and x.ready("Overpower") and x.res("Overpower") end },
+
+			-- 10. Hamstring (slow Humanoid runners before they flee at ~15-20% HP and pull extra mobs!)
+			{ id = "hamstring", stage = 1, needTarget = true, ab = "Hamstring",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.inCombat and x.creatureType == "Humanoid"
+					and x.tHealth <= 0.40 and x.tHealth > 0.08
+					and (not x.targetHasDebuff("Hamstring"))
+					and x.ready("Hamstring") and x.res("Hamstring")
+			  end },
+
+			-- 11. Rend (core Arms bleed & Taste for Blood engine — uses unitCaster == "player"!)
+			{ id = "rend", stage = 1, needTarget = true, ab = "Rend",
+			  test = function(x)
+				return x.hostile and x.inMelee and (not x.myDebuffTarget("Rend"))
+					and x.ready("Rend") and x.res("Rend") and x.tHealth > 0.25
+			  end },
+
+			-- 12. Mortal Strike (Lv 40+ signature Arms strike on 6s CD)
+			{ id = "mortalstrike", stage = 1, needTarget = true, ab = "Mortal Strike",
+			  test = function(x) return x.hostile and x.inMelee and x.ready("Mortal Strike") and x.res("Mortal Strike") end },
+
+			-- 13. Thunder Clap (AoE 2+ attackers tracked via combat log, OR defensive slow when Logan HP < 75%)
+			{ id = "thunderclap", stage = 1, needTarget = true, ab = "Thunder Clap",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.inCombat and x.ready("Thunder Clap") and x.res("Thunder Clap")
+					and (not x.targetHasDebuff("Thunder Clap"))
+					and (x.attackers >= 2 or x.pHealth < 0.75)
+			  end },
+
+			-- 14. Heroic Strike (on-next-melee rage dump — checks IsCurrentSpell so it never sticks when already queued!)
+			{ id = "heroicstrike", stage = 1, needTarget = true, ab = "Heroic Strike",
+			  test = function(x)
+				if not (x.hostile and x.inMelee and x.res("Heroic Strike")) then return false end
+				if IsCurrentSpell("Heroic Strike") then return false end
+				-- Conserve rage for Mortal Strike (30 rage) once learned at Lv 40; before Lv 40 dump freely!
+				if x.knowsMortalStrike and x.rage < 45 then return false end
+				return true
+			  end },
+		},
+	},
+
+	HUNTER = {
+		label = "Hunter",
+		usesStanceBar = false,
+		stageBDesc = " (keys + Tab + Eat + Move Closer)",
+		barsNote = "",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
+		-- Only true 5-yd targeted melee spells (NEVER Raptor Strike, which is on-next-melee and has no target range check!)
+		meleeProbes = { "Wing Clip", "Mongoose Bite" },
+		rangedProbes = { "Auto Shot", "Arcane Shot", "Serpent Sting", "Concussive Shot", "Steady Shot" },
+		queuedSpell = "Raptor Strike",
+		abilities = {
+			{ name = "Concussive Shot",      key = "C", color = { 0.35, 0.75, 1.00 }, slug = "concussiveshot", melee = false, fixedSlot = 61 },
+			{ name = "Serpent Sting",        key = "R", color = { 0.30, 0.90, 0.30 }, slug = "serpentsting",   melee = false, fixedSlot = 62 },
+			{ name = "Hunter's Mark",        key = "T", color = { 1.00, 0.28, 0.28 }, slug = "huntersmark",    melee = false, fixedSlot = 63 },
+			{ name = "Mend Pet",             key = "V", color = { 0.35, 0.95, 0.55 }, slug = "mendpet",        melee = false, fixedSlot = 64 },
+			{ name = "Wing Clip",            key = "H", color = { 0.95, 0.55, 0.85 }, slug = "wingclip",       melee = true,  fixedSlot = 65 },
+			{ name = "Arcane Shot",          key = "1", color = { 0.72, 0.40, 1.00 }, slug = "arcaneshot",     melee = false, barButton = 1 },
+			{ name = "Raptor Strike",        key = "2", color = { 1.00, 0.78, 0.20 }, slug = "raptorstrike",   melee = true,  queued = true, barButton = 2 },
+			{ name = "Auto Shot",            key = "3", color = { 1.00, 0.92, 0.30 }, slug = "autoshot",       melee = false, autoRepeat = true, barButton = 3 },
+			{ name = "Kill Shot",            key = "4", color = { 1.00, 0.18, 0.18 }, slug = "killshot",       melee = false, barButton = 4 },
+			{ name = "Steady Shot",          key = "5", color = { 0.95, 0.55, 0.15 }, slug = "steadyshot",     melee = false, barButton = 5 },
+			{ name = "Multi-Shot",           key = "6", color = { 0.25, 0.88, 1.00 }, slug = "multishot",      melee = false, barButton = 6 },
+			{ name = "Revive Pet",           key = nil, color = { 0.45, 0.95, 0.75 }, slug = "revivepet",      melee = false, fixedSlot = 68 }, -- clicked
+			{ name = "Aspect of the Viper",  key = nil, color = { 0.30, 0.55, 1.00 }, slug = "aspectviper",    melee = false, fixedSlot = 69 }, -- clicked
+			{ name = "Bestial Wrath",        key = nil, color = { 1.00, 0.25, 0.15 }, slug = "bestialwrath",   melee = false, fixedSlot = 70 }, -- clicked
+			{ name = "Aspect of the Hawk",   key = nil, color = { 0.95, 0.72, 0.20 }, slug = "aspecthawk",     melee = false, fixedSlot = 71 }, -- clicked
+			{ name = "Aspect of the Monkey", key = nil, color = { 0.85, 0.65, 0.35 }, slug = "aspectmonkey",   melee = false, fixedSlot = 72 }, -- clicked
+		},
+		rules = {
+			-- 1. Combat target acquisition & out-of-combat recovery (Stage B)
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+
+			-- 2. Pet care (Lv 10+ once Kaleb has a pet)
+			{ id = "revivepet", stage = 1, needTarget = false, ab = "Revive Pet",
+			  test = function(x)
+				return (not x.inCombat) and x.petDead and x.ready("Revive Pet") and x.res("Revive Pet")
+			  end },
+			{ id = "mendpet", stage = 1, needTarget = false, ab = "Mend Pet",
+			  test = function(x)
+				return x.petAlive and x.petHealth < 0.65 and (not x.petHasBuff("Mend Pet"))
+					and x.ready("Mend Pet") and x.res("Mend Pet")
+			  end },
+
+			-- 3. Aspect management: Viper when low mana (<25%), Hawk (Lv 10+) or Monkey (Lv 4-9) otherwise
+			{ id = "aspectviper", stage = 1, needTarget = true, ab = "Aspect of the Viper",
+			  test = function(x)
+				return x.hostile and x.manaPct < 0.25 and (not x.hasBuffPlayer("Aspect of the Viper"))
+					and x.ready("Aspect of the Viper") and x.res("Aspect of the Viper")
+			  end },
+			{ id = "aspecthawk", stage = 1, needTarget = true, ab = "Aspect of the Hawk",
+			  test = function(x)
+				if not x.hostile then return false end
+				if x.hasBuffPlayer("Aspect of the Hawk") or x.hasBuffPlayer("Aspect of the Dragonhawk") then return false end
+				if x.hasBuffPlayer("Aspect of the Viper") and x.manaPct < 0.85 then return false end
+				return x.ready("Aspect of the Hawk") and x.res("Aspect of the Hawk")
+			  end },
+			{ id = "aspectmonkey", stage = 1, needTarget = true, ab = "Aspect of the Monkey",
+			  test = function(x)
+				if not x.hostile or x.knowsAspectHawk then return false end
+				return (not x.hasBuffPlayer("Aspect of the Monkey"))
+					and x.ready("Aspect of the Monkey") and x.res("Aspect of the Monkey")
+			  end },
+
+			-- 4. Target too far (>35 yd, neither ranged nor melee) -> Move closer! (Stage B)
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and (not x.inRanged) and (not x.inMelee) end },
+
+			-- 5. Hunter's Mark opener on healthy target
+			{ id = "huntersmark", stage = 1, needTarget = true, ab = "Hunter's Mark",
+			  test = function(x)
+				return x.hostile and x.inRanged and (not x.targetHasDebuff("Hunter's Mark"))
+					and x.tHealth > 0.40 and x.ready("Hunter's Mark") and x.res("Hunter's Mark")
+			  end },
+
+			-- 6. Bestial Wrath (Lv 40 BM cooldown on 2+ mobs or healthy target when pet is alive)
+			{ id = "bestialwrath", stage = 1, needTarget = true, ab = "Bestial Wrath",
+			  test = function(x)
+				return x.hostile and x.inCombat and x.petAlive
+					and (x.attackers >= 2 or x.tHealth > 0.65)
+					and x.ready("Bestial Wrath") and x.res("Bestial Wrath")
+			  end },
+
+			-- 7. Kill Shot (Lv 71+ finisher at <=20% HP)
+			{ id = "killshot", stage = 1, needTarget = true, ab = "Kill Shot",
+			  test = function(x) return x.hostile and x.inRanged and x.ready("Kill Shot") and x.res("Kill Shot") end },
+
+			-- 8. Concussive Shot (slow approaching enemy when fighting without a pet or mob targets player)
+			{ id = "concussiveshot", stage = 1, needTarget = true, ab = "Concussive Shot",
+			  test = function(x)
+				return x.hostile and x.inRanged and x.inCombat
+					and ((not x.petAlive) or x.targetTargetingPlayer)
+					and (not x.targetHasDebuff("Concussive Shot"))
+					and x.tHealth > 0.25 and x.ready("Concussive Shot") and x.res("Concussive Shot")
+			  end },
+
+			-- 9. Serpent Sting (core DoT on healthy target)
+			{ id = "serpentsting", stage = 1, needTarget = true, ab = "Serpent Sting",
+			  test = function(x)
+				return x.hostile and x.inRanged and (not x.myDebuffTarget("Serpent Sting"))
+					and x.tHealth > 0.25 and x.ready("Serpent Sting") and x.res("Serpent Sting")
+			  end },
+
+			-- 10. Multi-Shot (Lv 18+ AoE on 2+ attackers)
+			{ id = "multishot", stage = 1, needTarget = true, ab = "Multi-Shot",
+			  test = function(x)
+				return x.hostile and x.inRanged and x.inCombat and x.attackers >= 2
+					and x.ready("Multi-Shot") and x.res("Multi-Shot")
+			  end },
+
+			-- 11. Arcane Shot (instant ranged damage on 6s CD)
+			{ id = "arcaneshot", stage = 1, needTarget = true, ab = "Arcane Shot",
+			  test = function(x) return x.hostile and x.inRanged and x.ready("Arcane Shot") and x.res("Arcane Shot") end },
+
+			-- 12. Auto Shot (make sure ranged auto-shooting is active and usable — skips if out of ammo!)
+			{ id = "autoshot", stage = 1, needTarget = true, ab = "Auto Shot",
+			  test = function(x)
+				return x.hostile and x.inRanged and (not x.autoShooting)
+					and x.ready("Auto Shot") and x.res("Auto Shot")
+			  end },
+
+			-- 13. Steady Shot (Lv 50+ filler between Arcane Shot CDs)
+			{ id = "steadyshot", stage = 1, needTarget = true, ab = "Steady Shot",
+			  test = function(x)
+				return x.hostile and x.inRanged and x.autoShooting
+					and x.ready("Steady Shot") and x.res("Steady Shot")
+			  end },
+
+			-- 14. Melee fallback: Wing Clip (slow) then Raptor Strike (on-next-melee strike)
+			-- Never suggest melee abilities while target is in ranged distance (>= 5 yd).
+			{ id = "wingclip", stage = 1, needTarget = true, ab = "Wing Clip",
+			  test = function(x)
+				return x.hostile and x.inMelee and (not x.inRanged) and x.inCombat
+					and (not x.targetHasDebuff("Wing Clip"))
+					and x.tHealth > 0.20 and x.ready("Wing Clip") and x.res("Wing Clip")
+			  end },
+			{ id = "raptorstrike", stage = 1, needTarget = true, ab = "Raptor Strike",
+			  test = function(x)
+				if not (x.hostile and x.inMelee and (not x.inRanged) and x.ready("Raptor Strike") and x.res("Raptor Strike")) then return false end
+				if IsCurrentSpell("Raptor Strike") then return false end
+				return true
+			  end },
+		},
+	},
 }
-local FORBIDDEN_KEYS = { W = true, A = true, S = true, D = true, Q = true, E = true, ["3"] = true, B = true, M = true }
+
+local EMPTY_PROFILE = {
+	label = "Unsupported Class",
+	usesStanceBar = false,
+	stageBDesc = "",
+	barsNote = "",
+	forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+	bindAll = {},
+	meleeProbes = {},
+	rangedProbes = {},
+	queuedSpell = nil,
+	abilities = {},
+	rules = {},
+}
+
+local _, PLAYER_CLASS = UnitClass("player")
+local ACTIVE_PROFILE = PROFILES[PLAYER_CLASS] or EMPTY_PROFILE
+local ABILITIES = ACTIVE_PROFILE.abilities
+local RULES = ACTIVE_PROFILE.rules
+local FORBIDDEN_KEYS = ACTIVE_PROFILE.forbiddenKeys
+local BIND_ALL = ACTIVE_PROFILE.bindAll
+local MELEE_PROBES = ACTIVE_PROFILE.meleeProbes
+local RANGED_PROBES = ACTIVE_PROFILE.rangedProbes
+
 local BY_NAME, BY_KEY = {}, {}
 for _, ab in ipairs(ABILITIES) do
 	BY_NAME[ab.name] = ab
@@ -58,104 +339,6 @@ for _, ab in ipairs(ABILITIES) do
 		end
 	end
 end
-
-local TAB_ENTRY    = { name = "Find a foe!",  key = "TAB", color = { 1.00, 1.00, 1.00 }, icon = TEX_TAB,    voice = "tab" }
-local EAT_ENTRY    = { name = "Eat!",         key = nil,   color = { 0.40, 1.00, 0.40 }, icon = TEX_FOOD,   voice = "eat" }
-local CLOSER_ENTRY = { name = "Move closer!", key = nil,   color = { 1.00, 0.78, 0.25 }, icon = TEX_CLOSER, voice = "closer" }
-local STANCE_ENTRY = { name = "Battle Stance!", key = nil, color = { 0.95, 0.65, 0.25 }, icon = TEX_STANCE, voice = "stance" }
-
-local STAGE_RANK = { A = 1, B = 2, C = 3, D = 4 }
-
--- ============ PART 2: Arms Warrior suggestion rules, in priority order ============
--- stage: lowest stage where rule runs (A=1 core keys, B=2 adds Tab/Eat/Move Closer/Battle Stance).
--- needTarget: rule only runs with a live target.
-local RULES = {
-	-- 1. Combat target acquisition & out-of-combat recovery (Stage B)
-	{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
-	  test = function(x) return x.inCombat and not x.hasTarget end },
-	{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
-	  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
-
-	-- 2. Arms Warrior stance check (Battle Stance = form 1; prevents silent coach if he accidentally swaps stance!)
-	{ id = "stance", stage = 2, needTarget = true, entry = STANCE_ENTRY,
-	  test = function(x)
-		return x.hostile and x.knowsBattleStance and x.stance ~= 1 and x.stance ~= 0
-	  end },
-
-	-- 3. Charge opener (8-25 yd) — IsUsableSpell automatically supports Juggernaut in-combat Charge at Lv 40+!
-	{ id = "charge", stage = 1, needTarget = true, ab = "Charge",
-	  test = function(x)
-		return x.hostile and IsSpellInRange("Charge", "target") == 1
-			and x.ready("Charge") and x.res("Charge")
-	  end },
-
-	-- 4. Battle Shout (+AP buff, keep active when fighting)
-	{ id = "battleshout", stage = 1, needTarget = true, ab = "Battle Shout",
-	  test = function(x)
-		return x.hostile and (not x.hasBuffPlayer("Battle Shout")) and x.ready("Battle Shout") and x.res("Battle Shout")
-	  end },
-
-	-- 5. Out of melee range & cannot Charge -> tell him to move closer instead of falsely suggesting melee spells!
-	{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
-	  test = function(x) return x.hostile and (not x.inMelee) end },
-
-	-- 6. Victory Rush (free massive hit after a kill — always use before it expires!)
-	{ id = "victoryrush", stage = 1, needTarget = true, ab = "Victory Rush",
-	  test = function(x) return x.hostile and x.inMelee and x.ready("Victory Rush") and x.res("Victory Rush") end },
-
-	-- 7. Bladestorm (Lv 60 iconic Arms cooldown — AoE 2+ mobs or healthy enemy!)
-	{ id = "bladestorm", stage = 1, needTarget = true, ab = "Bladestorm",
-	  test = function(x)
-		return x.hostile and x.inMelee and x.inCombat and x.ready("Bladestorm") and x.res("Bladestorm")
-			and (x.attackers >= 2 or x.tHealth > 0.65)
-	  end },
-
-	-- 8. Execute (Lv 24+ finisher at <=20% HP OR Sudden Death proc!)
-	{ id = "execute", stage = 1, needTarget = true, ab = "Execute",
-	  test = function(x) return x.hostile and x.inMelee and x.ready("Execute") and x.res("Execute") end },
-
-	-- 9. Overpower (Lv 12+ huge Arms proc on dodge or Taste for Blood — 5 rage, +50% crit!)
-	{ id = "overpower", stage = 1, needTarget = true, ab = "Overpower",
-	  test = function(x) return x.hostile and x.inMelee and x.ready("Overpower") and x.res("Overpower") end },
-
-	-- 10. Hamstring (slow Humanoid runners before they flee at ~15-20% HP and pull extra mobs!)
-	{ id = "hamstring", stage = 1, needTarget = true, ab = "Hamstring",
-	  test = function(x)
-		return x.hostile and x.inMelee and x.inCombat and x.creatureType == "Humanoid"
-			and x.tHealth <= 0.40 and x.tHealth > 0.08
-			and (not x.targetHasDebuff("Hamstring"))
-			and x.ready("Hamstring") and x.res("Hamstring")
-	  end },
-
-	-- 11. Rend (core Arms bleed & Taste for Blood engine — uses unitCaster == "player"!)
-	{ id = "rend", stage = 1, needTarget = true, ab = "Rend",
-	  test = function(x)
-		return x.hostile and x.inMelee and (not x.myDebuffTarget("Rend"))
-			and x.ready("Rend") and x.res("Rend") and x.tHealth > 0.25
-	  end },
-
-	-- 11. Mortal Strike (Lv 40+ signature Arms strike on 6s CD)
-	{ id = "mortalstrike", stage = 1, needTarget = true, ab = "Mortal Strike",
-	  test = function(x) return x.hostile and x.inMelee and x.ready("Mortal Strike") and x.res("Mortal Strike") end },
-
-	-- 12. Thunder Clap (AoE 2+ attackers tracked via combat log, OR defensive slow when Logan HP < 75%)
-	{ id = "thunderclap", stage = 1, needTarget = true, ab = "Thunder Clap",
-	  test = function(x)
-		return x.hostile and x.inMelee and x.inCombat and x.ready("Thunder Clap") and x.res("Thunder Clap")
-			and (not x.targetHasDebuff("Thunder Clap"))
-			and (x.attackers >= 2 or x.pHealth < 0.75)
-	  end },
-
-	-- 13. Heroic Strike (on-next-melee rage dump — checks IsCurrentSpell so it never sticks when already queued!)
-	{ id = "heroicstrike", stage = 1, needTarget = true, ab = "Heroic Strike",
-	  test = function(x)
-		if not (x.hostile and x.inMelee and x.res("Heroic Strike")) then return false end
-		if IsCurrentSpell("Heroic Strike") then return false end
-		-- Conserve rage for Mortal Strike (30 rage) once learned at Lv 40; before Lv 40 dump freely!
-		if x.knowsMortalStrike and x.rage < 45 then return false end
-		return true
-	  end },
-}
 
 -- ============ runtime state (not saved) ============
 local st = {
@@ -177,7 +360,9 @@ local st = {
 	pendingScale = false,
 	scaled = false,
 	newLeft = 0,
-	attackers = {},        -- srcGUID -> GetTime() of last hostile swing/hit on Logan
+	attackers = {},        -- srcGUID -> GetTime() of last hostile swing/hit on player/pet
+	lastPetGuid = nil,     -- last seen live pet GUID (to detect UNIT_DIED even after corpse despawns)
+	petDied = false,       -- true if pet died and hasn't been revived yet
 }
 local big, kb, tg, sumText, newPanel, arrows = {}, {}, {}, nil, nil, {}
 local driver
@@ -329,13 +514,21 @@ local function haveRage(name)
 	return (usable and not noMana) and true or false
 end
 
-local function playerHasBuff(name)
+local function unitHasBuff(unit, name)
 	for i = 1, 40 do
-		local n = UnitBuff("player", i)
+		local n = UnitBuff(unit, i)
 		if not n then return false end
 		if n == name then return true end
 	end
 	return false
+end
+
+local function playerHasBuff(name)
+	return unitHasBuff("player", name)
+end
+
+local function petHasBuff(name)
+	return UnitExists("pet") and unitHasBuff("pet", name) or false
 end
 
 -- 3.3.5a UnitDebuff 8th return is unitCaster ("player", "party1", etc.), NOT a boolean!
@@ -357,8 +550,23 @@ local function targetHasDebuff(name)
 	return false
 end
 
-local MELEE_PROBES = { "Rend", "Heroic Strike", "Overpower", "Mortal Strike", "Victory Rush", "Hamstring" }
+local function inRangedRange()
+	for _, sp in ipairs(RANGED_PROBES) do
+		if st.known[sp] then
+			local r = IsSpellInRange(sp, "target")
+			if r == 1 then return true end
+			if r == 0 then return false end
+		end
+	end
+	return false
+end
+
 local function inMeleeRange()
+	-- For ranged classes (Hunter), ranged shots have a 5-yd minimum range in 3.3.5a:
+	-- if a ranged probe reports in-range (1), the target is >= 5 yd away and NOT in melee!
+	if #RANGED_PROBES > 0 and inRangedRange() then
+		return false
+	end
 	for _, sp in ipairs(MELEE_PROBES) do
 		if st.known[sp] then
 			local r = IsSpellInRange(sp, "target")
@@ -367,6 +575,12 @@ local function inMeleeRange()
 		end
 	end
 	return CheckInteractDistance("target", 3) == 1
+end
+
+local function pctMana(unit)
+	local m = UnitPowerMax(unit, 0)
+	if not m or m == 0 then return 1 end
+	return (UnitPower(unit, 0) or 0) / m
 end
 
 local function countAttackers()
@@ -388,18 +602,32 @@ local function buildCtx()
 	x.hasTarget = (UnitExists("target") and not UnitIsDead("target")) and true or false
 	x.hostile = x.hasTarget and UnitCanAttack("player", "target") and true or false
 	x.inMelee = x.hostile and inMeleeRange() or false
+	x.inRanged = x.hostile and inRangedRange() or false
 	x.tHealth = x.hasTarget and pct("target") or 1
 	x.pHealth = pct("player")
 	x.creatureType = x.hasTarget and UnitCreatureType("target") or ""
 	x.rage = UnitPower("player") or 0
+	x.manaPct = pctMana("player")
 	x.stance = GetShapeshiftForm() or 0
 	x.knowsBattleStance = st.known["Battle Stance"] == true
 	x.knowsMortalStrike = st.known["Mortal Strike"] == true
+	x.knowsAspectHawk = st.known["Aspect of the Hawk"] == true
+	x.petExists = UnitExists("pet") and true or false
+	x.petDead = (x.petExists and UnitIsDead("pet") and true or false) or ((not x.petExists) and st.petDied)
+	x.petAlive = x.petExists and (not UnitIsDead("pet"))
+	if x.petAlive then
+		st.lastPetGuid = UnitGUID("pet")
+		st.petDied = false
+	end
+	x.petHealth = x.petAlive and pct("pet") or 1
+	x.autoShooting = (IsAutoRepeatSpell and IsAutoRepeatSpell("Auto Shot")) and true or false
+	x.targetTargetingPlayer = x.hasTarget and UnitIsUnit and UnitIsUnit("targettarget", "player") and true or false
 	x.eating = playerHasBuff("Food") or playerHasBuff("Drink") or playerHasBuff("Refreshment")
 	x.attackers = x.inCombat and countAttackers() or 0
 	x.ready = readyNow
 	x.res = haveRage
 	x.hasBuffPlayer = playerHasBuff
+	x.petHasBuff = petHasBuff
 	x.myDebuffTarget = myDebuffOnTarget
 	x.targetHasDebuff = targetHasDebuff
 	return x
@@ -409,6 +637,7 @@ local function chooseSuggestion()
 	local x = buildCtx()
 	local c = cfg()
 	local stage = STAGE_RANK[c.stage] or 1
+	-- Shared prompt arbiter: immediate safety & combat rules ALWAYS outrank optional gathering/professions.
 	for _, r in ipairs(RULES) do
 		local ok = r.enabled ~= false and stage >= r.stage and (not r.needTarget or x.hasTarget)
 		if ok and r.ab and not st.known[r.ab] then ok = false end
@@ -416,23 +645,33 @@ local function chooseSuggestion()
 			return r.entry or BY_NAME[r.ab]
 		end
 	end
+	if (not x.inCombat) and LoganReadsProf and LoganReadsProf.getSuggestion then
+		local profEntry = LoganReadsProf.getSuggestion(x)
+		if profEntry then return profEntry end
+	end
 	return nil
 end
 
 -- ============ keys & action bars (PART 1): changes run out of combat only ============
--- Leaves 3 (Shoot), B (Bags), M (World Map), and W/A/S/D/Q/E completely untouched!
-local BIND_ALL = { "C", "R", "T", "V", "H", "1", "2", "4", "5", "6" }
-
+-- Leaves B (Bags), M (World Map), and W/A/S/D/Q/E completely untouched (and 3 on Warrior)!
 local function resolveActionSlot(ab)
 	if ab.barButton then
-		-- Only touch main Bar 1 slots when in Battle Stance (form 1) or unstanced (0)
-		local form = GetShapeshiftForm() or 0
-		if form ~= 0 and form ~= 1 then return nil end
+		if ACTIVE_PROFILE.usesStanceBar then
+			-- Warrior: only touch main Bar 1 slots when in Battle Stance (form 1) or unstanced (0)
+			local form = GetShapeshiftForm() or 0
+			if form ~= 0 and form ~= 1 then return nil end
+			local btn = _G["ActionButton" .. ab.barButton]
+			if btn and btn.action and btn.action > 0 then
+				return btn.action
+			end
+			return (form == 1 and 72 or 0) + ab.barButton
+		end
+		-- Non-stance classes (e.g. Hunter, where Aspects are shapeshift forms that do NOT page Bar 1)
 		local btn = _G["ActionButton" .. ab.barButton]
 		if btn and btn.action and btn.action > 0 then
 			return btn.action
 		end
-		return (form == 1 and 72 or 0) + ab.barButton
+		return ab.barButton
 	end
 	return ab.fixedSlot
 end
@@ -538,7 +777,9 @@ local function makeKeyButtons()
 				local b = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
 				b:SetAttribute("type", "macro")
 				local mtext
-				if ab.melee then
+				if ab.autoRepeat then
+					mtext = "/cast !" .. ab.name
+				elseif ab.melee then
 					mtext = "/startattack\n/cast " .. ab.name
 				elseif ab.startAttackAfter then
 					mtext = "/cast " .. ab.name .. "\n/startattack"
@@ -843,6 +1084,14 @@ end
 local function updateTargetHighlight()
 	if not tg.frame then return end
 	local c = cfg()
+	-- Profession target-frame highlight (e.g. lootable/skinnable dead corpse, respects c.frame, taint-free border only)
+	if coachOn() and c.frame and st.suggestion and st.suggestion.isProf and UnitExists("target") and UnitIsDead("target") then
+		local col = st.suggestion.color or { 0.30, 0.95, 0.45 }
+		setEdgeColor(tg.edge, col[1], col[2], col[3], 0.95)
+		tg.frame:Show()
+		setTargetScale(false)
+		return
+	end
 	local active = coachOn() and c.frame and UnitExists("target") and not UnitIsDead("target")
 	if not active then
 		tg.frame:Hide()
@@ -850,8 +1099,8 @@ local function updateTargetHighlight()
 		return
 	end
 	local hostile = UnitCanAttack("player", "target") and true or false
-	local outOfRange = hostile and (not inMeleeRange())
-	if hostile and not outOfRange then
+	local inRange = inMeleeRange() or inRangedRange()
+	if hostile and inRange then
 		setEdgeColor(tg.edge, 1.0, 0.25, 0.25, 0.9)
 	else
 		setEdgeColor(tg.edge, 0.55, 0.55, 0.55, 0.9)   -- friendly or out of range: grey
@@ -1025,14 +1274,24 @@ end
 
 local function onSpellSucceeded(unit, spellName)
 	if unit ~= "player" or not spellName then return end
+	if spellName == "Revive Pet" then st.petDied = false end
 	if not coachOn() then return end
 	creditSuggestion(spellName)
 end
 
 local function onCurrentSpellChanged()
 	if not coachOn() then return end
-	if st.pending and st.pending.name == "Heroic Strike" and IsCurrentSpell("Heroic Strike") then
-		creditSuggestion("Heroic Strike")
+	local q = ACTIVE_PROFILE.queuedSpell
+	if q and st.pending and st.pending.name == q and IsCurrentSpell(q) then
+		creditSuggestion(q)
+		refreshSuggestion()
+	end
+end
+
+local function onStartAutoRepeat()
+	if not coachOn() then return end
+	if st.pending and st.pending.name == "Auto Shot" then
+		creditSuggestion("Auto Shot")
 		refreshSuggestion()
 	end
 end
@@ -1042,10 +1301,17 @@ end
 --   SWING_MISSED: arg9 = missType
 --   SPELL_MISSED / RANGE_MISSED: arg9 = spellId, arg10 = spellName, arg11 = spellSchool, arg12 = missType
 local function onCombatLog(timestamp, subEvent, srcGUID, srcName, srcFlags, dstGUID, dstName, dstFlags, arg9, arg10, arg11, arg12)
-	if not subEvent or not srcGUID or not dstGUID then return end
+	if not subEvent or not dstGUID then return end
 	local myGuid = UnitGUID("player")
 	if not myGuid then return end
-	if dstGUID == myGuid and srcGUID ~= myGuid then
+	local petGuid = (UnitExists("pet") and UnitGUID("pet")) or st.lastPetGuid
+	if subEvent == "UNIT_DIED" and petGuid and dstGUID == petGuid then
+		st.petDied = true
+		return
+	end
+	if not srcGUID then return end
+	local hitUs = (dstGUID == myGuid) or (petGuid and dstGUID == petGuid)
+	if hitUs and srcGUID ~= myGuid and srcGUID ~= petGuid then
 		if subEvent == "SWING_DAMAGE" or subEvent == "SWING_MISSED"
 			or subEvent == "SPELL_DAMAGE" or subEvent == "SPELL_MISSED"
 			or subEvent == "RANGE_DAMAGE" or subEvent == "RANGE_MISSED" then
@@ -1119,7 +1385,8 @@ local ev = CreateFrame("Frame", "LoganReadsCoachEvents", UIParent)
 local EVENTS = {
 	"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED", "LEARNED_SPELL_IN_TAB",
 	"PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-	"UNIT_SPELLCAST_SUCCEEDED", "CURRENT_SPELL_CAST_CHANGED", "COMBAT_LOG_EVENT_UNFILTERED",
+	"UNIT_SPELLCAST_SUCCEEDED", "CURRENT_SPELL_CAST_CHANGED", "START_AUTOREPEAT_SPELL",
+	"COMBAT_LOG_EVENT_UNFILTERED",
 }
 
 ev:SetScript("OnEvent", function(self, event, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)
@@ -1154,6 +1421,8 @@ ev:SetScript("OnEvent", function(self, event, a1, a2, a3, a4, a5, a6, a7, a8, a9
 			onSpellSucceeded(a1, a2)
 		elseif event == "CURRENT_SPELL_CAST_CHANGED" then
 			onCurrentSpellChanged()
+		elseif event == "START_AUTOREPEAT_SPELL" then
+			onStartAutoRepeat()
 		elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
 			onCombatLog(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)
 		end
@@ -1177,6 +1446,21 @@ driver:SetScript("OnUpdate", function(self, elapsed)
 		end
 	end
 end)
+
+-- Shared star/chime/praise credit for external providers (e.g. LoganReadsProf Skinning MVP)
+function C.awardExternalCredit(label)
+	if not coachOn() then return end
+	local c = cfg()
+	if c then
+		c.starsTotal = (c.starsTotal or 0) + 1
+	end
+	st.stars = st.stars + 1
+	st.starFlash = 0.6
+	pcall(PlaySound, SND_CHIME)
+	say("praise" .. tostring(math.random(1, 3)), true)
+	refreshSuggestion()
+	updateTargetHighlight()
+end
 
 -- ============ called by LoganReads.lua after /lr on and /lr off ============
 function C.refresh()
@@ -1205,7 +1489,7 @@ local function levelLine()
 	return table.concat(parts, "; ")
 end
 
-local HELP = "/lr coach on|off, keys on|off, bars, move, level <1|2|3|auto>, stage <A|B>, misses on|off, mark test|on|off, arrows on|off, frame on|off, status, reset"
+local HELP = "/lr coach on|off, keys on|off, bars, move, level <1|2|3|auto>, stage <A|B>, skin on|off|status|dismiss|reset, misses on|off, mark test|on|off, arrows on|off, frame on|off, status, reset"
 
 function C.command(rest)
 	local c = cfg()
@@ -1242,7 +1526,7 @@ function C.command(rest)
 		if InCombatLockdown() then
 			msg("bars will arrange as soon as combat ends.")
 		else
-			msg("arranged action bars (" .. tostring(n) .. " slot" .. (n == 1 and "" or "s") .. " updated; slot 3 Shoot untouched).")
+			msg("arranged action bars (" .. tostring(n) .. " slot" .. (n == 1 and "" or "s") .. " updated" .. ACTIVE_PROFILE.barsNote .. ").")
 		end
 	elseif cmd == "move" then
 		st.moving = not st.moving
@@ -1270,7 +1554,7 @@ function C.command(rest)
 		local s = string.upper(arg)
 		if s == "A" or s == "B" then
 			c.stage = s
-			msg("stage " .. s .. (s == "A" and " (keys only)" or " (keys + Tab + Eat + Move Closer + Battle Stance)"))
+			msg("stage " .. s .. (s == "A" and " (keys only)" or ACTIVE_PROFILE.stageBDesc))
 		elseif s == "C" or s == "D" then
 			c.stage = s
 			msg("stage " .. s .. " behaves like stage B for now.")
@@ -1303,6 +1587,12 @@ function C.command(rest)
 			return
 		end
 		msg("arrows " .. (c.arrows and "ON" or "OFF") .. " (nameplates are switched on/off with it).")
+	elseif cmd == "skin" then
+		if LoganReadsProf and LoganReadsProf.command then
+			LoganReadsProf.command(arg)
+		else
+			msg("profession module not loaded.")
+		end
 	elseif cmd == "misses" then
 		if arg == "on" then
 			c.missCues = true
@@ -1325,7 +1615,7 @@ function C.command(rest)
 		C.refresh()
 		msg("target frame highlight " .. (c.frame and "ON" or "OFF") .. ".")
 	elseif cmd == "status" or cmd == "" then
-		msg("coach " .. (c.on and "ON" or "OFF") .. ", LoganReads " .. (lrOn() and "ON" or "OFF")
+		msg("coach [" .. ACTIVE_PROFILE.label .. "] " .. (c.on and "ON" or "OFF") .. ", LoganReads " .. (lrOn() and "ON" or "OFF")
 			.. ", keys " .. (c.keys and "ON" or "OFF") .. ", stage " .. c.stage
 			.. ", frame " .. (c.frame and "ON" or "OFF") .. ", arrows " .. (c.arrows and "ON" or "OFF")
 			.. ", marks " .. (c.marks and "ON" or "OFF") .. ", misses " .. (c.missCues and "ON" or "OFF")
