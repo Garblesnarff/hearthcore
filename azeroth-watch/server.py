@@ -937,6 +937,32 @@ def make_handler(
                 self._send_bytes(200, "application/json; charset=utf-8", resp)
                 return
 
+            if path == "/api/work-orders/complete":
+                try:
+                    oid = int(body.get("order_id") or 0)
+                except (TypeError, ValueError):
+                    self._send_bytes(400, "application/json; charset=utf-8", b'{"ok":false,"error":"Invalid order_id"}')
+                    return
+                try:
+                    ctl = character_ctl if character_ctl is not None else _load_character_ctl()
+                    res = ctl.complete_work_order(oid)
+                except Exception as exc:
+                    ename = type(exc).__name__
+                    if ename in ("KeyError", "NotFound"):
+                        msg_txt = exc.args[0] if exc.args else str(exc)
+                        self._send_bytes(404, "application/json; charset=utf-8", json.dumps({"ok": False, "error": str(msg_txt)}).encode("utf-8"))
+                        return
+                    if ename == "Invalid":
+                        self._send_bytes(400, "application/json; charset=utf-8", json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"))
+                        return
+                    _audit_log(ip, path, 500, f"order_complete_err:{ename}", audit_path=audit_path)
+                    self._send_bytes(500, "application/json; charset=utf-8", b'{"ok":false,"error":"Failed to complete work order"}')
+                    return
+                _trigger_collector_refresh()
+                _audit_log(ip, path, 200, f"order_id={oid} item={res.get('item_name')}", audit_path=audit_path)
+                self._send_bytes(200, "application/json; charset=utf-8", json.dumps(res).encode("utf-8"))
+                return
+
             m_char = _CHAR_POST_RE.match(path)
             if m_char:
                 slug = m_char.group(1).lower()

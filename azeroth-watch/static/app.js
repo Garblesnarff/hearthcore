@@ -99,6 +99,45 @@
     });
   });
 
+  if ($("orders-tbody")) {
+    $("orders-tbody").addEventListener("click", async (e) => {
+      const btn = e.target.closest(".order-complete-btn");
+      if (!btn || btn.disabled) return;
+      const oid = Number(btn.dataset.orderId || 0);
+      if (!oid) return;
+      if (!adminUnlocked) {
+        if ($("admin-btn")) $("admin-btn").click();
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "…";
+      try {
+        const res = await fetch("/api/work-orders/complete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ order_id: oid }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          btn.disabled = false;
+          btn.textContent = "Complete";
+          showBrainToast(data.error || `Failed (${res.status})`, true);
+          return;
+        }
+        showBrainToast(`Work order #${oid} marked delivered.`);
+        const st = await fetch("/api/state", { cache: "no-store" });
+        if (st.ok) {
+          state.data = await st.json();
+          render(state.data);
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = "Complete";
+        showBrainToast(`Error: ${err.message}`, true);
+      }
+    });
+  }
+
   $("bots-search").addEventListener("input", (e) => {
     state.botSearch = e.target.value.trim().toLowerCase();
     if (state.data) render(state.data);
@@ -924,7 +963,7 @@
               (w) => `
               <div class="stack-item">
                 <div style="display:flex;justify-content:space-between">
-                  <b>${esc(w.item)} ×${w.qty}</b>
+                  <b><span class="mono muted">#${w.id}</span> ${esc(w.item)} ×${w.qty}</b>
                   <span class="act-badge">${esc(w.status)}</span>
                 </div>
                 <div class="muted">${esc(w.requester)}${w.crafter ? " ← " + esc(w.crafter) : ""}${w.story ? " · " + esc(w.story) : ""}</div>
@@ -1435,6 +1474,7 @@
     $("orders-count").textContent = shown.length;
     setHtmlIfChanged($("orders-tbody"), shown.length
       ? shown.map((w) => `<tr>
+          <td class="num mono muted">#${w.id}</td>
           <td><span class="act-badge">${esc(orderKind(w.story))}</span></td>
           <td title="${esc(w.story)}">${esc(w.item)} ×${w.qty}</td>
           <td class="num">${w.made}/${w.qty}</td>
@@ -1442,12 +1482,15 @@
           <td>${esc(w.crafter || "unclaimed")}</td>
           <td>${esc(w.status)}</td>
           <td class="num">${ageText(w.created_at)}</td>
+          <td>${live(w) ? `<button class="chip order-complete-btn" data-order-id="${w.id}" title="Mark work order #${w.id} delivered">Complete</button>` : ""}</td>
         </tr>`).join("")
-      : `<tr><td colspan="7" class="muted">Nothing here.</td></tr>`);
+      : `<tr><td colspan="9" class="muted">Nothing here.</td></tr>`);
 
-    const mine = [];
+    const mine = [
+      `<div class="muted" style="font-size:12px;margin-bottom:8px">Deliver crafted items by mailing them directly to the character in-game (or dropping bags in the Guild Bank) — companions collect mail and equip upgrades automatically.</div>`,
+    ];
     board.filter((w) => live(w) && owners.includes(w.requester)).forEach((w) => {
-      mine.push(stackItem(`${w.item} ×${w.qty}`, "coming to you", `${w.requester}: ${w.made}/${w.qty} ready${w.crafter ? " from " + w.crafter : ""}`));
+      mine.push(stackItem(`#${w.id} ${w.item} ×${w.qty}`, "coming to you", `${w.requester}: ${w.made}/${w.qty} ready${w.crafter ? " from " + w.crafter : ""}`));
     });
     const makes = plan.owner_can_make || [];
     const bags = plan.bags || {};
