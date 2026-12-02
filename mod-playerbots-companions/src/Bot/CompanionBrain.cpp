@@ -49,6 +49,8 @@
 #include "Playerbots.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 #include "StringFormat.h"
 #include "WorldPacket.h"
 #include "WorldSessionMgr.h"
@@ -556,10 +558,15 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     if (Player* const orderBot = botAI->GetBot();
         orderBot && !item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(proto) &&
         (CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
-         CompanionLife::ReceivedByMail(orderBot->GetGUID().GetCounter(), proto->ItemId)))
+         CompanionLife::ReceivedByMail(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
+         CompanionLife::GearForRequester(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
+         CompanionLife::WantsMats(orderBot->GetGUID().GetCounter(), proto->ItemId)))
         return CompanionLife::PendingDeliveryIsBankRouted(orderBot->GetGUID().GetCounter(), proto->ItemId)
                    ? ItemClass::BANK
                    : ItemClass::KEEP;
+    // A glyph this companion can still socket stays with it.
+    if (proto->Class == ITEM_CLASS_GLYPH && GlyphSlotFor(botAI->GetBot(), proto) >= 0)
+        return ItemClass::KEEP;
     // Protect containers UNLESS the companion already has 4 larger general bags equipped (sell obsolete small bags).
     if (proto->Class == ITEM_CLASS_CONTAINER)
     {
@@ -745,6 +752,16 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
 
     // 14: default.
     return ItemClass::KEEP;
+}
+
+bool CompanionBrain::WouldStash(ItemTemplate const* proto)
+{
+    if (!IsStorableSupply(proto))
+        return false;
+    // Strict policy stores white-or-lower trade goods and any surplus of a bank-wanted supply (see ClassifyItem);
+    // other rarer supplies stay in the guild bank.
+    return !sPlayerbotAIConfig.companionBankStrictPolicy || IsBankWantedItem(proto) ||
+           (proto->SellPrice > 0 && proto->Class == ITEM_CLASS_TRADE_GOODS && proto->Quality <= ITEM_QUALITY_NORMAL);
 }
 
 bool CompanionBrain::IsStorableSupply(ItemTemplate const* proto)
@@ -3738,3 +3755,52 @@ float CompanionBrain::DutyDefault(std::string const& key)
     auto it = _dutyDefaults.find(key);
     return it == _dutyDefaults.end() ? 0.0f : it->second;
 }
+
+int32 CompanionBrain::GlyphSlotFor(Player* bot, ItemTemplate const* proto)
+{
+    if (!bot || !proto || proto->Class != ITEM_CLASS_GLYPH || proto->SubClass != bot->getClass() ||
+        proto->RequiredLevel > bot->GetLevel() || proto->Spells[0].SpellId <= 0)
+        return -1;
+    SpellInfo const* use = sSpellMgr->GetSpellInfo(proto->Spells[0].SpellId);
+    if (!use)
+        return -1;
+    uint32 glyph = 0;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        if (use->Effects[i].Effect == SPELL_EFFECT_APPLY_GLYPH)
+            glyph = use->Effects[i].MiscValue;
+    GlyphPropertiesEntry const* properties = glyph ? sGlyphPropertiesStore.LookupEntry(glyph) : nullptr;
+    if (!properties)
+        return -1;
+    for (uint8 slot = 0; slot < MAX_GLYPH_SLOT_INDEX; ++slot)
+        if (bot->GetGlyph(slot) == glyph)
+            return -1;
+    uint32 const unlocked = bot->GetUInt32Value(PLAYER_GLYPHS_ENABLED);
+    for (uint8 slot = 0; slot < MAX_GLYPH_SLOT_INDEX; ++slot)
+    {
+        if (!(unlocked & (1u << slot)) || bot->GetGlyph(slot))
+            continue;
+        GlyphSlotEntry const* entry = sGlyphSlotStore.LookupEntry(bot->GetGlyphSlot(slot));
+        if (entry && entry->TypeFlags == properties->TypeFlags)
+            return slot;
+    }
+    return -1;
+}
+
+bool CompanionBrain::WearNow(Player* bot, Item* item)
+{
+    if (!bot || !item || !bot->IsAlive() || bot->IsInCombat() || item->GetTemplate()->InventoryType == INVTYPE_NON_EQUIP ||
+        !sCompanionBotMgr.CanEquip(bot, item->GetTemplate()))
+        return false;
+    uint16 dest = 0;
+    if (bot->CanEquipItem(NULL_SLOT, dest, item, true) != EQUIP_ERR_OK)
+        return false;
+    // A shield tank keeps its shield: no weapon goes into the off hand.
+    if ((dest & 255) == EQUIPMENT_SLOT_OFFHAND && !CompanionBotMgr::IsShield(item->GetTemplate()) &&
+        sCompanionBotMgr.TankKeepsShield(bot))
+        return false;
+    uint32 const entry = item->GetEntry();
+    bot->SwapItem(item->GetPos(), dest);
+    Item const* worn = bot->GetItemByPos(dest);
+    return worn && worn->GetEntry() == entry;
+}
+

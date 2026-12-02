@@ -749,7 +749,8 @@ private:
         if (run.failures >= MAX_CRAFT_FAILURES)
             return EndCraft(bot, low, run, run.crafted > 0, run.crafted > 0 ? "done" : "fail:perform", "casts failed");
         uint32 const skillNow = bot->GetPureSkillValue(r.skillId);
-        if (!r.smelting && CompanionCraft::ColorFor(skillNow, r.yellowAt, r.greyAt) == CompanionCraft::Color::Grey)
+        if (!r.smelting && !r.keepWhenGrey &&
+            CompanionCraft::ColorFor(skillNow, r.yellowAt, r.greyAt) == CompanionCraft::Color::Grey)
             return EndCraft(bot, low, run, true, "done", "recipe grey");
         for (CompanionCraft::Material const& m : r.materials)
             if (!m.tool && bot->GetItemCount(m.entry, false) < m.perCraft)

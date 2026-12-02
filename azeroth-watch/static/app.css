@@ -2034,3 +2034,17 @@ body.char-page {
   gap: 4px;
 }
 
+/* WORK ORDERS */
+.orders-grid { display: grid; grid-template-columns: 1fr 1.7fr 1fr; gap: 10px; flex: 1; min-height: 0; }
+.orders-scroll { overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.orders-scroll > * { flex-shrink: 0; }
+.orders-group { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); margin-top: 4px; }
+@media (max-width: 1100px) {
+  .orders-grid { grid-template-columns: 1fr; overflow-y: auto; }
+  .orders-grid > .card { min-height: 280px; }
+}
+
+/* RANDOM BOTS */
+.bots-panel { flex: 1; }
+.bots-panel input[type="search"] { background: #0d121c; color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; min-width: 220px; }
+

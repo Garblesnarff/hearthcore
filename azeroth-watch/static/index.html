@@ -61,6 +61,8 @@
           <button class="tab" data-view="vault" title="Shortcut: 2">Mats &amp; Profs</button>
           <button class="tab" data-view="roster" title="Shortcut: 3">Raid Roster</button>
           <button class="tab" data-view="brain" title="Shortcut: 4">AI Brain</button>
+          <button class="tab" data-view="orders" title="Shortcut: 5">Work Orders</button>
+          <button class="tab" data-view="bots" title="Shortcut: 6">Random Bots</button>
         </nav>
         <div class="clock-box">
           <span class="live-dot" id="sse-dot" title="Live SSE connection"></span>
@@ -238,6 +240,64 @@
             <div id="relationships-list" class="stack-list"></div>
           </section>
         </div>
+      </div>
+    </main>
+
+    <!-- VIEW 6: RANDOM BOTS -->
+    <main id="view-bots" class="view">
+      <section class="card bots-panel">
+        <div class="card-head">
+          <h2>Random bots online <span class="badge mono" id="bots-count">0</span></h2>
+          <input type="search" id="bots-search" placeholder="Name, class, race or zone" autocomplete="off">
+        </div>
+        <div class="muted" id="bots-summary"></div>
+        <div class="roster-table-wrap">
+          <table class="roster-table">
+            <thead>
+              <tr><th>Name</th><th class="num">Lv</th><th>Class</th><th>Race</th><th>Zone</th><th class="num">Gold</th></tr>
+            </thead>
+            <tbody id="bots-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- VIEW 5: WORK ORDERS -->
+    <main id="view-orders" class="view">
+      <div class="orders-grid">
+        <section class="card orders-mine">
+          <div class="card-head">
+            <h2>For you <span class="badge mono" id="orders-mine-badge">0</span></h2>
+            <span class="muted" id="orders-plan-age"></span>
+          </div>
+          <div class="orders-scroll" id="orders-mine"></div>
+        </section>
+        <section class="card orders-all">
+          <div class="card-head">
+            <h2>Work orders <span class="badge mono" id="orders-count">0</span></h2>
+            <div class="filter-bar" id="orders-filters">
+              <button class="chip active" data-ofilter="active">Active</button>
+              <button class="chip" data-ofilter="gear">Gear &amp; glyphs</button>
+              <button class="chip" data-ofilter="mats">Materials</button>
+              <button class="chip" data-ofilter="done">Done (48h)</button>
+            </div>
+          </div>
+          <div class="roster-table-wrap">
+            <table class="roster-table">
+              <thead>
+                <tr><th>Kind</th><th>Item</th><th class="num">Made</th><th>For</th><th>Crafter</th><th>Status</th><th class="num">Age</th></tr>
+              </thead>
+              <tbody id="orders-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="card orders-next">
+          <div class="card-head">
+            <h2>Planned next</h2>
+            <span class="muted" id="orders-plan-state"></span>
+          </div>
+          <div class="orders-scroll" id="orders-next"></div>
+        </section>
       </div>
     </main>
 

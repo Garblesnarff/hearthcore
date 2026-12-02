@@ -42,6 +42,8 @@ _SHIELD_MASK = 1 << 6
 _BODY_ARMOR = frozenset({1, 3, 4, 5, 6, 7, 8, 9, 10, 20})
 _ARMOR_TOKENS = {"cloth": 1, "leather": 2, "mail": 3, "plate": 4}
 _NOT_WEAPONS = frozenset({14, 20})           # tools and fishing poles held in the weapon slot
+_BAG_SLOTS = range(19, 23)
+BAG_TARGET = 10                              # owner rule: every companion's four bags hold at least this many
 _EFFECT, _EFFECT_BASE, _EFFECT_ITEM, _EFFECT_TRIGGER, _NAME = 71, 80, 107, 116, 136
 _EFFECT_CREATE_ITEM, _EFFECT_LEARN_SPELL, _EFFECT_ENCHANT_ITEM = 24, 36, 53
 
@@ -78,6 +80,8 @@ class Member:
     owner: bool = False
     skill_max: dict[int, int] = field(default_factory=dict)
     armor: tuple[str, ...] = ("best",)            # bots only: AiPlayerbot.Companion.ArmorTypes.<Name>
+    bags: list[int] = field(default_factory=list)  # equipped bag items
+    online: bool = True
 
 
 @dataclass
@@ -201,13 +205,22 @@ def armor_types(conf: Path) -> dict[str, tuple[str, ...]]:
     return found
 
 
-def best_armor(class_id: int, level: int) -> int:
-    """The server's BestArmorSubclass: 0 for classes its rule does not cover."""
+def best_armor(class_id: int, level: int, every_class: bool | None = None) -> int:
+    """The server's BestArmorSubclass. Servers without gear-order support only cover warriors, paladins, hunters and
+    rogues (0 otherwise); HEARTHCORE_GEAR_ORDERS=1 says the server has the rule for every class."""
+    if every_class is None:
+        every_class = os.getenv("HEARTHCORE_GEAR_ORDERS", "").strip() == "1"
     if class_id in (1, 2):
         return 3 if level < 40 else 4
     if class_id == 3:
         return 2 if level < 40 else 3
-    return 2 if class_id == 4 else 0
+    if class_id == 4:
+        return 2
+    if not every_class:
+        return 0
+    if class_id == 7:
+        return 2 if level < 40 else 3
+    return {5: 1, 6: 4, 8: 1, 9: 1, 11: 2}.get(class_id, 0)
 
 
 def bot_would_wear(member: Member, item: CatalogItem, items: dict[int, CatalogItem]) -> bool:
@@ -288,14 +301,14 @@ def slot_gain(member: Member, item: CatalogItem, slot: str,
 
 def suggest_gear(members: list[Member], recipes: dict[int, Recipe], items: dict[int, CatalogItem],
                  trainer: dict[int, tuple[int, int]], patterns: dict[int, list[tuple[int, int]]],
-                 bank: dict[int, int]) -> list[Suggestion]:
-    """The best craftable upgrade per wearer and slot."""
+                 bank: dict[int, int], can_make: Callable[[Member], bool] = lambda m: True) -> list[Suggestion]:
+    """The best craftable upgrade per wearer and slot, from the crafters `can_make` allows."""
     makers: list[tuple[Recipe, CatalogItem, Member, str, int]] = []
     for recipe in recipes.values():
         item = items.get(recipe.product)
         if item is None or item.inventory_type not in INVTYPE_TO_SLOTS:
             continue
-        for member in members:
+        for member in filter(can_make, members):
             found = how_available(member, recipe, trainer, patterns, bank)
             if found:
                 makers.append((recipe, item, member, found[0], found[1]))
@@ -406,6 +419,39 @@ def missing_enchants(members: list[Member], recipes: dict[int, Recipe], items: d
     return out
 
 
+def plan_bags(state: dict[str, Any], recipes: dict[int, Recipe], target: int = BAG_TARGET) -> dict[str, Any]:
+    """How many bags the companions lack to carry four of at least `target` slots, and what making them takes."""
+    sizes = state.get("bag_sizes", {})
+    short = {m.name: 4 - sum(sizes.get(b, ("", 0))[1] >= target for b in m.bags)
+             for m in state["members"] if not m.owner}
+    short = {name: min(4, n) for name, n in short.items() if n > 0}
+    # Spare big bags in the guild bank are picked up by themselves.
+    in_bank = sum(n for entry, n in state["bank"].items() if sizes.get(entry, ("", 0))[1] >= target)
+    wanted = max(0, sum(short.values()) - in_bank)
+    plan: dict[str, Any] = {"target": target, "bots": len(short), "needed": sum(short.values()), "in_bank": in_bank,
+                            "to_craft": wanted, "short": dict(sorted(short.items()))}
+    options = []
+    for recipe in recipes.values():
+        if sizes.get(recipe.product, ("", 0))[1] < target:
+            continue
+        for maker in state["members"]:
+            if knows(maker, recipe):
+                weight = sum(count for _, count in recipe.reagents)
+                options.append((not maker.owner, weight, maker.name, recipe.spell, maker, recipe))
+    if not options or not wanted:
+        return plan
+    *_, maker, recipe = min(options, key=lambda o: o[:4])
+    stock = dict(state["bank"])
+    for entry, count in maker.held.items():
+        stock[entry] = stock.get(entry, 0) + count
+    farm, buy = missing_materials(recipe, maker, recipes, stock, state["vendor"], times=wanted)
+    plan.update(item_entry=recipe.product, item=sizes[recipe.product][0], crafter=maker.name, recipe=recipe,
+                farm=farm, buy=buy,
+                held_by_others={entry: sum(m.held.get(entry, 0) for m in state["members"] if m is not maker)
+                                for entry in farm})
+    return plan
+
+
 # ---------------------------------------------------------------------------- database
 
 _ITEM_COLUMNS = ("entry", "name", "ItemLevel", "RequiredLevel", "Quality", "class", "subclass", "InventoryType",
@@ -425,11 +471,20 @@ def _role_for(name: str) -> str:
     return (profile(slug).get("primary_role") if slug in profiles() else "") or "damage"
 
 
+def fetch_items(run_sql: Callable[[str], list[list[Any]]], wanted: Iterable[int]) -> dict[int, CatalogItem]:
+    columns = ", ".join(f"`{c}`" for c in _ITEM_COLUMNS)
+    items = {}
+    for r in run_sql(f"SELECT {columns} FROM acore_world.item_template WHERE entry IN ({_ids(wanted)});"):
+        item = decode_item_template_row(dict(zip(_ITEM_COLUMNS, r)))
+        items[item.entry] = item
+    return items
+
+
 def fetch_state(run_sql: Callable[[str], list[list[Any]]], guild_id: int, recipes: dict[int, Recipe],
                 teaches: dict[int, int]) -> dict[str, Any]:
     owners = ",".join(f"'{a}'" for a in OWNER_ACCOUNTS)
     people = run_sql(f"""
-        SELECT c.guid, c.name, c.class, c.race, c.level, a.username IN ({owners})
+        SELECT c.guid, c.name, c.class, c.race, c.level, a.username IN ({owners}), c.online
         FROM characters c
         JOIN acore_auth.account a ON a.id = c.account
         LEFT JOIN guild_member gm ON gm.guid = c.guid AND gm.guildid = {int(guild_id)}
@@ -437,7 +492,7 @@ def fetch_state(run_sql: Callable[[str], list[list[Any]]], guild_id: int, recipe
     """)
     members = {
         int(r[0]): Member(int(r[0]), r[1], int(r[2]), int(r[3]), int(r[4]), _role_for(r[1]),
-                          {}, set(), {}, {}, owner=str(r[5]) == "1")
+                          {}, set(), {}, {}, owner=str(r[5]) == "1", online=str(r[6]) == "1")
         for r in people if int(r[2]) in CLASS_ID_TO_NAME
     }
     guids = _ids(members)
@@ -461,6 +516,8 @@ def fetch_state(run_sql: Callable[[str], list[list[Any]]], guild_id: int, recipe
         if bag == 0 and slot in WOW_EQUIP_SLOT_MAP:
             member.equipped[WOW_EQUIP_SLOT_MAP[slot]] = (entry, int(r[5]) != 0, str(r[6]) not in ("0", ""))
         else:
+            if bag == 0 and slot in _BAG_SLOTS:
+                member.bags.append(entry)
             member.held[entry] = member.held.get(entry, 0) + int(r[4])
 
     bank = {int(r[0]): int(r[1]) for r in run_sql(f"""
@@ -483,21 +540,25 @@ def fetch_state(run_sql: Callable[[str], list[list[Any]]], guild_id: int, recipe
     wanted = {r.product for r in recipes.values() if r.product}
     wanted |= {item for r in recipes.values() for item, _ in r.reagents}
     wanted |= {w[0] for m in members.values() for w in m.equipped.values()}
-    columns = ", ".join(f"`{c}`" for c in _ITEM_COLUMNS)
-    items = {}
-    for r in run_sql(f"SELECT {columns} FROM acore_world.item_template WHERE entry IN ({_ids(wanted)});"):
-        item = decode_item_template_row(dict(zip(_ITEM_COLUMNS, r)))
-        items[item.entry] = item
+    items = fetch_items(run_sql, wanted)
 
     reagent_ids = _ids(item for r in recipes.values() for item, _ in r.reagents)
     vendor = {int(r[0]) for r in run_sql(
         "SELECT DISTINCT item FROM acore_world.npc_vendor "
         f"WHERE item IN ({reagent_ids}) AND ExtendedCost = 0 AND maxcount = 0;")}
-    return {"members": list(members.values()), "bank": bank, "trainer": trainer, "patterns": dict(patterns),
+    bag_sizes = {int(r[0]): (r[1], int(r[2])) for r in run_sql(
+        "SELECT entry, name, ContainerSlots FROM acore_world.item_template WHERE class = 1 AND subclass = 0;")}
+    return {"bag_sizes": bag_sizes, "members": list(members.values()), "bank": bank, "trainer": trainer, "patterns": dict(patterns),
             "items": items, "vendor": vendor}
 
 
 # ---------------------------------------------------------------------------- report
+
+def fetched_names(items: dict[int, CatalogItem], *_: Any) -> Callable[[dict[int, int]], str]:
+    def named(counts: dict[int, int]) -> str:
+        return ", ".join(f"{n} {items[i].name if i in items else f'item {i}'}" for i, n in sorted(counts.items()))
+    return named
+
 
 def render_report(state: dict[str, Any], recipes: dict[int, Recipe], *, crafter: str = "", wearer: str = "",
                   per_crafter: int = 12) -> str:
@@ -574,6 +635,19 @@ def render_report(state: dict[str, Any], recipes: dict[int, Recipe], *, crafter:
         lines.append("")
     if not grouped:
         lines.append("No craftable upgrades found.\n")
+
+    bags = plan_bags(state, recipes)
+    if bags["needed"] and not wearer:
+        lines.append(f"# Bags\n- {bags['bots']} companions need {bags['needed']} bags of {bags['target']}+ slots "
+                     f"({bags['in_bank']} already in the guild bank)")
+        if bags.get("item"):
+            extra = fetched_names(items, bags["farm"], bags["buy"])
+            lines.append(f"- {bags['crafter']} can make {bags['to_craft']} x {bags['item']}: farm "
+                         f"{extra(bags['farm']) or 'nothing'}; buy {extra(bags['buy']) or 'nothing'}")
+            held = {k: min(v, bags['farm'][k]) for k, v in bags["held_by_others"].items() if v}
+            if held:
+                lines.append(f"- Others already hold: {extra(held)}")
+        lines.append("")
 
     lines.append("# Enchants")
     listed: set[tuple[str, str]] = set()    # (slot, enchant) already offered by an earlier enchanter

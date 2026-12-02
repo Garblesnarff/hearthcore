@@ -41,6 +41,7 @@
 #include <mutex>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 static_assert(CompanionBankPickup::CLASS_CONTAINER == ITEM_CLASS_CONTAINER, "CLASS_CONTAINER mismatch");
 static_assert(CompanionBankPickup::CLASS_WEAPON == ITEM_CLASS_WEAPON, "CLASS_WEAPON mismatch");
@@ -77,6 +78,9 @@ std::unordered_map<uint32, uint32> gNothingSinceSec;   // bot low guid -> last s
 std::unordered_map<uint32, uint32> gHasPickupUntilSec; // bot low guid -> cached positive scan expiry
 std::unordered_map<uint32, uint32> gLastLearnSec;      // bot low guid -> last recipe use
 std::unordered_map<uint64, uint8> gRecipeFailCount;    // (botGuid << 32 | itemId) -> failed learn attempts
+std::unordered_set<uint32> gHandledOrderItems;         // item guids already worn this run
+std::unordered_map<uint32, uint8> gGlyphAttempts;      // item guid -> casts tried
+constexpr uint8 MAX_GLYPH_ATTEMPTS = 3;
 constexpr uint32 RESCAN_SECONDS = 120;                 // duty evaluations must not rescan the bank every time
 constexpr uint32 POSITIVE_CACHE_SECONDS = 30;
 constexpr uint32 LEARN_RETRY_SECONDS = 60;
@@ -271,7 +275,7 @@ uint32 HunterAmmoSubclass(Player* bot)
     }
 }
 
-uint32 TaxKeepGold() { return sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 50, false); }
+uint32 TaxKeepGold() { return sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 65, false); }
 
 // Guild money is shared state, so the deposit runs on the world thread.
 class CompanionTaxOperation : public PlayerbotOperation
@@ -788,7 +792,7 @@ bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint3
                 continue;
             // Surplus is stored, never sold: only crafting supplies leave the guild bank, and only while the clearer's
             // own bank has room for them.
-            if (!CompanionBrain::IsStorableSupply(proto) || !HasPersonalBankSpace(bot))
+            if (!CompanionBrain::WouldStash(proto) || !HasPersonalBankSpace(bot))
                 continue;
             if (bot->GetFreeInventorySpace() <= 2)
                 break;
@@ -919,6 +923,11 @@ uint32 GuildBankAction::WithdrawForCompanion(uint32 entry, uint32 count, char co
     std::vector<CompanionDuty::BankSlot> slots;
     if (!CompanionDuty::BankSnapshot(guildId, tabs, slots))
         return 0;
+    if (uint32 const reserved = CompanionLife::ReservedBankQty(entry, bot->GetGUID().GetCounter()))
+    {
+        uint32 const stock = static_cast<uint32>(CompanionDuty::BankStock(guildId, entry));
+        count = std::min(count, stock > reserved ? stock - reserved : 0u);
+    }
 
     uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
     uint32 moved = 0;
@@ -975,6 +984,16 @@ uint32 GuildBankAction::WithdrawForCompanion(uint32 entry, uint32 count, char co
     return moved;   // the caller invalidates the bank snapshot after its last move
 }
 
+namespace
+{
+bool ReservedForOthers(Player* bot, uint32 entry)
+{
+    uint32 const reserved = CompanionLife::ReservedBankQty(entry, bot->GetGUID().GetCounter());
+    return reserved && bot->GetGuildId() &&
+           static_cast<uint64>(CompanionDuty::BankStock(bot->GetGuildId(), entry)) <= reserved;
+}
+}  // namespace
+
 uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
 {
     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(bankSlot.entry);
@@ -989,10 +1008,14 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
     c.potion = PotionKindOf(proto);
     bool const tool = IsToolItem(proto);
     if (!gear && !tool && c.potion == CompanionBankPickup::Potion::None && proto->Class != ITEM_CLASS_RECIPE &&
-        proto->Class != ITEM_CLASS_CONTAINER && proto->Class != ITEM_CLASS_PROJECTILE)
+        proto->Class != ITEM_CLASS_CONTAINER && proto->Class != ITEM_CLASS_PROJECTILE &&
+        proto->Class != ITEM_CLASS_GLYPH)
         return static_cast<uint8>(CompanionBankPickup::Kind::None);
     c.canUse = bot->BotCanUseItem(proto) == EQUIP_ERR_OK;
     if (!c.canUse)
+        return static_cast<uint8>(CompanionBankPickup::Kind::None);
+    // Whatever the kind, stock set aside for other companions is left for them.
+    if (ReservedForOthers(bot, proto->ItemId))
         return static_cast<uint8>(CompanionBankPickup::Kind::None);
 
     if (tool)
@@ -1024,12 +1047,22 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
                 { return held->Class == ITEM_CLASS_PROJECTILE && held->SubClass == subclass; });
         return static_cast<uint8>(CompanionBankPickup::Decide(c));
     }
+    uint32 const low = bot->GetGUID().GetCounter();
+    bool const assigned = CompanionLife::GearForRequester(low, proto->ItemId);
     // Several bags of one entry are normal; one recipe or one piece of gear is enough.
     c.alreadyHolds = proto->Class != ITEM_CLASS_CONTAINER && bot->HasItemCount(bankSlot.entry, 1);
     if (c.alreadyHolds)
         return static_cast<uint8>(CompanionBankPickup::Kind::None);
 
-    if (proto->Class == ITEM_CLASS_RECIPE)
+    if (proto->Class == ITEM_CLASS_GLYPH)
+    {
+        c.isGlyph = true;
+        // Only a glyph set aside for this companion, and not while another glyph waits in its bags.
+        c.glyphFits = assigned && CompanionBrain::GlyphSlotFor(bot, proto) >= 0 &&
+                      !CountCarried(bot, [&](ItemTemplate const* held)
+                          { return held->Class == ITEM_CLASS_GLYPH && held->SubClass == bot->getClass(); });
+    }
+    else if (proto->Class == ITEM_CLASS_RECIPE)
     {
         uint32 const taught = LearnSpellOf(proto);
         c.teachesSpell = taught != 0;
@@ -1043,12 +1076,13 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
     else
     {
         // Protect guild BoE rare/epic items from irreversible binding unless explicitly opted in.
-        if (proto->Bonding == BIND_WHEN_EQUIPPED && proto->Quality >= ITEM_QUALITY_RARE && !PickupRareBoEEnabled())
+        if (proto->Bonding == BIND_WHEN_EQUIPPED && proto->Quality >= ITEM_QUALITY_RARE && !assigned &&
+            !PickupRareBoEEnabled())
             return static_cast<uint8>(CompanionBankPickup::Kind::None);
         std::string const qualifier =
             std::to_string(proto->ItemId) + "," + std::to_string(bankSlot.randomProperty);
         ItemUsage const usage = botAI->GetAiObjectContext()->GetValue<ItemUsage>("item usage", qualifier)->Get();
-        c.isUpgrade = usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE;
+        c.isUpgrade = assigned || usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE;
         c.equipAllowed = sCompanionBotMgr.CanEquip(bot, proto);
     }
     return static_cast<uint8>(CompanionBankPickup::Decide(c));
@@ -1099,6 +1133,50 @@ bool GuildBankAction::HasPickup()
     return false;
 }
 
+bool GuildBankAction::UseCarriedOrders(std::vector<Item*> const& carried)
+{
+    uint32 const low = bot->GetGUID().GetCounter();
+    for (Item* item : carried)
+    {
+        ItemTemplate const* proto = item->GetTemplate();
+        if (proto->Class == ITEM_CLASS_GLYPH)
+        {
+            int32 const slot = CompanionBrain::GlyphSlotFor(bot, proto);
+            if (slot < 0 || bot->CanUseItem(item) != EQUIP_ERR_OK)
+                continue;
+            {
+                std::lock_guard<std::mutex> lock(gPickupMutex);
+                uint8& attempts = gGlyphAttempts[item->GetGUID().GetCounter()];
+                if (attempts >= MAX_GLYPH_ATTEMPTS)
+                    continue;
+                ++attempts;
+            }
+            SpellCastTargets targets;
+            targets.SetUnitTarget(bot);
+            LOG_INFO("playerbots", "[Companion] {} using glyph {} in slot {}", bot->GetName(), proto->ItemId, slot);
+            bot->CastItemUseSpell(item, targets, 1, static_cast<uint32>(slot));
+            return true;   // the item is consumed by the cast
+        }
+        if (proto->InventoryType == INVTYPE_NON_EQUIP || !CompanionLife::GearForRequester(low, proto->ItemId))
+            continue;
+        {
+            std::lock_guard<std::mutex> lock(gPickupMutex);
+            if (gHandledOrderItems.count(item->GetGUID().GetCounter()))
+                continue;   // worn once already: a later, better item may have replaced it
+        }
+        uint32 const entry = proto->ItemId;
+        uint32 const guid = item->GetGUID().GetCounter();
+        if (CompanionBrain::WearNow(bot, item))
+        {
+            std::lock_guard<std::mutex> lock(gPickupMutex);
+            gHandledOrderItems.insert(guid);
+            LOG_INFO("playerbots", "[Companion] {} put on ordered gear {}", bot->GetName(), entry);
+            return false;   // the swap moved bag items; the caller reads them again
+        }
+    }
+    return false;
+}
+
 void GuildBankAction::LearnCarriedRecipe()
 {
     if (!PickupEnabled() || !bot->IsAlive() || bot->IsInCombat() || bot->IsMounted() || bot->isMoving() ||
@@ -1106,6 +1184,18 @@ void GuildBankAction::LearnCarriedRecipe()
         return;
 
     std::vector<Item*> carried;
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            carried.push_back(item);
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+        if (Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot)))
+            for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+                if (Item* item = bag->GetItemByPos(static_cast<uint8>(i)))
+                    carried.push_back(item);
+
+    if (UseCarriedOrders(carried))
+        return;   // a glyph cast is under way
+    carried.clear();   // an equip may have moved items: read the bags again
     for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
         if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
             carried.push_back(item);
@@ -1170,6 +1260,7 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
         gHasPickupUntilSec.erase(low);
     }
 
+    std::unordered_map<uint32, uint32> takenThisVisit;   // the snapshot does not change during the visit
     uint32 recipes = 0;
     uint32 bags = 0;
     uint32 gear = 0;
@@ -1211,7 +1302,14 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
         else if (kind == CompanionBankPickup::Kind::Ammo)
             carried = CountCarried(bot, [&](ItemTemplate const* held)
                 { return held->Class == ITEM_CLASS_PROJECTILE && held->SubClass == slotProto->SubClass; });
-        uint32 const take = CompanionBankPickup::TakeCount(kind, carried, bankSlot.count);
+        uint32 take = CompanionBankPickup::TakeCount(kind, carried, bankSlot.count);
+        // Never more than what is left after other companions' reservations.
+        if (uint32 const reserved = CompanionLife::ReservedBankQty(bankSlot.entry, low))
+        {
+            uint32 const stock = static_cast<uint32>(CompanionDuty::BankStock(bot->GetGuildId(), bankSlot.entry));
+            uint32 const held = reserved + takenThisVisit[bankSlot.entry];
+            take = std::min(take, stock > held ? stock - held : 0u);
+        }
         if (!take)
             continue;
 
@@ -1256,6 +1354,7 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
                      returned ? "succeeded" : "FAILED");
             continue;
         }
+        takenThisVisit[bankSlot.entry] += item->GetCount();
         CompanionDuty::RecordLedger(low, "withdraw", bankSlot.entry, item->GetCount(), bankSlot.tab, "bank pickup");
 
         if (kind == CompanionBankPickup::Kind::Recipe)
@@ -1301,6 +1400,10 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
                 LOG_WARN("playerbots", "[Companion] {} bank pickup: bag {} failed to equip, returned to tab {}",
                          bot->GetName(), bankSlot.entry, static_cast<uint32>(bankSlot.tab));
             }
+        }
+        else if (kind == CompanionBankPickup::Kind::Glyph)
+        {
+            LOG_INFO("playerbots", "[Companion] {} bank pickup: glyph {}", bot->GetName(), bankSlot.entry);
         }
         else
         {

@@ -99,9 +99,24 @@ bool HasParcelToCollect(Player* bot)
     return false;
 }
 
+// Loose copies of an ordered material that are not already promised to a delivery.
+uint32 SpareMaterials(Player* bot, CompanionLife::MatsNeed const& need)
+{
+    uint32 held = 0;
+    for (Item* item : LooseStacks(bot, need.itemEntry))
+        held += item->GetCount();
+    if (!CanReceive(bot, need.requesterGuid))
+        return 0;
+    uint32 const promised = CompanionLife::PromisedQty(bot->GetGUID().GetCounter(), need.itemEntry);
+    return held > promised ? std::min(held - promised, need.quantity) : 0;
+}
+
 // World thread. Mails what the bot owes on its work orders, one mail per order item.
 void SendOrders(Player* bot)
 {
+    for (CompanionLife::MatsNeed const& need : CompanionLife::MatsNeeds(bot->GetGUID().GetCounter()))
+        if (uint32 const spare = SpareMaterials(bot, need))
+            CompanionLife::CreditHeldMaterials(bot, need, spare, gDeliveryEventId.fetch_add(1));
     for (CompanionLife::MailDelivery const& order : CompanionLife::PendingMailDeliveries(bot->GetGUID().GetCounter()))
     {
         if (!CanReceive(bot, order.requesterGuid))
@@ -232,6 +247,9 @@ float CompanionMail::Need(Player* bot)
     }
     for (CompanionLife::MailDelivery const& order : CompanionLife::PendingMailDeliveries(bot->GetGUID().GetCounter()))
         if (CanReceive(bot, order.requesterGuid) && !LooseStacks(bot, order.itemEntry).empty())
+            return SEND_NEED;
+    for (CompanionLife::MatsNeed const& need : CompanionLife::MatsNeeds(bot->GetGUID().GetCounter()))
+        if (SpareMaterials(bot, need))
             return SEND_NEED;
     return HasParcelToCollect(bot) ? COLLECT_NEED : 0.0f;
 }

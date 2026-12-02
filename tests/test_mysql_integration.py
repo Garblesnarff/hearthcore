@@ -129,6 +129,7 @@ class MySQLIntegrationTests(unittest.TestCase):
         CREATE TABLE IF NOT EXISTS acore_characters.group_member (guid INT, memberGuid INT PRIMARY KEY, memberFlags TINYINT, subgroup TINYINT, roles TINYINT);
         CREATE TABLE IF NOT EXISTS acore_characters.character_talent (guid INT, spell INT, specMask TINYINT);
         CREATE TABLE IF NOT EXISTS acore_characters.character_spell (guid INT, spell INT, specMask TINYINT);
+        CREATE TABLE IF NOT EXISTS acore_characters.character_glyphs (guid INT, talentGroup INT);
         CREATE TABLE IF NOT EXISTS acore_characters.character_inventory (guid INT, bag INT, slot TINYINT, item INT);
         CREATE TABLE IF NOT EXISTS acore_auth.account (id INT PRIMARY KEY, username VARCHAR(32), verifier VARBINARY(32));
         CREATE TABLE IF NOT EXISTS acore_auth.realmlist (id INT PRIMARY KEY, name VARCHAR(32), address VARCHAR(32), port INT, flag INT);

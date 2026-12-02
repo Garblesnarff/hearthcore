@@ -52,6 +52,8 @@ namespace
 constexpr uint32 OPTION_REFRESH_MS = 60000;      // config values are re-read at most this often
 constexpr uint32 RESERVE_SECONDS = 1800;         // a guild bank reservation is released after 30 minutes
 constexpr uint32 DEFAULT_BATCH = 20;             // crafts per batch (Craft.BatchSize)
+constexpr uint32 GEAR_ORDER_GAP = 40;            // an ordered recipe counts as at least this skill gap
+constexpr uint32 INTERMEDIATE_RUNS = 3;          // a grey intermediate covers this many crafts of what it feeds
 constexpr float FISH_HERE_MIN_YARDS = 10.0f;     // stock fishing: water 10..20 yd in front of the bot
 constexpr float FISH_HERE_MAX_YARDS = 40.0f;
 constexpr float FISH_HERE_STEP_YARDS = 5.0f;
@@ -745,6 +747,9 @@ uint32 CompanionCraft::BankAvailable(Player* bot, uint32 entry)
 
     uint32 const low = bot->GetGUID().GetCounter();
     uint32 const now = NowSec();
+    // Stock promised to another companion's work order will not be handed out: do not plan with it.
+    uint32 const promised = CompanionLife::ReservedBankQty(entry, low);
+    total = total > promised ? total - promised : 0;
     uint32 reserved = 0;
     std::lock_guard<std::mutex> lock(gMutex);
     for (auto const& [other, st] : gBots)
@@ -1120,6 +1125,36 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         return need;
     };
 
+    // Intermediates (inks, bolts, wire) a recipe with a skill gap is short of. They are crafted even when they no
+    // longer raise the skill themselves, or the recipes that do could never be made.
+    std::unordered_map<uint32, uint32> shortOf;   // item -> pieces one craft of the hungriest recipe needs
+    for (auto const& [spellId, playerSpell] : bot->GetSpellMap())
+    {
+        if (!playerSpell || playerSpell->State == PLAYERSPELL_REMOVED || !playerSpell->Active)
+            continue;
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId);
+        if (!info)
+            continue;
+        SkillLineAbilityMapBounds const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
+        for (auto it = bounds.first; it != bounds.second; ++it)
+        {
+            SkillLineAbilityEntry const* ability = it->second;
+            if (!ability || !IsCraftSkill(ability->SkillLine) || !SkillGap(bot, ability->SkillLine) ||
+                ColorOf(bot->GetPureSkillValue(ability->SkillLine), ability->TrivialSkillLineRankLow,
+                        ability->TrivialSkillLineRankHigh) == Color::Grey)
+                continue;
+            for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
+            {
+                if (info->Reagent[i] <= 0 || !info->ReagentCount[i])
+                    continue;
+                uint32 const entry = static_cast<uint32>(info->Reagent[i]);
+                if (bot->GetItemCount(entry, false) + bankOf(entry) < info->ReagentCount[i])
+                    shortOf[entry] = std::max<uint32>(shortOf[entry], info->ReagentCount[i]);
+            }
+            break;
+        }
+    }
+
     for (auto const& [spellId, playerSpell] : bot->GetSpellMap())
     {
         if (!playerSpell || playerSpell->State == PLAYERSPELL_REMOVED || !playerSpell->Active)
@@ -1158,13 +1193,17 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         Color const color = ColorOf(value, ability->TrivialSkillLineRankLow, ability->TrivialSkillLineRankHigh);
         bool const smelting = skillId == SKILL_MINING;
         uint32 const gap = SkillGap(bot, skillId);
+        // A gear order is crafted whether or not it raises the skill.
+        uint32 const ordered = CompanionLife::GearCraftRemaining(low, product);
+        auto const feeds = shortOf.find(product);
+        bool const intermediate = feeds != shortOf.end();
         // Smelting also runs at no mining gap or grey when a smithing skill has a gap (the bars feed it).
-        if (smelting ? (color == Color::Grey || gap == 0) && !smithGap : gap == 0)
+        if (!ordered && !intermediate && (smelting ? (color == Color::Grey || gap == 0) && !smithGap : gap == 0))
         {
             ++gapless;
             continue;
         }
-        if (color == Color::Grey && !smelting)
+        if (!ordered && !intermediate && color == Color::Grey && !smelting)
         {
             ++grey;
             continue;
@@ -1187,13 +1226,21 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         r.greyAt = ability->TrivialSkillLineRankHigh;
         r.product = product;
         r.smelting = smelting;
+        r.keepWhenGrey = ordered || intermediate;
         uint32 const smithGapNow =
             smelting ? std::max(SkillGap(bot, SKILL_BLACKSMITHING), SkillGap(bot, SKILL_JEWELCRAFTING)) : 0u;
         r.gap = std::max(gap, smithGapNow);
+        if (ordered || intermediate)
+            r.gap = std::max<uint32>(r.gap, GEAR_ORDER_GAP);
         r.focusId = info->RequiresSpellFocus;
 
         // Consumed materials: the most crafts from bags + bank (vendor items are unlimited).
-        uint32 crafts = batch;
+        // Only what was ordered when the recipe is crafted for the order alone.
+        bool const noSkillUp = gap == 0 || color == Color::Grey;
+        uint32 crafts = ordered && noSkillUp ? std::min(batch, ordered) : batch;
+        // Only a few of an intermediate that is made for what it feeds.
+        if (intermediate && !ordered && noSkillUp)
+            crafts = std::min(batch, feeds->second * INTERMEDIATE_RUNS);
         bool materialsOk = true;
         for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
         {
@@ -1387,6 +1434,10 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         else if (CompanionLife::HasOpenWorkOrderFor(product, bot->GetGUID().GetCounter()))
             r.rank += 180.0f;
         r.rank += CompanionLife::WeeklyCraftBonus();
+        if (ordered)
+            r.rank += 400.0f;
+        else if (intermediate && noSkillUp)
+            r.rank += 200.0f;
         if (sPlayerbotAIConfig.companionCraftGuideAligned)
         {
             if (allGuideMats)

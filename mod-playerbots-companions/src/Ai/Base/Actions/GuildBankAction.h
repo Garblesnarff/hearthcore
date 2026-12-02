@@ -43,6 +43,8 @@ public:
     static bool OrganizeDue(uint32 guildId);
     // Uses one learnable recipe the companion carries (looted or taken from the bank), when it is idle.
     void LearnCarriedRecipe();
+    // Puts on ordered gear and sockets carried glyphs. True when a glyph cast started.
+    bool UseCarriedOrders(std::vector<Item*> const& carried);
 
 private:
     uint8 PickupKind(CompanionDuty::BankSlot const& bankSlot);   // CompanionBankPickup::Kind as uint8

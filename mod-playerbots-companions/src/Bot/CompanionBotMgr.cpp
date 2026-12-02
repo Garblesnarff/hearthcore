@@ -28,6 +28,8 @@
 #include "GameGraveyard.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -1350,7 +1352,16 @@ uint32 BestArmorSubclass(uint8 classId, uint32 level)
         case CLASS_HUNTER:
             return level < 40 ? ITEM_SUBCLASS_ARMOR_LEATHER : ITEM_SUBCLASS_ARMOR_MAIL;
         case CLASS_ROGUE:
+        case CLASS_DRUID:
             return ITEM_SUBCLASS_ARMOR_LEATHER;
+        case CLASS_SHAMAN:
+            return level < 40 ? ITEM_SUBCLASS_ARMOR_LEATHER : ITEM_SUBCLASS_ARMOR_MAIL;
+        case CLASS_PRIEST:
+        case CLASS_MAGE:
+        case CLASS_WARLOCK:
+            return ITEM_SUBCLASS_ARMOR_CLOTH;
+        case CLASS_DEATH_KNIGHT:
+            return ITEM_SUBCLASS_ARMOR_PLATE;
         default:
             return 0;
     }
@@ -1947,6 +1958,25 @@ void CompanionBotMgr::CheckCombatStuck(PlayerbotAI* botAI, Player* bot, bool gro
         SendMilestone(botAI, "unstuck", "I was stuck in a fight, so I left it and went to the nearest graveyard.");
 }
 
+namespace
+{
+// Linux pressure stall averages (some avg10) when a tick was slow: tells a busy machine from slow companion logic
+// (Issue #49). Empty where the kernel does not offer them. Read only on the slow path.
+std::string PressureNote()
+{
+    std::string note;
+    for (char const* resource : {"cpu", "memory", "io"})
+    {
+        std::ifstream file(std::string("/proc/pressure/") + resource);
+        std::string kind;
+        std::string average;
+        if (file >> kind >> average && kind == "some" && average.rfind("avg10=", 0) == 0)
+            note += std::string(" psi_") + resource + "=" + average.substr(6);
+    }
+    return note;
+}
+}  // namespace
+
 void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
 {
     Player* bot = botAI->GetBot();
@@ -2256,6 +2286,18 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
         {
             if (bot->GetVehicle())
                 bot->ExitVehicle();
+            // The quest being worked, read before the reset forgets it: new-rpg's own, or the quest lease's.
+            uint32 stuckQuest = 0;
+            if (auto const* doing = std::get_if<NewRpgInfo::DoQuest>(&botAI->rpgInfo.data))
+                stuckQuest = doing->questId;
+            CompanionLease::Info const lease = CompanionLease::Current(low);
+            if (!stuckQuest && lease.active && lease.owner.rfind("quest:", 0) == 0)
+                stuckQuest = static_cast<uint32>(std::strtoul(lease.owner.c_str() + 6, nullptr, 10));
+            if (stuckQuest)
+            {
+                CompanionQuest::NoteStuck(low, stuckQuest);
+                LOG_INFO("playerbots", "Companion {}: idle-unstuck skips quest {} for 6h", bot->GetName(), stuckQuest);
+            }
             bot->GetMotionMaster()->Clear();
             bot->StopMoving();
             botAI->rpgInfo.ChangeToIdle();
@@ -2306,9 +2348,9 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
     uint32 const s4 = getMSTime();
     uint32 const tot = getMSTimeDiff(s0, s4);
     if (tot >= 200)
-        LOG_WARN("playerbots", "[SlowTickBot] {} total={}ms lease={}ms combat={}ms duty={}ms quest={}ms",
+        LOG_WARN("playerbots", "[SlowTickBot] {} total={}ms lease={}ms combat={}ms duty={}ms quest={}ms{}",
                  bot->GetName(), tot, getMSTimeDiff(s0, s1), getMSTimeDiff(s1, s2), getMSTimeDiff(s2, s3),
-                 getMSTimeDiff(s3, s4));
+                 getMSTimeDiff(s3, s4), PressureNote());
 }
 
 void CompanionBotMgr::EnsureClassSpells(Player* player)

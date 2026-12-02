@@ -323,10 +323,11 @@ std::string BuildWorkOrderUpdateSql(CompanionWorkOrderLogic::ActionResult const&
             "UPDATE companion_work_orders SET crafter_guid = {}, crafter_name = '{}', attempt_id = {}, "
             "produced_qty = {}, transferred_qty = {}, received_qty = {}, delivery_tab = {}, status = '{}', "
             "revision = {}, updated_at = {} "
-            "WHERE id = {} AND status = 'open' AND crafter_guid = 0 AND revision = {}",
+            // A materials order is inserted open and already naming its holder.
+            "WHERE id = {} AND status = 'open' AND (crafter_guid = 0 OR crafter_guid = {}) AND revision = {}",
             wo.crafterGuid, SqlEsc(wo.crafterName), wo.attemptId, wo.producedQty, wo.transferredQty,
             wo.receivedQty, static_cast<uint32>(wo.deliveryTab), SqlEsc(wo.status), wo.revision, nowSec,
-            wo.id, res.expectedRevision);
+            wo.id, wo.crafterGuid, res.expectedRevision);
     }
     return Acore::StringFormat(
         "UPDATE companion_work_orders SET produced_qty = {}, transferred_qty = {}, received_qty = {}, "
@@ -709,7 +710,12 @@ void CompanionLife::ReloadAll()
             } while (res->NextRow());
         };
         loadQuery("`status` IN ('open', 'claimed')", "");
-        loadQuery("`status` NOT IN ('open', 'claimed')", "LIMIT 25");
+        loadQuery("`status` NOT IN ('open', 'claimed') AND `story` NOT LIKE '%[Gear]%' AND "
+                  "`story` NOT LIKE '%[Mats]%'", "LIMIT 25");
+        // Delivered gear and materials stay reserved for their requester for 48 hours, however many orders finish
+        // after them.
+        loadQuery("`status` = 'delivered' AND (`story` LIKE '%[Gear]%' OR `story` LIKE '%[Mats]%') AND "
+                  "`updated_at` > UNIX_TIMESTAMP() - 172800", "");
     }
 
     uint32 const now = NowSec();
@@ -1142,6 +1148,90 @@ void CompanionLife::OnCraftMade(Player* bot, uint32 itemEntry, std::string const
                      "[GuildLife] Work order #{} production recorded: {} crafted {} +{} ({}/{}) attempt={} rev={} status={}",
                      res.orderId, bot->GetName(), name, res.creditedQty, res.order.producedQty, res.order.quantity,
                      res.attemptId, res.newRevision, res.reason);
+    }
+}
+
+uint32 CompanionLife::GearCraftRemaining(uint32 crafterGuid, uint32 itemEntry)
+{
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !crafterGuid || !itemEntry)
+        return 0;
+    // An item that cannot be handed over can never be credited: crafting it would repeat until the order expired.
+    if (!IsGuildBankTransferable(sObjectMgr->GetItemTemplate(itemEntry)))
+        return 0;
+    uint32 const guildId = sCharacterCache->GetCharacterGuildIdByGuid(
+        ObjectGuid::Create<HighGuid::Player>(crafterGuid));
+    auto sameGuild = [guildId](uint32 requester)
+    {
+        return guildId && sCharacterCache->GetCharacterGuildIdByGuid(
+                              ObjectGuid::Create<HighGuid::Player>(requester)) == guildId;
+    };
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    return gOrderTracker.GearCraftRemaining(crafterGuid, itemEntry, sameGuild);
+}
+
+bool CompanionLife::GearForRequester(uint32 requesterGuid, uint32 itemEntry)
+{
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !requesterGuid || !itemEntry)
+        return false;
+    uint32 const now = NowSec();
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    return gOrderTracker.GearForRequester(requesterGuid, itemEntry, now);
+}
+
+std::vector<CompanionLife::MatsNeed> CompanionLife::MatsNeeds(uint32 holderGuid)
+{
+    std::vector<MatsNeed> out;
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !holderGuid)
+        return out;
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    for (auto const& need : gOrderTracker.MatsNeeds(holderGuid))
+        out.push_back({need.orderId, need.itemEntry, need.quantity, need.requesterGuid});
+    return out;
+}
+
+uint32 CompanionLife::PromisedQty(uint32 holderGuid, uint32 itemEntry)
+{
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    return gOrderTracker.PromisedQty(holderGuid, itemEntry);
+}
+
+bool CompanionLife::WantsMats(uint32 holderGuid, uint32 itemEntry)
+{
+    for (MatsNeed const& need : MatsNeeds(holderGuid))
+        if (need.itemEntry == itemEntry)
+            return true;
+    return false;
+}
+
+void CompanionLife::CreditHeldMaterials(Player* bot, MatsNeed const& need, uint32 count, uint64 callbackEventId)
+{
+    if (!bot || !count || !sCompanionBotMgr.IsCompanion(bot))
+        return;
+    uint32 const low = bot->GetGUID().GetCounter();
+    uint32 const now = NowSec();
+    bool const transferable = IsGuildBankTransferable(sObjectMgr->GetItemTemplate(need.itemEntry));
+    Guild* guild = bot->GetGuildId() ? sGuildMgr->GetGuildById(bot->GetGuildId()) : nullptr;
+    auto recipientInSameGuild = [guild](uint32 reqGuid) -> bool {
+        return guild && reqGuid && guild->GetMember(ObjectGuid::Create<HighGuid::Player>(reqGuid)) != nullptr;
+    };
+    CompanionWorkOrderLogic::ActionResult res;
+    {
+        std::lock_guard<std::mutex> lock(gLifeMutex);
+        if (!WarnIfMissingVerificationSchema(gOrderVerificationCols))
+            return;
+        res = gOrderTracker.RecordProduction(low, bot->GetName(), need.itemEntry, count, need.orderId, transferable,
+                                             recipientInSameGuild, callbackEventId, now);
+    }
+    if (res.stateChanged)
+    {
+        PersistWorkOrderTransitionSync(res, now);
+        if (ConfirmWorkOrderRowFromDb(res, low))
+            LOG_INFO("playerbots", "[GuildLife] Work order #{} materials ready: {} holds item {} +{} ({}/{})",
+                     res.orderId, bot->GetName(), need.itemEntry, res.creditedQty, res.order.producedQty,
+                     res.order.quantity);
     }
 }
 
