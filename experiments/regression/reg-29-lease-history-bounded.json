@@ -1,0 +1,91 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "quest",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "[NOT EXECUTED - definition only, no result exists] Issue #29. Three failures hold a destination six hours or until two levels gained; a success clears the count; history does not grow without bound.",
+  "expected_outcomes": [
+    {
+      "event": "destination_held",
+      "id": "held"
+    },
+    {
+      "event": "destination_retried_after_hold",
+      "id": "retried"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 12,
+        "name": "Synth-Quester",
+        "role": "quester",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "lease_history_over_cap",
+      "id": "bounded",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Quester",
+      "role": "quester"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Synthetic characters only; no live realm",
+      "id": "fixture"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "reg-29-lease-history-bounded",
+  "seed": 3905,
+  "spec_version": 1,
+  "title": "Lease history resets on success and stays bounded"
+}
