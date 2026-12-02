@@ -13,8 +13,13 @@ from .executors import NativeExecutor, SyntheticExecutor
 from .ingest import ingest_capture
 from .runner import run_scenario
 from .spec import SpecError, load_scenario, load_suite
+from .telemetry import dump_capture, fetch_telemetry, readiness
 
 EXECUTORS = {"synthetic": SyntheticExecutor, "native": NativeExecutor}
+
+
+def _executor(name: str, capture_dir: str | None = None):
+    return NativeExecutor(capture_dir) if name == "native" else EXECUTORS[name]()
 
 
 def _profile(path: str | None, label: str) -> dict:
@@ -42,16 +47,30 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--executor", choices=sorted(EXECUTORS), default="synthetic")
     r.add_argument("--profile")
     r.add_argument("--out", help="write an evidence bundle under this directory")
+    r.add_argument("--capture-dir", help="native executor: exported capture (telemetry.jsonl, optional benchmark.json, capture.json)")
     s = sub.add_parser("suite", help="run every scenario in a directory")
     s.add_argument("dir")
     s.add_argument("--executor", choices=sorted(EXECUTORS), default="synthetic")
     s.add_argument("--out")
+    s.add_argument("--capture-dir", help="native executor: parent folder with one sub-folder per scenario_id")
     c = sub.add_parser("compare", help="baseline vs candidate over repeated seeds")
     c.add_argument("scenario")
     c.add_argument("--baseline-profile")
     c.add_argument("--candidate-profile", required=True)
     c.add_argument("--n", type=int, default=5)
     c.add_argument("--executor", choices=sorted(EXECUTORS), default="synthetic")
+    cc = sub.add_parser("compare-captures", help="baseline vs candidate from exported native captures (one folder per attempt)")
+    cc.add_argument("scenario")
+    cc.add_argument("--baseline", nargs="+", required=True)
+    cc.add_argument("--candidate", nargs="+", required=True)
+    ex = sub.add_parser("export-telemetry", help="read one attempt from the companion_telemetry_* tables (read-only SELECTs)")
+    ex.add_argument("--scenario-id", required=True)
+    ex.add_argument("--attempt", type=int, required=True)
+    ex.add_argument("--out", required=True)
+    ex.add_argument("--benchmark", help="optional hearthcore.benchmark artifact to store beside the telemetry")
+    ex.add_argument("--revision", action="append", default=[], metavar="KEY=SHA", help="core_sha/hearthcore_sha/mod_playerbots_sha provenance")
+    st = sub.add_parser("suites", help="list native suites and whether the current hooks can run each (static, no server)")
+    st.add_argument("--file", default=str(Path(__file__).resolve().parents[2] / "experiments" / "native" / "suites.json"))
     g = sub.add_parser("ingest", help="classify an ACTUAL capture (benchmark artifact + events.jsonl)")
     g.add_argument("scenario")
     g.add_argument("--benchmark", required=True)
@@ -70,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if a.cmd == "run":
             sc = load_scenario(a.scenario)
-            res = run_scenario(sc, EXECUTORS[a.executor](), profile=_profile(a.profile, "run"))
+            res = run_scenario(sc, _executor(a.executor, a.capture_dir), profile=_profile(a.profile, "run"))
             if a.out:
                 res["bundle"] = str(write_bundle(res, sc, a.out))
             _print({**_brief(res), "bundle": res.get("bundle")})
@@ -78,7 +97,8 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "suite":
             rows, rc = [], 0
             for sc in load_suite(a.dir):
-                res = run_scenario(sc, EXECUTORS[a.executor](), profile=_profile(None, "suite"))
+                cdir = str(Path(a.capture_dir) / sc["scenario_id"]) if a.capture_dir else None
+                res = run_scenario(sc, _executor(a.executor, cdir), profile=_profile(None, "suite"))
                 if a.out:
                     write_bundle(res, sc, a.out)
                 rows.append(_brief(res))
@@ -93,6 +113,37 @@ def main(argv: list[str] | None = None) -> int:
             base = [run_scenario(sc, ex, profile=bp, seed_offset=i) for i in range(a.n)]
             cand = [run_scenario(sc, ex, profile=cp, seed_offset=i) for i in range(a.n)]
             _print(compare_runs(base, cand))
+            return 0
+        if a.cmd == "compare-captures":
+            sc = load_scenario(a.scenario)
+            bp, cp = _profile(None, "baseline"), _profile(None, "candidate")
+            base = [run_scenario(sc, NativeExecutor(d), profile=bp, seed_offset=i) for i, d in enumerate(a.baseline)]
+            cand = [run_scenario(sc, NativeExecutor(d), profile=cp, seed_offset=i) for i, d in enumerate(a.candidate)]
+            out = compare_runs(base, cand)
+            out["guard_exit"] = {"ok": 0, "warn": 0, "inconclusive": 3, "block": 4}[out["guard"]["status"]]
+            _print(out)
+            return out["guard_exit"]
+        if a.cmd == "export-telemetry":
+            from ..bridge import run_sql  # lazy: only this command talks to a database
+            cap = fetch_telemetry(a.scenario_id, a.attempt, lambda q: run_sql(q))
+            cap["meta"].update(dict(kv.split("=", 1) for kv in a.revision if "=" in kv))
+            if a.benchmark:
+                cap["benchmark"] = json.loads(Path(a.benchmark).read_text())
+            if not cap["rows"]:
+                print("error: no telemetry rows for that scenario and attempt", file=sys.stderr)
+                return 1
+            _print({"exported": str(dump_capture(cap, a.out)), "rows": len(cap["rows"]), "counters": len(cap["counters"])})
+            return 0
+        if a.cmd == "suites":
+            doc = json.loads(Path(a.file).read_text())
+            sdir = Path(a.file).parent / "scenarios"
+            ready = {sc["scenario_id"]: readiness(sc) for sc in load_suite(sdir)}
+            rows = [{"suite": s["id"], "scenarios": [ready[x] for x in s["scenarios"]]} for s in doc["suites"]]
+            rows += [{"suite": f"regression-#{r['issue']}", "scenarios": [ready[r["scenario"]]]} for r in doc["regressions"]]
+            for r in rows:
+                r["runnable"] = all(x["runnable"] for x in r["scenarios"])
+                r["missing_hooks"] = sorted({m for x in r["scenarios"] for m in x["missing_hooks"]})
+            _print({"suites": rows, "runnable": sum(r["runnable"] for r in rows), "blocked": sum(not r["runnable"] for r in rows)})
             return 0
         if a.cmd == "ingest":
             sc = load_scenario(a.scenario)

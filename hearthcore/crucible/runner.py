@@ -7,9 +7,10 @@ from typing import Any
 from ..benchmark import _git_sha, build_benchmark_artifact
 from ..core import ROOT
 from . import OUTCOMES, SYNTHETIC_BANNER
-from .checks import evaluate_expected, evaluate_invariants, evaluate_metrics
+from .checks import evaluate_counters, evaluate_expected, evaluate_invariants, evaluate_metrics
 from .executors import REF_TS, ExecResult, Executor
-from .spec import SpecError, scenario_sha256, validate_scenario
+from .spec import PERF_METRICS, SpecError, scenario_sha256, validate_scenario
+from .telemetry import derive_metrics
 
 SEVERITY = ["success", "legitimate_gameplay_failure", "missing_telemetry", "aborted",
             "unsupported_environment", "infrastructure_failure"]
@@ -35,10 +36,20 @@ def classify(scenario: dict, ex: ExecResult, executor: Executor, env_problems: l
     timed_out = ex.duration_sec > float(scenario["max_duration_sec"])
     if ex.status == "aborted":
         return "aborted", ex.reasons
+    tel = ex.telemetry
+    if tel and tel.get("unsupported"):
+        return "unsupported_environment", ["native build cannot emit required events: " + ", ".join(tel["unsupported"])]
+    if tel and tel.get("problems"):
+        return "missing_telemetry", ["telemetry stream: " + p for p in tel["problems"]]
     missing = [m["name"] for m in metrics_eval if m["required"] and m["value"] is None]
-    if artifact is None or artifact.get("telemetry_status") != "ok" or missing:
+    # A telemetry-only native capture has no benchmark artifact; that is fine unless a cost metric is required.
+    cost_required = any(m["required"] and m["name"] in PERF_METRICS for m in metrics_eval)
+    if (artifact is None and cost_required) or (artifact is not None and artifact.get("telemetry_status") != "ok") or missing:
         return "missing_telemetry", [f"missing required metric: {n}" for n in missing] or ["telemetry not ok"]
     reasons: list[str] = []
+    skipped = [x for x in list(invariants) + list(expected) if x.get("missing_input")]
+    if skipped:
+        return "missing_telemetry", [f"scenario procedure not followed: {x['missing_input']} ({x['id']})" for x in skipped]
     bad_inv = [i for i in invariants if not i["ok"]]
     bad_exp = [e for e in expected if not e["met"]]
     bad_met = [m for m in metrics_eval if m["ok"] is False]
@@ -64,7 +75,10 @@ def _run_point(scenario, executor, profile, seed, point, now_ts_override=None) -
     events = [e for e in ex.events if e["t"] <= float(scenario["max_duration_sec"])]
     artifact = None
     metrics: dict[str, Any] = {}
-    if ex.status == "completed":
+    if ex.status == "completed" and ex.artifact is not None:
+        artifact = ex.artifact
+        metrics = {**artifact.get("metrics", {})}
+    elif ex.status == "completed" and executor.synthetic:
         artifact = build_benchmark_artifact(
             scenario=scenario["scenario_id"], samples=ex.samples, correctness={},
             hearthcore_sha=profile.get("hearthcore_sha") or _git_sha(ROOT),
@@ -73,7 +87,11 @@ def _run_point(scenario, executor, profile, seed, point, now_ts_override=None) -
             run_info={"duration_sec": ex.duration_sec},
         )
         metrics = {**artifact["metrics"]}
+    if ex.status == "completed":
+        metrics.update({k: v for k, v in derive_metrics(events, ex.counters, duration_sec=ex.duration_sec).items()
+                        if v is not None})
     expected = evaluate_expected(scenario["expected_outcomes"], events)
+    expected += evaluate_counters(scenario.get("expected_counters", []), ex.counters)
     invariants = evaluate_invariants(scenario["invariants"], events)
     metrics_eval = evaluate_metrics(scenario["metrics"], metrics)
     cls, reasons = classify(scenario, ex, executor, [] if not problems else problems,
@@ -82,7 +100,9 @@ def _run_point(scenario, executor, profile, seed, point, now_ts_override=None) -
         "point": point, "seed": seed, "classification": cls, "reasons": reasons,
         "executor_status": ex.status, "duration_sec": ex.duration_sec, "events": events,
         "expected": expected, "invariants": invariants, "metrics": metrics_eval,
-        "benchmark_artifact": artifact,
+        "benchmark_artifact": artifact, "telemetry": ex.telemetry,
+        "counters": [{"guid": g, "key": k, "value": v} for (g, k), v in sorted((ex.counters or {}).items())],
+        "capture_meta": ex.meta,
     }
 
 
@@ -98,11 +118,11 @@ def run_scenario(scenario: dict[str, Any], executor: Executor, *, profile: dict[
     results = [_run_point(scenario, executor, profile, seed, p) for p in points]
     overall = worst([r["classification"] for r in results])
     assert overall in OUTCOMES
-    run_id = hashlib.sha256(f"{sha}|{profile.get('label')}|{seed}|{executor.name}".encode()).hexdigest()[:16]
+    run_id = hashlib.sha256(f"{sha}|{profile.get('label')}|{seed}|{executor.name}|{getattr(executor, 'identity', '')}".encode()).hexdigest()[:16]
     return {
         "run_id": run_id, "scenario_id": scenario["scenario_id"], "scenario_sha256": sha,
         "executor": executor.name, "synthetic": executor.synthetic,
-        "banner": SYNTHETIC_BANNER if executor.synthetic else "ACTUAL EXECUTION (see executor and bundle)",
+        "banner": SYNTHETIC_BANNER if executor.synthetic else getattr(executor, "banner", "ACTUAL EXECUTION (see executor and bundle)"),
         "build": {"label": profile.get("label", "baseline"), "hearthcore_sha": profile.get("hearthcore_sha") or _git_sha(ROOT),
                   "required_revision": scenario["requires"]["server_revision"]},
         "seed": seed, "classification": overall,

@@ -1,0 +1,181 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "dungeon",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A wipe is forced inside the instance. The party must recover or disband within bounds and must not wipe again.",
+  "expected_outcomes": [
+    {
+      "event": "party_wipe",
+      "id": "wiped",
+      "window": {
+        "end_mark": "recovered",
+        "start_mark": "force_wipe"
+      }
+    },
+    {
+      "event": "activity_completed",
+      "id": "recovered",
+      "window": {
+        "start_mark": "force_wipe"
+      }
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 18,
+        "name": "Stage-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 18,
+        "name": "Stage-Heal",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 18,
+        "name": "Stage-Dps1",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 18,
+        "name": "Stage-Dps2",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "hunter",
+        "level": 18,
+        "name": "Stage-Dps3",
+        "role": "damage",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "party_wipe",
+      "id": "single_wipe",
+      "max": 1,
+      "type": "event_max_count"
+    },
+    {
+      "event": "party_wipe",
+      "id": "wipe_has_ids",
+      "type": "event_absent",
+      "where": {
+        "group_id": 0
+      }
+    }
+  ],
+  "max_duration_sec": 3600,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-party-wipe-recovery 1",
+      "Enter Deadmines with the party",
+      ".companion telemetry mark force_wipe",
+      "GM kills all five bots inside the instance",
+      "Wait for recovery or disband",
+      ".companion telemetry mark recovered",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "party_wipe",
+      "bot_death",
+      "activity_completed",
+      "scenario_mark",
+      "dungeon_entered"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Stage-Heal",
+      "role": "healer"
+    },
+    {
+      "character": "Stage-Dps1",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps2",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps3",
+      "role": "damage"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-party-wipe-recovery <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-party-wipe-recovery",
+  "seed": 4558,
+  "spec_version": 1,
+  "title": "Party wipe and bounded recovery"
+}
