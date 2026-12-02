@@ -440,8 +440,8 @@ class Issue27WorkOrderVerificationTests(unittest.TestCase):
         self.assertIn("MarkProposalCompleted", on_bank_tail)
 
         # MarkProposalCompleted & ReloadProposals guard against overwriting completed/expired proposals.
-        self.assertIn("AND status IN ('accepted', 'executing') AND expires_at > {}", brain_cpp)
-        self.assertIn("gCompletedPropIds.Contains(propId)", brain_cpp)
+        self.assertIn("AND status IN ('proposed', 'accepted', 'executing') AND expires_at > {}", brain_cpp)
+        self.assertIn("gTerminalPropIds.Contains(propId)", brain_cpp)
         # CompanionCraftStrategy refreshes productBefore and passes producedDelta + callback ID.
         self.assertIn("CompanionLife::OnCraftMade(bot, r.product, \"\", r.skillId, producedDelta, cbId)", craft_strat)
         self.assertIn("run.productBefore = made;", craft_strat)
