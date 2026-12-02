@@ -55,7 +55,8 @@ public:
     {
         KEEP,
         BANK,
-        SELL
+        SELL,
+        STASH   // store in the companion's own bank (kept in the bags until it can)
     };
 
     // Hearthstone item entry (item_template 6948). Always KEEP: never sold, banked or destroyed by a companion.
@@ -86,6 +87,9 @@ public:
     static uint32 BankMaxStacks();
     // Any thread. AiPlayerbot.Companion.Duty.SearchRange: yards searched for duty targets (default 300).
     static float SearchRange();
+
+    // Crafting supplies (trade goods, gems, reagents): surplus goes to the personal bank.
+    static bool IsStorableSupply(ItemTemplate const* proto);
 
     // Guild bank mat policy: true for standard WotLK 1-450 profession leveling-guide materials.
     static bool IsLevelingGuideMat(uint32 entry);

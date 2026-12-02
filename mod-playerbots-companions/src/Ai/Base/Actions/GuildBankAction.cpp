@@ -24,9 +24,12 @@
 #include "ItemTemplate.h"
 #include "ItemUsageValue.h"
 #include "Log.h"
+#include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
+#include "PlayerbotOperation.h"
+#include "PlayerbotWorldThreadProcessor.h"
 #include "Spell.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
@@ -268,6 +271,55 @@ uint32 HunterAmmoSubclass(Player* bot)
     }
 }
 
+uint32 TaxKeepGold() { return sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 50, false); }
+
+// Guild money is shared state, so the deposit runs on the world thread.
+class CompanionTaxOperation : public PlayerbotOperation
+{
+public:
+    CompanionTaxOperation(ObjectGuid bot) : _bot(bot) {}
+
+    bool Execute() override
+    {
+        Player* bot = ObjectAccessor::FindPlayer(_bot);
+        Guild* guild = bot && bot->GetGuildId() ? sGuildMgr->GetGuildById(bot->GetGuildId()) : nullptr;
+        if (!guild)
+            return false;
+        uint32 const due = CompanionBankPickup::TaxDue(bot->GetMoney(), TaxKeepGold());
+        if (!due)
+            return true;
+        uint32 const before = bot->GetMoney();
+        guild->HandleMemberDepositMoney(bot->GetSession(), due);
+        uint32 const paid = before > bot->GetMoney() ? before - bot->GetMoney() : 0;
+        if (paid)
+        {
+            CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "tax", 0, paid, -1, "guild tax (copper)");
+            LOG_INFO("playerbots", "[Companion] {} paid guild tax {} copper (keeps {} gold)", bot->GetName(), paid,
+                     TaxKeepGold());
+        }
+        return paid > 0;
+    }
+
+    ObjectGuid GetBotGuid() const override { return _bot; }
+    std::string GetName() const override { return "CompanionTax"; }
+    bool IsValid() const override { return ObjectAccessor::FindPlayer(_bot) != nullptr; }
+
+private:
+    ObjectGuid _bot;
+};
+
+bool HasPersonalBankSpace(Player* bot)
+{
+    for (uint8 slot = BANK_SLOT_ITEM_START; slot < BANK_SLOT_ITEM_END; ++slot)
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            return true;
+    for (uint8 bagSlot = BANK_SLOT_BAG_START; bagSlot < BANK_SLOT_BAG_END; ++bagSlot)
+        if (Bag* bag = bot->GetBagByPos(bagSlot))
+            if (bag->GetFreeSlots())
+                return true;
+    return false;
+}
+
 bool PickupEnabled()
 {
     return sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.Bank.Pickup", true, false);
@@ -500,6 +552,10 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
                      name, count);
     }
 
+    if (botAI->IsCompanion() && CompanionBankPickup::TaxDue(bot->GetMoney(), TaxKeepGold()))
+        PlayerbotWorldThreadProcessor::instance().QueueOperation(
+            std::make_unique<CompanionTaxOperation>(bot->GetGUID()));
+
     // Withdraw: trade goods this bot's professions use, capped at WithdrawCap stacks of each item in the bags. Any tab
     // the bot may view; never an entry deposited in this visit.
     uint64 const capStacks = CompanionBrain::WithdrawCapStacks();
@@ -585,7 +641,9 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
 
     // Auto-organize guild bank (merge split stacks, sort Tab 0 mats vs Tab 1 consumables/recipes/gear, and pull
     // non-whitelisted clutter into free bag slots so the bot vendors it on its next sell visit).
-    if (sPlayerbotAIConfig.companionBankAutoOrganize)
+    if (sPlayerbotAIConfig.companionBankAutoOrganize &&
+        CompanionBankPickup::IsClearer(
+            sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Bank.Clearer", "", false), bot->GetName()))
         OrganizeCompanionBank(false);
 
     // The bank changed: the snapshot is stale until the next refresh.
@@ -720,8 +778,9 @@ bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint3
             }
             if (!unwanted)
                 continue;
-            // Only pull items that a vendor will actually buy (or if force, clear unsellable junk too if needed).
-            if (proto->SellPrice == 0 && !force)
+            // Surplus is stored, never sold: only crafting supplies leave the guild bank, and only while the clearer's
+            // own bank has room for them.
+            if (!CompanionBrain::IsStorableSupply(proto) || !HasPersonalBankSpace(bot))
                 continue;
             if (bot->GetFreeInventorySpace() <= 2)
                 break;
@@ -738,10 +797,10 @@ bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint3
             {
                 uint32 const movedCount = haveAfter - haveBefore;
                 LOG_INFO("playerbots",
-                         "[Companion] {} bank organize: pulled junk {} x{} from tab {} slot {} for vendoring",
+                         "[Companion] {} bank organize: pulled surplus {} x{} from tab {} slot {} for storage",
                          bot->GetName(), proto->Name1, movedCount, static_cast<uint32>(tab), static_cast<uint32>(slot));
                 CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "withdraw", cell.entry, movedCount, tab,
-                                            "organize-sell");
+                                            "organize-store");
                 cell.entry = 0;
                 cell.count = 0;
                 ++purged;

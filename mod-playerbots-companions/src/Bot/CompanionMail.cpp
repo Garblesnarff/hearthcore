@@ -32,8 +32,9 @@
 
 namespace
 {
-constexpr float SEND_NEED = 85.0f;
-constexpr float COLLECT_NEED = 75.0f;
+// Above a craft session (about 110) plus the switch margin: a mailbox visit is short and has its own retry delay.
+constexpr float SEND_NEED = 140.0f;
+constexpr float COLLECT_NEED = 140.0f;
 constexpr uint32 RETRY_SECONDS = 600;          // after a visit, so a refused move cannot loop
 constexpr uint32 MAX_TAKEN_PER_VISIT = 12;
 constexpr uint32 MIN_FREE_SLOTS = 2;

@@ -8,6 +8,7 @@
 #define PLAYERBOTS_COMPANION_BANK_PICKUP_LOGIC_H
 
 #include <cstdint>
+#include <string_view>
 
 // Pure rules for what a companion takes from the guild bank, and what the organizer may never pull out to vendor.
 // No AzerothCore headers, so a standalone C++17 test compiles it. Numbers are the 3.3.5a item_template values.
@@ -106,6 +107,30 @@ inline Kind Decide(Candidate const& c)
     if (c.itemClass == CLASS_WEAPON || c.itemClass == CLASS_ARMOR)
         return c.isUpgrade && c.equipAllowed ? Kind::Gear : Kind::None;
     return Kind::None;
+}
+
+// Guild tax: a companion hands the guild bank whatever it holds above keepGold, in lumps of at least 1 gold.
+// keepGold 0 turns the tax off. Amounts in copper.
+inline constexpr std::uint32_t COPPER_PER_GOLD = 10000;
+inline constexpr std::uint32_t TAX_VISIT_GOLD = 10;   // this much due is a reason to visit the bank
+inline std::uint32_t TaxDue(std::uint32_t money, std::uint32_t keepGold)
+{
+    std::uint64_t const keep = static_cast<std::uint64_t>(keepGold) * COPPER_PER_GOLD;
+    if (!keepGold || money < keep + COPPER_PER_GOLD)
+        return 0;
+    return static_cast<std::uint32_t>(money - keep);
+}
+
+// Who clears the guild bank (merge, sort, sell surplus): the named companion, or any companion when none is named.
+inline bool IsClearer(std::string_view clearer, std::string_view bot) { return clearer.empty() || clearer == bot; }
+
+// Personal bank storage. Surplus crafting supplies are stored, never sold; they come back out when the guild bank
+// has less than one stack, or the owner is short of a reagent of its own recipes.
+inline bool StashComesBack(std::uint32_t guildStock, std::uint32_t maxStack, bool ownReagent, std::uint32_t carried)
+{
+    if (carried >= maxStack)
+        return false;
+    return ownReagent ? carried == 0 : guildStock < maxStack;
 }
 
 // How many items of one bank stack to take, once Decide chose a kind.

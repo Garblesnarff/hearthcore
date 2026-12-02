@@ -27,6 +27,8 @@
 #include "CompanionBankPickupLogic.h"
 #include "CompanionRepairLogic.h"
 #include "CompanionBrain.h"
+#include "Config.h"
+#include "CompanionClassStrategy.h"
 #include "CompanionCraft.h"
 #include "CompanionLease.h"
 #include "CompanionTransport.h"
@@ -59,7 +61,7 @@
 
 namespace
 {
-constexpr float PICKUP_BANK_NEED = 60.0f;
+constexpr float PICKUP_BANK_NEED = 75.0f;   // reaches a guild bank about 500 yards away
 using DutyKind = CompanionBotMgr::DutySpotKind;
 
 // Trainers checked, nearest first, for a far TRAIN candidate and in range. Profession trainers (Cooking, Fishing, First
@@ -386,6 +388,12 @@ bool FirstLog(uint32 low, bool DutyState::*flag)
     return true;
 }
 
+bool IsBankClearer(Player* bot)
+{
+    return CompanionBankPickup::IsClearer(
+        sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Bank.Clearer", "", false), bot->GetName());
+}
+
 // The guild bank duty needs a snapshot and a tab with deposit rights that has a free slot.
 bool BankReady(Player* bot, uint32 low)
 {
@@ -425,14 +433,15 @@ bool BankReady(Player* bot, uint32 low)
     }
     // Break full-bank deadlock: when AutoOrganize is on and the bot has bag space to pull non-whitelisted clutter
     // from viewable bank tabs for vendoring, keep BANK duty active so the bank self-cleans.
-    if (sPlayerbotAIConfig.companionBankAutoOrganize && hasViewRights && bot->GetFreeInventorySpace() >= 3)
+    if (sPlayerbotAIConfig.companionBankAutoOrganize && IsBankClearer(bot) && hasViewRights &&
+        bot->GetFreeInventorySpace() >= 3)
     {
         for (CompanionDuty::BankSlot const& s : slots)
         {
             if (!guild->MemberHasTabRights(bot->GetGUID(), s.tab, GUILD_BANK_RIGHT_VIEW_TAB))
                 continue;
             ItemTemplate const* proto = sObjectMgr->GetItemTemplate(s.entry);
-            if (proto && proto->SellPrice > 0 && !CompanionBrain::IsBankWantedItem(proto) &&
+            if (proto && CompanionBrain::IsStorableSupply(proto) && !CompanionBrain::IsBankWantedItem(proto) &&
                 !CompanionBankPickup::NeverPurge(proto->Class, proto->Quality, proto->TotemCategory != 0))
                 return true;
         }
@@ -606,6 +615,152 @@ void TryBuyHunterAmmo(Player* bot, Creature* vendor)
                  proto ? proto->Name1 : "ammo", bought, vendor->GetName(), haveAmmo);
         CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "buy", bestItem, bought, -1, "hunter ammo");
     }
+}
+
+constexpr float CONSUMABLE_BANK_NEED = 75.0f;
+constexpr uint32 CONSUMABLE_RETRY_SECONDS = 1800;
+std::mutex gConsumableMutex;
+std::unordered_map<uint32, uint32> gNextConsumableSec;   // bot low guid -> earliest next visit for buffs
+
+bool ConsumableWaiting(Player* bot)
+{
+    uint32 const guildId = bot->GetGuildId();
+    if (!guildId)
+        return false;
+    bool waiting = false;
+    for (auto const& [entry, wanted] : CompanionClass::WantedConsumables(bot))
+        if (wanted && !bot->HasItemCount(entry, 1) && CompanionDuty::BankStock(guildId, entry) > 0)
+            waiting = true;
+    if (!waiting)
+        return false;
+    std::lock_guard<std::mutex> lock(gConsumableMutex);
+    auto it = gNextConsumableSec.find(bot->GetGUID().GetCounter());
+    return it == gNextConsumableSec.end() || NowSec() >= it->second;
+}
+
+void NoteBankVisit(Player* bot)
+{
+    std::lock_guard<std::mutex> lock(gConsumableMutex);
+    gNextConsumableSec[bot->GetGUID().GetCounter()] = NowSec() + CONSUMABLE_RETRY_SECONDS;
+}
+
+constexpr float STASH_NEED = 80.0f;
+constexpr uint32 STASH_RETRY_SECONDS = 900;
+std::mutex gStashMutex;
+std::unordered_map<uint32, uint32> gNextStashSec;   // bot low guid -> earliest next STASH need, game seconds
+
+// Items in the bank slots and bank bags of the bot.
+std::vector<Item*> PersonalBankItems(Player* bot)
+{
+    std::vector<Item*> items;
+    for (uint8 slot = BANK_SLOT_ITEM_START; slot < BANK_SLOT_ITEM_END; ++slot)
+        if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            items.push_back(item);
+    for (uint8 bagSlot = BANK_SLOT_BAG_START; bagSlot < BANK_SLOT_BAG_END; ++bagSlot)
+        if (Bag* bag = bot->GetBagByPos(bagSlot))
+            for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+                if (Item* item = bag->GetItemByPos(static_cast<uint8>(i)))
+                    items.push_back(item);
+    return items;
+}
+
+bool CanStore(Player* bot, Item* item)
+{
+    ItemPosCountVec dest;
+    return bot->CanBankItem(NULL_BAG, NULL_SLOT, dest, item, false) == EQUIP_ERR_OK;
+}
+
+bool ShouldTakeBack(PlayerbotAI* botAI, Item* item)
+{
+    Player* bot = botAI->GetBot();
+    ItemTemplate const* proto = item->GetTemplate();
+    if (!proto || !CompanionBrain::IsStorableSupply(proto))
+        return false;
+    uint32 const guildId = bot->GetGuildId();
+    // Only what would then be used or deposited: an item that would be stored again straight away stays put.
+    CompanionBrain::ItemClass const cls = CompanionBrain::ClassifyItem(botAI, item);
+    if (cls != CompanionBrain::ItemClass::KEEP && cls != CompanionBrain::ItemClass::BANK)
+        return false;
+    return CompanionBankPickup::StashComesBack(
+        guildId ? static_cast<uint32>(CompanionDuty::BankStock(guildId, proto->ItemId)) : 0,
+        std::max<uint32>(1, proto->GetMaxStackSize()), CompanionCraft::IsKnownReagent(bot, proto->ItemId),
+        bot->GetItemCount(proto->ItemId, false));
+}
+
+// Something to store that fits, or something stored that is needed again.
+bool StashWaiting(PlayerbotAI* botAI, std::vector<Item*> const& bagItems)
+{
+    Player* bot = botAI->GetBot();
+    {
+        std::lock_guard<std::mutex> lock(gStashMutex);
+        auto it = gNextStashSec.find(bot->GetGUID().GetCounter());
+        if (it != gNextStashSec.end() && NowSec() < it->second)
+            return false;
+    }
+    for (Item* item : bagItems)
+        if (CompanionBrain::ClassifyItem(botAI, item) == CompanionBrain::ItemClass::STASH && CanStore(bot, item))
+            return true;
+    if (bot->GetFreeInventorySpace() >= 3)
+        for (Item* item : PersonalBankItems(bot))
+            if (ShouldTakeBack(botAI, item))
+                return true;
+    return false;
+}
+
+// At a banker: take back what is needed, then store the surplus. Only the bot's own items move.
+bool VisitPersonalBank(PlayerbotAI* botAI, Creature* banker)
+{
+    Player* bot = botAI->GetBot();
+    {
+        std::lock_guard<std::mutex> lock(gStashMutex);
+        gNextStashSec[bot->GetGUID().GetCounter()] = NowSec() + STASH_RETRY_SECONDS;
+    }
+    if (!bot->GetNPCIfCanInteractWith(banker->GetGUID(), UNIT_NPC_FLAG_BANKER))
+        return false;
+    std::set<uint32> takenBack;   // never stored again in the same visit
+    uint32 taken = 0;
+    for (Item* item : PersonalBankItems(bot))
+    {
+        if (bot->GetFreeInventorySpace() <= 2 || !ShouldTakeBack(botAI, item))
+            continue;
+        uint32 const entry = item->GetEntry();
+        uint32 const count = item->GetCount();
+        ItemPosCountVec dest;
+        if (bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false) != EQUIP_ERR_OK)
+            continue;
+        bot->RemoveItem(item->GetBagSlot(), item->GetSlot(), true);
+        bot->StoreItem(dest, item, true);
+        bot->ItemAddedQuestCheck(entry, count);
+        takenBack.insert(entry);
+        ++taken;
+        CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "unstash", entry, count, -1, "personal bank");
+    }
+    std::vector<Item*> items;
+    uint32 used = 0;
+    uint32 total = 0;
+    CountBags(bot, items, used, total);
+    std::vector<Item*> surplus;
+    for (Item* item : items)
+        if (!takenBack.count(item->GetEntry()) &&
+            CompanionBrain::ClassifyItem(botAI, item) == CompanionBrain::ItemClass::STASH)
+            surplus.push_back(item);
+    uint32 stored = 0;
+    for (Item* item : surplus)
+    {
+        ItemPosCountVec dest;
+        if (bot->CanBankItem(NULL_BAG, NULL_SLOT, dest, item, false) != EQUIP_ERR_OK)
+            continue;   // personal bank full: it stays in the bags, unsold
+        uint32 const entry = item->GetEntry();
+        uint32 const count = item->GetCount();
+        bot->RemoveItem(item->GetBagSlot(), item->GetSlot(), true);
+        bot->ItemRemovedQuestCheck(entry, count);
+        bot->BankItem(dest, item, true);
+        ++stored;
+        CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "stash", entry, count, -1, "personal bank");
+    }
+    LOG_INFO("playerbots", "[Companion] {} personal bank: stored {} stacks, took back {}", bot->GetName(), stored,
+             taken);
+    return stored || taken;
 }
 
 // Repairs equipped items at a repair NPC. Same calls as RepairAllAction, without the chat line. The cost is the money
@@ -923,7 +1078,8 @@ bool TakeLease(Player* bot, Candidate const& candidate, bool force)
     policy.cooldownOnSuccess =
         !IsSelfRunDuty(candidate.score.name) &&
         (candidate.point.valid || candidate.score.name == "bank" || candidate.score.name == "train") &&
-        candidate.score.name != "mail" && candidate.score.name != "poison";   // these have their own retry delay
+        candidate.score.name != "mail" && candidate.score.name != "poison" &&
+        candidate.score.name != "stash";   // these have their own retry delay
     return CompanionLease::Begin(bot, LeaseOwnerOf(bot->GetGUID().GetCounter(), candidate.score.name), candidate.dest,
                                  0, policy, candidate.score.score, force);
 }
@@ -1099,7 +1255,8 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     float bankNeed = bankOk && bankCount ? std::min(100.0f, bankCount * 5.0f + fullNeed) : 0.0f;
     // If AutoOrganize is on and the guild bank is >= 85% full with purgeable clutter, boost bankNeed so a companion
     // visits the bank to pull junk and vendor it.
-    if (bankOk && bankNeed < 75.0f && sPlayerbotAIConfig.companionBankAutoOrganize && bot->GetFreeInventorySpace() >= 3)
+    if (bankOk && bankNeed < 75.0f && sPlayerbotAIConfig.companionBankAutoOrganize && IsBankClearer(bot) &&
+        bot->GetFreeInventorySpace() >= 3)
     {
         std::vector<CompanionDuty::BankTabUsage> bTabs;
         std::vector<CompanionDuty::BankSlot> bSlots;
@@ -1117,7 +1274,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
                     if (!g || !g->MemberHasTabRights(bot->GetGUID(), s.tab, GUILD_BANK_RIGHT_VIEW_TAB))
                         continue;
                     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(s.entry);
-                    if (proto && proto->SellPrice > 0 && !CompanionBrain::IsBankWantedItem(proto) &&
+                    if (proto && CompanionBrain::IsStorableSupply(proto) && !CompanionBrain::IsBankWantedItem(proto) &&
                         !CompanionBankPickup::NeverPurge(proto->Class, proto->Quality, proto->TotemCategory != 0))
                     {
                         bankNeed = 75.0f;
@@ -1127,6 +1284,18 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
             }
         }
     }
+
+    // Guild tax due is a reason to visit too.
+    if (bankOk && bankNeed < CONSUMABLE_BANK_NEED &&
+        CompanionBankPickup::TaxDue(bot->GetMoney(),
+                                    sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 50,
+                                                                  false)) >=
+            CompanionBankPickup::TAX_VISIT_GOLD * CompanionBankPickup::COPPER_PER_GOLD)
+        bankNeed = CONSUMABLE_BANK_NEED;
+
+    // A buff the companion has run out of and the bank holds is a reason to visit, at most every 30 minutes.
+    if (bankOk && bankNeed < CONSUMABLE_BANK_NEED && ConsumableWaiting(bot))
+        bankNeed = CONSUMABLE_BANK_NEED;
 
     // Use any learnable recipe already carried when idle (stationary & unmounted); then check if the guild bank
     // holds a recipe, bag or gear upgrade worth visiting for.
@@ -1219,6 +1388,14 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     else
         Fill(poison, "poison", 0.0f, poisonW, travelW, nullptr, bot);
 
+    // STASH: store surplus supplies in the personal bank, or take back what is needed.
+    Candidate stash;
+    float const stashW = CompanionBrain::Weight(low, "stash", CompanionBrain::DutyDefault("stash"));
+    if (StashWaiting(botAI, items))
+        FillFar(stash, "stash", STASH_NEED, stashW, travelW, FarPoint(bot, low, DutyKind::Banker, 0.0f), bot);
+    else
+        Fill(stash, "stash", 0.0f, stashW, travelW, nullptr, bot);
+
     bool trainActive = false;
     bool craftActive = false;
     bool fishActive = false;
@@ -1294,7 +1471,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     FillOffer(fish, "fish", fishOffer, fishW, travelW, bot);
     FillOffer(gather, "gather", gatherOffer, gatherW, travelW, bot);
 
-    Candidate* duties[] = {&sell, &repair, &bank, &train, &craft, &fish, &gather, &hearth, &mail, &poison};
+    Candidate* duties[] = {&sell, &repair, &bank, &train, &craft, &fish, &gather, &hearth, &mail, &poison, &stash};
     Candidate* best = nullptr;
     std::vector<Score> scores;
     // Every duty is listed, valid or not (an invalid one has need 0 and travel 0), so "why" shows the full picture.
@@ -1418,6 +1595,8 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     ReportDuty(low, repair, repairNoNeed, activeName, refusedName, activity, margin);
     ReportDuty(low, bank, bankNoNeed, activeName, refusedName, activity, margin);
     ReportDuty(low, train, trainNoNeed, activeName, refusedName, activity, margin);
+    ReportDuty(low, stash, "nothing to store that fits, nothing stored is needed, or visited a banker recently",
+               activeName, refusedName, activity, margin);
     ReportDuty(low, poison, "not a rogue low on poisons, no reachable vendor sells them, or visited one recently",
                activeName, refusedName, activity, margin);
     ReportDuty(low, mail, "no work order to send and no item mail to collect (or visited a mailbox recently)",
@@ -1567,7 +1746,15 @@ bool CompanionDuty::PerformDuty(PlayerbotAI* botAI, std::string const& name, Wor
     if (name == "bank")
     {
         GameObject* bank = target->ToGameObject();
-        return bank && GuildBankAction(botAI).RunCompanionBankDuty(bank);
+        if (!bank)
+            return false;
+        NoteBankVisit(bot);
+        return GuildBankAction(botAI).RunCompanionBankDuty(bank);
+    }
+    if (name == "stash")
+    {
+        Creature* banker = target->ToCreature();
+        return banker && VisitPersonalBank(botAI, banker);
     }
     if (name == "poison")
     {
