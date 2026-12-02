@@ -4,20 +4,21 @@
   "core": {
     "url": "https://github.com/mod-playerbots/azerothcore-wotlk",
     "branch": "Playerbot",
-    "sha": "e7e2e288e7d9ec30e2dfe6f417178a95986fcbb2",
-    "committed_at": "2026-11-05T14:19:17-08:00",
-    "subject": "Merge pull request #269 from mod-playerbots/test-staging",
+    "sha": "7f12e89ee5f467a50e62eba1d525eac7dc953d03",
+    "committed_at": "2026-09-20T08:10:47-07:00",
+    "subject": "Merge pull request #254 from mod-playerbots/test-staging",
     "confidence": "inferred",
-    "evidence": "The repository never records the installed core revision. The module base 405f8119 is merge #3039 at 2026-11-05T14:19:52-08:00. Core merge #269 is the only Playerbot-branch merge 35 seconds earlier. Owner must confirm (see owner_confirm)."
+    "evidence": "The repository never records the installed core revision. The module pin is merge #2804 at 2026-09-20T08:11:06-07:00; core merge #254 is the Playerbot-branch merge 19 seconds earlier. Owner must confirm (owner_confirm)."
   },
   "module": {
     "url": "https://github.com/mod-playerbots/mod-playerbots",
     "path": "modules/mod-playerbots",
     "sha": "7bae1b5c58c76a0aa20381155edc08096d1485b2",
-    "committed_at": "2026-11-05T14:19:52-08:00",
-    "subject": "Merge pull request #3039 from mod-playerbots/test-staging",
-    "confidence": "documented",
-    "evidence": "README.md and mod-playerbots-companions/NOTICE.md name upstream commit 405f8119. The short SHA was expanded against upstream history."
+    "committed_at": "2026-09-20T08:11:06-07:00",
+    "subject": "Merge pull request #2804 from mod-playerbots/test-staging",
+    "confidence": "inferred",
+    "evidence": "README.md and NOTICE.md say 405f8119 (2026-11-05), but the overlay does not compile there (169 errors; upstream renamed PlayerbotAIConfig members on 2026-10-06, PR #2854). Diff score over the 9 replaced files is lowest at this merge point and all upstream-drift errors vanish. See docs/native-build/MIRROR_GAPS.md.",
+    "documented_claim": "405f81196161017eebae3ee7a612d786a3ed2a9d"
   },
   "overlay": {
     "dir": "mod-playerbots-companions",

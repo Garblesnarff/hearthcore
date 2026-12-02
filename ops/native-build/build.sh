@@ -77,6 +77,7 @@ do_configure() {
 }
 
 do_build() {
+  ccache -o sloppiness=pch_defines,time_macros,include_file_mtime >/dev/null   # same as apps/docker/Dockerfile; lets PCH builds cache
   ccache -z >/dev/null
   python3 "$HERE/timed.py" --out "$OUT/build-$PROFILE.usage.json" -- \
       ninja -C "$BUILD" -j"$JOBS" worldserver 2>&1 | tee "$LOGS/build-$PROFILE.log" | tail -3
