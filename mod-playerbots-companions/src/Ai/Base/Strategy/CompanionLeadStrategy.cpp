@@ -5,6 +5,7 @@
  */
 
 #include "CompanionLeadStrategy.h"
+#include "CompanionPullLogic.h"
 #include "CompanionClassStrategy.h"
 
 #include <algorithm>
@@ -97,6 +98,25 @@ bool EngagedWithGroup(Unit* unit, Group* group)
             return true;
     }
     return false;
+}
+
+std::mutex gUnreachableMutex;
+CompanionPull::Unreachable gUnreachable;   // pull targets each tank could not get to (issue #78)
+
+bool PullBlocked(Player* bot, Unit* unit)
+{
+    std::lock_guard<std::mutex> lock(gUnreachableMutex);
+    return gUnreachable.Blocked(bot->GetGUID().GetCounter(), unit->GetGUID().GetRawValue(), getMSTime());
+}
+
+// The skull gets the path test the far pull uses: in sight, or reachable by a path.
+bool SkullHasPath(Player* bot, Unit* unit)
+{
+    if (bot->IsWithinLOSInMap(unit))
+        return true;
+    PathGenerator path(bot);
+    path.CalculatePath(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
+    return !(path.GetPathType() & PATHFIND_NOPATH);
 }
 
 // Skull target within range. For assist, the unit must be engaged with the group (see EngagedWithGroup). For the
@@ -590,7 +610,7 @@ Unit* FindFarPull(PlayerbotAI* botAI)
 
     std::vector<Unit*> pullables;
     for (Unit* unit : units)
-        if (IsPullable(bot, unit))
+        if (IsPullable(bot, unit) && !PullBlocked(bot, unit))
             pullables.push_back(unit);
     std::sort(pullables.begin(), pullables.end(),
               [bot](Unit* a, Unit* b) { return bot->GetDistance(a) < bot->GetDistance(b); });
@@ -947,12 +967,14 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
     {
         // 1. Skull, anywhere within SkullRange.
         if (Unit* skull = SkullUnit(botAI, false))
-            chosen = skull;
+            if (!PullBlocked(bot, skull) && SkullHasPath(bot, skull))
+                chosen = skull;
 
         // 1b. Phase 2: a unit guarding a node a companion wants to gather (CompanionGather), within SkullRange.
         if (!chosen)
             if (Unit* guard = CompanionGather::PriorityPull(botAI))
-                if (IsPullable(bot, guard) && bot->GetDistance(guard) <= sPlayerbotAIConfig.companionLeadSkullRange)
+                if (IsPullable(bot, guard) && !PullBlocked(bot, guard) &&
+                    bot->GetDistance(guard) <= sPlayerbotAIConfig.companionLeadSkullRange)
                     chosen = guard;
 
         // 2. Nearest pullable unit in line of sight within PullRange, in front of the tank.
@@ -965,7 +987,7 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
             for (ObjectGuid guid : possible)
             {
                 Unit* unit = botAI->GetUnit(guid);
-                if (!IsPullable(bot, unit))
+                if (!IsPullable(bot, unit) || PullBlocked(bot, unit))
                     continue;
                 float dist = bot->GetDistance(unit);
                 if (dist > bestDist || !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
@@ -1822,6 +1844,21 @@ public:
 // Pull: walk to the target, open with a Charge or a throw inside range, otherwise melee. Marks the skull when no
 // skull is set. A far target (path distance beyond PullRange) is walked to first: the tank waits while a group
 // member is more than GroupRange behind, and marks nothing until the target is inside PullRange.
+// No skull, or one on a unit that is dead, gone, out of reach, or neither pullable nor being fought by the group.
+bool SkullNeedsReplacing(PlayerbotAI* botAI, Group* group)
+{
+    ObjectGuid const guid = group->GetTargetIcon(CompanionLead::SKULL_ICON);
+    if (guid.IsEmpty())
+        return true;
+    Player* bot = botAI->GetBot();
+    Unit* unit = botAI->GetUnit(guid);
+    if (!unit || !unit->IsAlive() || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId())
+        return true;
+    if (EngagedWithGroup(unit, group))
+        return false;
+    return !IsPullable(bot, unit) || PullBlocked(bot, unit);
+}
+
 class CompanionLeadPullAction : public AttackAction
 {
 public:
@@ -1854,20 +1891,33 @@ public:
         }
 
         float pullRange = sPlayerbotAIConfig.companionLeadPullRange;
-        if (far)
+        if (far && GroupMemberBehind(bot))
         {
-            if (GroupMemberBehind(bot))
-            {
-                LogWaitingOnce(bot);
-                return true;   // hold position while the group catches up
-            }
-            if (bot->GetDistance(target) > pullRange)
-                return ReachCombatTo(target, pullRange - 5.0f);
+            LogWaitingOnce(bot);
+            return true;   // hold position while the group catches up
         }
+
+        // No ground gained for too long: set this target aside, so the next tick picks another (issue #78).
+        bool stalled = false;
+        {
+            std::lock_guard<std::mutex> lock(gUnreachableMutex);
+            stalled = gUnreachable.Note(bot->GetGUID().GetCounter(), target->GetGUID().GetRawValue(),
+                                        bot->GetDistance(target), getMSTime());
+        }
+        if (stalled)
+        {
+            // Note() is true once per block, so this is said once.
+            botAI->SayToParty("I cannot reach " + std::string(target->GetName()) + ", skipping it.");
+            LOG_INFO("playerbots", "[Companion] {} pull target {} unreachable, set aside for {} s", bot->GetName(),
+                     target->GetName(), CompanionPull::BLOCK_MS / 1000);
+            return false;
+        }
+        if (far && bot->GetDistance(target) > pullRange)
+            return ReachCombatTo(target, pullRange - 5.0f);
 
         if (Group* group = bot->GetGroup())
         {
-            if (group->GetTargetIcon(CompanionLead::SKULL_ICON).IsEmpty())
+            if (SkullNeedsReplacing(botAI, group))
                 SetLeadIcon(group, bot, CompanionLead::SKULL_ICON, target->GetGUID());
         }
         context->GetValue<Unit*>("current target")->Set(target);
