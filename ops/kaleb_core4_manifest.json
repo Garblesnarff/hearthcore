@@ -3,6 +3,8 @@
   "shift_group": "core-kaleb",
   "owner_character_name": "Kaleb",
   "owner_account_id_expected": 157,
+  "companion_account": "PARTY2",
+  "companion_account_id": 172,
   "parity_reference": [
     "Brannoc (core-wonky Prot Paladin)",
     "Bramblepaw, Tidecaller, Ashwick, Flintlock (core-logan)"
