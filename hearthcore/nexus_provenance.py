@@ -137,3 +137,34 @@ def audit_orders(
         if p.label == PROV_UNVERIFIED:
             flagged.append({"id": _i(o, "id"), "reasons": list(p.reasons)})
     return {"counts": counts, "unverified": flagged}
+
+
+def audit_from_sql(run_sql, *, since_ts: int = 0, limit: int = 500) -> dict[str, object]:
+    """Read-only audit over live rows: one SELECT of delivered/admin_closed orders, one of their delivery events.
+
+    ``run_sql(sql) -> list[list[str]]`` is the caller's reader (``hearthcore.bridge.run_sql``). Nothing is written.
+    """
+    lim = max(1, min(int(limit), 2000))
+    since = max(0, int(since_ts))
+    cols = ("id", "requester_guid", "crafter_guid", "attempt_id", "item_entry", "quantity", "produced_qty",
+            "received_qty", "status", "created_at", "updated_at")
+    rows = run_sql(
+        f"SELECT {', '.join(cols)} FROM companion_work_orders WHERE status IN ('delivered', 'admin_closed') "
+        f"AND updated_at >= {since} ORDER BY id DESC LIMIT {lim};"
+    )
+    orders = [dict(zip(cols, (int(v) if str(v).lstrip('-').isdigit() else str(v) for v in r))) for r in rows if len(r) >= len(cols)]
+    events: list[dict[str, object]] = []
+    if orders:
+        oldest = min(int(o["created_at"]) for o in orders)
+        for r in run_sql(
+            "SELECT guid, partner_guid, event_type, summary, created_at FROM companion_events "
+            f"WHERE event_type = 'work_order' AND created_at >= {oldest} ORDER BY id DESC LIMIT 5000;"
+        ):
+            if len(r) >= 5:
+                events.append({"guid": int(r[0]), "partner_guid": int(r[1]), "event_type": r[2],
+                               "summary": r[3], "created_at": int(r[4])})
+    out = audit_orders(orders, events)
+    out["rows_checked"] = len(orders)
+    out["note"] = ("unverified_delivered means no surviving native evidence (legacy operator Complete or rolled-off "
+                   "events). It is not proof of tampering. Read-only; nothing was changed.")
+    return out

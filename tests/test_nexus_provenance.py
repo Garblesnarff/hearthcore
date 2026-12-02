@@ -102,3 +102,24 @@ class IntentionsAreNotCompletedByNonDelivery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuditFromSql(unittest.TestCase):
+    def test_read_only_audit_issues_only_selects(self):
+        from hearthcore.nexus_provenance import audit_from_sql
+        seen = []
+
+        def fake(sql):
+            seen.append(sql)
+            if "companion_work_orders" in sql:
+                return [["7", "10", "20", "3", "2570", "4", "4", "4", "delivered", "1000", "2000"],
+                        ["8", "10", "0", "0", "2570", "4", "4", "4", "delivered", "1000", "2000"],
+                        ["9", "11", "21", "4", "2571", "1", "0", "0", "admin_closed", "1000", "2000"]]
+            return [["20", "10", "work_order", "Delivered Boots x4 by mail for Aldric (guild work order)", "1990"]]
+
+        out = audit_from_sql(fake, since_ts=500, limit=50)
+        self.assertTrue(all(s.lstrip().upper().startswith("SELECT") for s in seen))
+        self.assertEqual(out["rows_checked"], 3)
+        self.assertEqual(out["counts"], {PROV_VERIFIED: 1, PROV_UNVERIFIED: 1, PROV_ADMIN: 1})
+        self.assertEqual([f["id"] for f in out["unverified"]], [8])
+        self.assertIn("not proof of tampering", out["note"])
