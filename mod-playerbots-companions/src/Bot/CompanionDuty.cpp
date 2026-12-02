@@ -5,6 +5,7 @@
  */
 
 #include "CompanionDuty.h"
+#include "CompanionPerf.h"
 #include "CompanionLife.h"
 #include "CompanionMail.h"
 #include "CompanionPoisonLogic.h"
@@ -2049,6 +2050,7 @@ void CompanionDuty::UpdateWorld(uint32 elapsed)
     if (gBankTimerMs < BANK_REFRESH_SECONDS * 1000 && !gBankRefreshNow.exchange(false))
         return;
     gBankTimerMs = 0;
+    HC_PERF_SCOPE(BANK_INSPECT);   // Atlas: guild bank snapshot SQL (world thread, every BANK_REFRESH_SECONDS)
 
     std::set<uint32> guilds;
     for (std::string const& name : sCompanionBotMgr.CompanionNames())

@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBrain.h"
+#include "CompanionPerf.h"
 #include "CompanionItemDisposition.h"
 #include "CompanionPoisonLogic.h"
 #include "CompanionBotMgr.h"
@@ -538,6 +539,7 @@ std::atomic<uint32> CompanionBrain::_bankMaxStacks{3};
 //  14. KEEP: everything else.
 CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item* item)
 {
+    HC_PERF_SCOPE(INVENTORY_SCAN);   // Atlas: one sample per classified item
     if (!botAI || !item)
         return ItemClass::KEEP;
     ItemTemplate const* proto = item->GetTemplate();
@@ -915,6 +917,7 @@ uint8 CompanionBrain::PreferredBankTab(ItemTemplate const* proto, uint8 tabCount
 
 void CompanionBrain::ReloadBankRequests()
 {
+    HC_PERF_SCOPE(SQL);   // Atlas
     QueryResult probe = CharacterDatabase.Query(
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "
         "AND table_name = 'companion_bank_requests'");
@@ -1018,6 +1021,7 @@ float CompanionBrain::SearchRange()
 
 void CompanionBrain::ReloadWeights()
 {
+    HC_PERF_SCOPE(SQL);   // Atlas
     // A SELECT on a missing table makes the core abort (ER_NO_SUCH_TABLE), so probe information_schema first.
     QueryResult probe = CharacterDatabase.Query(
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "

@@ -6,6 +6,7 @@
 
 #include "CompanionBotMgr.h"
 #include "AiFactory.h"
+#include "CompanionPerf.h"
 
 #include "CompanionBrain.h"
 #include "CompanionDangerLogic.h"
@@ -819,6 +820,7 @@ CompanionBotMgr::QuestEvent CompanionBotMgr::LastQuestTurnIn(uint32 lowGuid) con
 
 void CompanionBotMgr::Update(uint32 elapsed)
 {
+    hc_perf::Tick(elapsed);   // Atlas: flush interval check (one add and compare when disabled)
     if (!_configLoaded.load())
     {
         LoadConfig();
@@ -826,6 +828,7 @@ void CompanionBotMgr::Update(uint32 elapsed)
     }
     if (_names.empty())
         return;
+    HC_PERF_SCOPE(COMPANION_PLANNER);   // Atlas: whole companion world update (brain, duty, quest, life, transport)
     CompanionBrain::Update(elapsed);
     CompanionDuty::UpdateWorld(elapsed);
     CompanionQuest::UpdateWorld(elapsed);

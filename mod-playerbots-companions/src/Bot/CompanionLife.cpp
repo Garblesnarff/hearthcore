@@ -5,6 +5,7 @@
  */
 
 #include "CompanionLife.h"
+#include "CompanionPerf.h"
 
 #include "CharacterCache.h"
 #include "Chat.h"
@@ -538,6 +539,7 @@ void MaybeBumpNearbyGuildBonds(Player* actor, std::string const& reason)
 
 void CompanionLife::ReloadAll()
 {
+    HC_PERF_SCOPE(SQL);   // Atlas: 5-minute synchronous DB sync on the world thread
     static std::mutex sReloadSerializeMutex;
     std::lock_guard<std::mutex> reloadLock(sReloadSerializeMutex);
 
