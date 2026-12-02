@@ -5,6 +5,7 @@
  */
 
 #include "CompanionDuty.h"
+#include "CompanionLife.h"
 #include "CompanionMail.h"
 #include "CompanionPoisonLogic.h"
 
@@ -394,6 +395,67 @@ bool IsBankClearer(Player* bot)
         sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Bank.Clearer", "", false), bot->GetName());
 }
 
+// May look into the guild bank at all. A full bank takes no deposits, but companions still visit to take things.
+bool BankViewable(Player* bot)
+{
+    std::vector<CompanionDuty::BankTabUsage> tabs;
+    std::vector<CompanionDuty::BankSlot> slots;
+    Guild* guild = bot->GetGuildId() ? sGuildMgr->GetGuildById(bot->GetGuildId()) : nullptr;
+    if (!guild || !CompanionDuty::BankSnapshot(bot->GetGuildId(), tabs, slots))
+        return false;
+    for (CompanionDuty::BankTabUsage const& tab : tabs)
+        if (guild->MemberHasTabRights(bot->GetGUID(), tab.tab, GUILD_BANK_RIGHT_VIEW_TAB))
+            return true;
+    return false;
+}
+
+constexpr float FULL_BANK_CLEAR_NEED = 140.0f;   // outranks a craft session: a full bank blocks every deposit
+
+bool HasEmptyBankSlot(Player* bot)
+{
+    for (uint8 slot = BANK_SLOT_ITEM_START; slot < BANK_SLOT_ITEM_END; ++slot)
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            return true;
+    for (uint8 bagSlot = BANK_SLOT_BAG_START; bagSlot < BANK_SLOT_BAG_END; ++bagSlot)
+        if (Bag* bag = bot->GetBagByPos(bagSlot))
+            if (bag->GetFreeSlots())
+                return true;
+    return false;
+}
+
+// For the clearer: the bank is nearly full and holds a supply above its stack limit that could be stored away.
+bool BankNeedsClearing(Player* bot)
+{
+    std::vector<CompanionDuty::BankTabUsage> tabs;
+    std::vector<CompanionDuty::BankSlot> slots;
+    // Only when the organizer would actually run now and the clearer's own bank can take something.
+    if (!bot->GetGuildId() || !GuildBankAction::OrganizeDue(bot->GetGuildId()) || !HasEmptyBankSlot(bot) ||
+        !CompanionDuty::BankSnapshot(bot->GetGuildId(), tabs, slots) || tabs.empty())
+        return false;
+    uint32 used = 0;
+    for (CompanionDuty::BankTabUsage const& tab : tabs)
+        used += tab.used;
+    if (used * 100 < tabs.size() * GUILD_BANK_MAX_SLOTS * 95)
+        return false;
+    std::unordered_map<uint32, uint64> stock;
+    for (CompanionDuty::BankSlot const& slot : slots)
+        stock[slot.entry] += slot.count;
+    for (auto const& [entry, count] : stock)
+    {
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(entry);
+        if (!proto || !CompanionBrain::IsStorableSupply(proto))
+            continue;
+        uint32 requested = 0;
+        CompanionBrain::IsRequestedMat(entry, &requested);
+        uint64 const limit = std::max<uint64>(
+            static_cast<uint64>(CompanionBrain::BankMaxStacks()) * std::max<uint32>(1, proto->GetMaxStackSize()),
+            requested);
+        if (count > limit + CompanionLife::ReservedBankQty(entry, 0))
+            return true;
+    }
+    return false;
+}
+
 // The guild bank duty needs a snapshot and a tab with deposit rights that has a free slot.
 bool BankReady(Player* bot, uint32 low)
 {
@@ -646,6 +708,7 @@ void NoteBankVisit(Player* bot)
 
 constexpr float STASH_NEED = 80.0f;
 constexpr uint32 STASH_RETRY_SECONDS = 900;
+constexpr uint32 STASH_TAKE_BACK_ROOM = 6;   // free bag slots needed to take an own reagent back
 std::mutex gStashMutex;
 std::unordered_map<uint32, uint32> gNextStashSec;   // bot low guid -> earliest next STASH need, game seconds
 
@@ -681,9 +744,12 @@ bool ShouldTakeBack(PlayerbotAI* botAI, Item* item)
     CompanionBrain::ItemClass const cls = CompanionBrain::ClassifyItem(botAI, item);
     if (cls != CompanionBrain::ItemClass::KEEP && cls != CompanionBrain::ItemClass::BANK)
         return false;
+    bool const ownReagent = CompanionCraft::IsKnownReagent(bot, proto->ItemId);
+    if (ownReagent && bot->GetFreeInventorySpace() < STASH_TAKE_BACK_ROOM)
+        return false;
     return CompanionBankPickup::StashComesBack(
         guildId ? static_cast<uint32>(CompanionDuty::BankStock(guildId, proto->ItemId)) : 0,
-        std::max<uint32>(1, proto->GetMaxStackSize()), CompanionCraft::IsKnownReagent(bot, proto->ItemId),
+        std::max<uint32>(1, proto->GetMaxStackSize()), ownReagent,
         bot->GetItemCount(proto->ItemId, false));
 }
 
@@ -1285,8 +1351,13 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         }
     }
 
+    bool const bankSeen = bankOk || BankViewable(bot);   // withdrawals, tax and clearing work on a full bank too
+    if (sPlayerbotAIConfig.companionBankAutoOrganize && bankSeen && IsBankClearer(bot) &&
+        bot->GetFreeInventorySpace() >= 3 && BankNeedsClearing(bot))
+        bankNeed = std::max(bankNeed, FULL_BANK_CLEAR_NEED);
+
     // Guild tax due is a reason to visit too.
-    if (bankOk && bankNeed < CONSUMABLE_BANK_NEED &&
+    if (bankSeen && bankNeed < CONSUMABLE_BANK_NEED &&
         CompanionBankPickup::TaxDue(bot->GetMoney(),
                                     sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.Bank.TaxKeepGold", 50,
                                                                   false)) >=
@@ -1294,13 +1365,13 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         bankNeed = CONSUMABLE_BANK_NEED;
 
     // A buff the companion has run out of and the bank holds is a reason to visit, at most every 30 minutes.
-    if (bankOk && bankNeed < CONSUMABLE_BANK_NEED && ConsumableWaiting(bot))
+    if (bankSeen && bankNeed < CONSUMABLE_BANK_NEED && ConsumableWaiting(bot))
         bankNeed = CONSUMABLE_BANK_NEED;
 
     // Use any learnable recipe already carried when idle (stationary & unmounted); then check if the guild bank
     // holds a recipe, bag or gear upgrade worth visiting for.
     GuildBankAction(botAI).LearnCarriedRecipe();
-    if (bankOk && bankNeed < PICKUP_BANK_NEED && GuildBankAction(botAI).HasPickup())
+    if (bankSeen && bankNeed < PICKUP_BANK_NEED && GuildBankAction(botAI).HasPickup())
         bankNeed = PICKUP_BANK_NEED;
 
     // Repair need: 0 above 60% durability, 100 at 0%. Durability is the LOWEST equipped item (not the average): under

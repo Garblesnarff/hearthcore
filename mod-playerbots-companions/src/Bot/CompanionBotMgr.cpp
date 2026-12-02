@@ -333,7 +333,8 @@ void CompanionBotMgr::LoadDutySpots()
     // Same maps as the zone table. Zone and team are stored; reachability is decided per duty on the map thread.
     constexpr uint32 NPC_VENDOR_REPAIR_OR_TRAINER = UNIT_NPC_FLAG_VENDOR | UNIT_NPC_FLAG_REPAIR |
                                                     UNIT_NPC_FLAG_TRAINER | UNIT_NPC_FLAG_TRAINER_CLASS |
-                                                    UNIT_NPC_FLAG_TRAINER_PROFESSION | UNIT_NPC_FLAG_INNKEEPER;
+                                                    UNIT_NPC_FLAG_TRAINER_PROFESSION | UNIT_NPC_FLAG_INNKEEPER |
+                                                    UNIT_NPC_FLAG_BANKER;
     auto onCompanionMap = [](uint32 mapId)
     { return std::find(std::begin(COMPANION_MAPS), std::end(COMPANION_MAPS), mapId) != std::end(COMPANION_MAPS); };
 
