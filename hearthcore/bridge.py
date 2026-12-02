@@ -279,6 +279,21 @@ def _int_or(val: Any, default: int = 0) -> int:
     return int(val)
 
 
+def fetch_order_statuses(order_ids: list[int], sql_exec: Any = None) -> dict[int, str]:
+    """Exact status of specific order IDs, with no row limit (Issue #34/#58).
+
+    Unknown or unreadable IDs are omitted so callers treat them as unknown, never as done.
+    """
+    ids = sorted({int(i) for i in order_ids if int(i) > 0})
+    if not ids:
+        return {}
+    run = sql_exec if sql_exec is not None else run_sql
+    rows = run(
+        "SELECT id, status FROM companion_work_orders WHERE id IN (%s);" % ",".join(str(i) for i in ids)
+    )
+    return {int(r[0]): str(r[1]) for r in rows if len(r) >= 2}
+
+
 def run_sql(sql: str, *, timeout: float | None = None, expected_cols: int | None = None) -> list[list[Any]]:
     use_timeout = float(timeout if timeout is not None else os.getenv("HEARTHCORE_SQL_TIMEOUT_SEC", str(DEFAULT_SQL_TIMEOUT_SEC)))
     db_host = os.getenv("HEARTHCORE_DB_HOST", "").strip()
@@ -2829,6 +2844,17 @@ def run_cycle(
                 except Exception as exc:
                     logger.warning("Native coop LFG bridge sync skipped on error: %s", exc)
                     coop_sync = {"ok": False, "error": str(exc)}
+            # One batched exact-ID status read for every held order intention (Issue #34/#58).
+            # Unreadable status means unknown, so intentions stay open.
+            try:
+                held_ids = sorted({
+                    oid for c in targets
+                    for oid in mem.held_order_ids(str(c.get("slug") or c.get("name", "")).lower())
+                })
+                world_ctx["held_order_status"] = fetch_order_statuses(held_ids, sql_exec) if held_ids else {}
+            except Exception as exc:
+                logger.warning("Order status lookup failed: %s", exc)
+                world_ctx["held_order_status"] = {}
             for comp in targets:
                 if _STOP_EVENT.is_set():
                     logger.warning("Graceful stop requested (SIGTERM); ending cycle cleanly before %s", comp.get("name"))
