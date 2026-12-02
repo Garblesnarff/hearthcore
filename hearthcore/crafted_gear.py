@@ -26,7 +26,8 @@ from .gear_ambition import (
 
 CRAFT_SKILLS = {164: "Blacksmithing", 165: "Leatherworking", 197: "Tailoring", 202: "Engineering",
                 333: "Enchanting", 755: "Jewelcrafting", 773: "Inscription"}
-OWNER_ACCOUNTS = ("WONKY", "LOGAN")
+OWNER_ACCOUNTS = ("WONKY",)
+EXCLUDED_ACCOUNTS = ("LOGAN",)
 HEIRLOOM = 7
 DEFAULT_PLAYERBOTS_CONF = (Path.home() / "AzerothCore" / "azerothcore-wotlk" / "env" / "dist" / "etc" / "modules"
                            / "playerbots.conf")
@@ -483,12 +484,14 @@ def fetch_items(run_sql: Callable[[str], list[list[Any]]], wanted: Iterable[int]
 def fetch_state(run_sql: Callable[[str], list[list[Any]]], guild_id: int, recipes: dict[int, Recipe],
                 teaches: dict[int, int]) -> dict[str, Any]:
     owners = ",".join(f"'{a}'" for a in OWNER_ACCOUNTS)
+    excluded = ",".join(f"'{a}'" for a in EXCLUDED_ACCOUNTS)
     people = run_sql(f"""
         SELECT c.guid, c.name, c.class, c.race, c.level, a.username IN ({owners}), c.online
         FROM characters c
         JOIN acore_auth.account a ON a.id = c.account
         LEFT JOIN guild_member gm ON gm.guid = c.guid AND gm.guildid = {int(guild_id)}
-        WHERE gm.guid IS NOT NULL OR a.username IN ({owners});
+        WHERE (gm.guid IS NOT NULL OR a.username IN ({owners}))
+          AND a.username NOT IN ({excluded});
     """)
     members = {
         int(r[0]): Member(int(r[0]), r[1], int(r[2]), int(r[3]), int(r[4]), _role_for(r[1]),
