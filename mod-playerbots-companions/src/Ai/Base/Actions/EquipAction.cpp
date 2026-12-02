@@ -317,8 +317,12 @@ void EquipAction::EquipItem(Item* item)
             // Priority 1: Replace main hand if the new weapon is strictly better
             // and if conditions allow (e.g. no conflicting 2H logic)
             bool betterThanMH = (newItemScore > mainHandScore);
-            // A companion never replaces an heirloom in the main hand (CanEquip may have seen only the free off hand).
-            if (companion && sCompanionBotMgr.SlotHoldsHeirloom(bot, EQUIPMENT_SLOT_MAINHAND))
+            // Issue #36: Slot-aware heirloom policy (preserves heirlooms until owner-authorized threshold,
+            // and blocks indirect off-hand heirloom displacement by a non-Titan's-Grip 2H weapon).
+            if (companion && !sCompanionBotMgr.CanReplaceSlot(bot, EQUIPMENT_SLOT_MAINHAND, newItemScore, mainHandScore))
+                betterThanMH = false;
+            if (companion && invType == INVTYPE_2HWEAPON && !(canTitanGrip && isValidTGWeapon) &&
+                !sCompanionBotMgr.CanReplaceSlot(bot, EQUIPMENT_SLOT_OFFHAND, newItemScore, mainHandScore + offHandScore))
                 betterThanMH = false;
             if (tankShield)
                 mainHandCanGoOff = false;
@@ -339,8 +343,9 @@ void EquipAction::EquipItem(Item* item)
                     bot->GetSession()->HandleAutoEquipItemSlotOpcode(nicePacket);
                 }
 
-                // Try moving old main hand weapon to offhand if beneficial
-                if (mainHandItem && mainHandCanGoOff && (!offHandItem || mainHandScore > offHandScore))
+                // Try moving old main hand weapon to offhand if beneficial (Issue #36: never displace protected off-hand heirloom)
+                if (mainHandItem && mainHandCanGoOff && (!offHandItem || mainHandScore > offHandScore) &&
+                    (!companion || sCompanionBotMgr.CanReplaceSlot(bot, EQUIPMENT_SLOT_OFFHAND, mainHandScore, offHandScore)))
                 {
                     ItemTemplate const* oldMHProto = mainHandItem->GetTemplate();
 
@@ -363,7 +368,9 @@ void EquipAction::EquipItem(Item* item)
             }
 
             // Priority 2: If not better than main hand, check if better than offhand
-            else if (canGoOff && newItemScore > offHandScore)
+            else if (canGoOff && newItemScore > offHandScore &&
+                     (!companion || sCompanionBotMgr.CanReplaceSlot(bot, EQUIPMENT_SLOT_OFFHAND, newItemScore, offHandScore,
+                                                                    tankShield && CompanionBotMgr::IsShield(itemProto))))
             {
                 // Equip in offhand
                 WorldPacket eqPacket(CMSG_AUTOEQUIP_ITEM_SLOT, 2);
@@ -419,9 +426,13 @@ void EquipAction::EquipItem(Item* item)
                     float firstItemScore = calc.CalculateItem(equippedItems[0]->GetTemplate()->ItemId, firstRandomProp);
                     float secondItemScore = calc.CalculateItem(equippedItems[1]->GetTemplate()->ItemId, secondRandomProp);
 
-                    // Determine which slot (if any) should be replaced
-                    bool betterThanFirst = newItemScore > firstItemScore;
-                    bool betterThanSecond = newItemScore > secondItemScore;
+                    // Determine which slot (if any) should be replaced (Issue #36: respect per-slot heirloom policy)
+                    bool const canRepFirst = !companion ||
+                        sCompanionBotMgr.CanReplaceSlot(bot, dstSlot, newItemScore, firstItemScore);
+                    bool const canRepSecond = !companion ||
+                        sCompanionBotMgr.CanReplaceSlot(bot, dstSlot + 1, newItemScore, secondItemScore);
+                    bool betterThanFirst = canRepFirst && (newItemScore > firstItemScore);
+                    bool betterThanSecond = canRepSecond && (newItemScore > secondItemScore);
 
                     // Early return if new item is not better than either equipped item
                     if (!betterThanFirst && !betterThanSecond)
@@ -443,6 +454,20 @@ void EquipAction::EquipItem(Item* item)
                     dstSlot++;
                 }
             }
+        }
+
+        // Issue #36: Single-slot heirloom protection & stat-weight margin check before final equip packet
+        if (sCompanionBotMgr.IsCompanion(bot) && sCompanionBotMgr.SlotHoldsHeirloom(bot, dstSlot))
+        {
+            Item* curItem = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, dstSlot);
+            StatsWeightCalculator calc(bot);
+            calc.SetItemSetBonus(false);
+            calc.SetOverflowPenalty(false);
+            float const newScore = calc.CalculateItem(itemId, item->GetItemRandomPropertyId());
+            float const curScore = curItem ? calc.CalculateItem(curItem->GetTemplate()->ItemId, curItem->GetItemRandomPropertyId()) : 0.0f;
+            bool const shieldExc = sCompanionBotMgr.TankKeepsShield(bot) && CompanionBotMgr::IsShield(itemProto);
+            if (!sCompanionBotMgr.CanReplaceSlot(bot, dstSlot, newScore, curScore, shieldExc))
+                return;
         }
 
         // Equip the item in the chosen slot

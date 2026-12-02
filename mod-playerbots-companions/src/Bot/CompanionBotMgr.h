@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "CompanionHeirloomPolicy.h"
 #include "CompanionOwnerXpCapLogic.h"
 #include "ObjectGuid.h"
 #include "Position.h"
@@ -67,6 +68,11 @@ public:
     bool ArmorTypeAllowed(Player const* player, ItemTemplate const* proto) const;
     // Any thread. True when the equipment slot holds an heirloom (quality 7).
     bool SlotHoldsHeirloom(Player const* player, uint8 slot) const;
+    // Any thread. Reads configurable heirloom reevaluation policy (Issue #36).
+    CompanionHeirloomPolicy::PolicyConfig GetHeirloomPolicy() const;
+    // Any thread. Slot-aware heirloom replacement check using CompanionHeirloomPolicy (Issue #36).
+    bool CanReplaceSlot(Player const* player, uint8 slot, float newScore, float currentScore,
+                        bool tankShieldOffhandException = false) const;
     // Bot's own map thread. Tank shield rule (AiPlayerbot.Companion.TankShield.Enabled, default 1): true for a
     // companion shield tank (warrior or paladin, Protection by talents, knows the Shield skill) that owns a shield
     // (equipped or in the bags). Such a companion never puts a weapon or held item in the off hand, and a shield may
@@ -312,6 +318,9 @@ private:
     std::atomic<uint32> _xpExpansionCap{80};        // CONFIG_MAX_PLAYER_LEVEL cached atomically on world thread
     std::atomic<uint32> _xpStaleSeconds{300};       // AiPlayerbot.Companion.XpCap.StaleSeconds (clamped >= 2x refresh)
     std::atomic<uint32> _xpMaxFailures{2};          // AiPlayerbot.Companion.XpCap.MaxConsecutiveFailures
+    std::atomic<uint32> _heirloomReevalLevel{60};   // AiPlayerbot.Companion.HeirloomReevalLevel (0 = never)
+    std::atomic<bool> _heirloomAllowUpgrade{false}; // AiPlayerbot.Companion.HeirloomAllowUpgrade (default off)
+    std::atomic<float> _heirloomUpgradeMarginPct{15.0f}; // AiPlayerbot.Companion.HeirloomUpgradeMarginPct
     std::vector<ClassQuest> _classQuests;
     // Armour types per companion (lower-case name -> tokens: cloth, leather, mail, plate, best). Read at load.
     std::unordered_map<std::string, std::vector<std::string>> _armorTypes;
