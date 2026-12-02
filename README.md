@@ -4,6 +4,9 @@ Character-first AI planning, persistent companion memory, guild supply logistics
 
 > **Public-Safe Mono-Repo:** This repository contains all code, 38 reviewed companion profiles, C++ companion modules, dashboard code, operational scripts, and architectural docs so collaborators and external AI assistants can see the complete live stack. Live secrets (`.env`), runtime SQLite databases (`runtime/`), MySQL dumps, and copyrighted Blizzard MPQ assets (`.png`/`.jpg`) are strictly excluded.
 
+
+**Project direction:** [Hearthcore's civilization, engineering and learning North Stars](docs/NORTH_STAR.md).
+
 ---
 
 ## Mono-Repo Map
@@ -15,7 +18,7 @@ Character-first AI planning, persistent companion memory, guild supply logistics
 | [`azeroth-watch/`](./azeroth-watch/) | Zero-dependency Python SSE/HTTP live dashboard (port `8787`): Live Maps, Guild Vault & Professions, Raid Roster, and the human-readable **AI Brain Control Center** (credit balance, Quartermaster deficits, Memory v1 intentions/stall alerts, LAN controls). |
 | [`mod-playerbots-companions/`](./mod-playerbots-companions/) | GPLv2 C++ source mirror of our custom AzerothCore `mod-playerbots` companion subsystem (`CompanionBotMgr`, `CompanionBrain`, `CompanionCraft`, `CompanionDuty`, `CompanionLife`, `CompanionQuest`, etc. + danger-death revive & `.companion` commands). |
 | [`ops/`](./ops/) | Operational scripts (`perf-check.sh`, `heal-realmlist.sh`, `hearthcore-sync.py`, `sync-monorepo.sh`), LAN WoW 3.3.5a laptop setup streamer (`wow-lan-share/`), and `systemd --user` service/timer units (`ops/systemd/`). |
-| [`docs/`](./docs/) | Architecture & design docs:<br>• [`SERVER_STATE.md`](./docs/SERVER_STATE.md) — **M0 Installed-System Architecture & DB Schema Inventory**<br>• [`ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — bridge & safety invariants<br>• [`PERSISTENT_MEMORY.md`](./docs/PERSISTENT_MEMORY.md) & [`MEMORY_IMPLEMENTATION.md`](./docs/MEMORY_IMPLEMENTATION.md) — persistent memory v2 spec & implementation gates |
+| [`docs/`](./docs/) | Architecture & design docs:<br>• [`SERVER_STATE.md`](./docs/SERVER_STATE.md) — **M0 Installed-System Architecture & DB Schema Inventory**<br>• [`ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — bridge & safety invariants<br>• [`job-board/`](./docs/job-board/) — export of the planning Job Board: idea backlog, owner decisions, open prompts, history<br>• [`PERSISTENT_MEMORY.md`](./docs/PERSISTENT_MEMORY.md) & [`MEMORY_IMPLEMENTATION.md`](./docs/MEMORY_IMPLEMENTATION.md) — persistent memory v2 spec & implementation gates |
 | [`tests/`](./tests/) | Unit tests covering profile validation, allowlist enforcement, C++ weight bounds, 40-char supply math, and Memory v1 + soft work-order reservations. |
 
 ---
@@ -31,6 +34,12 @@ python3 -m unittest discover -s tests -v
 
 # Dry-run single companion plan (deterministic fallback, $0 API cost)
 python3 -m hearthcore plan --character brannoc --snapshot examples/brannoc.json
+
+# Database integration tests against a throwaway MySQL container (skipped by unittest discover)
+ops/test-mysql.sh
+
+# Baseline of slow companion ticks from the server log (Issue #49)
+python3 -m hearthcore stall-report --window "idle,2026-11-30 15:00,2026-11-30 16:00"
 
 # Live server commands (requires AzerothCore Docker stack + local .env)
 python3 -m hearthcore brain-status

@@ -71,6 +71,7 @@ constexpr float FLIGHT_MIN_YARDS = 1200.0f; // shorter trips never fly
 constexpr float FLIGHT_GAIN_SECONDS = 60.0f;// a flight must save this much over walking
 constexpr float TRAVEL_DIVISOR = 15.0f;     // travel cost = seconds / 15
 constexpr float TRAVEL_CAP = 80.0f;
+constexpr uint32 STUCK_QUEST_SKIP_SECONDS = 6 * 3600;   // after an idle rescue while working it
 constexpr uint32 DO_QUEST_RECHECK_SECONDS = 600;   // a quest worked here by new-rpg is re-checked this often
 constexpr float TURNIN_BASE = 85.0f;    // a completed quest comes first (card: turn in, need high); was 60
 constexpr float HUB_MAX_YARDS = 8000.0f;
@@ -1667,6 +1668,16 @@ void CompanionQuest::NoteWorkHere(uint32 lowGuid, uint32 questId)
     QuestBotState& st = gStates[lowGuid];
     st.lastHereQuest = questId;
     st.lastHereSec = NowSec();
+}
+
+void CompanionQuest::NoteStuck(uint32 lowGuid, uint32 questId)
+{
+    if (!questId)
+        return;
+    std::lock_guard<std::mutex> lock(gStateMutex);
+    QuestBotState& st = gStates[lowGuid];
+    st.skipUntil[questId] = NowSec() + STUCK_QUEST_SKIP_SECONDS;
+    st.lastHereQuest = 0;
 }
 
 void CompanionQuest::SetTripPoint(uint32 lowGuid, float z, uint32 zone)

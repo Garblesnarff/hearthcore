@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBrain.h"
+#include "CompanionPoisonLogic.h"
 #include "CompanionBotMgr.h"
 #include "CompanionClassStrategy.h"
 #include "CompanionCoopAdmissionLogic.h"
@@ -48,6 +49,8 @@
 #include "Playerbots.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 #include "StringFormat.h"
 #include "WorldPacket.h"
 #include "WorldSessionMgr.h"
@@ -488,6 +491,9 @@ std::unordered_map<std::string, float> CompanionBrain::_dutyDefaults = {
     {"sell", 1.0f},
     {"repair", 1.0f},
     {"bank", 1.0f},
+    {"mail", 1.0f},
+    {"poison", 1.0f},
+    {"stash", 1.0f},
     {"train", 1.0f},
     {"craft", 1.0f},
     {"fish", 1.0f},
@@ -543,6 +549,24 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         return ItemClass::KEEP;
     if (proto->Class == ITEM_CLASS_PROJECTILE || proto->Class == ITEM_CLASS_QUIVER)
         return ItemClass::KEEP;
+    // Tabards stay: a vendored guild tabard is handed out or bought again, then sold again.
+    if (proto->InventoryType == INVTYPE_TABARD)
+        return ItemClass::KEEP;
+    // Checked before the container rule, so a mailed bag is not sold as an obsolete small bag.
+    // Guild work orders: guild stock owed is deposited by the bank duty. A companion's own need travels by mail
+    // (CompanionMail): it stays with the crafter until sent, and the requester keeps what arrived.
+    if (Player* const orderBot = botAI->GetBot();
+        orderBot && !item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(proto) &&
+        (CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
+         CompanionLife::ReceivedByMail(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
+         CompanionLife::GearForRequester(orderBot->GetGUID().GetCounter(), proto->ItemId) ||
+         CompanionLife::WantsMats(orderBot->GetGUID().GetCounter(), proto->ItemId)))
+        return CompanionLife::PendingDeliveryIsBankRouted(orderBot->GetGUID().GetCounter(), proto->ItemId)
+                   ? ItemClass::BANK
+                   : ItemClass::KEEP;
+    // A glyph this companion can still socket stays with it.
+    if (proto->Class == ITEM_CLASS_GLYPH && GlyphSlotFor(botAI->GetBot(), proto) >= 0)
+        return ItemClass::KEEP;
     // Protect containers UNLESS the companion already has 4 larger general bags equipped (sell obsolete small bags).
     if (proto->Class == ITEM_CLASS_CONTAINER)
     {
@@ -575,12 +599,11 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
             if (spell.SpellTrigger == ITEM_SPELLTRIGGER_LEARN_SPELL_ID && spell.SpellId > 0 &&
                 !botAI->GetBot()->HasSpell(static_cast<uint32>(spell.SpellId)))
                 return ItemClass::KEEP;
-    // Verified guild work-order delivery (Issue #27): a transferable item crafted for this companion's active
-    // claimed work order must be classified BANK so RunCompanionBankDuty deposits it for verified receipt.
-    if (Player* const orderBot = botAI->GetBot();
-        orderBot && !item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(proto) &&
-        CompanionLife::HasPendingDeliveryFor(orderBot->GetGUID().GetCounter(), proto->ItemId))
-        return ItemClass::BANK;
+    // A rogue's poisons are bought for use, never sold or banked.
+    if (botAI->GetBot()->getClass() == CLASS_ROGUE && proto->Class == ITEM_CLASS_CONSUMABLE &&
+        (CompanionPoison::IsRank(proto->Name1, CompanionPoison::INSTANT) ||
+         CompanionPoison::IsRank(proto->Name1, CompanionPoison::DEADLY)))
+        return ItemClass::KEEP;
     // Class play hook: this companion's consumables list (AiPlayerbot.Companion.<Name>.Consumables) always stays.
     if (CompanionClass::IsKeepItem(botAI->GetBot(), proto->ItemId))
         return ItemClass::KEEP;
@@ -669,13 +692,14 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
              (proto->SubClass == ITEM_SUBCLASS_FOOD || proto->SubClass == ITEM_SUBCLASS_BANDAGE ||
               proto->SubClass == ITEM_SUBCLASS_POTION)))
             return ItemClass::KEEP;
-        return ItemClass::SELL;
+        return IsStorableSupply(proto) ? ItemClass::STASH : ItemClass::SELL;
     }
 
     // 7-8: SELL. SellPrice > 0 is required, otherwise the vendor will not take it and it stays in the bags.
     if (proto->Quality == ITEM_QUALITY_POOR && proto->SellPrice > 0)
         return ItemClass::SELL;
-    if (proto->Quality == ITEM_QUALITY_NORMAL && proto->SellPrice > 0 &&
+    // Raw materials are never sold: they go on to the bank or storage rules below.
+    if (proto->Quality == ITEM_QUALITY_NORMAL && proto->SellPrice > 0 && !IsStorableSupply(proto) &&
         (usage == ITEM_USAGE_VENDOR ||
          (bagsTight && (proto->Class == ITEM_CLASS_WEAPON || proto->Class == ITEM_CLASS_ARMOR))))
         return ItemClass::SELL;
@@ -712,7 +736,7 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         if (requested && reqMin > limit)
             limit = reqMin;
         if (guildId && CompanionDuty::BankStock(guildId, proto->ItemId) >= limit)
-            return proto->SellPrice > 0 ? ItemClass::SELL : ItemClass::KEEP;
+            return ItemClass::STASH;   // the guild bank has enough: the surplus is stored, never sold
         return ItemClass::BANK;
     }
 
@@ -720,14 +744,30 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     if (sPlayerbotAIConfig.companionBankStrictPolicy && proto->SellPrice > 0)
     {
         if (proto->Class == ITEM_CLASS_TRADE_GOODS && proto->Quality <= ITEM_QUALITY_NORMAL)
-            return ItemClass::SELL;
+            return ItemClass::STASH;
         if ((proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON) &&
             proto->Quality >= ITEM_QUALITY_UNCOMMON && proto->Bonding == BIND_WHEN_EQUIPPED)
-            return ItemClass::SELL;
+            return ItemClass::STASH;   // tradable gear another companion may grow into
     }
 
     // 14: default.
     return ItemClass::KEEP;
+}
+
+bool CompanionBrain::WouldStash(ItemTemplate const* proto)
+{
+    if (!IsStorableSupply(proto))
+        return false;
+    // Strict policy stores white-or-lower trade goods and any surplus of a bank-wanted supply (see ClassifyItem);
+    // other rarer supplies stay in the guild bank.
+    return !sPlayerbotAIConfig.companionBankStrictPolicy || IsBankWantedItem(proto) ||
+           (proto->SellPrice > 0 && proto->Class == ITEM_CLASS_TRADE_GOODS && proto->Quality <= ITEM_QUALITY_NORMAL);
+}
+
+bool CompanionBrain::IsStorableSupply(ItemTemplate const* proto)
+{
+    return proto && (proto->Class == ITEM_CLASS_TRADE_GOODS || proto->Class == ITEM_CLASS_GEM ||
+                     proto->Class == ITEM_CLASS_REAGENT);
 }
 
 bool CompanionBrain::IsProfessionTool(ItemTemplate const* proto)
@@ -823,6 +863,10 @@ bool CompanionBrain::IsBankWantedItem(ItemTemplate const* proto)
     {
         if (proto->SubClass == ITEM_SUBCLASS_POTION || proto->SubClass == ITEM_SUBCLASS_ELIXIR ||
             proto->SubClass == ITEM_SUBCLASS_FLASK)
+            return true;
+        // Weapon oils, sharpening stones and armour kits (enhancements, and "other" consumables such as mana oil).
+        if (proto->SubClass == ITEM_SUBCLASS_ITEM_ENHANCEMENT ||
+            (proto->SubClass == ITEM_SUBCLASS_CONSUMABLE_OTHER && proto->Quality > ITEM_QUALITY_POOR))
             return true;
         return !strict && (proto->SubClass == ITEM_SUBCLASS_FOOD || proto->SubClass == ITEM_SUBCLASS_BANDAGE);
     }
@@ -3711,3 +3755,52 @@ float CompanionBrain::DutyDefault(std::string const& key)
     auto it = _dutyDefaults.find(key);
     return it == _dutyDefaults.end() ? 0.0f : it->second;
 }
+
+int32 CompanionBrain::GlyphSlotFor(Player* bot, ItemTemplate const* proto)
+{
+    if (!bot || !proto || proto->Class != ITEM_CLASS_GLYPH || proto->SubClass != bot->getClass() ||
+        proto->RequiredLevel > bot->GetLevel() || proto->Spells[0].SpellId <= 0)
+        return -1;
+    SpellInfo const* use = sSpellMgr->GetSpellInfo(proto->Spells[0].SpellId);
+    if (!use)
+        return -1;
+    uint32 glyph = 0;
+    for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+        if (use->Effects[i].Effect == SPELL_EFFECT_APPLY_GLYPH)
+            glyph = use->Effects[i].MiscValue;
+    GlyphPropertiesEntry const* properties = glyph ? sGlyphPropertiesStore.LookupEntry(glyph) : nullptr;
+    if (!properties)
+        return -1;
+    for (uint8 slot = 0; slot < MAX_GLYPH_SLOT_INDEX; ++slot)
+        if (bot->GetGlyph(slot) == glyph)
+            return -1;
+    uint32 const unlocked = bot->GetUInt32Value(PLAYER_GLYPHS_ENABLED);
+    for (uint8 slot = 0; slot < MAX_GLYPH_SLOT_INDEX; ++slot)
+    {
+        if (!(unlocked & (1u << slot)) || bot->GetGlyph(slot))
+            continue;
+        GlyphSlotEntry const* entry = sGlyphSlotStore.LookupEntry(bot->GetGlyphSlot(slot));
+        if (entry && entry->TypeFlags == properties->TypeFlags)
+            return slot;
+    }
+    return -1;
+}
+
+bool CompanionBrain::WearNow(Player* bot, Item* item)
+{
+    if (!bot || !item || !bot->IsAlive() || bot->IsInCombat() || item->GetTemplate()->InventoryType == INVTYPE_NON_EQUIP ||
+        !sCompanionBotMgr.CanEquip(bot, item->GetTemplate()))
+        return false;
+    uint16 dest = 0;
+    if (bot->CanEquipItem(NULL_SLOT, dest, item, true) != EQUIP_ERR_OK)
+        return false;
+    // A shield tank keeps its shield: no weapon goes into the off hand.
+    if ((dest & 255) == EQUIPMENT_SLOT_OFFHAND && !CompanionBotMgr::IsShield(item->GetTemplate()) &&
+        sCompanionBotMgr.TankKeepsShield(bot))
+        return false;
+    uint32 const entry = item->GetEntry();
+    bot->SwapItem(item->GetPos(), dest);
+    Item const* worn = bot->GetItemByPos(dest);
+    return worn && worn->GetEntry() == entry;
+}
+

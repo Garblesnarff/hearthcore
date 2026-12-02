@@ -20,6 +20,8 @@
 #include "AiObjectContext.h"
 #include "CharmInfo.h"
 #include "CompanionBotMgr.h"
+#include "CompanionDuty.h"
+#include "CompanionElixirLogic.h"
 #include "CompanionLeadStrategy.h"
 #include "Config.h"
 #include "Creature.h"
@@ -368,6 +370,7 @@ struct ConsumableEntry
 {
     uint32 itemId = 0;
     uint32 count = 0;
+    bool autoPick = false;   // chosen by AddAutoConsumables: only the wanted count stays in the bags
 };
 
 // Consumable item ids by lower-case name, built once from the item templates.
@@ -385,6 +388,67 @@ uint32 ConsumableIdByName(std::string const& lowerName)
     });
     auto it = byName.find(lowerName);
     return it == byName.end() ? 0 : it->second;
+}
+
+// What a companion's buffs should come from. Hunters count as agility users and also take mana oil.
+std::uint8_t ElixirRoles(Player* bot)
+{
+    using CompanionElixir::R;
+    using CompanionElixir::Role;
+    if (PlayerbotAI::IsTank(bot, true))
+        return R(Role::Tank);
+    if (PlayerbotAI::IsHeal(bot, true))
+        return R(Role::Healer);
+    switch (bot->getClass())
+    {
+        case CLASS_ROGUE:
+        case CLASS_HUNTER:
+            return R(Role::Agility);
+        case CLASS_WARRIOR:
+        case CLASS_DEATH_KNIGHT:
+        case CLASS_PALADIN:
+            return R(Role::Strength);
+        case CLASS_MAGE:
+        case CLASS_WARLOCK:
+        case CLASS_PRIEST:
+            return R(Role::Caster);
+        case CLASS_SHAMAN:
+        case CLASS_DRUID:
+            return PlayerbotAI::IsCaster(bot, true) ? R(Role::Caster) : R(Role::Agility);
+        default:
+            return 0;
+    }
+}
+
+// The buffs a companion picks for itself from the guild bank (AiPlayerbot.Companion.Class.Consumables.Auto).
+void AddAutoConsumables(Player* bot, std::vector<ConsumableEntry>& entries)
+{
+    if (!sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.Class.Consumables.Auto", true, false))
+        return;
+    std::uint8_t const roles = ElixirRoles(bot);
+    uint32 const guildId = bot->GetGuildId();
+    auto carried = [bot](uint32 item) { return bot->HasItemCount(item, 1); };
+    auto banked = [guildId](uint32 item) { return guildId && CompanionDuty::BankStock(guildId, item) > 0; };
+    for (CompanionElixir::Slot slot :
+         { CompanionElixir::Slot::Battle, CompanionElixir::Slot::Guardian, CompanionElixir::Slot::Weapon })
+    {
+        std::uint8_t slotRoles = roles;
+        if (slot == CompanionElixir::Slot::Weapon)
+        {
+            // Shamans imbue their own weapons. Hunters and paladins use mana but want mana oil, not wizard oil.
+            if (bot->getClass() == CLASS_SHAMAN || !bot->GetMaxPower(POWER_MANA))
+                continue;
+            if (bot->getClass() == CLASS_HUNTER || bot->getClass() == CLASS_PALADIN)
+                slotRoles = CompanionElixir::R(CompanionElixir::Role::Healer);
+        }
+        uint32 const item = CompanionElixir::Pick(slot, slotRoles, bot->GetLevel(), carried, banked);
+        if (!item)
+            continue;
+        bool const listed = std::any_of(entries.begin(), entries.end(),
+                                        [item](ConsumableEntry const& e) { return e.itemId == item; });
+        if (!listed)
+            entries.push_back({item, CompanionElixir::WantedCount(slot), true});
+    }
 }
 
 // "Minor Mana Oil:1,Smoked Sagefish:5" -> item ids and wanted counts. Unknown names are skipped.
@@ -413,6 +477,7 @@ std::vector<ConsumableEntry> ParseConsumables(Player* bot)
         if (id)
             entries.push_back({id, count});
     }
+    AddAutoConsumables(bot, entries);
     return entries;
 }
 
@@ -481,6 +546,43 @@ Item* FoodToEat(PlayerbotAI* botAI, Player* bot)
             continue;
         if (Item* item = bot->GetItemByEntry(entry.itemId))
             return item;
+    }
+    return nullptr;
+}
+
+constexpr uint32 ELIXIR_RETRY_MS = 300000;   // a refused elixir is not retried at once
+std::unordered_map<uint64, uint32> gElixirMs;   // (low guid << 8 | slot) -> last drink, under gUseMutex
+
+// An elixir to drink now: chosen above, in the bags, and no elixir of its slot already on the bot.
+Item* ElixirToDrink(Player* bot, uint64* keyOut)
+{
+    if (bot->IsInCombat() || bot->IsMounted() || bot->IsInFlight())
+        return nullptr;
+    // Not while running an errand in town (crafting, fishing, banking): the buff would be wasted there.
+    if (!bot->GetGroup() && !CompanionDuty::ActiveName(bot->GetGUID().GetCounter()).empty())
+        return nullptr;
+    for (ConsumableEntry const& entry : ParseConsumables(bot))
+    {
+        for (CompanionElixir::Entry const& elixir : CompanionElixir::ENTRIES)
+        {
+            if (elixir.item != entry.itemId || !elixir.spell || bot->GetLevel() < elixir.level)
+                continue;
+            bool buffed = false;
+            for (CompanionElixir::Entry const& other : CompanionElixir::ENTRIES)
+                if (other.slot == elixir.slot && other.spell && bot->HasAura(other.spell))
+                    buffed = true;
+            Item* item = buffed ? nullptr : bot->GetItemByEntry(entry.itemId);
+            if (!item)
+                continue;
+            uint64 const key = (uint64(bot->GetGUID().GetCounter()) << 8) | uint8(elixir.slot);
+            std::lock_guard<std::mutex> lock(gUseMutex);
+            auto it = gElixirMs.find(key);
+            if (it != gElixirMs.end() && getMSTimeDiff(it->second, getMSTime()) < ELIXIR_RETRY_MS)
+                continue;
+            if (keyOut)
+                *keyOut = key;
+            return item;
+        }
     }
     return nullptr;
 }
@@ -729,7 +831,8 @@ protected:
     {
         if (!CompanionClass::ItemEnabled("Consumables") || player->IsInCombat() || player->IsMounted())
             return false;
-        return FoodToEat(botAI, player) != nullptr || OilToApply(player, nullptr) != nullptr;
+        return FoodToEat(botAI, player) != nullptr || OilToApply(player, nullptr) != nullptr ||
+               ElixirToDrink(player, nullptr) != nullptr;
     }
 };
 
@@ -928,6 +1031,20 @@ public:
             {
                 NoteUsed(bot, true);
                 LOG_INFO("playerbots", "Companion {}: consumable use item='{}' kind=food", bot->GetName(), name);
+                return true;
+            }
+        }
+        uint64 elixirKey = 0;
+        if (Item* elixir = ElixirToDrink(bot, &elixirKey))
+        {
+            std::string name = elixir->GetTemplate()->Name1;
+            {
+                std::lock_guard<std::mutex> lock(gUseMutex);
+                gElixirMs[elixirKey] = getMSTime();
+            }
+            if (UseItem(elixir, ObjectGuid::Empty, nullptr))
+            {
+                LOG_INFO("playerbots", "Companion {}: consumable use item='{}' kind=elixir", bot->GetName(), name);
                 return true;
             }
         }
@@ -1156,8 +1273,8 @@ bool IsKeepItem(Player* bot, uint32 itemId)
     if (!bot || !itemId || !ItemEnabled("Consumables"))
         return false;
     for (ConsumableEntry const& entry : ParseConsumables(bot))
-        if (entry.itemId == itemId)
-            return true;
+        if (entry.itemId == itemId)   // a crafter's surplus of a self-chosen buff still goes to the bank
+            return !entry.autoPick || bot->GetItemCount(itemId) <= entry.count;
     return false;
 }
 

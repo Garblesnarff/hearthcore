@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBotMgr.h"
+#include "AiFactory.h"
 
 #include "CompanionBrain.h"
 #include "CompanionDangerLogic.h"
@@ -12,6 +13,7 @@
 #include "CompanionCoopDrainLogic.h"
 #include "CompanionCoopLifecycleLogic.h"
 #include "CompanionLfgBridgeLogic.h"
+#include "CompanionScheduleLogic.h"
 #include "CompanionCraft.h"
 #include "CompanionClassStrategy.h"
 #include "CompanionGatherStrategy.h"
@@ -26,6 +28,8 @@
 #include "GameGraveyard.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -331,7 +335,8 @@ void CompanionBotMgr::LoadDutySpots()
     // Same maps as the zone table. Zone and team are stored; reachability is decided per duty on the map thread.
     constexpr uint32 NPC_VENDOR_REPAIR_OR_TRAINER = UNIT_NPC_FLAG_VENDOR | UNIT_NPC_FLAG_REPAIR |
                                                     UNIT_NPC_FLAG_TRAINER | UNIT_NPC_FLAG_TRAINER_CLASS |
-                                                    UNIT_NPC_FLAG_TRAINER_PROFESSION | UNIT_NPC_FLAG_INNKEEPER;
+                                                    UNIT_NPC_FLAG_TRAINER_PROFESSION | UNIT_NPC_FLAG_INNKEEPER |
+                                                    UNIT_NPC_FLAG_BANKER;
     auto onCompanionMap = [](uint32 mapId)
     { return std::find(std::begin(COMPANION_MAPS), std::end(COMPANION_MAPS), mapId) != std::end(COMPANION_MAPS); };
 
@@ -374,6 +379,8 @@ void CompanionBotMgr::LoadDutySpots()
             trainers.push_back(spot);
         if (cInfo->npcflag & UNIT_NPC_FLAG_INNKEEPER)
             _dutySpots[static_cast<size_t>(DutySpotKind::Innkeeper)][data.mapid].push_back(spot);
+        if (cInfo->npcflag & UNIT_NPC_FLAG_BANKER)
+            _dutySpots[static_cast<size_t>(DutySpotKind::Banker)][data.mapid].push_back(spot);
     }
 
     for (auto const& [guid, data] : sObjectMgr->GetAllGOData())
@@ -381,7 +388,7 @@ void CompanionBotMgr::LoadDutySpots()
         if (!onCompanionMap(data.mapid))
             continue;
         GameObjectTemplate const* gInfo = sObjectMgr->GetGameObjectTemplate(data.id);
-        if (!gInfo || gInfo->type != GAMEOBJECT_TYPE_GUILD_BANK)
+        if (!gInfo || (gInfo->type != GAMEOBJECT_TYPE_GUILD_BANK && gInfo->type != GAMEOBJECT_TYPE_MAILBOX))
             continue;
 
         DutySpot spot;
@@ -393,16 +400,38 @@ void CompanionBotMgr::LoadDutySpots()
         spot.y = data.posY;
         spot.z = data.posZ;
         fillZone(spot, data.mapid);
-        _dutySpots[static_cast<size_t>(DutySpotKind::Bank)][data.mapid].push_back(spot);
+        if (gInfo->type == GAMEOBJECT_TYPE_GUILD_BANK)
+        {
+            _dutySpots[static_cast<size_t>(DutySpotKind::Bank)][data.mapid].push_back(spot);
+            continue;
+        }
+        // A mailbox is as hostile as the townsfolk standing next to it. One with none nearby is unknown ground: no
+        // team uses it.
+        bool hasNeighbour = false;
+        for (DutySpotKind kind :
+             { DutySpotKind::Vendor, DutySpotKind::Repair, DutySpotKind::Trainer, DutySpotKind::Innkeeper })
+            for (DutySpot const& npc : _dutySpots[static_cast<size_t>(kind)][data.mapid])
+            {
+                float const dx = npc.x - spot.x;
+                float const dy = npc.y - spot.y;
+                if (dx * dx + dy * dy <= 60.0f * 60.0f)
+                {
+                    spot.hostileMask |= npc.hostileMask;
+                    hasNeighbour = true;
+                }
+            }
+        if (!hasNeighbour)
+            spot.hostileMask = 2u | 4u;
+        _dutySpots[static_cast<size_t>(DutySpotKind::Mailbox)][data.mapid].push_back(spot);
     }
 
-    size_t counts[5] = {0, 0, 0, 0, 0};
+    size_t counts[7] = {0, 0, 0, 0, 0, 0, 0};
     for (size_t kind = 0; kind < _dutySpots.size(); ++kind)
         for (auto const& byMap : _dutySpots[kind])
             counts[kind] += byMap.second.size();
     LOG_INFO("playerbots",
-             "[Companion] duty spawns: {} vendors, {} repairers, {} trainers, {} guild banks, {} innkeepers",
-             counts[0], counts[1], counts[2], counts[3], counts[4]);
+             "[Companion] duty spawns: {} vendors, {} repairers, {} trainers, {} guild banks, {} innkeepers, {} mailboxes, {} bankers",
+             counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6]);
     _dutySpotsReady.store(true);
 }
 
@@ -968,20 +997,9 @@ bool CompanionBotMgr::IsScheduledOnline(std::string const& name, Player const* b
     std::time_t const now = std::time(nullptr);
     std::tm localTm{};
     localtime_r(&now, &localTm);
-    // daysMask names the day a shift starts. An overnight shift's after-midnight hours belong to the shift that
-    // started on the previous weekday, so they consult the previous day's bit.
-    uint8 const dayBit = static_cast<uint8>(1u << localTm.tm_wday);
-    uint8 const prevDayBit = static_cast<uint8>(1u << ((localTm.tm_wday + 6) % 7));
-    uint8 const hr = static_cast<uint8>(localTm.tm_hour);
-    if (entry.startHour == entry.endHour)
-        return (entry.daysMask & dayBit) != 0;
-    if (entry.startHour < entry.endHour)
-        return (entry.daysMask & dayBit) != 0 && hr >= entry.startHour && hr < entry.endHour;
-    if (hr >= entry.startHour)
-        return (entry.daysMask & dayBit) != 0;
-    if (hr < entry.endHour)
-        return (entry.daysMask & prevDayBit) != 0;
-    return false;
+    // daysMask names the day a shift starts; CompanionScheduleLogic.h holds the rule and its tests.
+    return CompanionSchedule::IsOnShift(entry.startHour, entry.endHour, entry.daysMask, localTm.tm_wday,
+                                        localTm.tm_hour);
 }
 
 std::string CompanionBotMgr::ScheduleSummary() const
@@ -1334,7 +1352,16 @@ uint32 BestArmorSubclass(uint8 classId, uint32 level)
         case CLASS_HUNTER:
             return level < 40 ? ITEM_SUBCLASS_ARMOR_LEATHER : ITEM_SUBCLASS_ARMOR_MAIL;
         case CLASS_ROGUE:
+        case CLASS_DRUID:
             return ITEM_SUBCLASS_ARMOR_LEATHER;
+        case CLASS_SHAMAN:
+            return level < 40 ? ITEM_SUBCLASS_ARMOR_LEATHER : ITEM_SUBCLASS_ARMOR_MAIL;
+        case CLASS_PRIEST:
+        case CLASS_MAGE:
+        case CLASS_WARLOCK:
+            return ITEM_SUBCLASS_ARMOR_CLOTH;
+        case CLASS_DEATH_KNIGHT:
+            return ITEM_SUBCLASS_ARMOR_PLATE;
         default:
             return 0;
     }
@@ -1682,6 +1709,24 @@ void CompanionBotMgr::RepairHeirlooms(Player* bot, std::vector<std::string>& rep
         return;
     }
 
+    // A combat rogue wants swords, maces, axes or fists: its heirloom daggers give way to those. Items that fit only
+    // one slot go first, so a main-hand sword is not blocked by one that could have used the other hand.
+    bool const combatRogue =
+        bot->getClass() == CLASS_ROGUE && AiFactory::GetPlayerSpecTab(bot) == ROGUE_TAB_COMBAT;
+    auto const isDagger = [](ItemTemplate const* proto)
+    { return proto->Class == ITEM_CLASS_WEAPON && proto->SubClass == ITEM_SUBCLASS_WEAPON_DAGGER; };
+    std::stable_sort(heirlooms.begin(), heirlooms.end(), [&](Item* a, Item* b)
+    {
+        auto const rank = [&](Item* item)
+        {
+            ItemTemplate const* proto = item->GetTemplate();
+            if (combatRogue && isDagger(proto))
+                return 2;
+            return proto->InventoryType == INVTYPE_WEAPONMAINHAND ? 0 : 1;
+        };
+        return rank(a) < rank(b);
+    });
+
     for (Item* item : heirlooms)
     {
         ItemTemplate const* proto = item->GetTemplate();
@@ -1689,7 +1734,10 @@ void CompanionBotMgr::RepairHeirlooms(Player* bot, std::vector<std::string>& rep
         int target = -1;
         for (uint8 slot : CandidateSlots(bot, proto))
         {
-            if (!SlotHoldsHeirloom(bot, slot))
+            Item* equipped = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+            bool const daggerGivesWay = combatRogue && equipped && proto->Class == ITEM_CLASS_WEAPON &&
+                                        !isDagger(proto) && isDagger(equipped->GetTemplate());
+            if (!SlotHoldsHeirloom(bot, slot) || daggerGivesWay)
             {
                 target = slot;
                 break;
@@ -1909,6 +1957,25 @@ void CompanionBotMgr::CheckCombatStuck(PlayerbotAI* botAI, Player* bot, bool gro
     if (teleported)
         SendMilestone(botAI, "unstuck", "I was stuck in a fight, so I left it and went to the nearest graveyard.");
 }
+
+namespace
+{
+// Linux pressure stall averages (some avg10) when a tick was slow: tells a busy machine from slow companion logic
+// (Issue #49). Empty where the kernel does not offer them. Read only on the slow path.
+std::string PressureNote()
+{
+    std::string note;
+    for (char const* resource : {"cpu", "memory", "io"})
+    {
+        std::ifstream file(std::string("/proc/pressure/") + resource);
+        std::string kind;
+        std::string average;
+        if (file >> kind >> average && kind == "some" && average.rfind("avg10=", 0) == 0)
+            note += std::string(" psi_") + resource + "=" + average.substr(6);
+    }
+    return note;
+}
+}  // namespace
 
 void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
 {
@@ -2219,6 +2286,18 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
         {
             if (bot->GetVehicle())
                 bot->ExitVehicle();
+            // The quest being worked, read before the reset forgets it: new-rpg's own, or the quest lease's.
+            uint32 stuckQuest = 0;
+            if (auto const* doing = std::get_if<NewRpgInfo::DoQuest>(&botAI->rpgInfo.data))
+                stuckQuest = doing->questId;
+            CompanionLease::Info const lease = CompanionLease::Current(low);
+            if (!stuckQuest && lease.active && lease.owner.rfind("quest:", 0) == 0)
+                stuckQuest = static_cast<uint32>(std::strtoul(lease.owner.c_str() + 6, nullptr, 10));
+            if (stuckQuest)
+            {
+                CompanionQuest::NoteStuck(low, stuckQuest);
+                LOG_INFO("playerbots", "Companion {}: idle-unstuck skips quest {} for 6h", bot->GetName(), stuckQuest);
+            }
             bot->GetMotionMaster()->Clear();
             bot->StopMoving();
             botAI->rpgInfo.ChangeToIdle();
@@ -2269,9 +2348,9 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
     uint32 const s4 = getMSTime();
     uint32 const tot = getMSTimeDiff(s0, s4);
     if (tot >= 200)
-        LOG_WARN("playerbots", "[SlowTickBot] {} total={}ms lease={}ms combat={}ms duty={}ms quest={}ms",
+        LOG_WARN("playerbots", "[SlowTickBot] {} total={}ms lease={}ms combat={}ms duty={}ms quest={}ms{}",
                  bot->GetName(), tot, getMSTimeDiff(s0, s1), getMSTimeDiff(s1, s2), getMSTimeDiff(s2, s3),
-                 getMSTimeDiff(s3, s4));
+                 getMSTimeDiff(s3, s4), PressureNote());
 }
 
 void CompanionBotMgr::EnsureClassSpells(Player* player)

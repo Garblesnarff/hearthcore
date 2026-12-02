@@ -57,9 +57,12 @@ SET @s = CONCAT('GRANT SELECT ON acore_characters.instance TO ', @bh); PREPARE s
 SET @s = CONCAT('GRANT SELECT ON acore_characters.group_member TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @s = CONCAT('GRANT SELECT ON acore_characters.character_talent TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @s = CONCAT('GRANT SELECT ON acore_characters.character_spell TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @s = CONCAT('GRANT SELECT ON acore_characters.character_glyphs TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @s = CONCAT('GRANT SELECT ON acore_characters.character_inventory TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @s = CONCAT('GRANT SELECT ON acore_world.item_template TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @s = CONCAT('GRANT SELECT ON acore_world.dungeon_access_template TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @s = CONCAT('GRANT SELECT ON acore_world.trainer_spell TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @s = CONCAT('GRANT SELECT ON acore_world.npc_vendor TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @s = CONCAT('GRANT SELECT (id, username) ON acore_auth.account TO ', @bh); PREPARE stmt FROM @s; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- Write access strictly limited to planner/Quartermaster/Phase-II operational tables

@@ -52,6 +52,18 @@ def main():
     recap.add_argument("--who", action="append", required=True, help="Character name (repeatable)")
     recap.add_argument("--hours", type=int, default=24)
     recap.add_argument("--sentences", type=int, default=6)
+    gear = commands.add_parser("gear-report", help="Crafted gear and enchants the guild can make for whom (read-only)")
+    gear.add_argument("--crafter", default="", help="Only what this character can make")
+    gear.add_argument("--wearer", default="", help="Only upgrades for this character")
+    gear.add_argument("--limit", type=int, default=12, help="Upgrades listed per crafter")
+    stalls = commands.add_parser("stall-report", help="Baseline of slow companion ticks from Playerbots.log (read-only)")
+    stalls.add_argument("--log", default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log"))
+    stalls.add_argument("--since", default="", help="Only events from this ISO date or time")
+    stalls.add_argument("--window", action="append", default=[], help="Compare 'label,begin,end' (repeatable)")
+
+    orders = commands.add_parser("gear-orders", help="Plan gear, glyph and material orders and save the dashboard plan")
+    orders.add_argument("--apply", action="store_true",
+                        help="Write the orders (only with HEARTHCORE_GEAR_ORDERS=1)")
 
     qm = commands.add_parser("quartermaster-tick", help="Run Claude Guild Quartermaster to plan 12+ orders & bank requests")
     qm.add_argument("--provider", choices=("anthropic", "fallback"), default="anthropic")
@@ -86,6 +98,23 @@ def main():
                 character = profile(slug)
                 if args.command == "roster":
                     print(slug, character["class"], character["status"])
+            return 0
+
+        if args.command == "gear-report":
+            from .crafted_gear import gear_report
+            from .provider import load_env
+            load_env()
+            print(gear_report(crafter=args.crafter, wearer=args.wearer, per_crafter=args.limit))
+            return 0
+
+        if args.command == "gear-orders":
+            from .bridge import run_sql
+            from .gear_orders import run_gear_orders
+            from .provider import load_env
+            from .quartermaster import HEARTHGUARD_GUILD_ID, _sql_esc
+            load_env()
+            print(json.dumps(run_gear_orders(apply=args.apply, run_sql=run_sql, guild_id=HEARTHGUARD_GUILD_ID,
+                                             sql_esc=_sql_esc), indent=1))
             return 0
 
         if args.command == "brain-tick":
@@ -199,6 +228,11 @@ def main():
             from .provider import load_env
             load_env()
             print(adventure_recap(args.who, hours=args.hours, limit=args.sentences))
+            return 0
+
+        if args.command == "stall-report":
+            from .stall_report import stall_report
+            print(stall_report(Path(args.log), since=args.since, windows=args.window))
             return 0
 
         if args.command == "supply-report":

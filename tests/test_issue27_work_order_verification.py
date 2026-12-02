@@ -269,6 +269,111 @@ int main()
         assert(!CanCompleteProposal(validProp, 101, 99, 1400));  // wrong crafter GUID
     }
 
+    // Mail delivery: completes without bank tab rights, reserves no bank stock, and the requester keeps it 48 h.
+    {
+        Tracker tr;
+        tr.LoadOrders({MakeOpenOrder(901, 10, 118, 5)});
+        auto noTab = [](std::uint32_t, std::uint8_t tab) { return tab == TAB_MAIL; };
+        assert(tr.RecordProduction(20, "Kelda", 118, 5, 901, true, alwaysInGuild, 9001, 2000).stateChanged);
+        assert(tr.PendingDeliveryQty(20, 118) == 5);
+        assert(!tr.ReceivedByMail(10, 118, 2000));
+        ActionResult m = tr.RecordBankDelivery(20, 118, 5, 5, TAB_MAIL, true, alwaysInGuild, noTab, 9002, 2010);
+        assert(m.ok && m.completedNow && m.order.status == "delivered" && m.order.deliveryTab == TAB_MAIL);
+        assert(tr.PendingDeliveryQty(20, 118) == 0);
+        assert(tr.ReservedBankQty(118, 2010, 99) == 0);
+        assert(tr.ReceivedByMail(10, 118, 2010) && !tr.ReceivedByMail(20, 118, 2010));
+        assert(!tr.ReceivedByMail(10, 118, 2010 + DELIVERY_RESERVE_TTL_SEC + 1));
+    }
+
+    // Guild stock orders go to the guild bank: not reserved for the nominal requester and not kept as mail.
+    {
+        assert(IsBankRouted("Kelda: [P1 Supply] bars") && IsBankRouted("Kelda: [P2 Buff] elixirs"));
+        assert(!IsBankRouted("Kelda: [Need] no elixir") && !IsBankRouted("Kelda needs it"));
+        Tracker tr;
+        OrderState stock = MakeOpenOrder(902, 10, 118, 5);
+        stock.story = "Aldric: [P1 Supply] vault is empty";
+        OrderState need = MakeOpenOrder(903, 11, 119, 5);
+        need.story = "Brannoc: [Need] none carried";
+        tr.LoadOrders({stock, need});
+        assert(tr.RecordProduction(20, "Kelda", 118, 5, 902, true, alwaysInGuild, 9101, 2000).stateChanged);
+        assert(tr.RecordProduction(20, "Kelda", 119, 5, 903, true, alwaysInGuild, 9102, 2000).stateChanged);
+        assert(tr.PendingDeliveryIsBankRouted(20, 118) && !tr.PendingDeliveryIsBankRouted(20, 119));
+        auto anyTab = [](std::uint32_t, std::uint8_t) { return true; };
+        assert(tr.RecordBankDelivery(20, 118, 3, 3, 0, true, alwaysInGuild, anyTab, 9103, 2010).ok);
+        assert(tr.ReservedBankQty(118, 2010, 99) == 0);
+        assert(tr.RecordBankDelivery(20, 118, 2, 2, TAB_MAIL, true, alwaysInGuild, anyTab, 9104, 2020).completedNow);
+        assert(!tr.ReceivedByMail(10, 118, 2020));
+    }
+
+    // A finished guild order pays no travel cost for its bank trip; a part-made one does.
+    {
+        OrderState wo = MakeOpenOrder(904, 10, 118, 5);
+        wo.story = "Aldric: [P1 Supply] vault is empty";
+        wo.status = "claimed";
+        wo.producedQty = 4;
+        assert(!IsReadyBankDelivery(wo));
+        wo.producedQty = 5;
+        wo.transferredQty = 3;
+        assert(IsReadyBankDelivery(wo));
+        wo.transferredQty = 5;
+        assert(!IsReadyBankDelivery(wo));
+        wo.transferredQty = 3;
+        wo.story = "Brannoc: [Need] none carried";
+        assert(!IsReadyBankDelivery(wo));
+        // 140 need, bank far enough for the full travel cost of 100, against a quest holding 93 with margin 20.
+        assert(DeliveryTripScore(140.0f, 1.0f, 100.0f, 1.0f, false, 2100.0f) < 113.0f);
+        assert(DeliveryTripScore(140.0f, 1.0f, 100.0f, 1.0f, true, 2100.0f) > 113.0f);
+        assert(DeliveryTripScore(140.0f, 1.0f, 100.0f, 1.0f, true, 9000.0f) < 113.0f);
+    }
+
+    // Gear orders: crafted for others even without a skill-up; materials orders: served by whoever holds them.
+    {
+        assert(IsGearOrder("Nyx: [Gear] kilt") && !IsGearOrder("Nyx: [Need] kilt"));
+        assert(IsMatsOrder("Wren: [Mats] bars") && !IsBankRouted("Wren: [Mats] bars"));
+        Tracker tr;
+        OrderState gear = MakeOpenOrder(910, 10, 4309, 1);
+        gear.story = "Nyx: [Gear] better legs";
+        OrderState mats = MakeOpenOrder(911, 11, 2840, 6);
+        mats.story = "Wren: [Mats] for rings";
+        tr.LoadOrders({gear, mats});
+        assert(tr.GearCraftRemaining(20, 4309) == 1 && tr.GearCraftRemaining(10, 4309) == 0);
+        assert(tr.GearCraftRemaining(20, 2840) == 0);
+        assert(tr.GearCraftRemaining(20, 4309, [](std::uint32_t) { return false; }) == 0);
+        assert(tr.MatsNeeds(20).size() == 1 && tr.MatsNeeds(20).front().quantity == 6);
+        assert(tr.MatsNeeds(11).empty());
+        assert(tr.RecordProduction(20, "Kelda", 2840, 4, 911, true, alwaysInGuild, 9201, 3000).stateChanged);
+        assert(tr.MatsNeeds(20).front().quantity == 2 && tr.MatsNeeds(21).empty());
+        assert(tr.RecordProduction(20, "Kelda", 4309, 1, 910, true, alwaysInGuild, 9202, 3000).stateChanged);
+        assert(tr.GearCraftRemaining(20, 4309) == 0 && tr.PendingDeliveryQty(20, 4309) == 1);
+        assert(!tr.GearForRequester(10, 4309, 3010));
+        {
+            Tracker named;
+            OrderState order = MakeOpenOrder(913, 11, 2841, 5);
+            order.story = "Wren: [Mats] bars";
+            order.crafterGuid = 21;
+            named.LoadOrders({order});
+            assert(named.MatsNeeds(20).empty() && named.MatsNeeds(21).size() == 1);
+            assert(!named.RecordProduction(20, "Kelda", 2841, 2, 913, true, alwaysInGuild, 9210, 3000).stateChanged);
+            assert(named.RecordProduction(21, "Aldric", 2841, 2, 913, true, alwaysInGuild, 9211, 3000).stateChanged);
+            assert(named.PromisedQty(21, 2841) == 2 && named.PromisedQty(20, 2841) == 0);
+        }
+        auto anyTab = [](std::uint32_t, std::uint8_t) { return true; };
+        assert(tr.RecordBankDelivery(20, 4309, 1, 1, TAB_MAIL, true, alwaysInGuild, anyTab, 9203, 3020).completedNow);
+        assert(tr.GearForRequester(10, 4309, 3030));
+        assert(!tr.GearForRequester(10, 4309, 3020 + DELIVERY_RESERVE_TTL_SEC + 1));
+        assert(!tr.GearForRequester(11, 4309, 3030));
+        // Gear set aside in the guild bank is reserved against everybody but its wearer.
+        OrderState held = MakeOpenOrder(912, 12, 4321, 1);
+        held.story = "Ashwick: [Gear] set aside in the guild bank";
+        held.status = "delivered";
+        held.receivedQty = 1;
+        held.deliveryTab = 1;
+        held.updatedAt = 3000;
+        tr.LoadOrders({held});
+        assert(tr.GearForRequester(12, 4321, 3100));
+        assert(tr.ReservedBankQty(4321, 3100, 20) == 1 && tr.ReservedBankQty(4321, 3100, 12) == 0);
+    }
+
     std::cout << "ALL_ISSUE27_CPP_TESTS_PASSED\n";
     return 0;
 }

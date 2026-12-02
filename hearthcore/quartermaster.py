@@ -40,6 +40,8 @@ from .budget import (
     extract_usage_meta,
 )
 from .core import Invalid
+from .distribution import fetch_distribution_state, need_order_statements, plan_need_orders
+from .gear_orders import run_gear_orders
 from .guides import (
     LEVELING_ORDER_CATALOG,
     MAT_CATALOG,
@@ -68,11 +70,13 @@ def _sql_esc(text: str) -> str:
 
 def fetch_40char_supply_state() -> dict[str, Any]:
     """Fetch all 40 Hearthguard characters' skills, Guild Bank counts, and currently open work orders."""
-    char_rows = run_sql("""
+    # Guild members only: an order for anyone else can never be claimed.
+    char_rows = run_sql(f"""
         SELECT c.guid, c.name, c.level, c.online
         FROM characters c
-        WHERE c.name IN (SELECT name FROM companion_schedule)
-           OR c.name IN ('Wonky', 'Logan')
+        WHERE (c.name IN (SELECT name FROM companion_schedule)
+           OR c.name IN ('Wonky', 'Logan'))
+          AND c.guid IN (SELECT guid FROM guild_member WHERE guildid = {HEARTHGUARD_GUILD_ID})
         ORDER BY c.level DESC, c.name;
     """)
     chars_by_guid: dict[int, dict[str, Any]] = {}
@@ -112,12 +116,27 @@ def fetch_40char_supply_state() -> dict[str, Any]:
         if len(r) >= 2:
             vault_counts[int(r[0])] = int(r[1])
 
+    # Supplies companions hold in their own banks (surplus is stored there, not sold) count as supply too.
+    stored_rows = run_sql(f"""
+        SELECT ii.itemEntry, SUM(ii.count)
+        FROM character_inventory ci
+        JOIN item_instance ii ON ii.guid = ci.item
+        JOIN guild_member gm ON gm.guid = ci.guid AND gm.guildid = {HEARTHGUARD_GUILD_ID}
+        WHERE ci.guid IN (SELECT guid FROM characters WHERE name IN (SELECT name FROM companion_schedule))
+          AND ((ci.bag = 0 AND ci.slot BETWEEN 39 AND 66)
+               OR ci.bag IN (SELECT b.item FROM character_inventory b WHERE b.bag = 0 AND b.slot BETWEEN 67 AND 73))
+        GROUP BY ii.itemEntry;
+    """)
+    for r in stored_rows:
+        if len(r) >= 2:
+            vault_counts[int(r[0])] = vault_counts.get(int(r[0]), 0) + int(r[1])
+
     # Currently open/claimed work orders
     open_orders: list[dict[str, Any]] = []
     wo_rows = run_sql("""
         SELECT id, requester_guid, requester_name, item_entry, item_name, quantity, status, story
         FROM companion_work_orders
-        WHERE status IN ('open', 'claimed')
+        WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%'
         ORDER BY id DESC LIMIT 30;
     """)
     for r in wo_rows:
@@ -529,8 +548,8 @@ def apply_quartermaster_plan(
             "(requester_guid, requester_name, crafter_guid, crafter_name, item_entry, item_name, quantity, story, status, created_at, updated_at) "
             f"SELECT {int(req_guid)}, '{_sql_esc(req_name)}', 0, '', {entry}, "
             f"'{_sql_esc(wo['name'])}', {qty}, '{_sql_esc(story)}', 'open', {now}, {now} FROM DUAL "
-            f"WHERE (SELECT COUNT(*) FROM (SELECT id FROM companion_work_orders WHERE status IN ('open', 'claimed')) AS open_cnt) < {int(target_open_orders)} "
-            f"AND NOT EXISTS (SELECT 1 FROM (SELECT item_entry FROM companion_work_orders WHERE status IN ('open', 'claimed')) AS open_items WHERE item_entry = {entry});"
+            f"WHERE (SELECT COUNT(*) FROM (SELECT id FROM companion_work_orders WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%') AS open_cnt) < {int(target_open_orders)} "
+            f"AND NOT EXISTS (SELECT 1 FROM (SELECT item_entry FROM companion_work_orders WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%') AS open_items WHERE item_entry = {entry});"
         )
         stmts.append("SET @qm_orders_added = @qm_orders_added + ROW_COUNT();")
 
@@ -632,6 +651,33 @@ def _record_quartermaster_run(
         )
 
 
+def distribute_needs(*, apply: bool, sql_exec=None) -> dict[str, Any]:
+    """Order what companions are short of, for them (distribution.py). Never stops the main Quartermaster run."""
+    runner = sql_exec if sql_exec is not None else run_sql
+    try:
+        found = fetch_distribution_state(run_sql, HEARTHGUARD_GUILD_ID)
+        orders = plan_need_orders(found["members"], found["bank"], found["open_entries"],
+                                  found["recently_delivered"], found["open_count"])
+        if apply and orders:
+            runner("\n".join(need_order_statements(orders, _sql_esc, int(time.time()))))
+        return {"orders": orders, "error": ""}
+    except Exception as exc:  # reported in the snapshot and the journal
+        print(f"quartermaster distribution failed: {type(exc).__name__}: {exc}")
+        return {"orders": [], "error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
+def gear_pass(*, apply: bool, sql_exec=None) -> dict[str, Any]:
+    """Gear, glyph and material orders (gear_orders.py). Never stops the main Quartermaster run."""
+    try:
+        plan = run_gear_orders(apply=apply, run_sql=run_sql, guild_id=HEARTHGUARD_GUILD_ID, sql_esc=_sql_esc,
+                               sql_exec=sql_exec)
+        return {"enabled": plan["enabled"], "bank": len(plan["bank_assignments"]), "crafts": len(plan["craft_orders"]),
+                "materials": len(plan["material_orders"]), "error": ""}
+    except Exception as exc:  # reported in the snapshot and the journal
+        print(f"quartermaster gear orders failed: {type(exc).__name__}: {exc}")
+        return {"error": f"{type(exc).__name__}: {exc}"[:200]}
+
+
 def run_quartermaster(
     *,
     provider: str = "anthropic",
@@ -663,6 +709,11 @@ def run_quartermaster(
         }
 
     with acquire_run_lock(runtime_dir, timeout_sec=lock_timeout_sec):
+        distribution: dict[str, Any] = {"orders": [], "error": ""}
+        gear: dict[str, Any] = {}
+        if state_override is None:
+            distribution = distribute_needs(apply=apply, sql_exec=sql_exec)
+            gear = gear_pass(apply=apply, sql_exec=sql_exec)
         state = state_override if state_override is not None else fetch_40char_supply_state()
         slots_needed = max(0, TARGET_OPEN_ORDERS - len(state["open_orders"]))
         order_menu, bank_menu = build_eligible_menus(state)
@@ -723,6 +774,9 @@ def run_quartermaster(
             "focus_skills": plan["focus_skills"],
             "bank_requests": plan["bank_requests"],
             "orders_added_last_run": orders_added,
+            "need_orders": distribution["orders"],
+            "need_orders_error": distribution["error"],
+            "gear_orders": gear,
             "target_open_orders": TARGET_OPEN_ORDERS,
             "budget": budget.summary(),
             "supply": {
@@ -740,6 +794,7 @@ def run_quartermaster(
             "source": source,
             "meta": meta,
             "error_note": err_note,
+            "distribution": distribution,
             "plan": plan,
             "orders_added": orders_added,
             "banks_set": banks_set,

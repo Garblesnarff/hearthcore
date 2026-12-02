@@ -129,11 +129,14 @@ class MySQLIntegrationTests(unittest.TestCase):
         CREATE TABLE IF NOT EXISTS acore_characters.group_member (guid INT, memberGuid INT PRIMARY KEY, memberFlags TINYINT, subgroup TINYINT, roles TINYINT);
         CREATE TABLE IF NOT EXISTS acore_characters.character_talent (guid INT, spell INT, specMask TINYINT);
         CREATE TABLE IF NOT EXISTS acore_characters.character_spell (guid INT, spell INT, specMask TINYINT);
+        CREATE TABLE IF NOT EXISTS acore_characters.character_glyphs (guid INT, talentGroup INT);
         CREATE TABLE IF NOT EXISTS acore_characters.character_inventory (guid INT, bag INT, slot TINYINT, item INT);
         CREATE TABLE IF NOT EXISTS acore_auth.account (id INT PRIMARY KEY, username VARCHAR(32), verifier VARBINARY(32));
         CREATE TABLE IF NOT EXISTS acore_auth.realmlist (id INT PRIMARY KEY, name VARCHAR(32), address VARCHAR(32), port INT, flag INT);
         CREATE TABLE IF NOT EXISTS acore_world.item_template (entry INT PRIMARY KEY, name VARCHAR(64), MaxDurability INT DEFAULT 100, InventoryType TINYINT DEFAULT 0);
         CREATE TABLE IF NOT EXISTS acore_world.dungeon_access_template (id INT PRIMARY KEY, map_id SMALLINT, difficulty TINYINT, min_level TINYINT, max_level TINYINT);
+        CREATE TABLE IF NOT EXISTS acore_world.trainer_spell (TrainerId INT, SpellId INT, ReqSkillLine INT, ReqSkillRank INT);
+        CREATE TABLE IF NOT EXISTS acore_world.npc_vendor (entry INT, item INT, maxcount INT, ExtendedCost INT);
         CREATE TABLE IF NOT EXISTS acore_world.quest_template (ID INT PRIMARY KEY, QuestLevel INT, LogTitle VARCHAR(128));
         CREATE TABLE IF NOT EXISTS acore_world.player_xp_for_level (level INT PRIMARY KEY, Experience INT);
         INSERT IGNORE INTO acore_auth.account (id, username, verifier) VALUES (1, 'Tester', UNHEX('AABBCC'));
@@ -283,6 +286,8 @@ class MySQLIntegrationTests(unittest.TestCase):
         TRUNCATE TABLE `{db_name}`.character_inventory;
         TRUNCATE TABLE `{db_name}`.companion_schedule;
         TRUNCATE TABLE `{db_name}`.companion_relationships;
+        DROP TABLE IF EXISTS `{db_name}`.guild_member;
+        CREATE TABLE `{db_name}`.guild_member (guildid INT NOT NULL, guid INT PRIMARY KEY);
         TRUNCATE TABLE `{db_name}`.companion_ledger;
 
         INSERT IGNORE INTO acore_auth.account (id, username, verifier) VALUES (1, 'WONKY', UNHEX('00')), (2, 'COMPBOT', UNHEX('00'));
@@ -296,6 +301,10 @@ class MySQLIntegrationTests(unittest.TestCase):
         INSERT INTO `{db_name}`.guild_bank_item VALUES (6, 9001);
         INSERT INTO `{db_name}`.item_instance (guid, itemEntry, count, durability) VALUES (9001, 2770, 40, 0), (9002, 990001, 1, 95);
         INSERT INTO `{db_name}`.character_inventory (guid, bag, slot, item) VALUES (101, 0, 16, 9002);
+        INSERT INTO `{db_name}`.guild_member (guildid, guid) VALUES (6, 1), (6, 101);
+        -- Brannoc's personal bank (slot 39) counts as supply alongside the guild bank.
+        INSERT INTO `{db_name}`.item_instance (guid, itemEntry, count, durability) VALUES (9003, 2770, 5, 0);
+        INSERT INTO `{db_name}`.character_inventory (guid, bag, slot, item) VALUES (101, 0, 39, 9003);
         INSERT INTO acore_world.item_template (entry, name, MaxDurability, InventoryType) VALUES (990001, 'Test Shield', 100, 14);
         INSERT INTO `{db_name}`.character_spell (guid, spell, specMask) VALUES (101, 71, 1), (101, 355, 1);
         INSERT INTO `{db_name}`.instance (id, map, resettime, difficulty) VALUES (77, 34, 1900000000, 0);
@@ -330,7 +339,7 @@ class MySQLIntegrationTests(unittest.TestCase):
             self.assertEqual(mem.journal_status()["total_events"], 1)
 
             sup_state = fetch_40char_supply_state()
-            self.assertEqual(sup_state["vault_counts"][2770], 40)
+            self.assertEqual(sup_state["vault_counts"][2770], 45)
             self.assertEqual(sup_state["supply"]["characters_analyzed"], 2)
 
             # 4. Exercise real reconcile_state() detecting orphan SQLite plan vs clean MySQL match!

@@ -167,6 +167,9 @@ public:
     static void NoteAccepted(uint32 lowGuid);
     // Map thread. A quest was handed to new-rpg DO_QUEST; if new-rpg drops it at once, it is not offered for 15 min.
     static void NoteWorkHere(uint32 lowGuid, uint32 questId);
+    // Map thread. The companion stood motionless while working this quest and was rescued: it is not offered as work
+    // again for a while, or the companion walks straight back to the same spot (Issue #43).
+    static void NoteStuck(uint32 lowGuid, uint32 questId);
     // Map thread (action). Ends the trip and its lease. result is a short code for the log.
     static void EndTrip(PlayerbotAI* botAI, char const* result, bool success);
 
