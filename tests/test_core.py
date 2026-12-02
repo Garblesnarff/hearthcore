@@ -19,7 +19,7 @@ class CoreTests(unittest.TestCase):
 
     def test_profiles(self):
         all_slugs = profiles()
-        self.assertEqual(len(all_slugs), 38)
+        self.assertEqual(len(all_slugs), 42)
         for slug in all_slugs:
             profile(slug)
 
