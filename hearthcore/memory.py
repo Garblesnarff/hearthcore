@@ -148,6 +148,9 @@ def classify_plan_outcome(row: dict[str, Any]) -> str:
     return "unknown"
 
 
+TERMINAL_ORDER_STATUSES = frozenset({"delivered", "expired", "cancelled", "completed"})
+
+
 class MemoryEngine:
     """Persistent companion memory, durable event journal, and soft multi-bot coordination."""
 
@@ -499,6 +502,21 @@ class MemoryEngine:
     # ------------------------------------------------------------------
     # Open Intentions (reconciled against authoritative DB state)
     # ------------------------------------------------------------------
+    def held_order_ids(self, slug: str) -> list[int]:
+        """Order IDs held by this character's open work-order intentions (Issue #34/#58)."""
+        with self._conn() as db:
+            rows = db.execute(
+                "SELECT target_key FROM intentions WHERE character_id = ? AND status = 'open' "
+                "AND kind = 'work_order'",
+                (slug,),
+            ).fetchall()
+        out: list[int] = []
+        for r in rows:
+            parts = str(r["target_key"]).split(":")
+            if len(parts) == 2 and parts[1].isdigit():
+                out.append(int(parts[1]))
+        return out
+
     def reconcile_intentions(
         self,
         comp: dict[str, Any],
@@ -506,10 +524,16 @@ class MemoryEngine:
         now_ts: int,
         *,
         mutate: bool = True,
+        order_status: dict[int, str] | None = None,
     ) -> list[dict[str, Any]]:
         """Close fulfilled intentions against authoritative MySQL state & seed natural next tier.
 
         When mutate=False (shadow mode, Issue #7), reads open intentions without mutating DB.
+
+        ``order_status`` (Issue #34/#58) maps exact held order IDs to their observed SQL status.
+        When given, a work-order intention closes ONLY on an observed terminal status;
+        an order missing from the map is unknown and stays open. Absence from a bounded
+        open-order view is never completion. When None, the legacy open-set check applies.
         """
         slug = comp["slug"]
         skills = comp.get("skills") or {}
@@ -541,7 +565,11 @@ class MemoryEngine:
                     parts = tkey.split(":")
                     if len(parts) == 2 and parts[1].isdigit():
                         oid = int(parts[1])
-                        if oid not in open_order_ids:
+                        if order_status is not None:
+                            seen = order_status.get(oid)
+                            if seen in TERMINAL_ORDER_STATUSES:
+                                done_reason = f"Order #{oid} {seen}"
+                        elif oid not in open_order_ids:
                             done_reason = f"Order #{oid} closed/delivered"
 
                 if done_reason:
@@ -765,7 +793,8 @@ class MemoryEngine:
         """Build the bounded, strictly grounded Memory packet for one companion."""
         open_order_ids = {int(wo["id"]) for wo in world_ctx.get("work_orders", [])}
         intentions = self.reconcile_intentions(
-            comp, open_order_ids, now_ts, mutate=mutate_intentions
+            comp, open_order_ids, now_ts, mutate=mutate_intentions,
+            order_status=world_ctx.get("held_order_status"),
         )
         recent = self.analyze_recent_plans(comp["slug"], now_ts)
 
