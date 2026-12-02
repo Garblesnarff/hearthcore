@@ -131,13 +131,13 @@ def fetch_40char_supply_state() -> dict[str, Any]:
         if len(r) >= 2:
             vault_counts[int(r[0])] = vault_counts.get(int(r[0]), 0) + int(r[1])
 
-    # Currently open/claimed work orders
+    # All currently open/claimed guild stock work orders (no row limit so older orders are never hidden; Issue #34)
     open_orders: list[dict[str, Any]] = []
     wo_rows = run_sql("""
         SELECT id, requester_guid, requester_name, item_entry, item_name, quantity, status, story
         FROM companion_work_orders
         WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%'
-        ORDER BY id DESC LIMIT 30;
+        ORDER BY id DESC;
     """)
     for r in wo_rows:
         if len(r) >= 8:

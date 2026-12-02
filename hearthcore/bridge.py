@@ -499,6 +499,36 @@ def _opt_bool(val: Any) -> bool | None:
     return None
 
 
+def fetch_work_order_statuses(
+    order_ids: set[int],
+    *,
+    sql_exec: Any = None,
+) -> dict[int, str]:
+    """Fetch authoritative status for the exact work-order IDs held as intentions (no row limit; Issue #34/#58).
+
+    Any requested ID not returned by a successful exact-ID query is marked 'missing' so purged/deleted
+    work orders close cleanly instead of remaining open forever.
+    """
+    clean_ids = sorted({int(oid) for oid in order_ids if int(oid) > 0})
+    if not clean_ids:
+        return {}
+    exec_fn = sql_exec if sql_exec is not None else run_sql
+    out: dict[int, str] = {}
+    for i in range(0, len(clean_ids), 200):
+        chunk = clean_ids[i : i + 200]
+        in_clause = ", ".join(str(oid) for oid in chunk)
+        seen_in_chunk: set[int] = set()
+        for r in exec_fn(f"SELECT id, status FROM companion_work_orders WHERE id IN ({in_clause});"):
+            if len(r) >= 2:
+                oid = int(r[0])
+                seen_in_chunk.add(oid)
+                out[oid] = str(r[1]).strip().lower()
+        for oid in chunk:
+            if oid not in seen_in_chunk:
+                out[oid] = "missing"
+    return out
+
+
 def fetch_world_context(mem: MemoryEngine | None = None, now_ts: int | None = None) -> dict[str, Any]:
     """Query live MySQL for companions, skills, quests, ledger ops, work orders, proposals, and events."""
     live = read_live_context()
@@ -937,24 +967,39 @@ def fetch_world_context(mem: MemoryEngine | None = None, now_ts: int | None = No
     except Exception as exc:
         logger.warning("Failed reading companion_proposals: %s: %s", type(exc).__name__, exc)
 
-    # Open guild work orders
+    # All active guild work orders (no row limit so older active orders are never hidden; Issue #34/#58)
     work_orders: list[dict[str, Any]] = []
+    work_order_statuses: dict[int, str] = {}
     for r in run_sql(
-        "SELECT id, requester_guid, requester_name, item_entry, item_name, quantity, story "
-        "FROM companion_work_orders WHERE status IN ('open','claimed') ORDER BY id DESC LIMIT 16;"
+        "SELECT id, requester_guid, requester_name, item_entry, item_name, quantity, story, status "
+        "FROM companion_work_orders WHERE status IN ('open','claimed') ORDER BY id DESC;"
     ):
-        if len(r) >= 7:
+        if len(r) >= 8:
+            oid = int(r[0])
             item_entry = int(r[3])
+            status = str(r[7]).strip().lower()
+            work_order_statuses[oid] = status
             work_orders.append({
-                "id": int(r[0]),
+                "id": oid,
                 "requester_guid": int(r[1]),
                 "requester_name": r[2],
                 "item_entry": item_entry,
                 "item_name": r[4],
                 "quantity": int(r[5]),
                 "story": r[6],
+                "status": status,
                 "skill": WORK_ORDER_SKILL.get(item_entry, 0),
             })
+
+    # Resolve exact DB status for any held work-order intentions not in the active set (Issue #34/#58)
+    if mem is not None:
+        try:
+            held_oids = mem.list_open_work_order_intention_ids()
+            missing_oids = {oid for oid in held_oids if oid not in work_order_statuses}
+            if missing_oids:
+                work_order_statuses.update(fetch_work_order_statuses(missing_oids))
+        except Exception as exc:
+            logger.warning("Failed fetching exact work-order statuses in fetch_world_context: %s", exc)
 
     human_rows = run_sql("""
         SELECT c.name, c.level, c.zone
@@ -1003,6 +1048,7 @@ def fetch_world_context(mem: MemoryEngine | None = None, now_ts: int | None = No
         "weekly_event": live["weekly_event"],
         "companions": companions,
         "work_orders": work_orders,
+        "work_order_statuses": work_order_statuses,
         "humans": humans,
         "owner_levels": owner_levels,
         "owner_bindings": owner_bindings,
@@ -2829,6 +2875,20 @@ def run_cycle(
                 except Exception as exc:
                     logger.warning("Native coop LFG bridge sync skipped on error: %s", exc)
                     coop_sync = {"ok": False, "error": str(exc)}
+            # Reconcile exact DB status of every work-order intention ID (no row limit; Issue #34/#58).
+            try:
+                held_order_ids = mem.list_open_work_order_intention_ids()
+                wo_statuses = world_ctx.setdefault("work_order_statuses", {})
+                missing_order_ids = {oid for oid in held_order_ids if oid not in wo_statuses}
+                if missing_order_ids:
+                    wo_statuses.update(
+                        fetch_work_order_statuses(
+                            missing_order_ids,
+                            sql_exec=sql_exec if sql_exec is not None else run_sql,
+                        )
+                    )
+            except Exception as exc:
+                logger.warning("Failed fetching exact work-order statuses for intentions: %s", exc)
             for comp in targets:
                 if _STOP_EVENT.is_set():
                     logger.warning("Graceful stop requested (SIGTERM); ending cycle cleanly before %s", comp.get("name"))

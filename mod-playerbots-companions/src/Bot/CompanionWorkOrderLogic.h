@@ -24,6 +24,10 @@ inline constexpr std::uint8_t TAB_NONE = 255;
 inline constexpr std::uint8_t TAB_MAIL = 254;   // delivery_tab of an order delivered to the requester by mail
 inline constexpr std::size_t MAX_CALLBACK_CACHE = 2048;
 inline constexpr std::uint32_t DELIVERY_RESERVE_TTL_SEC = 172800;   // 48h reservation window for delivered orders
+inline constexpr std::uint32_t MAX_ACTIVE_WORK_ORDERS = 64;         // explicit admission cap (Issue #34)
+inline constexpr std::uint32_t OPEN_ORDER_EXPIRY_SEC = 172800;      // 48h expiry for unclaimed open orders
+inline constexpr std::uint32_t CLAIM_STALE_RELEASE_SEC = 21600;     // 6h zero-progress claim TTL -> release to open
+inline constexpr std::uint32_t CLAIMED_STALL_EXPIRY_SEC = 86400;    // 24h inactivity grace for in-progress claims
 
 // Guild stock orders (tagged by the Quartermaster) are delivered to the guild bank; a companion's own need is mailed.
 inline bool IsBankRouted(std::string const& story)
@@ -131,6 +135,48 @@ private:
     std::deque<std::uint64_t> _fifo;
 };
 
+// Progress-aware work-order timeout policy (Issue #34):
+// - Unclaimed 'open' orders expire after OPEN_ORDER_EXPIRY_SEC (48h).
+// - Zero-progress 'claimed' orders idle past CLAIM_STALE_RELEASE_SEC (6h) are released back to 'open'
+//   (unless already past the 48h open deadline, in which case they expire).
+// - Active 'claimed' orders with verified progress or recent activity (updatedAt within CLAIMED_STALL_EXPIRY_SEC)
+//   are NOT terminated by a fixed 48h createdAt cutoff; they expire only when both createdAt > 48h AND
+//   updatedAt > 24h idle.
+enum class TimeoutAction : std::uint8_t
+{
+    None = 0,
+    ReleaseStaleClaim = 1,
+    Expire = 2,
+};
+
+inline TimeoutAction EvaluateOrderTimeout(OrderState const& wo, std::uint32_t nowSec)
+{
+    if (wo.id == 0 || nowSec == 0)
+        return TimeoutAction::None;
+    if (wo.status == "open")
+    {
+        if (wo.createdAt > 0 && nowSec > wo.createdAt + OPEN_ORDER_EXPIRY_SEC)
+            return TimeoutAction::Expire;
+        return TimeoutAction::None;
+    }
+    if (wo.status == "claimed")
+    {
+        bool const pastOpenDeadline = wo.createdAt > 0 && nowSec > wo.createdAt + OPEN_ORDER_EXPIRY_SEC;
+        std::uint32_t const lastTouch = wo.updatedAt > 0 ? wo.updatedAt : wo.createdAt;
+        bool const hasProgress = wo.producedQty > 0 || wo.transferredQty > 0 || wo.receivedQty > 0;
+        if (!hasProgress && lastTouch > 0 && nowSec > lastTouch + CLAIM_STALE_RELEASE_SEC)
+        {
+            if (pastOpenDeadline)
+                return TimeoutAction::Expire;
+            // Materials orders are pinned to a named holder (crafterGuid != 0 while open); never wipe holder.
+            return IsMatsOrder(wo.story) ? TimeoutAction::None : TimeoutAction::ReleaseStaleClaim;
+        }
+        if (pastOpenDeadline && lastTouch > 0 && nowSec > lastTouch + CLAIMED_STALL_EXPIRY_SEC)
+            return TimeoutAction::Expire;
+    }
+    return TimeoutAction::None;
+}
+
 // Validates whether a native proposal may transition to 'completed' upon verified order delivery.
 inline bool CanCompleteProposal(ProposalState const& prop, std::uint64_t completedOrderId, std::uint32_t crafterGuid,
                                 std::uint32_t nowSec)
@@ -177,6 +223,68 @@ public:
 
     std::vector<OrderState> const& Orders() const { return _orders; }
     std::vector<OrderState>& OrdersMutable() { return _orders; }
+
+    // Explicit bounded admission check (Issue #34): rejects duplicates with exact existingOrderId
+    // and rejects admission overflow once active (open/claimed) orders reach maxActive.
+    bool CanAdmitNewOrder(std::uint32_t requesterGuid, std::uint32_t itemEntry, std::uint32_t maxActive,
+                          std::string& outBlockedReason, std::uint64_t& outExistingOrderId) const
+    {
+        outBlockedReason.clear();
+        outExistingOrderId = 0;
+        if (!requesterGuid || !itemEntry)
+        {
+            outBlockedReason = "invalid_request";
+            return false;
+        }
+        std::uint32_t activeCount = 0;
+        for (OrderState const& wo : _orders)
+        {
+            if (wo.status != "open" && wo.status != "claimed")
+                continue;
+            ++activeCount;
+            if (wo.requesterGuid == requesterGuid && wo.itemEntry == itemEntry)
+            {
+                outBlockedReason = "duplicate_active_order";
+                outExistingOrderId = wo.id;
+                return false;
+            }
+        }
+        if (maxActive > 0 && activeCount >= maxActive)
+        {
+            outBlockedReason = "active_order_cap_reached";
+            return false;
+        }
+        return true;
+    }
+
+    // Progress-aware, idempotent in-memory timeout revalidation (Issue #34).
+    // Returns list of orders whose state changed (released stale claim or expired).
+    std::vector<OrderState> ApplyTimeoutRevalidation(std::uint32_t nowSec)
+    {
+        std::vector<OrderState> changed;
+        for (OrderState& wo : _orders)
+        {
+            TimeoutAction const act = EvaluateOrderTimeout(wo, nowSec);
+            if (act == TimeoutAction::ReleaseStaleClaim)
+            {
+                wo.status = "open";
+                wo.crafterGuid = 0;
+                wo.crafterName.clear();
+                wo.attemptId = 0;
+                ++wo.revision;
+                wo.updatedAt = nowSec;
+                changed.push_back(wo);
+            }
+            else if (act == TimeoutAction::Expire)
+            {
+                wo.status = "expired";
+                ++wo.revision;
+                wo.updatedAt = nowSec;
+                changed.push_back(wo);
+            }
+        }
+        return changed;
+    }
 
     void ResetCallbacks()
     {

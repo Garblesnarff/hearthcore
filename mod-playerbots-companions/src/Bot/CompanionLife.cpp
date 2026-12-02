@@ -645,19 +645,47 @@ void CompanionLife::ReloadAll()
     {
         uint32 const now = NowSec();
         hasVerificationCols = HasWorkOrderVerificationCols();
-        if (now > 172800)
+        if (now > CompanionWorkOrderLogic::OPEN_ORDER_EXPIRY_SEC)
         {
-            // Synchronous expiry UPDATE before SELECT so loaded state never predates expiry (Issue #27).
+            // Progress-aware synchronous revalidation BEFORE SELECT (Issue #27/#34):
+            // 1. Release abandoned zero-progress claims (idle > 6h, still within 48h open deadline) back to 'open'.
+            // 2. Expire unclaimed 'open' orders past 48h, and 'claimed' orders ONLY when both created_at > 48h
+            //    AND updated_at > 24h idle (so active/in-progress commitments are never killed mid-craft).
+            uint32 const openCutoff = now - CompanionWorkOrderLogic::OPEN_ORDER_EXPIRY_SEC;
+            uint32 const claimReleaseCutoff = now > CompanionWorkOrderLogic::CLAIM_STALE_RELEASE_SEC
+                                                  ? now - CompanionWorkOrderLogic::CLAIM_STALE_RELEASE_SEC
+                                                  : 0;
+            uint32 const claimedStallCutoff = now > CompanionWorkOrderLogic::CLAIMED_STALL_EXPIRY_SEC
+                                                  ? now - CompanionWorkOrderLogic::CLAIMED_STALL_EXPIRY_SEC
+                                                  : 0;
             if (hasVerificationCols)
+            {
+                if (claimReleaseCutoff > 0)
+                    CharacterDatabase.DirectExecute(Acore::StringFormat(
+                        "UPDATE companion_work_orders SET status = 'open', crafter_guid = 0, crafter_name = '', "
+                        "attempt_id = 0, revision = revision + 1, updated_at = {} "
+                        "WHERE status = 'claimed' AND story NOT LIKE '%[Mats]%' "
+                        "AND produced_qty = 0 AND transferred_qty = 0 AND received_qty = 0 "
+                        "AND COALESCE(NULLIF(updated_at, 0), created_at) < {} AND created_at >= {}",
+                        now, claimReleaseCutoff, openCutoff));
                 CharacterDatabase.DirectExecute(Acore::StringFormat(
                     "UPDATE companion_work_orders SET status = 'expired', revision = revision + 1, updated_at = {} "
-                    "WHERE status IN ('open', 'claimed') AND created_at < {}",
-                    now, now - 172800));
+                    "WHERE (status = 'open' AND created_at > 0 AND created_at < {}) "
+                    "OR (status = 'claimed' AND created_at > 0 AND created_at < {} AND ("
+                    "  COALESCE(NULLIF(updated_at, 0), created_at) < {} "
+                    "  OR (produced_qty = 0 AND transferred_qty = 0 AND received_qty = 0 AND "
+                    "      COALESCE(NULLIF(updated_at, 0), created_at) < {})))",
+                    now, openCutoff, openCutoff, claimedStallCutoff, claimReleaseCutoff));
+            }
             else
+            {
                 CharacterDatabase.DirectExecute(Acore::StringFormat(
                     "UPDATE companion_work_orders SET status = 'expired', updated_at = {} "
-                    "WHERE status IN ('open', 'claimed') AND created_at < {}",
-                    now, now - 172800));
+                    "WHERE (status = 'open' AND created_at > 0 AND created_at < {}) "
+                    "OR (status = 'claimed' AND created_at > 0 AND created_at < {} AND "
+                    "    COALESCE(NULLIF(updated_at, 0), created_at) < {})",
+                    now, openCutoff, openCutoff, claimedStallCutoff));
+            }
         }
 
         if (hasVerificationCols)
@@ -1566,15 +1594,22 @@ bool CompanionLife::CreateWorkOrder(uint32 requesterGuid, std::string const& req
     if (finalStory.empty())
         finalStory = requesterName + " needs " + itemName + " x" + std::to_string(quantity) + " for leveling up.";
 
-    // Serialize duplicate-check + INSERT + ID lookup so concurrent callers cannot insert duplicate rows or share an ID.
+    // Serialize duplicate-check + admission-cap + INSERT + ID lookup so concurrent callers cannot insert duplicate
+    // rows, overflow active commitments, or share an ID (Issue #27/#34).
     std::lock_guard<std::mutex> createLock(gCreateOrderMutex);
     uint32 const now = NowSec();
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
-        for (CompanionWorkOrderLogic::OrderState const& wo : gOrderTracker.Orders())
-            if ((wo.status == "open" || wo.status == "claimed") && wo.requesterGuid == requesterGuid &&
-                wo.itemEntry == itemEntry)
-                return false;   // already open
+        std::string blockedReason;
+        uint64 existingOrderId = 0;
+        if (!gOrderTracker.CanAdmitNewOrder(requesterGuid, itemEntry, CompanionWorkOrderLogic::MAX_ACTIVE_WORK_ORDERS,
+                                            blockedReason, existingOrderId))
+        {
+            LOG_INFO("playerbots",
+                     "[GuildLife] Work order admission blocked for {} item={}: reason={} existing_order_id={}",
+                     requesterName, itemEntry, blockedReason, existingOrderId);
+            return false;
+        }
     }
 
     // Synchronous insert on world/GM thread so the order immediately carries a stable DB id > 0 (Issue #27).
