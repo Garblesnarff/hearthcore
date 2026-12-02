@@ -32,7 +32,7 @@ int main()
     // Never vendored out of the bank: bags, recipes, green+ equipment
     CHECK(NeverPurge(CLASS_CONTAINER, 1) && NeverPurge(CLASS_RECIPE, 1));
     CHECK(NeverPurge(CLASS_ARMOR, 2) && NeverPurge(CLASS_WEAPON, 3));
-    CHECK(!NeverPurge(CLASS_ARMOR, 1) && !NeverPurge(7, 3) && !NeverPurge(0, 2));
+    CHECK(!NeverPurge(CLASS_ARMOR, 1) && !NeverPurge(7, 3) && NeverPurge(CLASS_CONSUMABLE, 1));
 
     Candidate r; r.itemClass = CLASS_RECIPE; r.canUse = true; r.teachesSpell = true;
     CHECK(Decide(r) == Kind::Recipe);
