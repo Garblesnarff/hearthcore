@@ -1,0 +1,41 @@
+{
+  "slug": "willowbloom",
+  "name": "Willowbloom",
+  "game_guid": null,
+  "status": "active_companion",
+  "race": "night elf",
+  "gender": "female",
+  "class": "druid",
+  "primary_spec": "Restoration",
+  "primary_role": "healer",
+  "shift_group": "core-kaleb",
+  "archetype": "Gentle Healer",
+  "culture": "social",
+  "professions": [
+    "Herbalism",
+    "Alchemy"
+  ],
+  "preferences": {
+    "quest": 1.15,
+    "dungeon": 1.15,
+    "gear": 1.0,
+    "profession": 1.0,
+    "gather": 1.15,
+    "craft": 1.1,
+    "train": 1.0,
+    "bank": 1.0,
+    "repair": 1.0,
+    "travel": 1.0,
+    "fish": 1.1,
+    "explore": 1.1,
+    "rest": 1.0,
+    "guild_order": 1.25
+  },
+  "motivations": [
+    "quest",
+    "dungeon",
+    "guild_order"
+  ],
+  "session_minutes": 150,
+  "notes": "Gentle night elf explorer and restoration druid who keeps Kaleb and his pet healthy on every trail."
+}

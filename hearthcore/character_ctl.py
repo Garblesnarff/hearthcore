@@ -182,6 +182,7 @@ FOCUS_PRESETS: dict[str, dict[str, Any]] = {
 VALID_SHIFT_GROUPS: dict[str, dict[str, Any]] = {
     "core-wonky": {"label": "Core Wonky", "start_hour": 0, "end_hour": 24, "days_mask": 127, "default_always": 1},
     "core-logan": {"label": "Core Logan", "start_hour": 0, "end_hour": 24, "days_mask": 127, "default_always": 1},
+    "core-kaleb": {"label": "Core Kaleb", "start_hour": 0, "end_hour": 24, "days_mask": 127, "default_always": 1},
     "night-owls": {"label": "Night Owls", "start_hour": 0, "end_hour": 5, "days_mask": 127, "default_always": 0},
     "early-birds": {"label": "Early Birds", "start_hour": 5, "end_hour": 10, "days_mask": 127, "default_always": 0},
     "midday-crew": {"label": "Midday Crew", "start_hour": 10, "end_hour": 15, "days_mask": 127, "default_always": 0},

@@ -1,0 +1,41 @@
+{
+  "slug": "stoneward",
+  "name": "Stoneward",
+  "game_guid": null,
+  "status": "active_companion",
+  "race": "draenei",
+  "gender": "female",
+  "class": "paladin",
+  "primary_spec": "Protection",
+  "primary_role": "tank",
+  "shift_group": "core-kaleb",
+  "archetype": "Steady Shield",
+  "culture": "social",
+  "professions": [
+    "Mining",
+    "Blacksmithing"
+  ],
+  "preferences": {
+    "quest": 1.15,
+    "dungeon": 1.15,
+    "gear": 1.0,
+    "profession": 1.0,
+    "gather": 1.15,
+    "craft": 1.1,
+    "train": 1.0,
+    "bank": 1.0,
+    "repair": 1.0,
+    "travel": 1.0,
+    "fish": 1.05,
+    "explore": 1.0,
+    "rest": 1.0,
+    "guild_order": 1.25
+  },
+  "motivations": [
+    "guild_order",
+    "quest",
+    "dungeon"
+  ],
+  "session_minutes": 150,
+  "notes": "Dependable, protective draenei shield-bearer who holds the front line for Kaleb and mines ore for the guild."
+}

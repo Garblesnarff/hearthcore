@@ -1,0 +1,41 @@
+{
+  "slug": "stormhoof",
+  "name": "Stormhoof",
+  "game_guid": null,
+  "status": "active_companion",
+  "race": "draenei",
+  "gender": "male",
+  "class": "shaman",
+  "primary_spec": "Elemental",
+  "primary_role": "ranged_dps",
+  "shift_group": "core-kaleb",
+  "archetype": "Curious Inventor",
+  "culture": "social",
+  "professions": [
+    "Jewelcrafting",
+    "Engineering"
+  ],
+  "preferences": {
+    "quest": 1.15,
+    "dungeon": 1.15,
+    "gear": 1.0,
+    "profession": 1.0,
+    "gather": 1.0,
+    "craft": 1.2,
+    "train": 1.0,
+    "bank": 1.0,
+    "repair": 1.0,
+    "travel": 1.0,
+    "fish": 1.05,
+    "explore": 1.15,
+    "rest": 1.0,
+    "guild_order": 1.25
+  },
+  "motivations": [
+    "guild_order",
+    "quest",
+    "dungeon"
+  ],
+  "session_minutes": 150,
+  "notes": "Curious, inventive draenei elemental shaman who drops helpful totems for Kaleb and tinkers with gems and gadgets."
+}

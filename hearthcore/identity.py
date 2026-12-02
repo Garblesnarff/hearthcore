@@ -41,7 +41,7 @@ from .dungeons import faction_from_race
 
 logger = logging.getLogger("hearthcore.identity")
 
-PROTECTED_OWNER_GROUPS = frozenset({"core-wonky", "core-logan"})
+PROTECTED_OWNER_GROUPS = frozenset({"core-wonky", "core-logan", "core-kaleb"})
 SCHEMA_USER_VERSION = 2
 
 

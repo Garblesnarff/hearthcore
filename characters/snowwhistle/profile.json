@@ -1,0 +1,41 @@
+{
+  "slug": "snowwhistle",
+  "name": "Snowwhistle",
+  "game_guid": null,
+  "status": "active_companion",
+  "race": "gnome",
+  "gender": "male",
+  "class": "mage",
+  "primary_spec": "Frost",
+  "primary_role": "ranged_dps",
+  "shift_group": "core-kaleb",
+  "archetype": "Playful Scholar",
+  "culture": "social",
+  "professions": [
+    "Tailoring",
+    "Enchanting"
+  ],
+  "preferences": {
+    "quest": 1.15,
+    "dungeon": 1.15,
+    "gear": 1.0,
+    "profession": 1.0,
+    "gather": 1.0,
+    "craft": 1.15,
+    "train": 1.0,
+    "bank": 1.0,
+    "repair": 1.0,
+    "travel": 1.0,
+    "fish": 1.0,
+    "explore": 1.1,
+    "rest": 1.0,
+    "guild_order": 1.25
+  },
+  "motivations": [
+    "quest",
+    "dungeon",
+    "guild_order"
+  ],
+  "session_minutes": 150,
+  "notes": "Playful gnome frost scholar who brings crowd control, conjured water, and steady arcane support to Kaleb's group."
+}
