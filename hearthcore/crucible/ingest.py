@@ -22,13 +22,17 @@ class _Native:
 
 
 def ingest_capture(scenario: dict[str, Any], benchmark_path: str | Path, events_path: str | Path, *,
-                   run_label: str = "capture") -> dict[str, Any]:
+                   run_label: str = "capture", event_map: dict[str, str] | None = None) -> dict[str, Any]:
     art = json.loads(Path(benchmark_path).read_text(encoding="utf-8"))
     summary = benchmark_summary_for_admission(art, min_duration_sec=0.0)
     events = []
     for line in Path(events_path).read_text(encoding="utf-8").splitlines():
         if line.strip():
-            events.append(json.loads(line))
+            ev = json.loads(line)
+            if event_map and ev.get("type") in event_map:
+                ev["source_type"] = ev["type"]
+                ev["type"] = event_map[ev["type"]]
+            events.append(ev)
     duration = float((art.get("run") or {}).get("duration_sec") or 0.0)
     metrics = {**(art.get("metrics") or {})}
     ex = ExecResult("completed", events, [], duration)

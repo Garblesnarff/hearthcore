@@ -58,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--events", required=True)
     g.add_argument("--out", required=True)
     g.add_argument("--label", default="capture")
+    g.add_argument("--event-map", help="JSON {source_type: crucible_type}; unmapped types pass through unchanged")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
     a = ap.parse_args(argv)
@@ -95,7 +96,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if a.cmd == "ingest":
             sc = load_scenario(a.scenario)
-            res = ingest_capture(sc, a.benchmark, a.events, run_label=a.label)
+            emap = json.loads(Path(a.event_map).read_text()) if a.event_map else None
+            res = ingest_capture(sc, a.benchmark, a.events, run_label=a.label, event_map=emap)
             res["bundle"] = str(write_bundle(res, sc, a.out))
             _print({**_brief(res), "bundle": res["bundle"]})
             return 0 if res["classification"] == "success" else 2

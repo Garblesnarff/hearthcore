@@ -251,6 +251,22 @@ class IngestTests(unittest.TestCase):
             (tp / "b.json").write_text(json.dumps(art))
             self.assertNotEqual(ingest_capture(s, tp / "b.json", tp / "e.jsonl")["classification"], "success")
 
+    def test_event_map_renames_source_types(self):
+        from hearthcore.benchmark import build_benchmark_artifact
+        s = sc("dungeon-5bot-deadmines")
+        samples = [{"tick_series": [{"t": 1_700_000_000 - i, "ms": 12.0}], "mem_avail_mib": 1500.0} for i in range(5)]
+        art = build_benchmark_artifact(scenario="x", samples=samples, correctness={}, hearthcore_sha="t",
+                                       mod_playerbots_sha="t", now_ts=1_700_000_001, run_info={"duration_sec": 10})
+        with tempfile.TemporaryDirectory() as t:
+            tp = Path(t)
+            (tp / "b.json").write_text(json.dumps(art))
+            (tp / "e.jsonl").write_text('{"t":5,"type":"boss_kill","boss":"Edwin VanCleef"}\n')
+            r = ingest_capture(s, tp / "b.json", tp / "e.jsonl", event_map={"boss_kill": "boss_killed"})
+            ev = r["points"][0]["events"][0]
+            self.assertEqual((ev["type"], ev["source_type"]), ("boss_killed", "boss_kill"))
+            # other expected outcomes are unmet, so this is a failure rather than a success
+            self.assertEqual(r["classification"], "legitimate_gameplay_failure")
+
     def test_blind_pull_in_capture_fails(self):
         from hearthcore.benchmark import build_benchmark_artifact
         s = sc("tank-pull-healer-ready")
