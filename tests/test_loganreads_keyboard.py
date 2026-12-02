@@ -189,6 +189,7 @@ print("OK")""")
         out = _run_pure(r"""
 local s = K.ensure({})
 s.layout = "compact"
+s.autoIntro = true   -- a parent opted in (the default is manual since lantern maintenance)
 local known = {}
 for _, n in pairs(K.COMPACT.HUNTER) do known[n] = true end
 assert(K.nextIntroduction(s, "HUNTER", known) == nil, "nothing is introduced before the number keys are familiar")
@@ -213,7 +214,7 @@ local s2 = K.ensure({}); s2.layout = "compact"; s2.autoIntro = false
 s2.familiarity["1"] = { pressed = 9 }; s2.familiarity["2"] = { pressed = 9 }
 assert(K.nextIntroduction(s2, "HUNTER", known) == nil)
 -- stage 3 waits for three stage-2 letters
-local s3 = K.ensure({}); s3.layout = "compact"
+local s3 = K.ensure({}); s3.layout = "compact"; s3.autoIntro = true
 s3.unlocked = { R = true, F = true }
 s3.familiarity = { ["1"] = { pressed = 9 }, ["2"] = { pressed = 9 }, F = { pressed = 9 } }
 local limited = { ["Pet Attack"] = true }
@@ -430,6 +431,7 @@ print("OK")""")
         out = _run(r"""
 cmd("layout compact")
 local k = kbd()
+k.autoIntro = true   -- parent opted in to automatic introduction
 -- the child has used keys 1 and 2 a lot (via the bindings)
 for i = 1, 9 do sim.time = sim.time + 1; press("1"); sim.time = sim.time + 1; press("2") end
 for i = 1, 30 do step(0.2) end   -- ~6 seconds out of combat
