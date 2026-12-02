@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "CompanionHeirloomPolicy.h"
+#include "CompanionUnstuckLogic.h"
 #include "CompanionOwnerXpCapLogic.h"
 #include "ObjectGuid.h"
 #include "Position.h"
@@ -237,6 +238,10 @@ public:
     // Combat stuck (G1). Runs first in TickBot, so the continuous-combat clock also runs for grouped companions.
     void CheckCombatStuck(PlayerbotAI* botAI, Player* bot, bool groupedWithOwner, uint32 nowSec);
 
+    // Map thread, from the playerbot logout hook (issue #29): drops the per-session watchdog clocks, lease retry
+    // history and quest-trip counters of one companion. Danger evidence and quest skips are kept.
+    void OnBotLogout(uint32 lowGuid);
+
     // Companion chat. Progress lines go to party chat, at most one per companion per
     // AiPlayerbot.Companion.Chat.PartyIntervalSeconds; progress lines are dropped when not grouped with the owner.
     bool SendProgressChat(PlayerbotAI* botAI, std::string const& text);
@@ -353,9 +358,10 @@ private:
     std::unordered_map<uint32, QuestEvent> _lastTurnIn;       // low guid -> last turn-in
     struct CombatStuckState
     {
-        uint32 combatSince = 0;               // seconds (uptime) of the first sample of the current combat, 0 = none
-        uint32 lastUnstuck = 0;               // seconds of the last unstuck (rate limit: 10 minutes)
-        std::vector<uint32> unstuckTimes;     // seconds of unstucks in the last hour (warning at three)
+        CompanionUnstuck::CombatWatch watch;     // progress-aware combat clock (issue #43)
+        CompanionUnstuck::IdleWatch idle;        // standing-still clock; never spans combat, death or logout
+        CompanionUnstuck::TeleportBudget budget; // at most two rescue teleports per hour, both watchdogs together
+        std::vector<uint32> unstuckTimes;        // seconds of unstucks in the last hour (warning at three)
     };
     std::unordered_map<uint32, CombatStuckState> _combatStuck;   // low guid -> combat clock (under _stateMutex)
     uint32 _loginTimer = 0;

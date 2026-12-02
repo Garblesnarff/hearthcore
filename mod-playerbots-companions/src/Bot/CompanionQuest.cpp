@@ -1718,20 +1718,56 @@ void CompanionQuest::EndTrip(PlayerbotAI* botAI, char const* result, bool succes
         // A crossing that failed before its arrival starts no stay.
         if (!success && trip.cross && !st.crossArriveSec)
             st.crossToMap = NO_CROSS_MAP;
+    }
+    // Issue #28: the trip did not fail just because its lease is gone. The lease's own end record (this generation)
+    // says whether it was a stall/timeout/danger (an attempted work failure) or a neutral end (replacement, owner
+    // invite, repair, recall, logout, idle recovery). Transport-only failures never count. Read OUTSIDE gStateMutex.
+    CompanionLeaseLogic::EndRecord leaseEnd;
+    CompanionLease::LastEnd(low, trip.leaseGen, leaseEnd);
+    bool const countsAsFailure = CompanionLeaseLogic::CountsAsWorkFailure(result ? result : "", success, leaseEnd);
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        QuestBotState& st = gStates[low];
         // A cross-map work trip that never reached its map failed on the crossing, not on the quest: it does not
         // count toward the failed-3x abandon.
-        if (!success && trip.kind == TripKind::Work && !trip.zUnknown)
+        if (countsAsFailure && trip.kind == TripKind::Work && !trip.zUnknown)
             ++st.workFails[trip.questId];
         // A failed turn-in trip restarts its waiting bonus, so a turn-in that keeps failing does not win every pick.
-        if (!success && trip.kind == TripKind::TurnIn && st.completeSince.count(trip.questId))
+        if (countsAsFailure && trip.kind == TripKind::TurnIn && st.completeSince.count(trip.questId))
             st.completeSince[trip.questId] = NowSec();
     }
     uint32 const now = NowSec();
     CompanionTransport::Reset(low);
-    LOG_INFO("playerbots", "Companion {}: trip end kind={} id={} to={} result={} dur={}s", bot->GetName(),
-             KindName(trip.kind), trip.questId, trip.zone, result, now > trip.startSec ? now - trip.startSec : 0);
-    CompanionLease::End(low, trip.owner, success ? "done" : result,
-                        success ? CompanionLease::Outcome::Success : CompanionLease::Outcome::Failure);
+    LOG_INFO("playerbots", "Companion {}: trip end kind={} id={} to={} result={} dur={}s counted={} lease={}",
+             bot->GetName(), KindName(trip.kind), trip.questId, trip.zone, result,
+             now > trip.startSec ? now - trip.startSec : 0, countsAsFailure ? 1 : 0,
+             leaseEnd.kind == CompanionLeaseLogic::EndKind::Unknown ? "unknown" : leaseEnd.reason);
+    // Only a counted failure is a lease failure (cooldown + retry budget); a neutral end must not blacklist the
+    // destination. A stale cleanup never ends a replacement lease with the same owner string.
+    CompanionLease::EndIfGeneration(low, trip.owner, trip.leaseGen, success ? "done" : result,
+                                    success                ? CompanionLease::Outcome::Success
+                                    : countsAsFailure      ? CompanionLease::Outcome::Failure
+                                                           : CompanionLease::Outcome::Neutral);
+}
+
+void CompanionQuest::OnLogout(uint32 lowGuid)
+{
+    std::lock_guard<std::mutex> lock(gStateMutex);
+    auto it = gStates.find(lowGuid);
+    if (it == gStates.end())
+        return;
+    QuestBotState& st = it->second;
+    st.trip = Trip();
+    st.lastEvalSec = 0;
+    st.workFails.clear();       // per session: a relog starts the failed-trip count again
+    st.blockedLogged.clear();
+    st.skipLogSec.clear();
+    st.crossLog.clear();
+    st.blockedNow.clear();
+    st.completeLines.clear();
+    st.crossToMap = NO_CROSS_MAP;
+    st.crossArriveSec = 0;
+    // skipUntil (6-hour quest skips from the stuck watchdog) is durable learning and is kept.
 }
 
 namespace
@@ -2194,6 +2230,7 @@ static bool StartTrip(PlayerbotAI* botAI, Option chosen, std::string const& via,
     CompanionTransport::Reset(low);
 
     Trip trip;
+    trip.leaseGen = CompanionLease::Current(low).generation;   // issue #28: the trip remembers WHICH lease it runs on
     bool returnFrom = false;
     uint32 stayedBefore = 0;
     trip.active = true;

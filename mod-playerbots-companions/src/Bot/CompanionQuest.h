@@ -139,6 +139,7 @@ public:
         float score = 0.0f;
         bool cross = false;         // the target is on another map than the trip's start
         bool zUnknown = false;      // cross-map work: z (and the real zone) are read on arrival on the target map
+        uint32 leaseGen = 0;        // generation of the lease this trip started (issue #28); 0 = unknown
     };
 
     // Any thread.
@@ -170,6 +171,9 @@ public:
     // Map thread. The companion stood motionless while working this quest and was rescued: it is not offered as work
     // again for a while, or the companion walks straight back to the same spot (Issue #43).
     static void NoteStuck(uint32 lowGuid, uint32 questId);
+    // Map thread, on logout (issue #29): ends the trip bookkeeping, drops the per-session failed-trip counters and log
+    // keys. Durable learning (the 6-hour quest skips) is kept.
+    static void OnLogout(uint32 lowGuid);
     // Map thread (action). Ends the trip and its lease. result is a short code for the log.
     static void EndTrip(PlayerbotAI* botAI, char const* result, bool success);
 

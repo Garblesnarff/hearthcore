@@ -1,0 +1,123 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "dungeon",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "[NOT EXECUTED - definition only, no result exists] Issue #39. Healer disconnects; tank must not pull and must report healer-absent. Reconnect lets the pull proceed.",
+  "expected_outcomes": [
+    {
+      "event": "healer_absent_logged",
+      "id": "absent"
+    },
+    {
+      "event": "tank_pull",
+      "id": "pull_after_return",
+      "within_sec": 300
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Synth-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 20,
+        "name": "Synth-Heal",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 20,
+        "name": "Synth-Dps1",
+        "role": "damage",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "pull_without_healer",
+      "id": "no_blind_pull",
+      "type": "event_absent"
+    },
+    {
+      "after": "tank_pull",
+      "before": "healer_returned",
+      "id": "return_before_pull",
+      "type": "event_order"
+    }
+  ],
+  "max_duration_sec": 600,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Synth-Heal",
+      "role": "healer"
+    },
+    {
+      "character": "Synth-Dps1",
+      "role": "damage"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Synthetic characters only; no live realm",
+      "id": "fixture"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Coop.Enabled": "1",
+      "AiPlayerbot.Companion.Coop.MaxManagedGroups": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "reg-39-healer-offline-no-pull",
+  "seed": 3901,
+  "spec_version": 1,
+  "title": "Pull blocked while the healer is offline"
+}

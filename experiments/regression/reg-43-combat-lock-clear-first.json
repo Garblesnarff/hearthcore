@@ -1,0 +1,99 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "quest",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "[NOT EXECUTED - definition only, no result exists] Issue #43. A stuck combat flag with no progress is cleared first; a teleport needs a second full window; at most two per hour; long productive fights are left alone.",
+  "expected_outcomes": [
+    {
+      "event": "combat_clear",
+      "id": "cleared"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 12,
+        "name": "Synth-Quester",
+        "role": "quester",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "after": "unstuck_teleport",
+      "before": "combat_clear",
+      "id": "clear_before_teleport",
+      "type": "event_order"
+    },
+    {
+      "event": "unstuck_teleport",
+      "id": "teleport_budget",
+      "max": 2,
+      "type": "event_max_count"
+    },
+    {
+      "event": "unstuck_during_productive_combat",
+      "id": "no_false_unstuck",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Quester",
+      "role": "quester"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Synthetic characters only; no live realm",
+      "id": "fixture"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "reg-43-combat-lock-clear-first",
+  "seed": 3903,
+  "spec_version": 1,
+  "title": "Combat lock cleared before any teleport"
+}

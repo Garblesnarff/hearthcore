@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "CompanionLeaseLogic.h"
 #include "Define.h"
 
 class Player;
@@ -137,6 +138,7 @@ public:
         std::string pausedBy;    // "combat" or "death"
         uint32 pausedSinceSec = 0;
         uint32 pausedTotalSec = 0;
+        uint32 generation = 0;   // identifies THIS lease (counts Begin calls); 0 = none / lease disabled
     };
 
     // Any thread. AiPlayerbot.Companion.Lease.Enabled.
@@ -170,6 +172,17 @@ public:
     // Map thread, from CompanionBotMgr::TickBot every sync. Suspends on combat / death, resumes after, and ends the
     // lease on stall or timeout.
     static void Tick(PlayerbotAI* botAI);
+
+    // Any thread (issues #28/#29). How the lease of this generation ended. False (out stays Unknown) when the
+    // lease is disabled, still running, or a newer lease has replaced the record.
+    static bool LastEnd(uint32 lowGuid, uint32 generation, CompanionLeaseLogic::EndRecord& out);
+    // Like End(), but only while the running lease is still this generation (0 = any): a stale cleanup must not end
+    // a replacement lease that happens to use the same owner string.
+    static void EndIfGeneration(uint32 lowGuid, std::string const& owner, uint32 generation, char const* reason,
+                                Outcome outcome);
+    // Map thread, on logout: ends a running lease neutrally and drops the per-session retry history. Death and danger
+    // evidence is kept (it expires by time) so a relog does not erase it.
+    static void OnLogout(uint32 lowGuid);
 
     // Any thread. Copy of the current lease (active = false when none).
     static Info Current(uint32 lowGuid);
