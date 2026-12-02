@@ -610,10 +610,10 @@ def make_handler(
             return self._client_ip() in ("127.0.0.1", "::1")
 
         def _is_local_char_write_trusted(self, path: str, *, require_origin: bool = True) -> bool:
-            """Narrow loopback-only write trust scoped STRICTLY to /api/character/* routes with Origin check."""
+            """Narrow loopback-only write trust scoped STRICTLY to /api/character/* and /api/work-orders/* routes with Origin check."""
             if not (local_writes_ok and self._is_loopback()):
                 return False
-            if not path.startswith("/api/character/"):
+            if not (path.startswith("/api/character/") or path.startswith("/api/work-orders/")):
                 return False
             if require_origin and not (self.headers.get("Origin") or "").strip():
                 return False

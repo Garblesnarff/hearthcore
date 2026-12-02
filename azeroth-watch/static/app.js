@@ -105,10 +105,6 @@
       if (!btn || btn.disabled) return;
       const oid = Number(btn.dataset.orderId || 0);
       if (!oid) return;
-      if (!adminUnlocked) {
-        if ($("admin-btn")) $("admin-btn").click();
-        return;
-      }
       btn.disabled = true;
       btn.textContent = "…";
       try {
@@ -118,12 +114,20 @@
           body: JSON.stringify({ order_id: oid }),
         });
         const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          btn.disabled = false;
+          btn.textContent = "Complete";
+          if ($("btn-admin-auth")) $("btn-admin-auth").click();
+          return;
+        }
         if (!res.ok || !data.ok) {
           btn.disabled = false;
           btn.textContent = "Complete";
           showBrainToast(data.error || `Failed (${res.status})`, true);
           return;
         }
+        const row = btn.closest("tr");
+        if (row) row.remove();
         showBrainToast(`Work order #${oid} marked delivered.`);
         const st = await fetch("/api/state", { cache: "no-store" });
         if (st.ok) {
@@ -146,10 +150,6 @@
       const wearer = btn.dataset.wearer || "";
       const itemEntry = Number(btn.dataset.itemEntry || 0);
       if (!crafter || !wearer || !itemEntry) return;
-      if (!adminUnlocked) {
-        if ($("admin-btn")) $("admin-btn").click();
-        return;
-      }
       btn.disabled = true;
       btn.textContent = "…";
       try {
@@ -159,12 +159,20 @@
           body: JSON.stringify({ crafter, wearer, item_entry: itemEntry }),
         });
         const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          btn.disabled = false;
+          btn.textContent = "Complete";
+          if ($("btn-admin-auth")) $("btn-admin-auth").click();
+          return;
+        }
         if (!res.ok || !data.ok) {
           btn.disabled = false;
           btn.textContent = "Complete";
           showBrainToast(data.error || `Failed (${res.status})`, true);
           return;
         }
+        const card = btn.closest(".stack-item");
+        if (card) card.remove();
         showBrainToast(`Marked ${wearer}'s craft complete.`);
         const st = await fetch("/api/state", { cache: "no-store" });
         if (st.ok) {
