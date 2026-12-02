@@ -327,6 +327,78 @@ public:
         return false;
     }
 
+    // Exact craftable work-order demand for a crafter and itemEntry (Issue #32):
+    // covers ALL craftable open/claimed guild work orders (potions, food, gear commissions, raid supplies, etc.),
+    // excluding [Mats] transfers, self-orders, other-guild orders, other-crafter claims, and fulfilled/expired orders.
+    struct OrderProductionDemand
+    {
+        std::uint64_t orderId = 0;
+        std::uint32_t remainingQty = 0;
+        bool isGearOrder = false;
+        bool isProposalBound = false;
+    };
+
+    template <typename SameGuildFn>
+    OrderProductionDemand WorkOrderCraftRemaining(std::uint32_t crafterGuid, std::uint32_t itemEntry,
+                                                  std::uint64_t preferredOrderId, SameGuildFn const& sameGuild,
+                                                  std::uint32_t nowSec = 0) const
+    {
+        OrderProductionDemand best;
+        if (!crafterGuid || !itemEntry)
+            return best;
+
+        auto remainingFor = [&](OrderState const& wo) -> std::uint32_t
+        {
+            if (wo.id == 0 || wo.itemEntry != itemEntry || wo.requesterGuid == crafterGuid)
+                return 0;
+            if (IsMatsOrder(wo.story))
+                return 0;
+            if (nowSec > 0 && EvaluateOrderTimeout(wo, nowSec) == TimeoutAction::Expire)
+                return 0;
+            if (!sameGuild(wo.requesterGuid))
+                return 0;
+            // Allow open unassigned orders OR open orders pre-assigned to this crafter (e.g. gear commissions).
+            bool const eligibleOpen = (wo.status == "open" && (wo.crafterGuid == 0 || wo.crafterGuid == crafterGuid));
+            bool const eligibleClaimed = (wo.status == "claimed" && wo.crafterGuid == crafterGuid);
+            if (!eligibleOpen && !eligibleClaimed)
+                return 0;
+            if (wo.producedQty >= wo.quantity || wo.receivedQty >= wo.quantity)
+                return 0;
+            return std::min(wo.quantity - wo.producedQty, wo.quantity - wo.receivedQty);
+        };
+
+        // 1. Exact preferred/proposal-bound order takes top priority.
+        if (preferredOrderId != 0)
+        {
+            for (OrderState const& wo : _orders)
+            {
+                if (wo.id != preferredOrderId)
+                    continue;
+                std::uint32_t const rem = remainingFor(wo);
+                if (rem > 0)
+                    return OrderProductionDemand{wo.id, rem, IsGearOrder(wo.story), true};
+            }
+        }
+
+        // 2. Otherwise prefer an order already claimed by this crafter, then [Gear] commission, then oldest open order.
+        int bestTier = -1;  // 3=claimed gear, 2=claimed normal, 1=open gear, 0=open normal
+        for (OrderState const& wo : _orders)
+        {
+            std::uint32_t const rem = remainingFor(wo);
+            if (rem == 0)
+                continue;
+            bool const claimed = (wo.status == "claimed");
+            bool const gear = IsGearOrder(wo.story);
+            int const tier = (claimed ? 2 : 0) + (gear ? 1 : 0);
+            if (tier > bestTier || (tier == bestTier && (best.orderId == 0 || wo.id < best.orderId)))
+            {
+                bestTier = tier;
+                best = OrderProductionDemand{wo.id, rem, gear, false};
+            }
+        }
+        return best;
+    }
+
     // Returns exact remaining produced-but-undelivered quantity for this crafter's claimed order.
     std::uint32_t PendingDeliveryQty(std::uint32_t crafterGuid, std::uint32_t itemEntry,
                                      std::uint32_t* outRequesterGuid = nullptr) const

@@ -21,6 +21,7 @@
 #include "DatabaseEnv.h"
 #include "Trainer.h"
 #include "CompanionBrain.h"
+#include "CompanionCraftDemandLogic.h"
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
@@ -1209,8 +1210,15 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         return need;
     };
 
-    // Intermediates (inks, bolts, wire) a recipe with a skill gap is short of. They are crafted even when they no
-    // longer raise the skill themselves, or the recipes that do could never be made.
+    // Active validated work-order proposal for this companion (read once per ChooseRecipe call; Issue #32).
+    uint64 activePropId = 0;
+    uint64 activePropOrderId = 0;
+    uint32 activePropItemEntry = 0;
+    bool const hasActiveProp =
+        CompanionBrain::ActiveOrderProposal(low, activePropId, activePropOrderId, activePropItemEntry);
+
+    // Intermediates (inks, bolts, wire) a leveling OR demand-backed recipe is short of. They are crafted even when
+    // they no longer raise the skill themselves, or the recipes that need them could never be made (Issue #32).
     std::unordered_map<uint32, uint32> shortOf;   // item -> pieces one craft of the hungriest recipe needs
     for (auto const& [spellId, playerSpell] : bot->GetSpellMap())
     {
@@ -1219,13 +1227,30 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId);
         if (!info)
             continue;
+        uint32 scanProduct = 0;
+        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+            if (info->Effects[i].Effect == SPELL_EFFECT_CREATE_ITEM && info->Effects[i].ItemType)
+            {
+                scanProduct = info->Effects[i].ItemType;
+                break;
+            }
         SkillLineAbilityMapBounds const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
         for (auto it = bounds.first; it != bounds.second; ++it)
         {
             SkillLineAbilityEntry const* ability = it->second;
-            if (!ability || !IsCraftSkill(ability->SkillLine) || !SkillGap(bot, ability->SkillLine) ||
+            if (!ability || !IsCraftSkill(ability->SkillLine))
+                continue;
+            bool const levelingEligible =
+                SkillGap(bot, ability->SkillLine) > 0 &&
                 ColorOf(bot->GetPureSkillValue(ability->SkillLine), ability->TrivialSkillLineRankLow,
-                        ability->TrivialSkillLineRankHigh) == Color::Grey)
+                        ability->TrivialSkillLineRankHigh) != Color::Grey;
+            bool const orderEligible =
+                !levelingEligible && scanProduct != 0 &&
+                CompanionLife::WorkOrderCraftDemand(
+                    low, scanProduct,
+                    (hasActiveProp && activePropItemEntry == scanProduct) ? activePropOrderId : 0)
+                        .remainingQty > 0;
+            if (!levelingEligible && !orderEligible)
                 continue;
             for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
             {
@@ -1247,6 +1272,7 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         if (!info)
             continue;
         uint32 product = 0;
+        uint32 outputPerCast = 1;
         for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
         {
             if (info->Effects[i].Effect == SPELL_EFFECT_MILLING)
@@ -1254,7 +1280,16 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
             else if (info->Effects[i].Effect == SPELL_EFFECT_PROSPECTING)
                 feeders.emplace_back(spellId, false);
             else if (info->Effects[i].Effect == SPELL_EFFECT_CREATE_ITEM && info->Effects[i].ItemType && !product)
+            {
                 product = info->Effects[i].ItemType;
+                int32 const basePts = info->Effects[i].BasePoints;
+                uint32 const dieBonus = info->Effects[i].DieSides ? 1u : 0u;
+                uint32 yield = basePts >= 0 ? static_cast<uint32>(basePts) + dieBonus : 1u;
+                if (ItemTemplate const* prodProto = sObjectMgr->GetItemTemplate(product))
+                    if (prodProto->GetMaxStackSize() > 0)
+                        yield = std::min<uint32>(yield, prodProto->GetMaxStackSize());
+                outputPerCast = std::max<uint32>(1u, yield);
+            }
         }
         if (forcedFeeder)
             continue;   // GM test hook: only the feeder below
@@ -1277,19 +1312,36 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         Color const color = ColorOf(value, ability->TrivialSkillLineRankLow, ability->TrivialSkillLineRankHigh);
         bool const smelting = skillId == SKILL_MINING;
         uint32 const gap = SkillGap(bot, skillId);
-        // A gear order is crafted whether or not it raises the skill.
-        uint32 const ordered = CompanionLife::GearCraftRemaining(low, product);
+
+        // Separate profession leveling from verified demand-driven production (Issue #32):
+        // capped/grey recipes are eligible ONLY for verified gear commissions, guild work orders,
+        // intermediates feeding an eligible recipe, or smelting feeding a smithing gap.
+        uint64 const preferredOrderId = (hasActiveProp && activePropItemEntry == product) ? activePropOrderId : 0;
+        CompanionLife::CraftDemand const demand = CompanionLife::WorkOrderCraftDemand(low, product, preferredOrderId);
         auto const feeds = shortOf.find(product);
         bool const intermediate = feeds != shortOf.end();
-        // Smelting also runs at no mining gap or grey when a smithing skill has a gap (the bars feed it).
-        if (!ordered && !intermediate && (smelting ? (color == Color::Grey || gap == 0) && !smithGap : gap == 0))
+
+        CompanionCraftDemandLogic::RecipeDemandInput din;
+        din.skillGap = gap;
+        din.isGrey = (color == Color::Grey);
+        din.isSmelting = smelting;
+        din.smithingHasGap = smithGap;
+        din.gearOrderRemaining = demand.isGearOrder ? demand.remainingQty : 0u;
+        din.workOrderRemaining = (!demand.isGearOrder) ? demand.remainingQty : 0u;
+        din.boundOrderId = demand.orderId;
+        din.isProposalBound = demand.isProposalBound;
+        din.intermediateNeed = intermediate ? feeds->second : 0u;
+        din.batchLimit = batch;
+        din.outputPerCast = outputPerCast;
+        din.intermediateRuns = INTERMEDIATE_RUNS;
+        CompanionCraftDemandLogic::RecipeDemandDecision const ddec =
+            CompanionCraftDemandLogic::EvaluateRecipeDemand(din);
+        if (!ddec.eligible)
         {
-            ++gapless;
-            continue;
-        }
-        if (!ordered && !intermediate && color == Color::Grey && !smelting)
-        {
-            ++grey;
+            if (ddec.rejectReason == "grey_no_demand")
+                ++grey;
+            else
+                ++gapless;
             continue;
         }
         if ((at && at->skip.count(spellId)) || !CompanionLease::MayTry(low, "recipe:" + std::to_string(spellId)))
@@ -1310,21 +1362,16 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         r.greyAt = ability->TrivialSkillLineRankHigh;
         r.product = product;
         r.smelting = smelting;
-        r.keepWhenGrey = ordered || intermediate;
+        r.keepWhenGrey = ddec.keepWhenGrey;
+        r.boundOrderId = ddec.boundOrderId;
         uint32 const smithGapNow =
             smelting ? std::max(SkillGap(bot, SKILL_BLACKSMITHING), SkillGap(bot, SKILL_JEWELCRAFTING)) : 0u;
-        r.gap = std::max(gap, smithGapNow);
-        if (ordered || intermediate)
-            r.gap = std::max<uint32>(r.gap, GEAR_ORDER_GAP);
+        r.gap = std::max({gap, smithGapNow, ddec.effectiveGap});
         r.focusId = info->RequiresSpellFocus;
 
-        // Consumed materials: the most crafts from bags + bank (vendor items are unlimited).
-        // Only what was ordered when the recipe is crafted for the order alone.
+        // Consumed materials: strictly bounded to ddec.maxCrafts (exact remaining demand when noSkillUp).
         bool const noSkillUp = gap == 0 || color == Color::Grey;
-        uint32 crafts = ordered && noSkillUp ? std::min(batch, ordered) : batch;
-        // Only a few of an intermediate that is made for what it feeds.
-        if (intermediate && !ordered && noSkillUp)
-            crafts = std::min(batch, feeds->second * INTERMEDIATE_RUNS);
+        uint32 crafts = ddec.maxCrafts;
         bool materialsOk = true;
         for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
         {
@@ -1507,18 +1554,14 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
                 allGuideMats = false;
         }
         r.rank = colorScore * 100.0f + (r.partyUse ? 20.0f : 0.0f) + r.gap * 0.1f + std::min(crafts, 10u) * 0.5f;
-        // Guild Life v2 + Native AI Proposal binding (Issue #3):
-        // Strongly prioritize an exact C++-validated guild work-order proposal, else generic open work order.
-        uint64 propId = 0;
-        uint64 propOrderId = 0;
-        uint32 propItemEntry = 0;
-        if (CompanionBrain::ActiveOrderProposal(bot->GetGUID().GetCounter(), propId, propOrderId, propItemEntry) &&
-            propItemEntry == product)
+        // Guild Life v2 + Native AI Proposal binding (Issue #3/#32):
+        // Strongly prioritize an exact C++-validated guild work-order proposal, else verified guild work order.
+        if (demand.isProposalBound)
             r.rank += 280.0f;
-        else if (CompanionLife::HasOpenWorkOrderFor(product, bot->GetGUID().GetCounter()))
+        else if (demand.remainingQty > 0)
             r.rank += 180.0f;
         r.rank += CompanionLife::WeeklyCraftBonus();
-        if (ordered)
+        if (demand.isGearOrder && demand.remainingQty > 0)
             r.rank += 400.0f;
         else if (intermediate && noSkillUp)
             r.rank += 200.0f;

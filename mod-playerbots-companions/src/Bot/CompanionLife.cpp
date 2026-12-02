@@ -1230,6 +1230,32 @@ uint32 CompanionLife::GearCraftRemaining(uint32 crafterGuid, uint32 itemEntry)
     return gOrderTracker.GearCraftRemaining(crafterGuid, itemEntry, sameGuild);
 }
 
+CompanionLife::CraftDemand CompanionLife::WorkOrderCraftDemand(uint32 crafterGuid, uint32 itemEntry,
+                                                               uint64 preferredOrderId)
+{
+    CraftDemand out;
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !crafterGuid || !itemEntry)
+        return out;
+    if (!IsGuildBankTransferable(sObjectMgr->GetItemTemplate(itemEntry)))
+        return out;
+    uint32 const guildId = sCharacterCache->GetCharacterGuildIdByGuid(
+        ObjectGuid::Create<HighGuid::Player>(crafterGuid));
+    auto sameGuild = [guildId](uint32 requester)
+    {
+        return guildId && sCharacterCache->GetCharacterGuildIdByGuid(
+                              ObjectGuid::Create<HighGuid::Player>(requester)) == guildId;
+    };
+    uint32 const now = NowSec();
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    auto const dem = gOrderTracker.WorkOrderCraftRemaining(crafterGuid, itemEntry, preferredOrderId, sameGuild, now);
+    out.orderId = dem.orderId;
+    out.remainingQty = dem.remainingQty;
+    out.isGearOrder = dem.isGearOrder;
+    out.isProposalBound = dem.isProposalBound;
+    return out;
+}
+
 bool CompanionLife::GearForRequester(uint32 requesterGuid, uint32 itemEntry)
 {
     if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||

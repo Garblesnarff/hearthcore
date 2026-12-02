@@ -394,9 +394,15 @@ private:
         }
     }
 
-    // Starts the next recipe of a session: atomically reserves bank mats first (Issue #33).
+    // Starts the next recipe of a session: atomically claims bound order & reserves bank mats first (Issue #32/#33).
     bool BeginRecipe(Player* bot, CompanionCraft::Run& run, CompanionCraft::Recipe const& r)
     {
+        if (r.boundOrderId > 0)
+        {
+            uint64 attemptId = 0;
+            if (!CompanionLife::ClaimWorkOrder(r.boundOrderId, bot, attemptId) && r.keepWhenGrey)
+                return false;
+        }
         if (r.bank.valid && !CompanionCraft::TryReserveRecipe(bot, r.materials))
             return false;
         run.recipe = r;
@@ -471,6 +477,12 @@ private:
         uint32 const now = NowSec();
         if (!run.started)
         {
+            if (r.boundOrderId > 0)
+            {
+                uint64 attemptId = 0;
+                if (!CompanionLife::ClaimWorkOrder(r.boundOrderId, bot, attemptId) && r.keepWhenGrey)
+                    return EndCraft(bot, low, run, false, "fail:order-claimed", "work order already claimed");
+            }
             if (r.bank.valid && !CompanionCraft::TryReserveRecipe(bot, r.materials))
                 return EndCraft(bot, low, run, false, "fail:reserve-denied", "bank materials unavailable");
             run.started = true;
@@ -762,6 +774,17 @@ private:
         if (!r.smelting && !r.keepWhenGrey &&
             CompanionCraft::ColorFor(skillNow, r.yellowAt, r.greyAt) == CompanionCraft::Color::Grey)
             return EndCraft(bot, low, run, true, "done", "recipe grey");
+        // For demand-bound grey/capped work-order crafts, stop immediately if the EXACT bound order expired
+        // or was fulfilled, and cap remaining casts to exact remaining order quantity (Issue #32).
+        if (r.boundOrderId > 0 && r.keepWhenGrey &&
+            (CompanionCraft::SkillGap(bot, r.skillId) == 0 ||
+             CompanionCraft::ColorFor(skillNow, r.yellowAt, r.greyAt) == CompanionCraft::Color::Grey))
+        {
+            CompanionLife::CraftDemand const dem = CompanionLife::WorkOrderCraftDemand(low, r.product, r.boundOrderId);
+            if (dem.orderId != r.boundOrderId || dem.remainingQty == 0)
+                return EndCraft(bot, low, run, run.crafted > 0, "done", "order fulfilled or expired");
+            r.crafts = std::min<uint32>(r.crafts, run.crafted + dem.remainingQty);
+        }
         for (CompanionCraft::Material const& m : r.materials)
             if (!m.tool && bot->GetItemCount(m.entry, false) < m.perCraft)
                 return EndCraft(bot, low, run, run.crafted > 0, run.crafted > 0 ? "done" : "fail:materials",

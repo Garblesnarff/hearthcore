@@ -148,6 +148,15 @@ public:
     // Any thread. Gear orders: pieces still to craft, and gear that is meant for this companion to wear.
     static uint32 GearCraftRemaining(uint32 crafterGuid, uint32 itemEntry);
     static bool GearForRequester(uint32 requesterGuid, uint32 itemEntry);
+    // Any thread. Verified craftable guild work-order demand (gear commissions + guild stock/consumable orders; Issue #32).
+    struct CraftDemand
+    {
+        uint64 orderId = 0;
+        uint32 remainingQty = 0;
+        bool isGearOrder = false;
+        bool isProposalBound = false;
+    };
+    static CraftDemand WorkOrderCraftDemand(uint32 crafterGuid, uint32 itemEntry, uint64 preferredOrderId = 0);
     // Materials orders: (order id, item, quantity) this companion may serve from what it holds.
     struct MatsNeed
     {
