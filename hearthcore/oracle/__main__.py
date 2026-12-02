@@ -46,6 +46,12 @@ def main(argv: list[str] | None = None) -> int:
     lt = sub.add_parser("list-tools")
     lt.add_argument("--scope")
     sub.add_parser("schema")
+    m = sub.add_parser("mcp", help="Serve the read-only tools over MCP stdio (scope fixed at launch)")
+    m.add_argument("--scope", required=True)
+    m.add_argument("--principal")
+    m.add_argument("--snapshot")
+    m.add_argument("--sqlite")
+    m.add_argument("--now")
     t = sub.add_parser("task", help="Agent-task workflow (dry-run only)")
     t.add_argument("rest", nargs=argparse.REMAINDER)
     d = sub.add_parser("demo-task", help="Synthetic end-to-end agent-task demonstration")
@@ -61,6 +67,13 @@ def main(argv: list[str] | None = None) -> int:
                 raise OracleError("forbidden", "unknown scope")
             _out({"contract_version": CONTRACT_VERSION,
                   "tools": sorted(tools_for(args.scope)) if args.scope else sorted(schema()["tools"])})
+            return 0
+        if args.cmd == "mcp":
+            from .mcp_server import McpServer, serve
+            if args.scope not in SCOPES:
+                raise OracleError("forbidden", "unknown scope")
+            pr = int(args.principal) if args.principal and args.principal.isdigit() else args.principal
+            serve(McpServer(_adapter(args), args.scope, pr, _now(args)))
             return 0
         if args.cmd == "call":
             if len(args.args_json.encode()) > MAX_REQUEST_BYTES:
