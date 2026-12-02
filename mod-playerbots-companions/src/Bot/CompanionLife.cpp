@@ -5,6 +5,7 @@
  */
 
 #include "CompanionLife.h"
+#include "CompanionTelemetry.h"
 
 #include "CharacterCache.h"
 #include "Chat.h"
@@ -176,6 +177,7 @@ void RecordEventInternal(uint32 guid, std::string const& type, std::string const
     if (!guid || summary.empty())
         return;
     uint32 const now = NowSec();
+    CompanionTelemetry::OnLifeEvent(guid, type, summary, zoneId);   // Crucible: transition event, no-op when off
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
         auto& q = gEvents[guid];
