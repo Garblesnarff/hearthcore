@@ -138,6 +138,47 @@
     });
   }
 
+  if ($("orders-mine")) {
+    $("orders-mine").addEventListener("click", async (e) => {
+      const btn = e.target.closest(".plan-complete-btn");
+      if (!btn || btn.disabled) return;
+      const crafter = btn.dataset.crafter || "";
+      const wearer = btn.dataset.wearer || "";
+      const itemEntry = Number(btn.dataset.itemEntry || 0);
+      if (!crafter || !wearer || !itemEntry) return;
+      if (!adminUnlocked) {
+        if ($("admin-btn")) $("admin-btn").click();
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "…";
+      try {
+        const res = await fetch("/api/work-orders/complete-plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ crafter, wearer, item_entry: itemEntry }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          btn.disabled = false;
+          btn.textContent = "Complete";
+          showBrainToast(data.error || `Failed (${res.status})`, true);
+          return;
+        }
+        showBrainToast(`Marked ${wearer}'s craft complete.`);
+        const st = await fetch("/api/state", { cache: "no-store" });
+        if (st.ok) {
+          state.data = await st.json();
+          render(state.data);
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = "Complete";
+        showBrainToast(`Error: ${err.message}`, true);
+      }
+    });
+  }
+
   $("bots-search").addEventListener("input", (e) => {
     state.botSearch = e.target.value.trim().toLowerCase();
     if (state.data) render(state.data);
@@ -1515,7 +1556,13 @@
       list.slice(0, 25).forEach((m) => {
         const need = m.in_bank ? "no need to craft another" : [m.farm.length ? "farm " + m.farm.join(", ") : "", m.buy.length ? "buy " + m.buy.join(", ") : ""]
           .filter(Boolean).join("; ") || "materials in hand or in the guild bank";
-        mine.push(stackItem(`${m.item} for ${m.wearer}`, `+${m.gain}`, `${m.crafter} · ${m.slot}${m.later ? " · level " + m.level : ""} · ${need}`));
+        const doneBtn = !m.in_bank && m.item_entry
+          ? `<button class="chip plan-complete-btn" data-crafter="${esc(m.crafter)}" data-wearer="${esc(m.wearer)}" data-item-entry="${m.item_entry}" title="Mark crafted & hide">Complete</button>`
+          : "";
+        mine.push(`<div class="stack-item"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <b>${esc(`${m.item} for ${m.wearer}`)}</b>
+          <span style="display:flex;align-items:center;gap:6px"><span class="act-badge">+${m.gain}</span>${doneBtn}</span></div>
+          <div class="muted">${esc(`${m.crafter} · ${m.slot}${m.later ? " · level " + m.level : ""} · ${need}`)}</div></div>`);
       });
     });
     $("orders-mine-badge").textContent = toMake.length;
