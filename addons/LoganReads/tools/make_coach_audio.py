@@ -90,6 +90,12 @@ LINES = {
     "praise1": "Good!",
     "praise2": "Nice!",
     "praise3": "Great job!",
+    # Profession Coach Phase 1 — Skinning
+    "skin_loot": "Loot the beast!",
+    "skin_ready": "You can skin this beast!",
+    "skin_knife": "You need a skinning knife!",
+    "skin_skill": "Need more skinning skill!",
+    "skin_train": "Visit a skinning trainer!",
 }
 
 
