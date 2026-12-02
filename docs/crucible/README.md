@@ -70,10 +70,14 @@ The numbers in each `synthetic` block (tick cost per bot, memory per bot) are **
 
 `compare` runs both builds over seeds `seed+0..n-1` of the **same scenario digest** and tests each metric per sweep point with a permutation test (exact for small n, seeded otherwise). A change is reported only when `p < 0.05` **and** the relative change is at least 5%. Fewer than 3 runs per side gives `insufficient_data`. A drop in the success rate sets `correctness_regression`. Synthetic input always prints the SYNTHETIC banner and a notice that the result is not a gameplay finding. The "candidate" profiles in `experiments/profiles/` only scale fixture numbers; they model no real build.
 
+## Native path (telemetry, 20 scenarios, capture executor)
+
+See `NATIVE_TELEMETRY.md` (events, counters, integrity checks), `NATIVE_HOOKS.md` (every change to existing C++ and the hooks still missing) and `NATIVE_EXPERIMENT_GUIDE.md` (staging steps, suite readiness table, baseline versus candidate with the cost guard). Scenarios live in `experiments/native/`.
+
 ## Executors
 
 - `synthetic` — deterministic from the seed; fault injection via profile (`infra_error`, `drop_telemetry`, `abort_at_sec`, `unsupported`).
-- `native` — a stub. It always returns `unsupported_environment` with the missing prerequisites. It never invents a result.
+- `native` — without `--capture-dir` it returns `unsupported_environment` with the missing prerequisites and never invents a result. With `--capture-dir` it classifies an exported staging capture (`telemetry.jsonl`, optional `benchmark.json`, `capture.json`).
 - `ingest` — classifies an owner capture (benchmark artifact + `events.jsonl`) with the same checks. See `FIRST_DUNGEON_EXPERIMENT.md`.
 
 ## Limits

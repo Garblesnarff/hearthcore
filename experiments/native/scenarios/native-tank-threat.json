@@ -1,0 +1,152 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "combat",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "The tank pulls a single mob; damage dealers must not take aggro. Needs threat counters.",
+  "expected_outcomes": [
+    {
+      "event": "tank_pull",
+      "id": "pulled"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Stage-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 20,
+        "name": "Stage-Heal",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 20,
+        "name": "Stage-Dps1",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 20,
+        "name": "Stage-Dps2",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "hunter",
+        "level": 20,
+        "name": "Stage-Dps3",
+        "role": "damage",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "pull_without_healer",
+      "id": "no_blind_pull",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "name": "pulls",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "max": 0,
+      "name": "pulls_without_healer"
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-tank-threat 1",
+      "Form the five-bot party at a single-mob pull point",
+      ".companion telemetry mark start",
+      ".companion telemetry mark done",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "tank_pull",
+      "healer_ready",
+      "counter:threat",
+      "counter:abilities"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Stage-Heal",
+      "role": "healer"
+    },
+    {
+      "character": "Stage-Dps1",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps2",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps3",
+      "role": "damage"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-tank-threat <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-tank-threat",
+  "seed": 4715,
+  "spec_version": 1,
+  "title": "Tank threat: hold aggro on the first target"
+}
