@@ -25,6 +25,7 @@
 #include "CompanionLease.h"
 #include "CompanionLife.h"
 #include "CompanionNodeClaimLogic.h"
+#include "CompanionReserveLogic.h"
 #include "CompanionSpendLogic.h"
 #include "CompanionTransport.h"
 #include "Config.h"
@@ -114,20 +115,11 @@ std::string RawOption(std::string const& key, std::string const& fallback)
     return entry.value;
 }
 
-struct Reservation
-{
-    uint32 guildId = 0;
-    uint32 entry = 0;
-    uint32 count = 0;
-    uint32 untilSec = 0;
-};
-
 struct CraftBotState
 {
     CompanionCraft::Run craft;
     CompanionCraft::Run fish;
     CompanionCraft::Run gather;
-    std::vector<Reservation> reservations;
     CompanionSpend::Budget spend;   // today's vendor spending, loaded from the ledger once per day
     bool weaponsSaved = false;
     std::vector<CompanionCraft::GatherNeed> gatherNeeds;   // Craft.GatherForNeed, from the last evaluation
@@ -142,8 +134,9 @@ struct CraftBotState
 
 std::mutex gClaimMutex;                           // gNodeClaims
 CompanionNodeClaim::Table gNodeClaims;            // gather node claims: one short claim per companion
-std::mutex gMutex;                                // gBots
+std::mutex gMutex;                                // gBots + gReserveLedger
 std::unordered_map<uint32, CraftBotState> gBots;       // low guid -> state
+CompanionReserveLogic::ReservationLedger gReserveLedger;   // atomic guild material reservations (Issue #33)
 
 // Static spawn indexes per map, built once on first use from the in-memory spawn and vendor caches.
 struct VendorSpawn
@@ -647,18 +640,58 @@ std::string Num(float value)
     return out.str();
 }
 
-void PruneReservations(CraftBotState& st, uint32 now, std::vector<std::pair<uint32, uint32>>& expired)
+// Builds a fresh bank-slot + per-tab withdrawal policy view for `bot` BEFORE acquiring gMutex (zero lock inversion).
+// Returns false (fail-closed) if no bank snapshot is currently available.
+bool BuildBankPolicySnapshot(Player* bot, Guild const* guild,
+                             std::vector<CompanionReserveLogic::BankSlotView>& outSlots,
+                             std::vector<CompanionReserveLogic::TabWithdrawPolicy>& outPolicies)
 {
-    for (auto it = st.reservations.begin(); it != st.reservations.end();)
+    outSlots.clear();
+    outPolicies.clear();
+    if (!bot || !guild)
+        return false;
+    uint32 const guildId = guild->GetId();
+    std::vector<CompanionDuty::BankTabUsage> tabs;
+    std::vector<CompanionDuty::BankSlot> slots;
+    if (!CompanionDuty::BankSnapshot(guildId, tabs, slots))
+        return false;
+
+    uint32 const low = bot->GetGUID().GetCounter();
+    std::set<uint8> seenTabs;
+    auto addTabPolicy = [&](uint8 tabId)
     {
-        if (now >= it->untilSec)
-        {
-            expired.emplace_back(it->entry, it->count);
-            it = st.reservations.erase(it);
-        }
-        else
-            ++it;
+        if (!seenTabs.insert(tabId).second)
+            return;
+        bool canView = false;
+        int32 slotsPerDay = 0;
+        uint32 remainingToday = 0;
+        CompanionLife::MemberBankTabWithdrawRights(guild, low, tabId, canView, slotsPerDay, &remainingToday);
+        CompanionReserveLogic::TabWithdrawPolicy pol;
+        pol.tab = tabId;
+        pol.canView = canView;
+        pol.slotsPerDay = slotsPerDay;
+        pol.unlimited = (slotsPerDay < 0);
+        pol.remainingSlotsToday = remainingToday;
+        outPolicies.push_back(pol);
+    };
+
+    outPolicies.reserve(tabs.size());
+    for (CompanionDuty::BankTabUsage const& t : tabs)
+        addTabPolicy(t.tab);
+
+    outSlots.reserve(slots.size());
+    for (CompanionDuty::BankSlot const& s : slots)
+    {
+        addTabPolicy(s.tab);
+        outSlots.push_back(CompanionReserveLogic::BankSlotView{s.tab, s.entry, s.count});
     }
+    return true;
+}
+
+void LogExpiredReservations(std::vector<CompanionReserveLogic::ExpiredReservation> const& expired)
+{
+    for (CompanionReserveLogic::ExpiredReservation const& ex : expired)
+        CompanionDuty::RecordLedger(ex.botGuid, "release", ex.entry, ex.count, -1, "expired");
 }
 
 }  // namespace
@@ -730,94 +763,145 @@ uint32 CompanionCraft::SkillGap(Player* bot, uint32 skillId)
 uint32 CompanionCraft::BankAvailable(Player* bot, uint32 entry)
 {
     uint32 const guildId = bot ? bot->GetGuildId() : 0;
-    if (!guildId)
+    if (!guildId || !entry)
         return 0;
     Guild* guild = sGuildMgr->GetGuildById(guildId);
     if (!guild)
         return 0;
-    std::vector<CompanionDuty::BankTabUsage> tabs;
-    std::vector<CompanionDuty::BankSlot> slots;
-    if (!CompanionDuty::BankSnapshot(guildId, tabs, slots))
-        return 0;
 
-    uint32 total = 0;
-    for (CompanionDuty::BankSlot const& slot : slots)
-        if (slot.entry == entry && guild->MemberHasTabRights(bot->GetGUID(), slot.tab, GUILD_BANK_RIGHT_VIEW_TAB))
-            total += slot.count;
+    std::vector<CompanionReserveLogic::BankSlotView> slots;
+    std::vector<CompanionReserveLogic::TabWithdrawPolicy> policies;
+    bool const snapshotValid = BuildBankPolicySnapshot(bot, guild, slots, policies);
+    if (!snapshotValid)
+        return 0;   // fail closed when snapshot is absent (Issue #33)
 
     uint32 const low = bot->GetGUID().GetCounter();
     uint32 const now = NowSec();
-    // Stock promised to another companion's work order will not be handed out: do not plan with it.
     uint32 const promised = CompanionLife::ReservedBankQty(entry, low);
-    total = total > promised ? total - promised : 0;
-    uint32 reserved = 0;
     std::lock_guard<std::mutex> lock(gMutex);
-    for (auto const& [other, st] : gBots)
-    {
-        if (other == low)
-            continue;
-        for (Reservation const& res : st.reservations)
-            if (res.guildId == guildId && res.entry == entry && now < res.untilSec)
-                reserved += res.count;
-    }
-    return total > reserved ? total - reserved : 0;
+    return gReserveLedger.AvailableFor(guildId, low, entry, snapshotValid, slots, policies, promised, now);
 }
 
-void CompanionCraft::Reserve(Player* bot, uint32 entry, uint32 count)
+bool CompanionCraft::TryReserveRecipe(Player* bot, std::vector<Material> const& materials, uint32* outPlanRevision)
 {
-    if (!bot || !entry || !count || !bot->GetGuildId())
-        return;
+    if (outPlanRevision)
+        *outPlanRevision = 0;
+    if (!bot || !bot->GetGuildId())
+        return false;
+
+    uint32 const guildId = bot->GetGuildId();
     uint32 const low = bot->GetGUID().GetCounter();
+    std::vector<CompanionReserveLogic::ReagentRequest> requests;
+    for (Material const& m : materials)
+    {
+        if (m.entry && m.fromBank > 0)
+        {
+            uint32 const promised = CompanionLife::ReservedBankQty(m.entry, low);
+            requests.push_back(CompanionReserveLogic::ReagentRequest{m.entry, m.fromBank, promised});
+        }
+    }
+    if (requests.empty())
+        return true;   // nothing needed from guild bank
+
+    Guild* guild = sGuildMgr->GetGuildById(guildId);
+    if (!guild)
+        return false;
+
+    std::vector<CompanionReserveLogic::BankSlotView> slots;
+    std::vector<CompanionReserveLogic::TabWithdrawPolicy> policies;
+    bool const snapshotValid = BuildBankPolicySnapshot(bot, guild, slots, policies);
+    uint32 const now = NowSec();
+
+    CompanionReserveLogic::ReserveResult res;
     {
         std::lock_guard<std::mutex> lock(gMutex);
-        Reservation res;
-        res.guildId = bot->GetGuildId();
-        res.entry = entry;
-        res.count = count;
-        res.untilSec = NowSec() + RESERVE_SECONDS;
-        gBots[low].reservations.push_back(res);
+        res = gReserveLedger.TryReserveBundle(guildId, low, requests, snapshotValid, slots, policies, RESERVE_SECONDS,
+                                              now);
     }
-    CompanionDuty::RecordLedger(low, "reserve", entry, count, -1, "craft plan");
-    LOG_INFO("playerbots", "Companion {}: reserve item={} count={} until=+{}s", bot->GetName(), entry, count,
-             RESERVE_SECONDS);
+
+    LogExpiredReservations(res.expired);
+    if (!res.ok)
+    {
+        LOG_INFO("playerbots", "Companion {}: atomic bank reserve denied (reason={}, items={})", bot->GetName(),
+                 res.reason, requests.size());
+        return false;
+    }
+
+    if (outPlanRevision)
+        *outPlanRevision = res.planRevision;
+    for (CompanionReserveLogic::ReservationRecord const& oldRec : res.replaced)
+        CompanionDuty::RecordLedger(low, "release", oldRec.entry, oldRec.count, -1, "replaced");
+    for (CompanionReserveLogic::ReservationRecord const& rec : res.granted)
+    {
+        CompanionDuty::RecordLedger(low, "reserve", rec.entry, rec.count, -1, "craft plan");
+        LOG_INFO("playerbots", "Companion {}: reserve item={} count={} rev={} until=+{}s", bot->GetName(), rec.entry,
+                 rec.count, rec.planRevision, RESERVE_SECONDS);
+    }
+    return true;
+}
+
+bool CompanionCraft::Reserve(Player* bot, uint32 entry, uint32 count)
+{
+    if (!bot || !entry || !count || !bot->GetGuildId())
+        return false;
+    Material m;
+    m.entry = entry;
+    m.fromBank = count;
+    return TryReserveRecipe(bot, {m});
+}
+
+uint32 CompanionCraft::HeldQty(uint32 lowGuid, uint32 entry)
+{
+    if (!lowGuid || !entry)
+        return 0;
+    std::lock_guard<std::mutex> lock(gMutex);
+    return gReserveLedger.HeldByBot(lowGuid, entry, NowSec());
+}
+
+void CompanionCraft::ReconcileWithdraw(uint32 lowGuid, uint32 entry, uint32 withdrawnQty)
+{
+    if (!lowGuid || !entry)
+        return;
+    CompanionReserveLogic::ReconcileResult res;
+    {
+        std::lock_guard<std::mutex> lock(gMutex);
+        res = gReserveLedger.ReconcileWithdrawal(lowGuid, entry, withdrawnQty, NowSec());
+    }
+    LogExpiredReservations(res.expired);
+    if (res.matchedQty == 0)
+        return;
+    if (res.releasedRemainderQty == 0)
+        CompanionDuty::RecordLedger(lowGuid, "release", entry, res.matchedQty, -1, "withdrawn");
+    else if (res.withdrawnQty > 0)
+    {
+        CompanionDuty::RecordLedger(lowGuid, "release", entry, res.withdrawnQty, -1, "withdrawn_partial");
+        CompanionDuty::RecordLedger(lowGuid, "release", entry, res.releasedRemainderQty, -1, "remainder_released");
+    }
+    else
+        CompanionDuty::RecordLedger(lowGuid, "release", entry, res.releasedRemainderQty, -1, "unfilled");
 }
 
 void CompanionCraft::Release(uint32 lowGuid, uint32 entry, char const* note)
 {
     uint32 released = 0;
-    std::vector<std::pair<uint32, uint32>> expired;
+    std::vector<CompanionReserveLogic::ExpiredReservation> expired;
     {
         std::lock_guard<std::mutex> lock(gMutex);
-        CraftBotState& st = gBots[lowGuid];
-        PruneReservations(st, NowSec(), expired);
-        for (auto it = st.reservations.begin(); it != st.reservations.end();)
-        {
-            if (it->entry == entry)
-            {
-                released += it->count;
-                it = st.reservations.erase(it);
-            }
-            else
-                ++it;
-        }
+        released = gReserveLedger.ReleaseEntry(lowGuid, entry, NowSec(), &expired);
     }
-    for (auto const& [item, count] : expired)
-        CompanionDuty::RecordLedger(lowGuid, "release", item, count, -1, "expired");
+    LogExpiredReservations(expired);
     if (released)
         CompanionDuty::RecordLedger(lowGuid, "release", entry, released, -1, note);
 }
 
 void CompanionCraft::ReleaseAll(uint32 lowGuid, char const* note)
 {
-    std::vector<Reservation> all;
+    std::vector<CompanionReserveLogic::ReservationRecord> all;
     {
         std::lock_guard<std::mutex> lock(gMutex);
-        auto it = gBots.find(lowGuid);
-        if (it == gBots.end())
-            return;
-        all.swap(it->second.reservations);
+        all = gReserveLedger.ReleaseAll(lowGuid);
     }
-    for (Reservation const& res : all)
+    for (CompanionReserveLogic::ReservationRecord const& res : all)
         CompanionDuty::RecordLedger(lowGuid, "release", res.entry, res.count, -1, note);
 }
 

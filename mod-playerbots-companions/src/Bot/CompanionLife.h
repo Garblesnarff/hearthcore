@@ -163,6 +163,8 @@ public:
     static void CreditHeldMaterials(Player* bot, MatsNeed const& need, uint32 count, uint64 callbackEventId);
     static bool IsGuildBankTransferable(ItemTemplate const* proto);
     static bool RequesterCanAccessBankTab(Guild const* guild, uint32 crafterGuid, uint32 itemEntry, uint8 bankTab);
+    static bool MemberBankTabWithdrawRights(Guild const* guild, uint32 memberGuid, uint8 bankTab, bool& outCanView,
+                                            int32& outSlotsPerDay, uint32* outRemainingSlotsToday = nullptr);
     static float NeighborhoodHubBonus(Player* bot, uint32 hubZoneId);
     static float WeeklyFishingBonus();
     static float WeeklyCraftBonus();
