@@ -35,6 +35,12 @@ python3 -m unittest discover -s tests -v
 # Dry-run single companion plan (deterministic fallback, $0 API cost)
 python3 -m hearthcore plan --character brannoc --snapshot examples/brannoc.json
 
+# Database integration tests against a throwaway MySQL container (skipped by unittest discover)
+ops/test-mysql.sh
+
+# Baseline of slow companion ticks from the server log (Issue #49)
+python3 -m hearthcore stall-report --window "idle,2026-11-30 15:00,2026-11-30 16:00"
+
 # Live server commands (requires AzerothCore Docker stack + local .env)
 python3 -m hearthcore brain-status
 python3 -m hearthcore brain-tick --provider anthropic

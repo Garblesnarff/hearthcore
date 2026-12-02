@@ -48,6 +48,10 @@ def main():
     rep.add_argument("--plan-id", type=int, default=1)
 
     commands.add_parser("supply-report", help="Compute 40-char Classic (1-300) profession material deficits vs Guild Bank")
+    stalls = commands.add_parser("stall-report", help="Baseline of slow companion ticks from Playerbots.log (read-only)")
+    stalls.add_argument("--log", default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log"))
+    stalls.add_argument("--since", default="", help="Only events from this ISO date or time")
+    stalls.add_argument("--window", action="append", default=[], help="Compare 'label,begin,end' (repeatable)")
 
     qm = commands.add_parser("quartermaster-tick", help="Run Claude Guild Quartermaster to plan 12+ orders & bank requests")
     qm.add_argument("--provider", choices=("anthropic", "fallback"), default="anthropic")
@@ -188,6 +192,11 @@ def main():
                 skip_db=args.skip_db,
             )
             print(json.dumps(res, indent=2, sort_keys=True))
+            return 0
+
+        if args.command == "stall-report":
+            from .stall_report import stall_report
+            print(stall_report(Path(args.log), since=args.since, windows=args.window))
             return 0
 
         if args.command == "supply-report":
