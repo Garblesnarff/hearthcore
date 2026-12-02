@@ -6,6 +6,7 @@
 
 #include "CompanionLeadStrategy.h"
 #include "CompanionPullLogic.h"
+#include "CompanionReadinessLogic.h"
 #include "CompanionClassStrategy.h"
 
 #include <algorithm>
@@ -183,10 +184,34 @@ Player* FindCompanionTank(Group* group, Player const* reference = nullptr)
     return (lead && lead->IsAlive()) ? lead : nullptr;
 }
 
-// Lead v2 (3c): healer is the same-map group member with the heal role; if none (and not coop), the owner.
-// Uses map-local ObjectAccessor::GetPlayer so cross-map-thread Player* dereferences never occur (P0-5!).
+// Last known heal role per group member (low guid). A member that is offline, dead or elsewhere cannot be asked, but a
+// group that had a healer must not silently fall back to a non-healer (issue #35). Guarded by gStateMutex.
+std::unordered_map<uint32, bool> gKnownHealer;
+
+bool KnownHealerRole(uint32 memberLow)
+{
+    std::lock_guard<std::mutex> lock(gStateMutex);
+    auto it = gKnownHealer.find(memberLow);
+    return it != gKnownHealer.end() && it->second;
+}
+
+void NoteHealerRole(uint32 memberLow, bool heal)
+{
+    std::lock_guard<std::mutex> lock(gStateMutex);
+    if (gKnownHealer.size() > 4096)
+        gKnownHealer.clear();   // bounded: roles are re-learned the next time a member is seen
+    gKnownHealer[memberLow] = heal;
+}
+
+// Lead v2 (3c) + issues #35/#39: the healer is the NEAREST member that is in the tank's own Map object (exact
+// instance, map-local lookup so cross-map-thread Player* dereferences never occur, P0-5), alive, with the heal role.
+// A group that has a healer slot but no usable healer returns nullptr (a dead or absent healer is a reason of its own).
+// Only a group with no healer slot at all falls back to the owner (which a non-coop owner-led run has always done).
 Player* FindGroupHealer(Player* tank, Group* group)
 {
+    bool healerSlot = false;
+    Player* best = nullptr;
+    float bestDist = 0.0f;
     if (group && tank)
     {
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
@@ -194,15 +219,69 @@ Player* FindGroupHealer(Player* tank, Group* group)
             if (slot.guid == tank->GetGUID())
                 continue;
             Player* member = ObjectAccessor::GetPlayer(*tank, slot.guid);
-            if (!member || !member->IsInWorld())
+            bool const present = member && member->IsInWorld();
+            bool const heal = present ? PlayerbotAI::IsHeal(member) : KnownHealerRole(slot.guid.GetCounter());
+            if (present)
+                NoteHealerRole(slot.guid.GetCounter(), heal);
+            if (!heal)
                 continue;
-            if (PlayerbotAI::IsHeal(member))
-                return member;
+            healerSlot = true;
+            if (!present || !member->IsAlive())
+                continue;
+            float const dist = tank->GetDistance(member);
+            if (!best || dist < bestDist)
+            {
+                best = member;
+                bestDist = dist;
+            }
         }
     }
+    if (best)
+        return best;
+    if (healerSlot)
+        return nullptr;
     if (tank && !sCompanionBotMgr.IsGroupedWithOwner(tank) && sCompanionBotMgr.IsInAuthorizedCoopGroup(tank))
         return nullptr;
     return sCompanionBotMgr.FindOwnerOnlineFor(tank);
+}
+
+// One roster snapshot for CompanionReadiness (issues #39/#35): every group SLOT, connected or not.
+std::vector<CompanionReadiness::Member> BuildRoster(Player* bot, Group* group, Player* owner)
+{
+    std::vector<CompanionReadiness::Member> roster;
+    if (!bot || !group)
+        return roster;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        CompanionReadiness::Member m;
+        m.id = slot.guid.GetCounter();
+        m.self = slot.guid == bot->GetGUID();
+        Player* member = m.self ? bot : ObjectAccessor::GetPlayer(*bot, slot.guid);
+        m.present = member && member->IsInWorld();
+        m.connected = m.present || ObjectAccessor::FindConnectedPlayer(slot.guid) != nullptr;
+        m.isOwner = owner && slot.guid == owner->GetGUID();
+        if (!m.present)
+        {
+            m.healerRole = KnownHealerRole(m.id);
+            roster.push_back(m);
+            continue;
+        }
+        m.alive = member->IsAlive();
+        m.inCombat = member->IsInCombat();
+        m.healthPct = static_cast<uint8>(std::min<float>(100.0f, member->GetHealthPct()));
+        m.healerRole = !m.self && PlayerbotAI::IsHeal(member);
+        if (!m.self)
+            NoteHealerRole(m.id, m.healerRole);
+        m.drinking = IsDrinking(member);
+        uint32 const maxMana = member->GetMaxPower(POWER_MANA);
+        m.usesMana = maxMana > 0;
+        m.manaPct = maxMana ? static_cast<uint8>(std::min<uint32>(100, member->GetPower(POWER_MANA) * 100 / maxMana)) : 100;
+        m.afk = member->isAFK();
+        m.distance = m.self ? 0.0f : bot->GetDistance(member);
+        m.gathering = !m.self && CompanionGather::IsGathering(m.id);
+        roster.push_back(m);
+    }
+    return roster;
 }
 
 // Lead v2 (2b): breakable crowd control that DPS must not break (stuns like HoJ/Kidney Shot are NOT excluded).
@@ -214,15 +293,35 @@ bool IsCrowdControlled(Unit* unit)
 // Lead v2: soft healer tether state per companion tank (before a new pull only).
 struct HealerTetherState
 {
-    uint32 waitingSinceMs = 0;
-    bool announced = false;
-    uint32 overrideSetMs = 0;
+    CompanionReadiness::Tether tether;   // bounded wait, regroup and stall watchdog (issue #35)
+    ObjectGuid regroupHealer;            // healer the tank walks back to while the tether asks for a regroup
 };
 std::unordered_map<uint32, HealerTetherState> gHealerTether; // tank low guid -> tether state
+CompanionReadiness::Absence gAbsence;                          // required-member absence clocks, by gStateMutex
 
-// Ready check before a pull. Always: nobody in the group is in combat, every member is alive and above
-// MinMemberHealthPct, the owner is not AFK or drinking and has at least MinHealerManaPct mana, and the PauseSeconds
-// since the last group fight have passed. withRange adds: every member within GroupRange of the tank.
+// Issue #39/#35: one readiness verdict from ONE roster snapshot (CompanionReadiness::Evaluate). Always: nobody in the
+// group is in combat, every present member is alive and above MinMemberHealthPct, no required slot is offline or in
+// another instance, the group's healer (nearest present live heal-role member) is present, not drinking and has at
+// least MinHealerManaPct mana, a human owner is not AFK or drinking, and the PauseSeconds since the last group fight
+// have passed. withRange adds: every member within GroupRange of the tank (the healer's range is the soft tether).
+// The same policy decides chain pulls (CachedChainCheck), so the two can never name different healers.
+std::unordered_map<uint32, uint32> gNotReadyLog;       // low guid -> uptime second of the last "not ready" line
+
+void LogNotReady(Player* bot, CompanionReadiness::Verdict const& v)
+{
+    uint32 const low = bot->GetGUID().GetCounter();
+    uint32 const now = static_cast<uint32>(GameTime::GetUptime().count());
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        uint32& last = gNotReadyLog[low];
+        if (last && now - last < 30)
+            return;
+        last = now;
+    }
+    LOG_INFO("playerbots", "[Companion] {} not ready to pull: reason={} member={} healer={}", bot->GetName(),
+             CompanionReadiness::ReasonName(v.reason), v.subject, v.healerId);
+}
+
 bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
 {
     Player* bot = botAI->GetBot();
@@ -234,11 +333,10 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
     bool const coopGroup = !mgr.IsGroupedWithOwner(bot) && mgr.IsInAuthorizedCoopGroup(bot);
     if (coopGroup && !CompanionBrain::IsCoopGroupReadyForPull(group))
         return false;
-    Player* owner = coopGroup ? FindGroupHealer(bot, group) : mgr.FindOwnerOnlineFor(bot);
-    if (!owner)
+    Player* owner = coopGroup ? nullptr : mgr.FindOwnerOnlineFor(bot);
+    if (!coopGroup && !owner)
         return false;
 
-    Player* healer = sPlayerbotAIConfig.companionLeadHealerTetherEnabled ? FindGroupHealer(bot, group) : nullptr;
     uint32 now = static_cast<uint32>(GameTime::GetUptime().count());
     uint32 low = bot->GetGUID().GetCounter();
     {
@@ -246,63 +344,41 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
         if (gWipes.Pausing(bot->GetInstanceId(), now))
             return false;
     }
-    bool ready = true;
-    uint32 presentInDungeon = 0;
-    // P0-5 & P1-A: Resolve each member strictly via map-local ObjectAccessor::GetPlayer(*bot, slot.guid) so
-    // cross-map-thread Player* dereferences never occur! For coopGroup, fail closed on any missing/offline slot;
-    // for owner-led groups, preserve exact historical behavior (skip offline slots via null-check, wait for
-    // online members on another map!).
-    for (Group::MemberSlot const& slot : group->GetMemberSlots())
-    {
-        Player* member = ObjectAccessor::GetPlayer(*bot, slot.guid);
-        if (!member || !member->IsInWorld())
-        {
-            if (coopGroup)
-            {
-                ready = false;
-            }
-            else if (ObjectAccessor::FindConnectedPlayer(slot.guid) != nullptr)
-            {
-                ready = false;  // online member on another map (pointer null-check only, no dereference)
-            }
-            continue;
-        }
-        ++presentInDungeon;
-        if (member->IsInCombat())
-        {
-            mgr.NoteGroupCombat(low, now);
-            {
-                std::lock_guard<std::mutex> lock(gStateMutex);
-                auto it = gHealerTether.find(low);
-                if (it != gHealerTether.end())
-                    it->second.overrideSetMs = 0;
-            }
-            ready = false;
-        }
-        if (!member->IsAlive() || member->GetHealthPct() < sPlayerbotAIConfig.companionLeadMinMemberHealthPct)
-            ready = false;
-        if (PlayerbotAI::IsHeal(member) && IsDrinking(member))
-            ready = false;
-        // Phase 2: a companion gathering a node or skinning is not waited for (the group does not stop for it).
-        // Lead v2: when HealerTether is on, the healer's distance/LOS is governed by the soft healer tether instead.
-        if (withRange && member != healer &&
-            bot->GetDistance(member) > sPlayerbotAIConfig.companionLeadGroupRange &&
-            !CompanionGather::IsGathering(member->GetGUID().GetCounter()))
-            ready = false;
-    }
-    // Issue #21: In cooperative bot-only runs, wait until ALL group member slots have loaded into the dungeon map!
-    if (coopGroup && presentInDungeon < group->GetMembersCount())
-        ready = false;
-    if (!ready)
-        return false;
 
-    if (owner->isAFK() || IsDrinking(owner))
+    CompanionReadiness::Policy policy;
+    policy.minHealthPct = static_cast<uint8>(sPlayerbotAIConfig.companionLeadMinMemberHealthPct);
+    policy.minHealerManaPct = static_cast<uint8>(sPlayerbotAIConfig.companionLeadMinHealerManaPct);
+    policy.groupRange = sPlayerbotAIConfig.companionLeadGroupRange;
+    policy.withRange = withRange;
+    policy.healerTether = sPlayerbotAIConfig.companionLeadHealerTetherEnabled;
+    // A cooperative bot-only run fails closed on any absent slot (issue #21); an owner-led run lets a member who stays
+    // offline stop blocking after the grace period (a deliberately short run), but never a healer.
+    if (coopGroup)
+        policy.offlineGraceSec = 0xFFFFFFFFu;
+    std::vector<CompanionReadiness::Member> const roster = BuildRoster(bot, group, owner);
+    CompanionReadiness::Verdict verdict;
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        verdict = CompanionReadiness::Evaluate(roster, policy, low, now, &gAbsence);
+    }
+    if (verdict.groupInCombat)
+    {
+        mgr.NoteGroupCombat(low, now);
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        auto it = gHealerTether.find(low);
+        if (it != gHealerTether.end())
+            it->second.tether.ClearOverride();
+    }
+    if (!verdict.Ready())
+    {
+        LogNotReady(bot, verdict);
+        return false;
+    }
+    // A cooperative bot-only run needs a healer to pull at all (as before: no healer, no pull).
+    if (coopGroup && !verdict.healerId)
         return false;
     // A companion that needs to eat (Smoked Sagefish, no Well Fed) holds the pull for up to 20 seconds.
     if (CompanionClass::BlockPullForConsumables(botAI))
-        return false;
-    uint32 maxMana = owner->GetMaxPower(POWER_MANA);
-    if (maxMana > 0 && owner->GetPower(POWER_MANA) * 100 / maxMana < sPlayerbotAIConfig.companionLeadMinHealerManaPct)
         return false;
 
     uint32 lastFight = mgr.LastGroupCombat(low);
@@ -490,7 +566,9 @@ bool TankEngagedForDps(Player* tank, Unit* unit, Group* group, uint32 nowMs)
     return false;
 }
 
-// Lead v2 (3a): soft healer tether check before a NEW pull only. Returns true when pull is allowed to proceed.
+// Lead v2 (3a) + issue #35: soft healer tether check before a NEW pull only. Returns true when the pull may proceed.
+// Bounded: after the announce the tank walks back toward the healer (regroup), and a wait with no pull and no progress
+// for TETHER_STALL_MS logs one stall line. An absent or dead healer is never waived by an owner "pull" command.
 bool CheckHealerTetherForNewPull(PlayerbotAI* botAI, Group* group)
 {
     if (!sPlayerbotAIConfig.companionLeadHealerTetherEnabled)
@@ -503,65 +581,71 @@ bool CheckHealerTetherForNewPull(PlayerbotAI* botAI, Group* group)
     if (SkullUnit(botAI, true) != nullptr)
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
-        gHealerTether[low].waitingSinceMs = 0;
-        gHealerTether[low].announced = false;
+        gHealerTether[low].tether.Clear();
+        gHealerTether[low].regroupHealer = ObjectGuid::Empty;
         return true;
-    }
-
-    {
-        std::lock_guard<std::mutex> lock(gStateMutex);
-        HealerTetherState& st = gHealerTether[low];
-        if (st.overrideSetMs != 0 && getMSTimeDiff(st.overrideSetMs, now) < 15000)
-            return true;
-        st.overrideSetMs = 0;
     }
 
     Player* healer = FindGroupHealer(bot, group);
+    bool const usable = healer && healer->IsAlive() && healer->IsInWorld() && healer->GetMap() == bot->GetMap();
     float const maxRange = sPlayerbotAIConfig.companionLeadHealerTetherRange;
-    float const dist = (healer && healer->IsInWorld() && healer->GetMapId() == bot->GetMapId())
-                           ? bot->GetDistance(healer)
-                           : 999.0f;
-    bool const inLos = healer && healer->IsAlive() && healer->IsInWorld() && healer->GetMapId() == bot->GetMapId() &&
-                       bot->IsWithinLOSInMap(healer);
-    if (healer && healer->IsAlive() && dist <= maxRange && inLos)
-    {
-        std::lock_guard<std::mutex> lock(gStateMutex);
-        HealerTetherState& st = gHealerTether[low];
-        st.waitingSinceMs = 0;
-        st.announced = false;
-        return true;
-    }
-
-    bool shouldAnnounce = false;
-    bool firstWait = false;
+    float const dist = usable ? bot->GetDistance(healer) : 999.0f;
+    bool const inLos = usable && bot->IsWithinLOSInMap(healer);
     uint32 const waitMs = sPlayerbotAIConfig.companionLeadHealerTetherWaitSeconds * IN_MILLISECONDS;
+
+    CompanionReadiness::TetherAction action;
+    bool first = false;
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
         HealerTetherState& st = gHealerTether[low];
-        if (st.waitingSinceMs == 0)
-        {
-            st.waitingSinceMs = now;
-            st.announced = false;
-            firstWait = true;
-        }
-        else if (!st.announced && getMSTimeDiff(st.waitingSinceMs, now) >= waitMs)
-        {
-            st.announced = true;
-            shouldAnnounce = true;
-        }
+        first = !st.tether.Waiting();
+        action = st.tether.Step(now, usable, dist, inLos, maxRange, waitMs);
+        st.regroupHealer = (action == CompanionReadiness::TetherAction::Regroup && usable) ? healer->GetGUID()
+                                                                                              : ObjectGuid::Empty;
     }
+    if (action == CompanionReadiness::TetherAction::Proceed)
+        return true;
 
     char const* healerName = healer ? healer->GetName().c_str() : "none";
-    if (firstWait)
+    if (first && action != CompanionReadiness::TetherAction::Proceed)
         LOG_INFO("playerbots", "[Companion] {} healer tether wait: healer={} dist={:.1f} los={}", bot->GetName(),
                  healerName, dist, inLos ? 1 : 0);
-    if (shouldAnnounce)
+    if (action == CompanionReadiness::TetherAction::Announce)
     {
         botAI->SayToParty("Waiting for heals.");
         LOG_INFO("playerbots", "[Companion] {} healer tether: Waiting for heals. (healer={} dist={:.1f} los={})",
                  bot->GetName(), healerName, dist, inLos ? 1 : 0);
     }
+    else if (action == CompanionReadiness::TetherAction::Stalled)
+    {
+        LOG_INFO("playerbots",
+                 "[Companion] {} healer tether stalled {}s: healer={} usable={} dist={:.1f} los={} (regrouping)",
+                 bot->GetName(), CompanionReadiness::TETHER_STALL_MS / 1000, healerName, usable ? 1 : 0, dist,
+                 inLos ? 1 : 0);
+    }
     return false;
+}
+
+// Where the tank walks while the healer tether asks for a regroup. False when no regroup is due.
+bool HealerRegroupPoint(Player* bot, float& x, float& y, float& z)
+{
+    ObjectGuid guid;
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        auto it = gHealerTether.find(bot->GetGUID().GetCounter());
+        if (it == gHealerTether.end())
+            return false;
+        guid = it->second.regroupHealer;
+    }
+    if (!guid)
+        return false;
+    Player* healer = ObjectAccessor::GetPlayer(*bot, guid);
+    if (!healer || !healer->IsAlive() || !healer->IsInWorld() || bot->GetDistance(healer) <= 12.0f)
+        return false;
+    x = healer->GetPositionX();
+    y = healer->GetPositionY();
+    z = healer->GetPositionZ();
+    return true;
 }
 
 constexpr uint32 CHAIN_RECHECK_MS = 1000;   // the chain check (owner mana, health, engaged count) is cached this long
@@ -704,15 +788,22 @@ bool GroupMemberBehind(Player* bot)
     Group* group = bot->GetGroup();
     if (!group)
         return false;
-    for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
+    // Issue #39: map-local lookups only (exact instance). A connected member who is not in this instance (another copy
+    // of the same map, another map, loading) is behind; an offline slot is not waited for here (ReadyToPull decides).
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
-        Player* member = itr->GetSource();
-        if (!member || member == bot)
+        if (slot.guid == bot->GetGUID())
             continue;
-        if (CompanionGather::IsGathering(member->GetGUID().GetCounter()))
+        if (CompanionGather::IsGathering(slot.guid.GetCounter()))
             continue;   // phase 2: a gatherer catches up by itself
-        if (member->GetMapId() != bot->GetMapId() ||
-            bot->GetDistance(member) > sPlayerbotAIConfig.companionLeadGroupRange)
+        Player* member = ObjectAccessor::GetPlayer(*bot, slot.guid);
+        if (!member || !member->IsInWorld())
+        {
+            if (ObjectAccessor::FindConnectedPlayer(slot.guid) != nullptr)
+                return true;
+            continue;
+        }
+        if (bot->GetDistance(member) > sPlayerbotAIConfig.companionLeadGroupRange)
             return true;
     }
     return false;
@@ -739,26 +830,51 @@ ChainCache CachedChainCheck(PlayerbotAI* botAI)
     Group* group = bot->GetGroup();
     CompanionBotMgr& mgr = sCompanionBotMgr;
     bool const coopGroup = !mgr.IsGroupedWithOwner(bot) && mgr.IsInAuthorizedCoopGroup(bot);
-    Player* anchor = coopGroup ? FindGroupHealer(bot, group) : mgr.FindOwnerOnlineFor(bot);
+    Player* owner = coopGroup ? nullptr : mgr.FindOwnerOnlineFor(bot);
     if (!group)
         result.reason = "not in a group";
-    else if (!anchor)
-        result.reason = coopGroup ? "healer unavailable" : "owner offline";
+    else if (!coopGroup && !owner)
+        result.reason = "owner offline";
     else
     {
-        uint32 maxMana = anchor->GetMaxPower(POWER_MANA);
-        result.manaPct = maxMana ? anchor->GetPower(POWER_MANA) * 100 / maxMana : 100;
-        if (maxMana && result.manaPct < sPlayerbotAIConfig.companionChainMinHealerManaPct)
-            result.reason = (coopGroup ? "healer mana " : "owner mana ") + std::to_string(result.manaPct) + "%";
+        // Issue #35: the SAME roster policy as a new pull (same healer, same snapshot); only the thresholds differ,
+        // combat is expected, and an absent non-healer never blocks a pull that is already running.
+        CompanionReadiness::Policy policy;
+        policy.minHealthPct = static_cast<uint8>(sPlayerbotAIConfig.companionChainMinMemberHealthPct);
+        policy.minHealerManaPct = static_cast<uint8>(sPlayerbotAIConfig.companionChainMinHealerManaPct);
+        policy.ignoreCombat = true;
+        policy.absentBlocks = false;
+        std::vector<CompanionReadiness::Member> const roster = BuildRoster(bot, group, owner);
+        CompanionReadiness::Verdict const verdict = CompanionReadiness::Evaluate(roster, policy);
+        for (CompanionReadiness::Member const& m : roster)
+            if (m.id == verdict.healerId)
+                result.manaPct = m.manaPct;
+        if (!verdict.Ready())
+        {
+            switch (verdict.reason)
+            {
+                case CompanionReadiness::Reason::HealerLowMana:
+                    result.reason = (coopGroup ? "healer mana " : "owner mana ") + std::to_string(result.manaPct) + "%";
+                    break;
+                case CompanionReadiness::Reason::HealerAbsent:
+                    result.reason = "healer unavailable";
+                    break;
+                case CompanionReadiness::Reason::MemberLowHealth:
+                case CompanionReadiness::Reason::MemberDead:
+                    result.reason = "member " + std::to_string(verdict.subject) + " below health";
+                    break;
+                default:
+                    result.reason = CompanionReadiness::ReasonName(verdict.reason);
+                    break;
+            }
+        }
 
         std::vector<Unit*> engaged;
-        for (GroupReference* itr = group->GetFirstMember(); itr != nullptr && result.reason.empty(); itr = itr->next())
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
         {
-            Player* member = itr->GetSource();
-            if (!member)
+            Player* member = slot.guid == bot->GetGUID() ? bot : ObjectAccessor::GetPlayer(*bot, slot.guid);
+            if (!member || !member->IsInWorld())
                 continue;
-            if (static_cast<uint32>(member->GetHealthPct()) < sPlayerbotAIConfig.companionChainMinMemberHealthPct)
-                result.reason = std::string(member->GetName()) + " below health";
             for (Unit* attacker : member->getAttackers())
                 if (std::find(engaged.begin(), engaged.end(), attacker) == engaged.end())
                     engaged.push_back(attacker);
@@ -1003,11 +1119,8 @@ bool NotifyOwnerPullCommand(PlayerbotAI* botAI, Player* requester)
     bool wasWaiting = false;
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
-        HealerTetherState& st = gHealerTether[low];
-        wasWaiting = (st.waitingSinceMs != 0);
-        st.waitingSinceMs = 0;
-        st.announced = false;
-        st.overrideSetMs = now ? now : 1;
+        // Overrides the soft range/LOS wait only; Tether::Step never applies it to an absent or dead healer.
+        wasWaiting = gHealerTether[low].tether.OwnerOverride(now);
     }
     if (wasWaiting)
         LOG_INFO("playerbots", "[Companion] {} healer tether overridden by owner pull command", bot->GetName());
@@ -1091,8 +1204,8 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
         auto it = gHealerTether.find(bot->GetGUID().GetCounter());
         if (it != gHealerTether.end())
         {
-            it->second.waitingSinceMs = 0;
-            it->second.announced = false;
+            it->second.tether.Clear();
+            it->second.regroupHealer = ObjectGuid::Empty;
         }
         return nullptr;
     }
@@ -1952,6 +2065,10 @@ public:
         Unit* target = CompanionLead::PickPullTarget(botAI, &far);
         if (!target)
         {
+            // Issue #35: after the bounded healer wait the tank walks back to the healer instead of standing still.
+            float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+            if (bot && HealerRegroupPoint(bot, rx, ry, rz))
+                return MoveTo(bot->GetMapId(), rx, ry, rz);
             // Issue #21: Cooperative bot-only in-instance traversal along verified wing waypoints when no pullable
             // pack is within FindFarPull range (holds for followers & healer tether; zero effect on owner-led runs!).
             if (bot && !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
