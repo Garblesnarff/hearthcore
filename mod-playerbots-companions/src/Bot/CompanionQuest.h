@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Define.h"
+#include "CompanionLease.h"
 
 class Creature;
 class Player;
@@ -120,6 +121,7 @@ public:
         bool active = false;
         TripKind kind = TripKind::None;
         std::string owner;          // lease owner
+        uint64 leaseGeneration = 0; // exact lease generation owned by this trip (Issue #28)
         uint32 questId = 0;         // turnin / work
         uint32 zone = 0;            // destination zone
         uint32 fromZone = 0;
@@ -172,6 +174,11 @@ public:
     static void NoteStuck(uint32 lowGuid, uint32 questId);
     // Map thread (action). Ends the trip and its lease. result is a short code for the log.
     static void EndTrip(PlayerbotAI* botAI, char const* result, bool success);
+    // Outcome-aware & generation-guarded cleanup (Issue #28): preserves Neutral lease outcomes.
+    static void EndTripOutcome(PlayerbotAI* botAI, char const* result, CompanionLease::Outcome outcome,
+                               uint64 expectedGeneration = 0);
+    // Recovers the exact outcome/reason of a lost lease before cleaning up the trip (Issue #28).
+    static void HandleLeaseLost(PlayerbotAI* botAI, uint64 expectedGeneration = 0);
 
     // Map thread. Quest value for this bot (reputation goals, items, gold, completionist, XP when not capped).
     static float QuestValue(Player* bot, Quest const* quest);
