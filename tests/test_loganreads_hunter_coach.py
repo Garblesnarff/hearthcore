@@ -13,12 +13,12 @@ COACH_LUA = REPO_ROOT / "addons" / "LoganReads" / "LoganReads_Coach.lua"
 AUDIO_LUA = REPO_ROOT / "addons" / "LoganReads" / "LoganReads_Coach_Audio.lua"
 
 
-def _find_lua() -> str:
+def _find_lua() -> str | None:
     for cand in ("lua5.1", "luajit", "lua"):
         found = shutil.which(cand)
         if found:
             return found
-    raise RuntimeError("No Lua interpreter found on PATH (tried lua5.1, luajit, lua)")
+    return None
 
 
 LUA_BIN = _find_lua()
@@ -453,12 +453,15 @@ class TestLoganReadsHunterCoach(unittest.TestCase):
                 proc = subprocess.run([luac, "-p", str(path)], capture_output=True, text=True)
                 self.assertEqual(proc.returncode, 0, f"Syntax error in {path}: {proc.stderr}")
 
+    @unittest.skipUnless(LUA_BIN, "lua5.1/lua not installed on runner")
     def test_hunter_simulation(self) -> None:
         self.assertEqual(self._run_lua("HUNTER"), "HUNTER_OK")
 
+    @unittest.skipUnless(LUA_BIN, "lua5.1/lua not installed on runner")
     def test_warrior_regression(self) -> None:
         self.assertEqual(self._run_lua("WARRIOR"), "WARRIOR_OK")
 
+    @unittest.skipUnless(LUA_BIN, "lua5.1/lua not installed on runner")
     def test_unsupported_class_graceful(self) -> None:
         self.assertEqual(self._run_lua("MAGE"), "MAGE_OK")
 
