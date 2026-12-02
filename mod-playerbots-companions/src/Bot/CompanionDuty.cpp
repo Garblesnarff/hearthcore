@@ -527,16 +527,30 @@ uint32 SellAtVendor(Player* bot, PlayerbotAI* botAI, Creature* vendor)
     uint32 total = 0;
     CountBags(bot, items, used, total);
 
+    std::vector<std::pair<ObjectGuid, uint32>> candidates;
+    candidates.reserve(items.size());
     for (Item* item : items)
     {
-        if (CompanionBrain::ClassifyItem(botAI, item) != CompanionBrain::ItemClass::SELL)
+        if (item)
+            candidates.emplace_back(item->GetGUID(), item->GetEntry());
+    }
+
+    for (auto const& [itemGuid, expectedEntry] : candidates)
+    {
+        // Revalidate live item by GUID before selling: never dereference a stale pointer, never sell equipped/foreign items.
+        Item* liveItem = bot->GetItemByGuid(itemGuid);
+        if (!liveItem || liveItem->IsEquipped() || liveItem->GetOwnerGUID() != bot->GetGUID() ||
+            liveItem->GetEntry() != expectedEntry)
+            continue;
+        if (CompanionBrain::ClassifyItem(botAI, liveItem) != CompanionBrain::ItemClass::SELL)
             continue;
 
         // Read everything before the sale: the item object is gone after it.
-        ObjectGuid itemGuid = item->GetGUID();
-        uint32 count = item->GetCount();
-        uint32 entry = item->GetEntry();
-        std::string name = item->GetTemplate() ? item->GetTemplate()->Name1 : "item";
+        uint32 count = liveItem->GetCount();
+        uint32 entry = liveItem->GetEntry();
+        if (entry == 0 || count == 0)
+            continue;
+        std::string name = liveItem->GetTemplate() ? liveItem->GetTemplate()->Name1 : "item";
 
         WorldPacket p(CMSG_SELL_ITEM);
         p << vendor->GetGUID() << itemGuid << count;
