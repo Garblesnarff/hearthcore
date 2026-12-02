@@ -27,6 +27,7 @@ local ATTACKER_TTL = 5                            -- seconds to count recent mel
 local BOOKTYPE_SPELL = "spell"                    -- same value as SpellBookFrame.lua
 -- binding sets: ACCOUNT_BINDINGS / CHARACTER_BINDINGS live in load-on-demand Blizzard_BindingUI
 local ACCOUNT_SET, CHARACTER_SET = 1, 2
+local PET_MANUAL_QUIET = 10   -- seconds a pet prompt stays quiet after the child's own opposite pet command
 
 -- ============ PART 1: Class profiles (Arms Warrior & Hunter Lv 1-80) ============
 -- Uses 1-6 number row + C/R/T/V/H letters.
@@ -225,12 +226,14 @@ local PROFILES = {
 			  test = function(x)
 				-- pull a hurt pet back, or recall a pet that is still fighting after the fight is over
 				if not (x.petAlive and x.petFighting) then return false end
-				return x.petHealth < 0.35 or (not x.inCombat)
+				if x.petHealth < 0.35 then return true end                 -- safety prompt always allowed
+				return (not x.inCombat) and x.sinceManualAttack > PET_MANUAL_QUIET
 			  end },
 			{ id = "petattack", stage = 1, needTarget = true, ab = "Pet Attack",
 			  test = function(x)
 				return x.hostile and x.inCombat and x.petAlive and (not x.petOnTarget)
 					and x.petHealth >= 0.35 and x.petEngageSafe
+					and x.sinceManualFollow > PET_MANUAL_QUIET     -- the child just called the pet back on purpose
 			  end },
 
 			-- 3. Aspect management: Viper when low mana (<25%), Hawk (Lv 10+) or Monkey (Lv 4-9) otherwise
@@ -685,6 +688,9 @@ local function buildCtx()
 	x.petFighting = x.petAlive and UnitExists("pettarget") and UnitAffectingCombat("pet") and true or false
 	x.petOnTarget = x.hasTarget and x.petFighting and UnitIsUnit and UnitIsUnit("pettarget", "target") and true or false
 	x.petEngageSafe = x.hostile and x.petAlive and petEngageSafe() or false
+	-- seconds since the child's own pet commands (key, macro, pet bar). Prompts never contradict a fresh one.
+	x.sinceManualAttack = GetTime() - (st.petCmdAt.attack or -100)
+	x.sinceManualFollow = GetTime() - (st.petCmdAt.follow or -100)
 	x.autoShooting = (IsAutoRepeatSpell and IsAutoRepeatSpell("Auto Shot")) and true or false
 	x.targetTargetingPlayer = x.hasTarget and UnitIsUnit and UnitIsUnit("targettarget", "player") and true or false
 	x.eating = playerHasBuff("Food") or playerHasBuff("Drink") or playerHasBuff("Refreshment")
@@ -778,6 +784,14 @@ local function slotAlreadyHasSpell(slot, wantName)
 	return nm2 == wantName
 end
 
+-- Is anything (spell, item, macro, ...) on this action slot? HasAction exists in 3.3.5a; the fallback is GetActionInfo.
+local function slotOccupied(slot)
+	if HasAction then return HasAction(slot) and true or false end
+	return GetActionInfo(slot) ~= nil
+end
+
+-- The addon only ever fills EMPTY slots. Something the player (or the default UI) already put on a slot is never
+-- replaced, even by the same ability's older rank. A skipped ability is still reachable through its key binding.
 local function syncActionBars()
 	if InCombatLockdown() then
 		st.pendingBars = true
@@ -786,15 +800,20 @@ local function syncActionBars()
 	st.pendingBars = false
 	if not (PickupSpell and PlaceAction and ClearCursor) then return 0 end
 	local moved = 0
+	st.barConflicts = {}
 	for _, ab in ipairs(ABILITIES) do
 		local sIdx = st.knownIndex[ab.name]
 		local slot = sIdx and resolveActionSlot(ab) or nil
 		if sIdx and slot and not slotAlreadyHasSpell(slot, ab.name) then
-			ClearCursor()
-			PickupSpell(sIdx, BOOKTYPE_SPELL)
-			PlaceAction(slot)
-			ClearCursor()
-			moved = moved + 1
+			if slotOccupied(slot) then
+				st.barConflicts[#st.barConflicts + 1] = ab.name .. " (slot " .. tostring(slot) .. ")"
+			else
+				ClearCursor()
+				PickupSpell(sIdx, BOOKTYPE_SPELL)
+				PlaceAction(slot)
+				ClearCursor()
+				moved = moved + 1
+			end
 		end
 	end
 	return moved
@@ -864,11 +883,22 @@ local function updateKeyButtons()
 	end
 end
 
+-- Give a key back to its original action. If the player changed the key since we bound it (it is no longer our
+-- CLICK binding), the player's choice wins and we only forget our saved copy. Returns true if the key was changed.
+local function isOurBinding(k)
+	local cur = GetBindingAction(k) or ""
+	return string.find(cur, "^CLICK LoganReadsCoachKey") ~= nil
+end
+
 local function restoreKey(c, k)
 	local old = c.savedBindings and c.savedBindings[k]
-	if old ~= nil then
-		if old ~= "" then SetBinding(k, old) else SetBinding(k) end
+	if old == nil then return false end
+	if not isOurBinding(k) then
+		c.savedBindings[k] = nil
+		return false
 	end
+	if old ~= "" then SetBinding(k, old) else SetBinding(k) end
+	return true
 end
 
 local function applyKeys()
@@ -912,8 +942,15 @@ local function applyKeys()
 		for key, ab in pairs(desired) do
 			local b = _G["LoganReadsCoachKey" .. key]
 			if b then
-				SetBinding(key, "CLICK " .. b:GetName() .. ":LeftButton")
-				if kbd then kbd.bound[key] = true end
+				local okSet = SetBinding(key, "CLICK " .. b:GetName() .. ":LeftButton")
+				if okSet == false then
+					-- the client refused: do not claim the key is bound, and keep the original (still in savedBindings)
+					if kbd then kbd.bound[key] = nil end
+					st.bindFailed = st.bindFailed or {}
+					st.bindFailed[key] = true
+				elseif kbd then
+					kbd.bound[key] = true
+				end
 			end
 		end
 		SaveBindings(CHARACTER_SET)
@@ -1514,7 +1551,17 @@ local function maybeIntroduceKey()
 	if not (KEYS and c and c.kbd and c.keys == true and coachOn()) then return end
 	if InCombatLockdown() or UnitAffectingCombat("player") then return end
 	local key = KEYS.nextIntroduction(c.kbd, PLAYER_CLASS, st.known)
-	if not key then return end
+	if not key then
+		-- Default (manual): a new key is only PROPOSED to the parent, once, in chat. Nothing is unlocked or rebound.
+		local prop = KEYS.proposal(c.kbd, PLAYER_CLASS, st.known)
+		if prop and st.proposedKey ~= prop then
+			st.proposedKey = prop
+			local ab0 = BY_NAME[KEYS.COMPACT[PLAYER_CLASS][prop]]
+			msg("ready for a new key: " .. prop .. (ab0 and (" for " .. ab0.name) or "")
+				.. ". Parent: /lr coach keys unlock " .. prop .. " (nothing changes until you do).")
+		end
+		return
+	end
 	local ok = KEYS.unlock(c.kbd, key, PLAYER_CLASS)
 	if not ok then return end
 	applyKeys()
@@ -1882,8 +1929,14 @@ function C.command(rest)
 			applyKeys()
 			msg("Q approval removed. Strafe-left on Q is back" .. (InCombatLockdown() and " after combat." or "."))
 		elseif a == "auto" and KEYS and kbd then
-			kbd.autoIntro = (string.lower(arg2) ~= "off")
-			msg("new keys are " .. (kbd.autoIntro and "added one at a time as the child gets familiar." or "added only by a parent (/lr coach keys unlock <key>)."))
+			local v = string.lower(arg2)
+			if v ~= "on" and v ~= "off" then
+				msg("new keys are " .. (kbd.autoIntro and "added one at a time as the child gets familiar." or "added only by a parent (/lr coach keys unlock <key>).")
+					.. " Change with /lr coach keys auto on|off.")
+				return
+			end
+			kbd.autoIntro = (v == "on")
+			msg("new keys are " .. (kbd.autoIntro and "added one at a time as the child gets familiar (parent chose automatic)." or "added only by a parent (/lr coach keys unlock <key>)."))
 		else
 			msg("keys is " .. (c.keys and "ON" or "OFF") .. ". Use /lr coach keys on|off|status|practice|unlock K|lock K|approve Q|revoke Q|auto on|off.")
 		end
@@ -1921,6 +1974,9 @@ function C.command(rest)
 			msg("bars will arrange as soon as combat ends.")
 		else
 			msg("arranged action bars (" .. tostring(n) .. " slot" .. (n == 1 and "" or "s") .. " updated" .. ACTIVE_PROFILE.barsNote .. ").")
+			if st.barConflicts and #st.barConflicts > 0 then
+				msg("left alone (the slot already holds something): " .. table.concat(st.barConflicts, ", ") .. ". The key still works.")
+			end
 		end
 	elseif cmd == "move" then
 		st.moving = not st.moving

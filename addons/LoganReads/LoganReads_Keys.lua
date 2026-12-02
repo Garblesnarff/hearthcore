@@ -15,7 +15,7 @@
 LoganReadsKeys = {}
 local K = LoganReadsKeys
 
-K.VERSION = 1
+K.VERSION = 2   -- v2: new keys are introduced by a parent by default (v1 saved data is reset to manual once)
 
 K.STAGE_KEYS = {
 	[1] = { "1", "2", "3", "4", "5", "6" },
@@ -79,13 +79,16 @@ K.copy = copy
 function K.ensure(c)
 	c.kbd = c.kbd or {}
 	local s = c.kbd
-	s.v = s.v or K.VERSION
+	local oldV = s.v
+	s.v = K.VERSION
+	-- v1 turned automatic introduction ON by default. The parent never chose that, so reset it once to manual.
+	if oldV and oldV < 2 then s.autoIntro = false end
 	s.layout = s.layout or "legacy"      -- explicit migration only: existing players keep today's keys
 	s.unlocked = s.unlocked or {}
 	s.assigned = s.assigned or {}
 	s.bound = s.bound or {}
 	s.familiarity = s.familiarity or {}
-	if s.autoIntro == nil then s.autoIntro = true end
+	if s.autoIntro == nil then s.autoIntro = false end   -- manual parent approval is the default; auto is opt-in
 	if s.approvedQ == nil then s.approvedQ = false end
 	return s
 end
@@ -195,9 +198,10 @@ local function unlockedLetters(s)
 	return n
 end
 
--- Returns the next key to introduce, or nil. Never returns Q. Only for the compact layout.
-function K.nextIntroduction(s, class, known)
-	if s.layout ~= "compact" or not s.autoIntro then return nil end
+-- Returns the key that is READY to be introduced, or nil. Never returns Q. Only for the compact layout.
+-- This ignores autoIntro: it is what a parent is shown as a proposal. Nothing is unlocked by calling it.
+function K.proposal(s, class, known)
+	if s.layout ~= "compact" then return nil end
 	local map = K.COMPACT[class]
 	if not map then return nil end
 	-- the previously introduced letter must be familiar first
@@ -221,6 +225,12 @@ function K.nextIntroduction(s, class, known)
 		end
 	end
 	return nil
+end
+
+-- The key to unlock WITHOUT asking: only when a parent has opted in to automatic introduction.
+function K.nextIntroduction(s, class, known)
+	if not s.autoIntro then return nil end
+	return K.proposal(s, class, known)
 end
 
 function K.unlock(s, key, class)
@@ -262,7 +272,8 @@ end
 function K.migrate(s, toLayout)
 	if toLayout ~= "legacy" and toLayout ~= "compact" then return false, "unknown layout" end
 	if s.layout == toLayout then return false, "already using " .. toLayout end
-	s.backup = {
+	-- keep the FIRST backup: compact -> legacy -> compact must still restore to what the parent started with
+	s.backup = s.backup or {
 		layout = s.layout,
 		assigned = copy(s.assigned),
 		unlocked = copy(s.unlocked),
@@ -274,13 +285,28 @@ function K.migrate(s, toLayout)
 	return true
 end
 
+-- A backup is only trusted if it has the exact shape migrate() wrote. A damaged one is refused, never half-applied.
+function K.backupValid(b)
+	if type(b) ~= "table" then return false end
+	if b.layout ~= "legacy" and b.layout ~= "compact" then return false end
+	if type(b.assigned) ~= "table" or type(b.unlocked) ~= "table" then return false end
+	for name, key in pairs(b.assigned) do
+		if type(name) ~= "string" or type(key) ~= "string" then return false end
+	end
+	for key, v in pairs(b.unlocked) do
+		if type(key) ~= "string" or v ~= true then return false end
+	end
+	return true
+end
+
 function K.restore(s)
 	local b = s.backup
 	if not b then return false, "nothing to restore" end
+	if not K.backupValid(b) then return false, "the saved backup is damaged; nothing was changed" end
 	s.layout = b.layout
 	s.assigned = copy(b.assigned)
 	s.unlocked = copy(b.unlocked)
-	s.approvedQ = b.approvedQ
+	s.approvedQ = (b.approvedQ == true)
 	s.backup = nil
 	return true
 end
