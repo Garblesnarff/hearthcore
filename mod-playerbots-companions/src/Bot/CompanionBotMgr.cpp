@@ -1963,6 +1963,16 @@ Player* CompanionBotMgr::FindOwnerOnline() const
     return ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(ownerLow));
 }
 
+void CompanionBotMgr::OnBotLogout(uint32 lowGuid)
+{
+    {
+        std::lock_guard<std::mutex> lock(_stateMutex);
+        _combatStuck.erase(lowGuid);   // watchdog clocks never span a logout
+    }
+    CompanionLease::OnLogout(lowGuid);
+    CompanionQuest::OnLogout(lowGuid);
+}
+
 // Combat stuck (G1, issue #43). The clock is per companion and PROGRESS-aware (CompanionUnstuck::CombatWatch): a fight
 // is stuck only when the attackers' total health stops falling and their number stops changing for
 // CombatStuck.Seconds. Out of combat or dead ends the fight, so the clock never spans two fights. A long productive

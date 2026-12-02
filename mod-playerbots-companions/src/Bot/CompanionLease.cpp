@@ -27,6 +27,7 @@
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "Spell.h"
+#include "CompanionLeaseLogic.h"
 #include "SpellInfo.h"
 
 namespace
@@ -40,12 +41,11 @@ constexpr uint32 DANGER_WINDOW_SEC = 600;
 constexpr size_t DANGER_FIGHTS = 2;
 constexpr uint32 ITEM_HEARTHSTONE = 6948;   // item_template entry of the hearthstone (CompanionTransport)
 
-struct DestStats
+// fails (consecutive since the last success), cooldownUntilSec, lastAttemptSec, lastFailSec/Level come from
+// CompanionLeaseLogic::DestHistory (issue #29: success resets, the budget hold is bounded).
+struct DestStats : CompanionLeaseLogic::DestHistory
 {
     std::string activity;
-    uint32 lastAttemptSec = 0;
-    uint32 fails = 0;
-    uint32 cooldownUntilSec = 0;
     std::string lastReason;
 };
 
@@ -66,8 +66,11 @@ struct LeaseState
     std::unordered_map<std::string, uint32> lastLogSec;       // rate-limit key -> second of the last line
     bool inFight = false;                                     // in combat on the last tick (a fight starts at the edge)
     bool wasDead = false;                                     // dead on the last tick (corpse-camp detection)
-    std::vector<uint32> deathSecs;                            // death timestamps during this lease (rolling 10m)
-    std::vector<uint32> dangerSecs;                           // start seconds of the danger fights in the window
+    CompanionLeaseLogic::AreaEvents deathSecs;                // deaths by area and time (rolling 10m); survives a lease
+    CompanionLeaseLogic::AreaEvents dangerSecs;               // danger fights by area and time; survives a lease change
+    uint32 level = 0;                                         // the companion's level at the last tick (retry-budget growth)
+    uint32 generation = 0;                                    // counts Begin() calls: identifies one lease (issue #28)
+    CompanionLeaseLogic::EndRecord lastEnd;                   // how the last lease ended and which one it was
     uint32 dangerEntry = 0;                                   // attacker entry of the last danger fight
     uint32 dangerAttLevel = 0;
     uint32 progressEvents = 0;                                // improvements reported by Progress() (this lease)
@@ -81,6 +84,13 @@ std::set<std::string> gRegistered;                      // activities registered
 
 uint32 NowSec() { return static_cast<uint32>(GameTime::GetGameTime().count()); }
 
+// Issue #29: bounded history. Destinations idle for a day with nothing pending are dropped, at most 256 per companion,
+// and a companion with no history at all loses its state entry. Caller holds gLeaseMutex.
+constexpr uint32 EVICT_EVERY_SEC = 600;
+constexpr uint32 DEST_IDLE_TTL_SEC = 24 * 3600;
+constexpr size_t DEST_MAX_ENTRIES = 256;
+uint32 gLastEvictSec = 0;
+
 uint32 StallSeconds() { return std::max<uint32>(10, sPlayerbotAIConfig.companionLeaseStallSeconds); }
 uint32 CooldownSeconds() { return sPlayerbotAIConfig.companionLeaseCooldownMinutes * 60; }
 uint32 RetryBudget() { return std::max<uint32>(1, sPlayerbotAIConfig.companionLeaseRetryBudget); }
@@ -88,6 +98,22 @@ uint32 MaxSeconds() { return std::max<uint32>(1, sPlayerbotAIConfig.companionLea
 bool DangerEscapeOn() { return sPlayerbotAIConfig.companionDangerEscapeEnabled; }
 bool PauseDiag() { return sPlayerbotAIConfig.companionLeasePauseDiag; }
 uint32 DangerLevelGap() { return sPlayerbotAIConfig.companionDangerLevelGap; }
+
+void EvictLocked(uint32 now)
+{
+    for (auto it = gLeases.begin(); it != gLeases.end();)
+    {
+        LeaseState& st = it->second;
+        CompanionLeaseLogic::Evict(st.dests, now, DEST_IDLE_TTL_SEC, DEST_MAX_ENTRIES);
+        st.dangerSecs.Prune(now, DANGER_WINDOW_SEC);
+        st.deathSecs.Prune(now, DANGER_WINDOW_SEC);
+        if (!st.info.active && st.dests.empty() && st.blocks.empty() && st.dangerSecs.Empty() &&
+            st.deathSecs.Empty() && !st.dangerDeathEscape)
+            it = gLeases.erase(it);
+        else
+            ++it;
+    }
+}
 
 // "duty:bank" -> "bank"; "quest:123" -> "quest"; "fish" -> "fish".
 std::string ActivityOf(std::string const& owner)
@@ -189,14 +215,17 @@ void EndLocked(LeaseState& st, std::string const& reason, CompanionLease::Outcom
         dest.activity = ActivityOf(info.owner);
         dest.lastReason = reason;
         if (outcome == CompanionLease::Outcome::Failure)
-        {
-            ++dest.fails;
-            dest.cooldownUntilSec = now + CooldownSeconds();
-        }
-        else if (outcome == CompanionLease::Outcome::Success && info.policy.cooldownOnSuccess)
-            dest.cooldownUntilSec = now + CooldownSeconds();
+            CompanionLeaseLogic::NoteFailure(dest, now, st.level, CooldownSeconds());
+        else if (outcome == CompanionLease::Outcome::Success)
+            CompanionLeaseLogic::NoteSuccess(dest, now, info.policy.cooldownOnSuccess ? CooldownSeconds() : 0);
         fails = dest.fails;
     }
+
+    st.lastEnd.generation = st.generation;   // issue #28: the outcome travels with the lease generation
+    st.lastEnd.kind = outcome == CompanionLease::Outcome::Success   ? CompanionLeaseLogic::EndKind::Success
+                      : outcome == CompanionLease::Outcome::Failure ? CompanionLeaseLogic::EndKind::Failure
+                                                                    : CompanionLeaseLogic::EndKind::Neutral;
+    st.lastEnd.reason = reason;
 
     uint32 const pausedNow = info.paused && now > info.pausedSinceSec ? now - info.pausedSinceSec : 0;
     uint32 const paused = info.pausedTotalSec + pausedNow;
@@ -337,10 +366,15 @@ bool CompanionLease::Begin(Player* bot, std::string const& owner, Destination co
     if (!dest.key.empty())
     {
         auto it = st.dests.find(dest.key);
-        if (it != st.dests.end() && it->second.fails >= RetryBudget())
-            refused = "budget";
-        else if (it != st.dests.end() && now < it->second.cooldownUntilSec)
-            refused = "cooldown";
+        if (it != st.dests.end())
+        {
+            st.level = bot->GetLevel();
+            CompanionLeaseLogic::Gate const gate = CompanionLeaseLogic::Check(it->second, now, st.level, RetryBudget());
+            if (gate == CompanionLeaseLogic::Gate::Budget)
+                refused = "budget";
+            else if (gate == CompanionLeaseLogic::Gate::Cooldown)
+                refused = "cooldown";
+        }
     }
     if (!refused && info.active && !force && info.owner != owner && now < info.commitUntilSec)
         refused = "commit";
@@ -374,8 +408,11 @@ bool CompanionLease::Begin(Player* bot, std::string const& owner, Destination co
     info.lastProgressSec = now;
     st.hasBest = false;
     st.bestProgress = 0.0f;
-    st.dangerSecs.clear();
-    st.deathSecs.clear();
+    // Issue #29: danger and death history is keyed by area and time and is NOT erased by a new lease; a companion that
+    // died here a minute ago must not start fresh just because the lease changed.
+    ++st.generation;
+    info.generation = st.generation;
+    st.level = bot->GetLevel();
     st.inFight = false;
     st.wasDead = false;
     st.progressEvents = 0;
@@ -517,8 +554,7 @@ namespace
 // Danger (F1): drops the fight window entries older than DANGER_WINDOW_SEC. Caller holds gLeaseMutex.
 void PruneDangerLocked(LeaseState& st, uint32 now)
 {
-    while (!st.dangerSecs.empty() && now >= st.dangerSecs.front() && now - st.dangerSecs.front() >= DANGER_WINDOW_SEC)
-        st.dangerSecs.erase(st.dangerSecs.begin());
+    st.dangerSecs.Prune(now, DANGER_WINDOW_SEC);
 }
 
 // Danger (F1): the escape is due when two danger fights are in the window, or when the first one has lasted
@@ -526,29 +562,29 @@ void PruneDangerLocked(LeaseState& st, uint32 now)
 bool DangerDueLocked(LeaseState& st, uint32 now)
 {
     PruneDangerLocked(st, now);
-    if (st.dangerSecs.empty())
+    if (st.dangerSecs.Empty())
         return false;
-    if (st.dangerSecs.size() >= DANGER_FIGHTS)
+    if (st.dangerSecs.CountLatestArea() >= DANGER_FIGHTS)   // two danger fights in the SAME area
         return true;
     // One danger fight: due only when it has lasted StallSeconds with no progress since it began.
-    return now >= st.dangerSecs.front() && now - st.dangerSecs.front() >= StallSeconds() &&
-           st.progressEvents == st.dangerProgressMark;
+    uint32 const first = st.dangerSecs.FirstSecLatestArea();
+    return now >= first && now - first >= StallSeconds() && st.progressEvents == st.dangerProgressMark;
 }
 
 // Danger (F1): a fight that started against a unit at or above the bot's level + DangerLevelGap. Caller holds
 // gLeaseMutex and checked info.active.
-void RecordDangerLocked(LeaseState& st, Unit* attacker, uint32 botLevel, uint32 now)
+void RecordDangerLocked(LeaseState& st, Unit* attacker, uint32 botLevel, uint32 area, uint32 now)
 {
     if (!attacker || attacker->GetLevel() < botLevel + DangerLevelGap())
         return;
     PruneDangerLocked(st, now);
-    if (st.dangerSecs.empty())
+    if (st.dangerSecs.Empty())
         st.dangerProgressMark = st.progressEvents;
-    st.dangerSecs.push_back(now);
+    st.dangerSecs.Add(now, area);
     st.dangerEntry = attacker->GetEntry();
     st.dangerAttLevel = attacker->GetLevel();
     LOG_INFO("playerbots", "Companion {}: danger fight owner={} attacker={} attLevel={} botLevel={} fights={}",
-             st.name, st.info.owner, st.dangerEntry, st.dangerAttLevel, botLevel, st.dangerSecs.size());
+             st.name, st.info.owner, st.dangerEntry, st.dangerAttLevel, botLevel, st.dangerSecs.Size());
 }
 
 // The unit the bot fights: the highest-level one among its victim and its attackers.
@@ -578,17 +614,23 @@ void CompanionLease::Tick(PlayerbotAI* botAI)
     uint32 const now = NowSec();
 
     std::unique_lock<std::mutex> lock(gLeaseMutex);
+    if (now >= gLastEvictSec + EVICT_EVERY_SEC)
+    {
+        gLastEvictSec = now;
+        EvictLocked(now);
+    }
     auto it = gLeases.find(low);
     if (it == gLeases.end() || !it->second.info.active)
         return;
 
     LeaseState& st = it->second;
     st.name = bot->GetName();
+    st.level = bot->GetLevel();
     // Danger (F1): counted once per fight, at its start (the edge of combat). Runs before any early return.
     bool const fightStart = combat && !st.inFight;
     st.inFight = combat;
     if (fightStart && DangerEscapeOn())
-        RecordDangerLocked(st, CurrentAttacker(bot), bot->GetLevel(), now);
+        RecordDangerLocked(st, CurrentAttacker(bot), bot->GetLevel(), bot->GetAreaId(), now);
 
     // Corpse-camp escape: if a companion dies >= 2 times within 10 minutes on the same lease (e.g. a low-level caster
     // reviving on top of a Defias Cutpurse along a walk lease), trigger Spirit Healer safe revive and cool down the
@@ -597,16 +639,15 @@ void CompanionLease::Tick(PlayerbotAI* botAI)
     st.wasDead = dead;
     if (deathStart)
     {
-        while (!st.deathSecs.empty() && now >= st.deathSecs.front() && now - st.deathSecs.front() >= DANGER_WINDOW_SEC)
-            st.deathSecs.erase(st.deathSecs.begin());
-        st.deathSecs.push_back(now);
-        if (st.deathSecs.size() >= 2)
+        st.deathSecs.Prune(now, DANGER_WINDOW_SEC);
+        st.deathSecs.Add(now, bot->GetAreaId());
+        if (st.deathSecs.CountLatestArea() >= 2)
         {
             st.dangerDeathEscape = true;
             std::string const escapedOwner = st.info.owner;
             LOG_INFO("playerbots",
                      "Companion {}: corpse-camp escape owner={} deaths={} (safe revive + lease cooldown)",
-                     st.name, escapedOwner, st.deathSecs.size());
+                     st.name, escapedOwner, st.deathSecs.CountLatestArea());
             EndLocked(st, "corpse-camp-escape", Outcome::Failure, now);
             return;
         }
@@ -614,7 +655,7 @@ void CompanionLease::Tick(PlayerbotAI* botAI)
 
     if (suspended)
     {
-        if (dead && (!st.dangerSecs.empty() || sCompanionBotMgr.IsZoneTooDangerous(bot, bot->GetZoneId())))
+        if (dead && (!st.dangerSecs.Empty() || sCompanionBotMgr.IsZoneTooDangerous(bot, bot->GetZoneId())))
             st.dangerDeathEscape = true;
         PauseLocked(st, dead ? Interrupt::Death : Interrupt::Combat, now);
     }
@@ -626,18 +667,19 @@ void CompanionLease::Tick(PlayerbotAI* botAI)
     if (DangerEscapeOn() && DangerDueLocked(st, now))
     {
         std::string const owner = st.info.owner;
-        uint32 const fights = static_cast<uint32>(st.dangerSecs.size());
+        uint32 const fights = static_cast<uint32>(st.dangerSecs.CountLatestArea());
         uint32 const entry = st.dangerEntry;
         uint32 const attLevel = st.dangerAttLevel;
         EndLocked(st, "danger", Outcome::Failure, now);
-        st.dangerSecs.clear();
+        st.dangerSecs.Clear();   // the escape handled this danger; a fresh fight in the area starts a new count
         lock.unlock();
 
         // The hearthstone item is used like the transport's hearth leg (its spell, its item cooldown).
         Item* stone = bot->GetItemByEntry(ITEM_HEARTHSTONE);
         uint32 const stoneSpell = stone ? stone->GetTemplate()->Spells[0].SpellId : 0;
         bool const hearth = !suspended && stoneSpell && !bot->HasSpellCooldown(stoneSpell) &&
-                            !bot->HasSpellItemCooldown(stoneSpell, ITEM_HEARTHSTONE);
+                            !bot->HasSpellItemCooldown(stoneSpell, ITEM_HEARTHSTONE) &&
+                            !bot->IsNonMeleeSpellCast(false);   // issue #29: not over an active cast
         if (hearth)
         {
             SpellCastTargets targets;
@@ -681,6 +723,56 @@ void CompanionLease::Tick(PlayerbotAI* botAI)
         EndLocked(st, "timeout", Outcome::Failure, now);
 }
 
+bool CompanionLease::LastEnd(uint32 lowGuid, uint32 generation, CompanionLeaseLogic::EndRecord& out)
+{
+    out = CompanionLeaseLogic::EndRecord();
+    if (!Enabled() || !generation)
+        return false;
+    std::lock_guard<std::mutex> lock(gLeaseMutex);
+    auto it = gLeases.find(lowGuid);
+    if (it == gLeases.end() || it->second.lastEnd.generation != generation)
+        return false;   // never ended, or a newer lease has ended since: the record is not this trip's
+    out = it->second.lastEnd;
+    return true;
+}
+
+void CompanionLease::EndIfGeneration(uint32 lowGuid, std::string const& owner, uint32 generation, char const* reason,
+                                     Outcome outcome)
+{
+    if (!Enabled())
+        return;
+    std::lock_guard<std::mutex> lock(gLeaseMutex);
+    auto it = gLeases.find(lowGuid);
+    if (it == gLeases.end() || !it->second.info.active)
+        return;
+    if (!owner.empty() && it->second.info.owner != owner)
+        return;
+    if (!CompanionLeaseLogic::MayEndLease(generation, it->second.info.generation))
+        return;   // a newer lease is running: this cleanup is stale
+    EndLocked(it->second, reason ? reason : "done", outcome, NowSec());
+}
+
+void CompanionLease::OnLogout(uint32 lowGuid)
+{
+    std::lock_guard<std::mutex> lock(gLeaseMutex);
+    auto it = gLeases.find(lowGuid);
+    if (it == gLeases.end())
+        return;
+    uint32 const now = NowSec();
+    LeaseState& st = it->second;
+    if (st.info.active)
+        EndLocked(st, "logout", Outcome::Neutral, now);
+    st.dests.clear();   // retry counters are per session
+    st.blocks.clear();
+    st.lastLogSec.clear();
+    st.inFight = false;
+    st.wasDead = false;
+    st.dangerSecs.Prune(now, DANGER_WINDOW_SEC);
+    st.deathSecs.Prune(now, DANGER_WINDOW_SEC);
+    if (st.dangerSecs.Empty() && st.deathSecs.Empty() && !st.dangerDeathEscape)
+        gLeases.erase(it);
+}
+
 CompanionLease::Info CompanionLease::Current(uint32 lowGuid)
 {
     std::lock_guard<std::mutex> lock(gLeaseMutex);
@@ -711,7 +803,8 @@ bool CompanionLease::MayTry(uint32 lowGuid, std::string const& destKey)
     auto dest = it->second.dests.find(destKey);
     if (dest == it->second.dests.end())
         return true;
-    return dest->second.fails < RetryBudget() && now >= dest->second.cooldownUntilSec;
+    return CompanionLeaseLogic::Check(dest->second, now, it->second.level, RetryBudget()) ==
+           CompanionLeaseLogic::Gate::Open;
 }
 
 bool CompanionLease::BlocksRpg(uint32 lowGuid)

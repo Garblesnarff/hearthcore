@@ -238,6 +238,10 @@ public:
     // Combat stuck (G1). Runs first in TickBot, so the continuous-combat clock also runs for grouped companions.
     void CheckCombatStuck(PlayerbotAI* botAI, Player* bot, bool groupedWithOwner, uint32 nowSec);
 
+    // Map thread, from the playerbot logout hook (issue #29): drops the per-session watchdog clocks, lease retry
+    // history and quest-trip counters of one companion. Danger evidence and quest skips are kept.
+    void OnBotLogout(uint32 lowGuid);
+
     // Companion chat. Progress lines go to party chat, at most one per companion per
     // AiPlayerbot.Companion.Chat.PartyIntervalSeconds; progress lines are dropped when not grouped with the owner.
     bool SendProgressChat(PlayerbotAI* botAI, std::string const& text);

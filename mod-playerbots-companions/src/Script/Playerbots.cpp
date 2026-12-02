@@ -736,6 +736,9 @@ public:
         if (player && CompanionBrain::IsCoopLfgTrackedBot(player->GetGUID().GetCounter()))
             CompanionBrain::OnCompanionLogout(player->GetGUID().GetCounter());
 
+        if (player && sCompanionBotMgr.IsCompanion(player))
+            sCompanionBotMgr.OnBotLogout(player->GetGUID().GetCounter());   // issue #29: per-session state ends here
+
         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
         {
             PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);
