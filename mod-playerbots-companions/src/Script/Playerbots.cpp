@@ -7,6 +7,7 @@
 #include "CompanionBotMgr.h"
 #include "CompanionBrain.h"
 #include "CompanionLeadStrategy.h"
+#include "CompanionLease.h"
 #include "CompanionLife.h"
 #include "CompanionTrip.h"
 #include "DBCStores.h"
@@ -207,6 +208,7 @@ public:
         CompanionLife::OnLevelUp(player);
         if (!sCompanionBotMgr.IsCompanion(player))
             return;
+        CompanionLease::OnLevelUp(player->GetGUID().GetCounter(), player->GetLevel());
         if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(player))
             sCompanionBotMgr.SendMilestone(botAI, "level", "I reached level " + std::to_string(player->GetLevel()) + ".");
     }
@@ -735,6 +737,8 @@ public:
     {
         if (player && CompanionBrain::IsCoopLfgTrackedBot(player->GetGUID().GetCounter()))
             CompanionBrain::OnCompanionLogout(player->GetGUID().GetCounter());
+        if (player)
+            CompanionLease::OnLogout(player->GetGUID().GetCounter());
 
         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
         {
