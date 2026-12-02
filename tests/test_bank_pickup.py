@@ -13,6 +13,22 @@ HARNESS = r"""
 using namespace CompanionBankPickup;
 int main()
 {
+    // Supplies: potions, ammunition and profession tools, topped up only as far as needed
+    {
+        Candidate p; p.itemClass = 0; p.canUse = true; p.potion = Potion::Healing; CHECK(Decide(p) == Kind::Potion);
+        p.alreadyHolds = true; p.carried = 4; CHECK(Decide(p) == Kind::Potion);
+        p.carried = 5; CHECK(Decide(p) == Kind::None);
+        p.carried = 0; p.potion = Potion::Mana; CHECK(Decide(p) == Kind::None); p.usesMana = true; CHECK(Decide(p) == Kind::Potion);
+        p.canUse = false; CHECK(Decide(p) == Kind::None);
+        Candidate a; a.itemClass = CLASS_PROJECTILE; a.canUse = true; CHECK(Decide(a) == Kind::None);
+        a.ammoFits = true; CHECK(Decide(a) == Kind::Ammo); a.carried = 500; CHECK(Decide(a) == Kind::None);
+        Candidate t; t.itemClass = CLASS_WEAPON; t.canUse = true; t.isTool = true; CHECK(Decide(t) == Kind::Tool);
+        t.carried = 1; CHECK(Decide(t) == Kind::None);
+        CHECK(TakeCount(Kind::Potion, 3, 20) == 2 && TakeCount(Kind::Potion, 0, 3) == 3 && TakeCount(Kind::Potion, 9, 20) == 0);
+        CHECK(TakeCount(Kind::Ammo, 0, 200) == 200 && TakeCount(Kind::Ammo, 900, 200) == 100);
+        CHECK(TakeCount(Kind::Recipe, 0, 3) == 1 && TakeCount(Kind::Tool, 0, 1) == 1 && TakeCount(Kind::None, 0, 5) == 0);
+        CHECK(NeverPurge(CLASS_PROJECTILE, 1) && NeverPurge(CLASS_WEAPON, 1, true) && !NeverPurge(CLASS_WEAPON, 1));
+    }
     // Never vendored out of the bank: bags, recipes, green+ equipment
     CHECK(NeverPurge(CLASS_CONTAINER, 1) && NeverPurge(CLASS_RECIPE, 1));
     CHECK(NeverPurge(CLASS_ARMOR, 2) && NeverPurge(CLASS_WEAPON, 3));
@@ -61,12 +77,14 @@ class BankPickupTests(unittest.TestCase):
         brain = (SRC / "Bot/CompanionBrain.cpp").read_text()
         craft = (SRC / "Bot/CompanionCraft.cpp").read_text()
 
-        self.assertIn("if (CompanionBankPickup::NeverPurge(proto->Class, proto->Quality))", gb)
+        self.assertIn("if (CompanionBankPickup::NeverPurge(proto->Class, proto->Quality, IsToolItem(proto)))", gb)
         self.assertEqual(duty.count("CompanionBankPickup::NeverPurge("), 2)
         # P1-1: per-guild mutex around companion guild bank mutations
         self.assertIn("GuildBankMutexFor(guildId)", gb)
         # P1-2 / P2-6 / P2-9: RunPickup runs after WantedConsumables, checks deposit rights, and verifies equip/return
-        self.assertLess(gb.index("WantedConsumables(bot)"), gb.index("RunPickup(freshSlots, pickupTabs, deposited)"))
+        self.assertLess(gb.index("WantedConsumables(bot)"), gb.index("RunPickup(slots, pickupTabs, deposited)"))
+        # an invalidated snapshot is unavailable until the next world tick: never drop it right before pickup
+        self.assertNotIn("BankSnapshot(guildId, freshTabs, freshSlots)", gb)
         self.assertIn("GUILD_BANK_RIGHT_DEPOSIT_ITEM", gb)
         self.assertIn("CountFreeGeneralSlots(bot) < 2", gb)
         # P1-3 & P1-4: never sell BoP-tradeable, refundable, future-level gear, or WantedConsumables food

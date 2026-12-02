@@ -431,7 +431,7 @@ bool BankReady(Player* bot, uint32 low)
                 continue;
             ItemTemplate const* proto = sObjectMgr->GetItemTemplate(s.entry);
             if (proto && proto->SellPrice > 0 && !CompanionBrain::IsBankWantedItem(proto) &&
-                !CompanionBankPickup::NeverPurge(proto->Class, proto->Quality))
+                !CompanionBankPickup::NeverPurge(proto->Class, proto->Quality, proto->TotemCategory != 0))
                 return true;
         }
     }
@@ -997,7 +997,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
                         continue;
                     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(s.entry);
                     if (proto && proto->SellPrice > 0 && !CompanionBrain::IsBankWantedItem(proto) &&
-                        !CompanionBankPickup::NeverPurge(proto->Class, proto->Quality))
+                        !CompanionBankPickup::NeverPurge(proto->Class, proto->Quality, proto->TotemCategory != 0))
                     {
                         bankNeed = 75.0f;
                         break;
