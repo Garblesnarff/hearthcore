@@ -287,10 +287,13 @@ if CLASS_TOKEN == "HUNTER" then
 	assert(sim.actionSlots[72] == 1, "Aspect of the Monkey should be on BottomLeft slot 72")
 
 	-- Out of range (>35 yd) -> Move closer!
+	-- Even if WoW 3.3.5a reports IsSpellInRange("Raptor Strike") == 1 (on-next-melee has no target range!),
+	-- CheckInteractDistance(target, 3) is 0 at >35 yd, so it MUST suggest Move closer!, NOT Raptor Strike!
 	sim.hasTarget = true
 	sim.canAttack = true
 	sim.playerBuffs = { "Aspect of the Monkey" }
-	sim.inRange = { ["Auto Shot"] = 0, ["Raptor Strike"] = 0 }
+	sim.inRange = { ["Auto Shot"] = 0, ["Raptor Strike"] = 1 }
+	sim.interactDist = 0
 	step(0.25)
 	assert(shownSuggestion() == "Move closer!", "Expected Move closer! when >35yd, got " .. tostring(shownSuggestion()))
 

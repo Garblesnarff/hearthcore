@@ -50,7 +50,8 @@ local PROFILES = {
 		barsNote = "; slot 3 Shoot untouched",
 		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, ["3"] = true, B = true, M = true },
 		bindAll = { "C", "R", "T", "V", "H", "1", "2", "4", "5", "6" },
-		meleeProbes = { "Rend", "Heroic Strike", "Overpower", "Mortal Strike", "Victory Rush", "Hamstring" },
+		-- Only true 5-yd targeted melee spells (NEVER on-next-melee spells like Heroic Strike!)
+		meleeProbes = { "Rend", "Hamstring", "Overpower", "Mortal Strike", "Victory Rush" },
 		rangedProbes = {},
 		queuedSpell = "Heroic Strike",
 		abilities = {
@@ -163,7 +164,8 @@ local PROFILES = {
 		barsNote = "",
 		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
 		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
-		meleeProbes = { "Wing Clip", "Raptor Strike" },
+		-- Only true 5-yd targeted melee spells (NEVER Raptor Strike, which is on-next-melee and has no target range check!)
+		meleeProbes = { "Wing Clip", "Mongoose Bite" },
 		rangedProbes = { "Auto Shot", "Arcane Shot", "Serpent Sting", "Concussive Shot", "Steady Shot" },
 		queuedSpell = "Raptor Strike",
 		abilities = {
