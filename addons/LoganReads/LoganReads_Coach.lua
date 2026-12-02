@@ -629,12 +629,17 @@ local function chooseSuggestion()
 	local x = buildCtx()
 	local c = cfg()
 	local stage = STAGE_RANK[c.stage] or 1
+	-- Shared prompt arbiter: immediate safety & combat rules ALWAYS outrank optional gathering/professions.
 	for _, r in ipairs(RULES) do
 		local ok = r.enabled ~= false and stage >= r.stage and (not r.needTarget or x.hasTarget)
 		if ok and r.ab and not st.known[r.ab] then ok = false end
 		if ok and r.test(x) then
 			return r.entry or BY_NAME[r.ab]
 		end
+	end
+	if (not x.inCombat) and LoganReadsProf and LoganReadsProf.getSuggestion then
+		local profEntry = LoganReadsProf.getSuggestion(x)
+		if profEntry then return profEntry end
 	end
 	return nil
 end
@@ -1071,6 +1076,14 @@ end
 local function updateTargetHighlight()
 	if not tg.frame then return end
 	local c = cfg()
+	-- Profession target-frame highlight (e.g. lootable/skinnable dead corpse, respects c.frame, taint-free border only)
+	if coachOn() and c.frame and st.suggestion and st.suggestion.isProf and UnitExists("target") and UnitIsDead("target") then
+		local col = st.suggestion.color or { 0.30, 0.95, 0.45 }
+		setEdgeColor(tg.edge, col[1], col[2], col[3], 0.95)
+		tg.frame:Show()
+		setTargetScale(false)
+		return
+	end
 	local active = coachOn() and c.frame and UnitExists("target") and not UnitIsDead("target")
 	if not active then
 		tg.frame:Hide()
@@ -1078,8 +1091,8 @@ local function updateTargetHighlight()
 		return
 	end
 	local hostile = UnitCanAttack("player", "target") and true or false
-	local outOfRange = hostile and (not inMeleeRange())
-	if hostile and not outOfRange then
+	local inRange = inMeleeRange() or inRangedRange()
+	if hostile and inRange then
 		setEdgeColor(tg.edge, 1.0, 0.25, 0.25, 0.9)
 	else
 		setEdgeColor(tg.edge, 0.55, 0.55, 0.55, 0.9)   -- friendly or out of range: grey
@@ -1426,6 +1439,21 @@ driver:SetScript("OnUpdate", function(self, elapsed)
 	end
 end)
 
+-- Shared star/chime/praise credit for external providers (e.g. LoganReadsProf Skinning MVP)
+function C.awardExternalCredit(label)
+	if not coachOn() then return end
+	local c = cfg()
+	if c then
+		c.starsTotal = (c.starsTotal or 0) + 1
+	end
+	st.stars = st.stars + 1
+	st.starFlash = 0.6
+	pcall(PlaySound, SND_CHIME)
+	say("praise" .. tostring(math.random(1, 3)), true)
+	refreshSuggestion()
+	updateTargetHighlight()
+end
+
 -- ============ called by LoganReads.lua after /lr on and /lr off ============
 function C.refresh()
 	cfg()
@@ -1453,7 +1481,7 @@ local function levelLine()
 	return table.concat(parts, "; ")
 end
 
-local HELP = "/lr coach on|off, keys on|off, bars, move, level <1|2|3|auto>, stage <A|B>, misses on|off, mark test|on|off, arrows on|off, frame on|off, status, reset"
+local HELP = "/lr coach on|off, keys on|off, bars, move, level <1|2|3|auto>, stage <A|B>, skin on|off|status|dismiss|reset, misses on|off, mark test|on|off, arrows on|off, frame on|off, status, reset"
 
 function C.command(rest)
 	local c = cfg()
@@ -1551,6 +1579,12 @@ function C.command(rest)
 			return
 		end
 		msg("arrows " .. (c.arrows and "ON" or "OFF") .. " (nameplates are switched on/off with it).")
+	elseif cmd == "skin" then
+		if LoganReadsProf and LoganReadsProf.command then
+			LoganReadsProf.command(arg)
+		else
+			msg("profession module not loaded.")
+		end
 	elseif cmd == "misses" then
 		if arg == "on" then
 			c.missCues = true
