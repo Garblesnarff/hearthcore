@@ -4,6 +4,9 @@ Character-first AI planning, persistent companion memory, guild supply logistics
 
 > **Public-Safe Mono-Repo:** This repository contains all code, 38 reviewed companion profiles, C++ companion modules, dashboard code, operational scripts, and architectural docs so collaborators and external AI assistants can see the complete live stack. Live secrets (`.env`), runtime SQLite databases (`runtime/`), MySQL dumps, and copyrighted Blizzard MPQ assets (`.png`/`.jpg`) are strictly excluded.
 
+
+**Project direction:** [Hearthcore's civilization, engineering and learning North Stars](docs/NORTH_STAR.md).
+
 ---
 
 ## Mono-Repo Map
