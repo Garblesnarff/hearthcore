@@ -6,6 +6,7 @@
 
 #include "CompanionBotMgr.h"
 #include "CompanionBrain.h"
+#include "CompanionLeadStrategy.h"
 #include "CompanionLife.h"
 #include "CompanionTrip.h"
 #include "DBCStores.h"
@@ -214,6 +215,7 @@ public:
     {
         CompanionLife::OnCreatureKill(killer, killed);
         CompanionBrain::OnCoopCreatureKilled(killer, killed);
+        CompanionLead::NoteBossKill(killer, killed);
     }
 
     void OnPlayerCreatureKilledByPet(Player* petOwner, Creature* killed) override
@@ -225,6 +227,7 @@ public:
     {
         CompanionLife::OnPlayerDeath(victim, killer);
         CompanionBrain::OnCoopMemberDied(victim);
+        CompanionLead::NoteDeath(victim);
     }
 
     void OnPlayerLootItem(Player* player, Item* item, uint32 count, ObjectGuid /*lootguid*/) override
