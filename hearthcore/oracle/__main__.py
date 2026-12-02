@@ -24,7 +24,7 @@ def _adapter(args: argparse.Namespace):
 
 
 def _now(args: argparse.Namespace) -> float | None:
-    if not args.now:
+    if not getattr(args, "now", None):
         return None
     ts = parse_ts(args.now)
     if ts is None:
