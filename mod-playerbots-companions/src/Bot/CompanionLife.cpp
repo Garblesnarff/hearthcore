@@ -1743,6 +1743,50 @@ bool CompanionLife::RequesterCanAccessBankTab(Guild const* guild, uint32 crafter
     return HasAccessibleWithdrawRightsLocked(guild, requesterGuid, bankTab);
 }
 
+bool CompanionLife::MemberBankTabWithdrawRights(Guild const* guild, uint32 memberGuid, uint8 bankTab, bool& outCanView,
+                                                int32& outSlotsPerDay, uint32* outRemainingSlotsToday)
+{
+    outCanView = false;
+    outSlotsPerDay = 0;
+    if (outRemainingSlotsToday)
+        *outRemainingSlotsToday = 0;
+    if (!guild || !memberGuid || bankTab == CompanionWorkOrderLogic::TAB_NONE)
+        return false;
+    ObjectGuid const og = ObjectGuid::Create<HighGuid::Player>(memberGuid);
+    Guild::Member const* member = guild->GetMember(og);
+    if (!member)
+        return false;
+    if (!guild->MemberHasTabRights(og, bankTab, GUILD_BANK_RIGHT_VIEW_TAB))
+        return false;
+    outCanView = true;
+    uint8 const rankId = member->GetRankId();
+    if (rankId == 0)
+    {
+        outSlotsPerDay = -1;   // Guild Master: unlimited withdrawal rights
+        return true;
+    }
+    {
+        std::lock_guard<std::mutex> lock(gLifeMutex);
+        auto it = gBankTabRights.find(BankRightKey(guild->GetId(), bankTab, rankId));
+        if (it == gBankTabRights.end())
+            return false;   // Fail closed when guild_bank_right row is absent
+        outCanView = (it->second.first & GUILD_BANK_RIGHT_VIEW_TAB) != 0;
+        outSlotsPerDay = it->second.second;
+    }
+    if (!outCanView || outSlotsPerDay == 0)
+        return false;
+    if (outSlotsPerDay > 0)
+    {
+        int32 const usedToday = member->GetBankWithdrawValue(bankTab);
+        uint32 const remaining =
+            (usedToday >= 0 && outSlotsPerDay > usedToday) ? static_cast<uint32>(outSlotsPerDay - usedToday) : 0u;
+        if (outRemainingSlotsToday)
+            *outRemainingSlotsToday = remaining;
+        return remaining > 0;
+    }
+    return true;
+}
+
 float CompanionLife::NeighborhoodHubBonus(Player* bot, uint32 hubZoneId)
 {
     if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !bot || !hubZoneId)

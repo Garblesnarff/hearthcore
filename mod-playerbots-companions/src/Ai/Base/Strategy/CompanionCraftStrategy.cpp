@@ -363,7 +363,11 @@ private:
                     CompanionCraft::Recipe const r = CompanionCraft::ChooseRecipe(bot, reason, &run.city);
                     if (r.valid)
                     {
-                        BeginRecipe(bot, run, r);
+                        if (BeginRecipe(bot, run, r))
+                            return true;
+                        run.city.skip.insert(r.spellId);
+                        ++run.sessionFailures;
+                        CompanionLease::KeepAlive(low);
                         return true;
                     }
                     why = "nothing left (" + reason + ")";
@@ -390,9 +394,11 @@ private:
         }
     }
 
-    // Starts the next recipe of a session: the same first step and log line as a single-recipe craft duty.
-    void BeginRecipe(Player* bot, CompanionCraft::Run& run, CompanionCraft::Recipe const& r)
+    // Starts the next recipe of a session: atomically reserves bank mats first (Issue #33).
+    bool BeginRecipe(Player* bot, CompanionCraft::Run& run, CompanionCraft::Recipe const& r)
     {
+        if (r.bank.valid && !CompanionCraft::TryReserveRecipe(bot, r.materials))
+            return false;
         run.recipe = r;
         run.recipeActive = true;
         run.crafted = 0;
@@ -409,14 +415,12 @@ private:
             run.step = CompanionCraft::STEP_STATION;
         else
             run.step = CompanionCraft::STEP_WORK;
-        for (CompanionCraft::Material const& m : r.materials)
-            if (m.fromBank)
-                CompanionCraft::Reserve(bot, m.entry, m.fromBank);
         LOG_INFO("playerbots",
                  "Companion {}: craft start spell={} name=\"{}\" skill={} value={}/{} color={} crafts={} source={} "
                  "vendorCost={} session={}",
                  bot->GetName(), r.spellId, r.spellName, r.skillId, r.skillValue, r.skillMax,
                  CompanionCraft::ColorName(r.color), r.crafts, r.source, r.vendorCost, run.cityName);
+        return true;
     }
 
     void LogSessionEnd(Player* bot, CompanionCraft::Run const& run, char const* reason, std::string const& text)
@@ -467,13 +471,12 @@ private:
         uint32 const now = NowSec();
         if (!run.started)
         {
+            if (r.bank.valid && !CompanionCraft::TryReserveRecipe(bot, r.materials))
+                return EndCraft(bot, low, run, false, "fail:reserve-denied", "bank materials unavailable");
             run.started = true;
             run.startSec = now;
             run.stepStartSec = now;
             run.skillBefore = bot->GetPureSkillValue(r.skillId);
-            for (CompanionCraft::Material const& m : r.materials)
-                if (m.fromBank)
-                    CompanionCraft::Reserve(bot, m.entry, m.fromBank);
             LOG_INFO("playerbots",
                      "Companion {}: craft start spell={} name=\"{}\" skill={} value={}/{} color={} crafts={} source={} "
                      "vendorCost={}",
@@ -503,15 +506,22 @@ private:
                     }
                 }
                 GuildBankAction withdraw(botAI);
+                std::vector<std::pair<uint32, uint32>> withdrawn;
                 for (CompanionCraft::Material& m : r.materials)
                 {
                     if (!m.fromBank)
                         continue;
-                    uint32 const got = withdraw.WithdrawForCompanion(m.entry, m.fromBank, "craft duty");
-                    CompanionCraft::Release(low, m.entry, "withdrawn");
+                    uint32 const held = CompanionCraft::HeldQty(low, m.entry);
+                    uint32 const want = std::min(m.fromBank, held);
+                    uint32 const got = want > 0 ? withdraw.WithdrawForCompanion(m.entry, want, "craft duty") : 0;
+                    withdrawn.emplace_back(m.entry, got);
                     m.inBags += got;
                 }
+                // Invalidate bank snapshot BEFORE releasing holds so concurrent planners fail closed
+                // until the post-withdrawal snapshot is rebuilt (Issue #33).
                 CompanionDuty::InvalidateBank(bot->GetGuildId());
+                for (auto const& [entry, got] : withdrawn)
+                    CompanionCraft::ReconcileWithdraw(low, entry, got);
                 run.step = NextCraftStep(r, CompanionCraft::STEP_BANK);
                 run.stepStartSec = now;
                 return true;

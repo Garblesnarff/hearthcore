@@ -266,11 +266,19 @@ public:
     static void ClearRun(uint32 lowGuid, std::string const& duty);
 
     // --- material flow ----------------------------------------------------------------------------------------------
-    // Guild bank count of an entry on the tabs the bot may view, minus what other companions reserved.
+    // Guild bank count of an entry on tabs the bot may legally withdraw from, minus work orders & other holds.
     static uint32 BankAvailable(Player* bot, uint32 entry);
-    // Reserves count of entry for this bot (memory + a companion_ledger row "reserve"). Released by Release (at the
-    // withdraw or when the run ends) or after 30 minutes ("release", note "expired").
-    static void Reserve(Player* bot, uint32 entry, uint32 count);
+    // Atomic, bounded, all-or-nothing reservation for all bank-sourced materials of a recipe (Issue #33).
+    // Returns true iff every requested reagent was validated against fresh stock, withdraw rights, daily limits,
+    // and existing commitments and reserved atomically under one mutex.
+    static bool TryReserveRecipe(Player* bot, std::vector<Material> const& materials,
+                                 uint32* outPlanRevision = nullptr);
+    // Bounded single-entry reserve (delegates to atomic ledger; never over-subscribes).
+    static bool Reserve(Player* bot, uint32 entry, uint32 count);
+    // Active (non-expired) reserved quantity currently held by this bot for `entry`.
+    static uint32 HeldQty(uint32 lowGuid, uint32 entry);
+    // Reconciles an actual bank withdrawal (full, partial, or zero/manually-removed) against active reservations.
+    static void ReconcileWithdraw(uint32 lowGuid, uint32 entry, uint32 withdrawnQty);
     static void Release(uint32 lowGuid, uint32 entry, char const* note);
     static void ReleaseAll(uint32 lowGuid, char const* note);
     // Daily vendor spend (game day, memory): copper left under Craft.MaxVendorSpend (gold, x level/20 below 20).
