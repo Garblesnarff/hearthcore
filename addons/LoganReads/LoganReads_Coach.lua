@@ -185,6 +185,12 @@ local PROFILES = {
 			{ name = "Bestial Wrath",        key = nil, color = { 1.00, 0.25, 0.15 }, slug = "bestialwrath",   melee = false, fixedSlot = 70 }, -- clicked
 			{ name = "Aspect of the Hawk",   key = nil, color = { 0.95, 0.72, 0.20 }, slug = "aspecthawk",     melee = false, fixedSlot = 71 }, -- clicked
 			{ name = "Aspect of the Monkey", key = nil, color = { 0.85, 0.65, 0.35 }, slug = "aspectmonkey",   melee = false, fixedSlot = 72 }, -- clicked
+			-- Pet education (no recorded voice clips yet: visual prompt only; no "slug" so the audio-manifest test stays honest)
+			{ name = "Call Pet",   key = nil, color = { 0.55, 0.85, 1.00 }, cmd = "callpet",   melee = false, fixedSlot = 66,
+			  macro = "/cast [nopet] Call Pet; [target=pet,dead] Revive Pet" },
+			{ name = "Feed Pet",   key = nil, color = { 0.90, 0.70, 0.40 }, cmd = "feedpet",   melee = false, fixedSlot = 67, compactBarButton = 12 },
+			{ name = "Pet Attack", key = nil, color = { 1.00, 0.45, 0.25 }, cmd = "petattack", melee = false, compactOnly = true, macro = "/petattack" },
+			{ name = "Pet Follow", key = nil, color = { 0.50, 0.90, 0.50 }, cmd = "petfollow", melee = false, compactOnly = true, macro = "/petfollow" },
 		},
 		rules = {
 			-- 1. Combat target acquisition & out-of-combat recovery (Stage B)
@@ -202,6 +208,29 @@ local PROFILES = {
 			  test = function(x)
 				return x.petAlive and x.petHealth < 0.65 and (not x.petHasBuff("Mend Pet"))
 					and x.ready("Mend Pet") and x.res("Mend Pet")
+			  end },
+
+			-- 2b. Pet education. Prompts only; the child presses every key. Pet Attack/Follow need the compact layout.
+			{ id = "callpet", stage = 1, needTarget = false, ab = "Call Pet",
+			  test = function(x)
+				return (not x.inCombat) and (not x.petExists) and (not x.petDead) and (not x.mounted)
+					and x.ready("Call Pet") and x.res("Call Pet")
+			  end },
+			{ id = "feedpet", stage = 1, needTarget = false, ab = "Feed Pet",
+			  test = function(x)
+				return (not x.inCombat) and x.petAlive and x.petHappiness == 1
+					and (not x.petHasBuff("Feed Pet Effect")) and x.ready("Feed Pet") and x.res("Feed Pet")
+			  end },
+			{ id = "petfollow", stage = 1, needTarget = false, ab = "Pet Follow",
+			  test = function(x)
+				-- pull a hurt pet back, or recall a pet that is still fighting after the fight is over
+				if not (x.petAlive and x.petFighting) then return false end
+				return x.petHealth < 0.35 or (not x.inCombat)
+			  end },
+			{ id = "petattack", stage = 1, needTarget = true, ab = "Pet Attack",
+			  test = function(x)
+				return x.hostile and x.inCombat and x.petAlive and (not x.petOnTarget)
+					and x.petHealth >= 0.35 and x.petEngageSafe
 			  end },
 
 			-- 3. Aspect management: Viper when low mana (<25%), Hawk (Lv 10+) or Monkey (Lv 4-9) otherwise
@@ -330,10 +359,14 @@ local MELEE_PROBES = ACTIVE_PROFILE.meleeProbes
 local RANGED_PROBES = ACTIVE_PROFILE.rangedProbes
 
 local BY_NAME, BY_KEY = {}, {}
+local LEGACY_BY_KEY = {}       -- legacy layout: key -> ability name (also what the recorded "Press X!" clips say)
+local KEYS = LoganReadsKeys    -- optional keyboard-progression module (nil = legacy behaviour only)
 for _, ab in ipairs(ABILITIES) do
 	BY_NAME[ab.name] = ab
+	ab.legacyKey = ab.key
 	if ab.key then
 		BY_KEY[ab.key] = ab
+		LEGACY_BY_KEY[ab.key] = ab.name
 		if FORBIDDEN_KEYS[ab.key] then
 			DEFAULT_CHAT_FRAME:AddMessage("LR coach: forbidden key in table for " .. ab.name)
 		end
@@ -363,6 +396,8 @@ local st = {
 	attackers = {},        -- srcGUID -> GetTime() of last hostile swing/hit on player/pet
 	lastPetGuid = nil,     -- last seen live pet GUID (to detect UNIT_DIED even after corpse despawns)
 	petDied = false,       -- true if pet died and hasn't been revived yet
+	petCmdAt = { attack = -100, follow = -100 }, -- last time a MANUAL pet command was observed (key/macro hook)
+	practice = nil,        -- active keyboard practice, if any
 }
 local big, kb, tg, sumText, newPanel, arrows = {}, {}, {}, nil, nil, {}
 local driver
@@ -387,6 +422,7 @@ local function cfg()
 	c.levels = c.levels or {}
 	c.seen = c.seen or {}
 	c.starsTotal = c.starsTotal or 0
+	if KEYS then KEYS.ensure(c) end
 	return c
 end
 
@@ -445,10 +481,19 @@ local function effectiveLevel(name)
 	return (L and L.level) or 1
 end
 
+local keyWorks -- forward declaration: is a key really usable for this ability right now?
+
 local function voiceFor(entry)
 	if entry.voice then return entry.voice end
+	if not entry.slug then return nil end              -- no recorded clip (e.g. pet commands): visual prompt only
 	local lvl = effectiveLevel(entry.name)
-	if lvl == 1 then return "L1_" .. entry.slug end   -- "Press C! Charge!"
+	if lvl == 1 then
+		-- Recorded level-1 clips say a fixed key ("Press H! Wing Clip!"). Say it only when that is the real binding.
+		if KEYS and not KEYS.spokenKeyValid(LEGACY_BY_KEY, entry.name, entry.key, keyWorks and keyWorks(entry) or false) then
+			return "L2_" .. entry.slug                -- "Wing Clip!" (the screen shows the real key)
+		end
+		return "L1_" .. entry.slug                      -- "Press C! Charge!"
+	end
 	if lvl == 2 then return "L2_" .. entry.slug end   -- "Charge!"
 	return nil                                        -- level 3: icon + keyboard only (no voice)
 end
@@ -596,6 +641,21 @@ local function countAttackers()
 	return cnt
 end
 
+-- Safe pet engagement: only hostile creatures a pet can reasonably fight. Never players, skulls, elites/bosses
+-- or creatures another player already tagged. Missing information means "not safe" (no prompt).
+local function petEngageSafe()
+	if not (UnitLevel and UnitClassification and UnitIsPlayer) then return false end
+	if UnitIsPlayer("target") then return false end
+	local lvl, plvl = UnitLevel("target") or 0, UnitLevel("pet") or 0
+	if lvl <= 0 or plvl <= 0 or lvl > plvl + 3 then return false end
+	local cls = UnitClassification("target")
+	if cls == "elite" or cls == "rareelite" or cls == "worldboss" then return false end
+	if UnitIsTapped and UnitIsTappedByPlayer and UnitIsTapped("target") and not UnitIsTappedByPlayer("target") then
+		return false
+	end
+	return true
+end
+
 local function buildCtx()
 	local x = {}
 	x.inCombat = UnitAffectingCombat("player") and true or false
@@ -620,6 +680,11 @@ local function buildCtx()
 		st.petDied = false
 	end
 	x.petHealth = x.petAlive and pct("pet") or 1
+	x.mounted = (IsMounted and IsMounted()) and true or false
+	x.petHappiness = (x.petAlive and GetPetHappiness) and GetPetHappiness() or nil
+	x.petFighting = x.petAlive and UnitExists("pettarget") and UnitAffectingCombat("pet") and true or false
+	x.petOnTarget = x.hasTarget and x.petFighting and UnitIsUnit and UnitIsUnit("pettarget", "target") and true or false
+	x.petEngageSafe = x.hostile and x.petAlive and petEngageSafe() or false
 	x.autoShooting = (IsAutoRepeatSpell and IsAutoRepeatSpell("Auto Shot")) and true or false
 	x.targetTargetingPlayer = x.hasTarget and UnitIsUnit and UnitIsUnit("targettarget", "player") and true or false
 	x.eating = playerHasBuff("Food") or playerHasBuff("Drink") or playerHasBuff("Refreshment")
@@ -654,7 +719,33 @@ end
 
 -- ============ keys & action bars (PART 1): changes run out of combat only ============
 -- Leaves B (Bags), M (World Map), and W/A/S/D/Q/E completely untouched (and 3 on Warrior)!
+local COMPACT_LETTER_SLOT = { R = 61, F = 62, Z = 63, X = 64, C = 65, Q = 66, V = 67 }
+
+local function compactLayoutActive()
+	local c = cfg()
+	return (KEYS and c and c.kbd and c.kbd.layout == "compact" and KEYS.COMPACT[PLAYER_CLASS] ~= nil) and true or false
+end
+
+local function mainBarSlot(n)
+	local btn = _G["ActionButton" .. n]
+	if btn and btn.action and btn.action > 0 then return btn.action end
+	return n
+end
+
 local function resolveActionSlot(ab)
+	if compactLayoutActive() then
+		-- Compact layout: the bar mirrors the keys (number key N = main bar button N). Abilities without a key
+		-- are not auto-placed, except the clicked ones that already own slots 68-72, and Feed Pet.
+		if ab.compactOnly then return nil end
+		if ab.key then
+			local d = tonumber(ab.key)
+			if d then return mainBarSlot(d) end
+			return COMPACT_LETTER_SLOT[ab.key]
+		end
+		if ab.compactBarButton then return mainBarSlot(ab.compactBarButton) end
+		if ab.fixedSlot and ab.fixedSlot >= 68 and ab.fixedSlot <= 72 then return ab.fixedSlot end
+		return nil
+	end
 	if ab.barButton then
 		if ACTIVE_PROFILE.usesStanceBar then
 			-- Warrior: only touch main Bar 1 slots when in Battle Stance (form 1) or unstanced (0)
@@ -709,6 +800,77 @@ local function syncActionBars()
 	return moved
 end
 
+-- keyWorks: can the child really press this key for this ability right now?
+local function keyWorksImpl(ab)
+	local key = ab.key
+	if not key then return false end
+	local c = cfg()
+	if c and c.kbd and c.kbd.bound and c.kbd.bound[key] then return true end
+	-- number keys also work through the real action bar when the spell sits on that button
+	local d = tonumber(key)
+	if d and ab.barButton == d then
+		local slot = resolveActionSlot(ab)
+		return slot ~= nil and slotAlreadyHasSpell(slot, ab.name)
+	end
+	return false
+end
+keyWorks = keyWorksImpl
+
+-- Decide which key each known ability uses and update ab.key. Returns key -> ability.
+-- commit=true remembers the choice (frozen: a learned binding is never rearranged by a later change).
+local function resolveKeys(commit)
+	local c = cfg()
+	local desired = {}
+	if compactLayoutActive() then
+		local map = KEYS.desired(c.kbd, PLAYER_CLASS, LEGACY_BY_KEY, st.known)
+		if commit then KEYS.commit(c.kbd, map) end
+		for _, ab in ipairs(ABILITIES) do ab.key = nil; ab.shownKey = nil end
+		for key, name in pairs(map) do
+			local ab = BY_NAME[name]
+			if ab then ab.key = key; desired[key] = ab end
+		end
+		local call, revive = BY_NAME["Call Pet"], BY_NAME["Revive Pet"]
+		if call and revive and call.key then revive.shownKey = call.key end -- V also revives (macro)
+	else
+		for _, ab in ipairs(ABILITIES) do
+			ab.key = ab.legacyKey
+			ab.shownKey = nil
+			if ab.key and st.known[ab.name] then desired[ab.key] = ab end
+		end
+	end
+	BY_KEY = {}
+	for _, ab in ipairs(ABILITIES) do
+		if ab.key then BY_KEY[ab.key] = ab end
+	end
+	return desired
+end
+
+local function macroFor(ab)
+	if ab.macro then return ab.macro end
+	if ab.autoRepeat then return "/cast !" .. ab.name end
+	if ab.melee then return "/startattack\n/cast " .. ab.name end
+	if ab.startAttackAfter then return "/cast " .. ab.name .. "\n/startattack" end
+	return "/cast " .. ab.name
+end
+
+local function updateKeyButtons()
+	if InCombatLockdown() then
+		st.pendingKeys = true
+		return
+	end
+	for _, ab in ipairs(ABILITIES) do
+		local b = ab.key and _G["LoganReadsCoachKey" .. ab.key]
+		if b then b:SetAttribute("macrotext", macroFor(ab)) end
+	end
+end
+
+local function restoreKey(c, k)
+	local old = c.savedBindings and c.savedBindings[k]
+	if old ~= nil then
+		if old ~= "" then SetBinding(k, old) else SetBinding(k) end
+	end
+end
+
 local function applyKeys()
 	if InCombatLockdown() then
 		st.pendingKeys = true
@@ -718,6 +880,9 @@ local function applyKeys()
 	local c = cfg()
 	if not c then return end
 	local want = coachOn() and c.keys == true
+	local desired = resolveKeys(want)
+	updateKeyButtons()
+	local kbd = c.kbd
 
 	if want then
 		-- 1. remember old bindings once (and top up any newly added keys if upgraded)
@@ -725,38 +890,41 @@ local function applyKeys()
 			c.savedBindings = {}
 			c.origSet = GetCurrentBindingSet()
 		end
-		for _, k in ipairs(BIND_ALL) do
-			if c.savedBindings[k] == nil then
-				c.savedBindings[k] = GetBindingAction(k) or ""
-			end
+		local function save(k)
+			if c.savedBindings[k] == nil then c.savedBindings[k] = GetBindingAction(k) or "" end
 		end
-		-- 2. switch to character-specific bindings so only Logan's character changes
+		if not compactLayoutActive() then
+			for _, k in ipairs(BIND_ALL) do save(k) end
+		end
+		for k in pairs(desired) do save(k) end
+		-- 2. switch to character-specific bindings so only this character changes
 		if GetCurrentBindingSet() ~= CHARACTER_SET then
 			LoadBindings(CHARACTER_SET)
 		end
-		-- 3. bind ONLY known abilities that have a key (unlearned 4/5/6 stay default action bar!)
-		for _, ab in ipairs(ABILITIES) do
-			if ab.key and st.known[ab.name] then
-				local b = _G["LoganReadsCoachKey" .. ab.key]
-				if b then
-					SetBinding(ab.key, "CLICK " .. b:GetName() .. ":LeftButton")
-				end
+		-- 3. give back keys we bound earlier that this layout no longer wants (explicit migration / lock / revoke)
+		if KEYS and kbd then
+			for _, k in ipairs(KEYS.staleBindings(kbd, desired)) do
+				restoreKey(c, k)
+				kbd.bound[k] = nil
+			end
+		end
+		-- 4. bind ONLY known abilities that have a key (unlearned abilities stay on the default action bar!)
+		for key, ab in pairs(desired) do
+			local b = _G["LoganReadsCoachKey" .. key]
+			if b then
+				SetBinding(key, "CLICK " .. b:GetName() .. ":LeftButton")
+				if kbd then kbd.bound[key] = true end
 			end
 		end
 		SaveBindings(CHARACTER_SET)
-		-- 4. place known abilities visually onto their matching Battle Stance & BottomLeft bar slots!
+		-- 5. place known abilities visually onto their matching bar slots
 		syncActionBars()
 		return
 	end
 
 	-- keys OFF: put back every saved binding cleanly
 	if c.savedBindings then
-		for _, k in ipairs(BIND_ALL) do
-			local old = c.savedBindings[k]
-			if old ~= nil then
-				if old ~= "" then SetBinding(k, old) else SetBinding(k) end
-			end
-		end
+		for k in pairs(c.savedBindings) do restoreKey(c, k) end
 		local cur = GetCurrentBindingSet()
 		SaveBindings(cur)
 		if c.origSet and c.origSet ~= cur then
@@ -765,32 +933,41 @@ local function applyKeys()
 		c.savedBindings = nil
 		c.origSet = nil
 	end
+	if kbd then kbd.bound = {} end
 end
 
--- macro text for each secure key button (set out of combat only)
--- Melee abilities include /startattack so pressing the key after Tab immediately swings!
+-- A key press is evidence only when the BINDING ran (secure button PreClick). Never inferred from spellcasts.
+local function onBindingInvoked(key)
+	local c = cfg()
+	if not (KEYS and c and c.kbd and coachOn()) then return end
+	KEYS.recordPress(c.kbd, key, GetTime())
+	local ab = BY_KEY[key]
+	if ab and ab.cmd == "petattack" then st.petCmdAt.attack = GetTime() end
+end
+
+local function ensureKeyButton(key)
+	local name = "LoganReadsCoachKey" .. key
+	if _G[name] then return _G[name] end
+	local b = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
+	b:SetAttribute("type", "macro")
+	if b.HookScript then
+		b:HookScript("PreClick", function() onBindingInvoked(key) end)
+	end
+	b:Hide()
+	return b
+end
+
+-- secure key buttons exist for every key any layout of this class may use (macro text is set out of combat only)
 local function makeKeyButtons()
 	for _, ab in ipairs(ABILITIES) do
-		if ab.key then
-			local name = "LoganReadsCoachKey" .. ab.key
-			if not _G[name] then
-				local b = CreateFrame("Button", name, UIParent, "SecureActionButtonTemplate")
-				b:SetAttribute("type", "macro")
-				local mtext
-				if ab.autoRepeat then
-					mtext = "/cast !" .. ab.name
-				elseif ab.melee then
-					mtext = "/startattack\n/cast " .. ab.name
-				elseif ab.startAttackAfter then
-					mtext = "/cast " .. ab.name .. "\n/startattack"
-				else
-					mtext = "/cast " .. ab.name
-				end
-				b:SetAttribute("macrotext", mtext)
-				b:Hide()
-			end
-		end
+		if ab.legacyKey then ensureKeyButton(ab.legacyKey) end
 	end
+	local compact = KEYS and KEYS.COMPACT[PLAYER_CLASS]
+	if compact then
+		for key in pairs(compact) do ensureKeyButton(key) end
+	end
+	resolveKeys(false)
+	updateKeyButtons()
 end
 
 -- ============ the big icon (PART 2) ============
@@ -871,7 +1048,7 @@ end
 
 local function updateKeyboard(entry)
 	if not kb.keys then return end
-	local lit = entry and entry.key
+	local lit = entry and (entry.shownKey or entry.key)
 	for letter, k in pairs(kb.keys) do
 		if letter == lit then
 			local col = entry.color
@@ -957,12 +1134,13 @@ local function showBig(entry)
 	end
 	big.icon:SetVertexColor(1, 1, 1, 1)
 	big.icon:SetTexture(entry.icon or GetSpellTexture(entry.name) or TEX_WHITE)
-	if entry.key == "TAB" then
+	local shown = entry.shownKey or entry.key
+	if shown == "TAB" then
 		big.letter:SetFont(FONT_PATH, 40, "OUTLINE")
 	else
 		big.letter:SetFont(FONT_PATH, 72, "OUTLINE")
 	end
-	big.letter:SetText(entry.key or "")
+	big.letter:SetText(shown or "")
 	big.name:SetText(entry.name)
 	setEdgeColor(big.edge, entry.color[1], entry.color[2], entry.color[3], 1)
 	updateKeyboard(entry)
@@ -1029,12 +1207,23 @@ local function showNewPanel(ab)
 end
 
 -- ============ learn detection: SPELLS_CHANGED / LEARNED_SPELL_IN_TAB ============
+-- Pet Attack / Pet Follow are pet-bar commands, not spells. They count as "known" once this hunter has had a pet.
+local function addVirtualKnown(known)
+	if PLAYER_CLASS ~= "HUNTER" or not compactLayoutActive() then return end
+	if UnitExists("pet") or (HasPetUI and HasPetUI()) then st.petSeen = true end
+	if st.petSeen then
+		known["Pet Attack"] = true
+		known["Pet Follow"] = true
+	end
+end
+
 local function refreshKnown(silent)
 	local fresh, freshIdx = scanKnown()
+	addVirtualKnown(fresh)
 	local c = cfg()
 	local learned = {}
 	for _, ab in ipairs(ABILITIES) do
-		if fresh[ab.name] and not st.known[ab.name] then table.insert(learned, ab) end
+		if fresh[ab.name] and not st.known[ab.name] and not ab.compactOnly then table.insert(learned, ab) end
 	end
 	st.known = fresh
 	st.knownIndex = freshIdx
@@ -1242,9 +1431,11 @@ local function refreshSuggestion()
 	st.pending = nil
 	st.suggestion = new
 	if new then
-		if new.slug then
+		if new.slug or new.cmd then
 			st.pending = { name = new.name, t0 = GetTime() }
 		end
+		local kc = cfg()
+		if KEYS and kc and kc.kbd then KEYS.recordShown(kc.kbd, new.shownKey or new.key) end
 		local line = voiceFor(new)
 		say(line, false)
 	end
@@ -1254,7 +1445,7 @@ end
 -- ============ correct press: he cast (or queued Heroic Strike!) the suggested spell ============
 local function creditSuggestion(spellName)
 	local s = st.suggestion
-	if not s or not s.slug or spellName ~= s.name then return end
+	if not s or not (s.slug or s.cmd) or spellName ~= s.name then return end
 	local secs = 0
 	if st.pending and st.pending.name == s.name then
 		secs = GetTime() - st.pending.t0
@@ -1294,6 +1485,120 @@ local function onStartAutoRepeat()
 		creditSuggestion("Auto Shot")
 		refreshSuggestion()
 	end
+end
+
+-- ============ pet command credit: ONLY for commands the child gave (key/macro/slash), never for pet AI ============
+-- PetAttack()/PetFollow() are called by the /petattack and /petfollow macros that our keys use. A post-hook
+-- stamps the time. PET_ATTACK_START alone is NOT credited: an aggressive pet starts attacking by itself.
+local PET_CMD_WINDOW = 2.0
+local function onPetAttackStarted()
+	st.petAttackStartAt = GetTime()
+end
+
+local function checkPetCredits()
+	local p = st.pending
+	if not (p and coachOn()) then return end
+	if p.name == "Pet Attack" then
+		local cmd, started = st.petCmdAt.attack, st.petAttackStartAt or -100
+		if cmd >= p.t0 and started >= cmd and started - cmd <= PET_CMD_WINDOW then
+			creditSuggestion("Pet Attack")
+		end
+	elseif p.name == "Pet Follow" then
+		if st.petCmdAt.follow >= p.t0 then creditSuggestion("Pet Follow") end
+	end
+end
+
+-- ============ introduction of new keys (one at a time, additive, parent can switch it off) ============
+local function maybeIntroduceKey()
+	local c = cfg()
+	if not (KEYS and c and c.kbd and c.keys == true and coachOn()) then return end
+	if InCombatLockdown() or UnitAffectingCombat("player") then return end
+	local key = KEYS.nextIntroduction(c.kbd, PLAYER_CLASS, st.known)
+	if not key then return end
+	local ok = KEYS.unlock(c.kbd, key, PLAYER_CLASS)
+	if not ok then return end
+	applyKeys()
+	local ab = BY_KEY[key]
+	msg("new key " .. key .. (ab and (" for " .. ab.name) or "") .. " (parent: /lr coach keys lock " .. key .. " undoes this).")
+	if ab and newPanel then showNewPanel(ab) end
+end
+
+-- ============ keyboard practice: short, optional, outside combat, closes itself ============
+local practiceUI
+local function closePractice()
+	st.practice = nil
+	if practiceUI then
+		practiceUI.frame:EnableKeyboard(false)
+		practiceUI.frame:Hide()
+	end
+end
+
+local function drawPractice()
+	local p = st.practice
+	if not (p and practiceUI) then return end
+	if p.done then
+		practiceUI.big:SetText("")
+		practiceUI.info:SetText("Great typing! " .. p.hits .. " keys found. (Esc closes)")
+		practiceUI.closeAt = GetTime() + 4
+	else
+		practiceUI.big:SetText(p.target or "")
+		practiceUI.info:SetText("Find this key!  " .. p.hits .. " / " .. KEYS.PRACTICE_ROUNDS)
+	end
+end
+
+local function buildPractice()
+	if practiceUI then return end
+	local f = CreateFrame("Frame", "LoganReadsKeyPractice", UIParent)
+	f:SetWidth(320)
+	f:SetHeight(170)
+	f:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
+	f:SetFrameStrata("DIALOG")
+	f.bg = f:CreateTexture(nil, "BACKGROUND")
+	f.bg:SetAllPoints(f)
+	f.bg:SetTexture(TEX_WHITE)
+	f.bg:SetVertexColor(0.06, 0.08, 0.12, 0.92)
+	practiceUI = { frame = f }
+	practiceUI.big = f:CreateFontString(nil, "OVERLAY")
+	practiceUI.big:SetFont(FONT_PATH, 80, "OUTLINE")
+	practiceUI.big:SetPoint("CENTER", f, "CENTER", 0, 14)
+	practiceUI.info = f:CreateFontString(nil, "OVERLAY")
+	practiceUI.info:SetFont(FONT_PATH, 16, "OUTLINE")
+	practiceUI.info:SetPoint("BOTTOM", f, "BOTTOM", 0, 12)
+	f:SetScript("OnKeyDown", function(self, key)
+		local p = st.practice
+		local c = cfg()
+		if not (p and c and c.kbd) then return end
+		if key == "ESCAPE" then closePractice() return end
+		local r = KEYS.practiceInput(c.kbd, p, key)
+		if r == "hit" then pcall(PlaySound, SND_CHIME) end
+		drawPractice()
+	end)
+	f:SetScript("OnUpdate", function(self)
+		if not st.practice then return end
+		local now = GetTime()
+		if now >= (practiceUI.expireAt or 0) or (practiceUI.closeAt and now >= practiceUI.closeAt) then
+			closePractice()
+		end
+	end)
+	f:Hide()
+end
+
+local function startPractice()
+	local c = cfg()
+	if not (KEYS and c and c.kbd) then msg("keyboard practice is not available.") return end
+	if InCombatLockdown() or UnitAffectingCombat("player") then
+		msg("practice only works outside combat.")
+		return
+	end
+	buildPractice()
+	st.practice = KEYS.practiceNew(c.kbd, math.floor(GetTime() * 1000))
+	KEYS.practiceNext(st.practice)
+	practiceUI.expireAt = GetTime() + KEYS.PRACTICE_TIMEOUT
+	practiceUI.closeAt = nil
+	practiceUI.frame:EnableKeyboard(true)
+	practiceUI.frame:Show()
+	drawPractice()
+	msg("practice: press the key you see. Esc stops it. It closes by itself in " .. KEYS.PRACTICE_TIMEOUT .. " seconds.")
 end
 
 -- Track hostile mobs swinging at Logan (for AoE rules) AND vocal cues when a mob dodges or Logan misses!
@@ -1373,7 +1678,13 @@ local function tick()
 		updateArrows()
 		return
 	end
+	checkPetCredits()
 	refreshSuggestion()
+	st.introT = (st.introT or 0) + 0.2
+	if st.introT >= 5 then
+		st.introT = 0
+		maybeIntroduceKey()
+	end
 	if st.moving and not st.suggestion then showBig(nil) end
 	updateTargetHighlight()
 	updateMark()
@@ -1386,7 +1697,7 @@ local EVENTS = {
 	"ADDON_LOADED", "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED", "LEARNED_SPELL_IN_TAB",
 	"PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
 	"UNIT_SPELLCAST_SUCCEEDED", "CURRENT_SPELL_CAST_CHANGED", "START_AUTOREPEAT_SPELL",
-	"COMBAT_LOG_EVENT_UNFILTERED",
+	"COMBAT_LOG_EVENT_UNFILTERED", "PET_ATTACK_START", "UNIT_PET",
 }
 
 ev:SetScript("OnEvent", function(self, event, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)
@@ -1400,6 +1711,20 @@ ev:SetScript("OnEvent", function(self, event, a1, a2, a3, a4, a5, a6, a7, a8, a9
 			buildNewPanel()
 			buildTargetGlow()
 			buildArrows()
+			if hooksecurefunc then
+				-- post-hooks: they only stamp the time of a command the child (or their key) issued
+				pcall(hooksecurefunc, "PetAttack", function() st.petCmdAt.attack = GetTime() end)
+				pcall(hooksecurefunc, "PetFollow", function() st.petCmdAt.follow = GetTime() end)
+				-- pet bar clicks run CastPetAction(id) (FrameXML 3.3.5 PetActionBarFrame.lua)
+				pcall(hooksecurefunc, "CastPetAction", function(id)
+					if IsPetAttackAction and IsPetAttackAction(id) then
+						st.petCmdAt.attack = GetTime()
+					elseif GetPetActionInfo then
+						local name, _, _, isToken = GetPetActionInfo(id)
+						if isToken and name == "PET_ACTION_FOLLOW" then st.petCmdAt.follow = GetTime() end
+					end
+				end)
+			end
 		elseif event == "PLAYER_ENTERING_WORLD" then
 			refreshKnown(true)
 			applyKeys()
@@ -1408,7 +1733,16 @@ ev:SetScript("OnEvent", function(self, event, a1, a2, a3, a4, a5, a6, a7, a8, a9
 			refreshKnown(false)
 		elseif event == "PLAYER_TARGET_CHANGED" then
 			st.markedByUs = false
+		elseif event == "PET_ATTACK_START" then
+			onPetAttackStarted()
+		elseif event == "UNIT_PET" then
+			if a1 == "player" and compactLayoutActive() then
+				local before = st.petSeen
+				refreshKnown(true)
+				if st.petSeen and not before then applyKeys() end
+			end
 		elseif event == "PLAYER_REGEN_DISABLED" then
+			if st.practice then closePractice() end
 			st.stars = 0
 			st.attackers = {}
 		elseif event == "PLAYER_REGEN_ENABLED" then
@@ -1489,7 +1823,7 @@ local function levelLine()
 	return table.concat(parts, "; ")
 end
 
-local HELP = "/lr coach on|off, keys on|off, bars, move, level <1|2|3|auto>, stage <A|B>, skin on|off|status|dismiss|reset, misses on|off, mark test|on|off, arrows on|off, frame on|off, status, reset"
+local HELP = "/lr coach on|off, keys on|off|status|practice|unlock K|lock K|approve Q|revoke Q, layout status|compact|legacy|restore, bars, move, level <1|2|3|auto>, stage <A|B>, skin on|off|status|dismiss|reset, misses on|off, mark test|on|off, arrows on|off, frame on|off, status, reset"
 
 function C.command(rest)
 	local c = cfg()
@@ -1497,8 +1831,8 @@ function C.command(rest)
 		msg("LoganReads is not loaded yet.")
 		return
 	end
-	local cmd, arg = string.match(rest or "", "^(%S*)%s*(%S*)")
-	cmd, arg = cmd or "", arg or ""
+	local cmd, arg, arg2 = string.match(rest or "", "^(%S*)%s*(%S*)%s*(%S*)")
+	cmd, arg, arg2 = cmd or "", arg or "", arg2 or ""
 
 	if cmd == "on" then
 		c.on = true
@@ -1510,16 +1844,76 @@ function C.command(rest)
 		C.refresh()
 		msg("coach OFF.")
 	elseif cmd == "keys" then
-		if arg == "on" then
-			c.keys = true
-		elseif arg == "off" then
-			c.keys = false
+		local kbd = c.kbd
+		local a = string.lower(arg)
+		if a == "on" or a == "off" then
+			c.keys = (a == "on")
+			applyKeys()
+			msg("keys " .. (c.keys and "ON" or "OFF") .. (InCombatLockdown() and " (will change after combat)" or ""))
+		elseif a == "status" and KEYS and kbd then
+			local parts = {}
+			for _, k in ipairs(KEYS.sortedKeys(kbd.bound)) do parts[#parts + 1] = k end
+			msg("layout " .. kbd.layout .. "; keys bound: " .. (#parts > 0 and table.concat(parts, " ") or "none")
+				.. "; Q " .. (kbd.approvedQ and "approved" or "not approved") .. "; new keys " .. (kbd.autoIntro and "added one at a time" or "added only by a parent"))
+			local fl = {}
+			for _, k in ipairs(KEYS.sortedKeys(kbd.familiarity)) do
+				fl[#fl + 1] = k .. "=" .. KEYS.score(kbd, k)
+			end
+			msg("key practice score (presses + practice): " .. (#fl > 0 and table.concat(fl, " ") or "none yet"))
+		elseif a == "practice" then
+			startPractice()
+		elseif (a == "unlock" or a == "lock") and KEYS and kbd then
+			local key = string.upper(arg2)
+			if a == "unlock" then
+				local ok, err = KEYS.unlock(kbd, key, PLAYER_CLASS)
+				if not ok then msg(err) return end
+			else
+				KEYS.lock(kbd, key)
+			end
+			applyKeys()
+			msg("key " .. key .. (a == "unlock" and " unlocked" or " locked") .. (InCombatLockdown() and " (changes after combat)" or "."))
+		elseif a == "approve" and KEYS and kbd then
+			if string.upper(arg2) ~= "Q" then msg("only Q needs approval: /lr coach keys approve Q") return end
+			msg(KEYS.approveQ(kbd))
+			applyKeys()
+		elseif a == "revoke" and KEYS and kbd then
+			if string.upper(arg2) ~= "Q" then msg("/lr coach keys revoke Q") return end
+			KEYS.revokeQ(kbd)
+			applyKeys()
+			msg("Q approval removed. Strafe-left on Q is back" .. (InCombatLockdown() and " after combat." or "."))
+		elseif a == "auto" and KEYS and kbd then
+			kbd.autoIntro = (string.lower(arg2) ~= "off")
+			msg("new keys are " .. (kbd.autoIntro and "added one at a time as the child gets familiar." or "added only by a parent (/lr coach keys unlock <key>)."))
 		else
-			msg("keys is " .. (c.keys and "ON" or "OFF") .. ". Use /lr coach keys on|off.")
+			msg("keys is " .. (c.keys and "ON" or "OFF") .. ". Use /lr coach keys on|off|status|practice|unlock K|lock K|approve Q|revoke Q|auto on|off.")
+		end
+	elseif cmd == "layout" then
+		local kbd = c.kbd
+		local a = string.lower(arg)
+		if not (KEYS and kbd) then msg("keyboard layouts are not available.") return end
+		if a == "" or a == "status" then
+			msg("layout " .. kbd.layout .. (KEYS.COMPACT[PLAYER_CLASS] and "; compact is available for this class" or "; this class has only the legacy layout")
+				.. (kbd.backup and ("; backup of '" .. kbd.backup.layout .. "' kept (/lr coach layout restore)") or ""))
 			return
 		end
+		if InCombatLockdown() then msg("change the layout after combat.") return end
+		local ok, err
+		if a == "restore" then
+			ok, err = KEYS.restore(kbd)
+		elseif a == "compact" or a == "legacy" then
+			if a == "compact" and not KEYS.COMPACT[PLAYER_CLASS] then
+				msg("this class has only the legacy layout.")
+				return
+			end
+			ok, err = KEYS.migrate(kbd, a)
+		else
+			msg("/lr coach layout status|compact|legacy|restore")
+			return
+		end
+		if not ok then msg(err) return end
+		refreshKnown(true)
 		applyKeys()
-		msg("keys " .. (c.keys and "ON" or "OFF") .. (InCombatLockdown() and " (will change after combat)" or ""))
+		msg("layout is now " .. kbd.layout .. ". Old keys go back to their original use. /lr coach layout restore undoes this change.")
 	elseif cmd == "bars" then
 		refreshKnown(true)
 		local n = syncActionBars()
