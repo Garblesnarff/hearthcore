@@ -17,6 +17,7 @@
 #include "CompanionDuty.h"
 #include "CompanionCraft.h"
 #include "CompanionLife.h"
+#include "CompanionStateMergeLogic.h"
 #include "CompanionWorkOrderLogic.h"
 
 #include <algorithm>
@@ -76,7 +77,7 @@ struct ActiveOrderProp
 };
 std::mutex gPropMutex;
 std::unordered_map<uint32, ActiveOrderProp> gActiveOrderProps;  // lowGuid -> active validated work-order proposal
-CompanionWorkOrderLogic::BoundedIdSet gCompletedPropIds;        // prevents stale ReloadProposals from re-inserting completed proposals
+CompanionWorkOrderLogic::BoundedIdSet gTerminalPropIds;         // prevents stale ReloadProposals from resurrecting terminal proposals (Issue #37)
 bool gPropMissingLogged = false;
 bool gOverrideMissingLogged = false;
 
@@ -1098,6 +1099,9 @@ void CompanionBrain::ReloadWeights()
 
 void CompanionBrain::ReloadProposals()
 {
+    static std::mutex sReloadPropMutex;
+    std::lock_guard<std::mutex> reloadLock(sReloadPropMutex);
+
     QueryResult probe = CharacterDatabase.Query(
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "
         "AND table_name = 'companion_proposals'");
@@ -1136,21 +1140,27 @@ void CompanionBrain::ReloadProposals()
             uint32 const expiresAt = f[6].Get<uint32>();
             uint32 const snapshotRev = f[7].Get<uint32>();
 
-            // Skip proposals that were already completed natively before this DB read landed (Issue #27).
-            {
-                std::lock_guard<std::mutex> lock(gPropMutex);
-                if (gCompletedPropIds.Contains(propId))
-                    continue;
-            }
-
-            // Expire past-TTL proposals natively (even if Python planner is stopped)
+            // Expire past-TTL proposals natively FIRST (even if tombstoned locally or Python planner is stopped)
+            // so a failed/raced terminal write can never leave a DB row stuck non-terminal past TTL (Issue #37).
             if (expiresAt <= now)
             {
+                {
+                    std::lock_guard<std::mutex> lock(gPropMutex);
+                    gTerminalPropIds.Insert(propId);
+                }
                 CharacterDatabase.Execute(
                     "UPDATE companion_proposals SET status = 'expired', outcome_reason = 'ttl_expired', "
                     "ended_at = {} WHERE id = {} AND status IN ('proposed', 'accepted', 'executing')",
                     now, propId);
                 continue;
+            }
+
+            // Skip proposals that already reached a native terminal state before this DB read landed (Issue #27/#37).
+            {
+                std::lock_guard<std::mutex> lock(gPropMutex);
+                if (gTerminalPropIds.Contains(propId) ||
+                    CompanionStateMergeLogic::IsTerminalProposalStatus(status))
+                    continue;
             }
             if (!seenGuid.insert(guid).second)
                 continue;  // Only latest active proposal per companion
@@ -1162,8 +1172,13 @@ void CompanionBrain::ReloadProposals()
             if (bot && bot->GetGroup())
             {
                 // Native group/owner commitment ALWAYS takes precedence (Issue #3)
-                if (status == "accepted" || status == "executing")
+                if (CompanionStateMergeLogic::CanTransitionProposal(status, "interrupted") &&
+                    (status == "accepted" || status == "executing"))
                 {
+                    {
+                        std::lock_guard<std::mutex> lock(gPropMutex);
+                        gTerminalPropIds.Insert(propId);
+                    }
                     CharacterDatabase.Execute(
                         "UPDATE companion_proposals SET status = 'interrupted', outcome_reason = 'owner_group_priority', "
                         "ended_at = {} WHERE id = {} AND status IN ('accepted', 'executing')",
@@ -1177,6 +1192,10 @@ void CompanionBrain::ReloadProposals()
                 uint32 itemEntry = 0;
                 if (!CompanionLife::HasOpenWorkOrderById(targetId, guid, itemEntry) || itemEntry == 0)
                 {
+                    {
+                        std::lock_guard<std::mutex> lock(gPropMutex);
+                        gTerminalPropIds.Insert(propId);
+                    }
                     CharacterDatabase.Execute(
                         "UPDATE companion_proposals SET status = 'rejected', outcome_reason = 'order_unavailable', "
                         "ended_at = {} WHERE id = {} AND status IN ('proposed', 'accepted', 'executing')",
@@ -1184,18 +1203,20 @@ void CompanionBrain::ReloadProposals()
                     continue;
                 }
                 std::string effectiveStatus = status;
-                if (status == "proposed")
+                if (CompanionStateMergeLogic::CanTransitionProposal(status, "executing") && status == "proposed")
                 {
-                    CharacterDatabase.Execute(
+                    // Synchronous DirectExecute on world thread so proposed->executing is durably ordered BEFORE
+                    // gActiveOrderProps exposes this proposal to MarkProposalCompleted (Issue #37).
+                    CharacterDatabase.DirectExecute(Acore::StringFormat(
                         "UPDATE companion_proposals SET status = 'executing', outcome_reason = 'native_order_bound', "
                         "started_at = IF(started_at = 0, {}, started_at) "
                         "WHERE id = {} AND status = 'proposed' AND expires_at > {}",
-                        now, propId, now);
+                        now, propId, now));
                     effectiveStatus = "executing";
                 }
                 nextOrders[guid] = ActiveOrderProp{propId, targetId, itemEntry, snapshotRev, expiresAt, effectiveStatus};
             }
-            else if (bot && status == "proposed")
+            else if (bot && CompanionStateMergeLogic::CanTransitionProposal(status, "accepted") && status == "proposed")
             {
                 CharacterDatabase.Execute(
                     "UPDATE companion_proposals SET status = 'accepted', outcome_reason = 'native_weight_bound', "
@@ -1207,10 +1228,11 @@ void CompanionBrain::ReloadProposals()
     }
 
     std::lock_guard<std::mutex> lock(gPropMutex);
-    // Filter out any proposal that completed while ReloadProposals was running.
+    // Filter out any proposal that reached a terminal state while ReloadProposals was running (Issue #37).
     for (auto it = nextOrders.begin(); it != nextOrders.end();)
     {
-        if (gCompletedPropIds.Contains(it->second.proposalId))
+        if (CompanionStateMergeLogic::ShouldIgnoreLoadedProposal(it->second.proposalId, it->second.status,
+                                                                 it->second.expiresAt, now, gTerminalPropIds))
             it = nextOrders.erase(it);
         else
             ++it;
@@ -1259,20 +1281,35 @@ bool CompanionBrain::MarkProposalCompleted(uint32 lowGuid, uint64 proposalId, ui
             return false;
         if (expectedSnapshotRev && prop.snapshotRev != expectedSnapshotRev)
             return false;
-        gCompletedPropIds.Insert(proposalId);
+        if (!CompanionStateMergeLogic::CanTransitionProposal(prop.status, "completed"))
+            return false;
         gActiveOrderProps.erase(it);
     }
 
-    // Conditional SQL update (Issue #27): expired or interrupted proposals cannot be silently overwritten.
+    // Synchronous conditional SQL update + DB confirmation (Issue #27/#37): strictly ordered before any
+    // subsequent ReloadProposals; accepts 'proposed'/'accepted'/'executing' in case an earlier transition raced,
+    // and confirms DB status == 'completed' before returning true.
     uint64 const boundOrderId = expectedOrderId ? expectedOrderId : prop.orderId;
     uint32 const boundRev = expectedSnapshotRev ? expectedSnapshotRev : prop.snapshotRev;
-    CharacterDatabase.Execute(
+    CharacterDatabase.DirectExecute(Acore::StringFormat(
         "UPDATE companion_proposals SET status = 'completed', outcome_reason = 'order_delivered', "
         "ended_at = {}, progress_delta = {} "
         "WHERE id = {} AND guid = {} AND target_id = {} AND snapshot_rev = {} "
-        "AND status IN ('accepted', 'executing') AND expires_at > {}",
-        now, progressDelta, proposalId, lowGuid, boundOrderId, boundRev, now);
-    return true;
+        "AND status IN ('proposed', 'accepted', 'executing') AND expires_at > {}",
+        now, progressDelta, proposalId, lowGuid, boundOrderId, boundRev, now));
+
+    std::string dbStatus;
+    if (QueryResult chk = CharacterDatabase.Query("SELECT `status` FROM `companion_proposals` WHERE `id` = {}",
+                                                  proposalId))
+        dbStatus = chk->Fetch()[0].Get<std::string>();
+
+    bool const confirmed = (dbStatus == "completed");
+    if (confirmed || CompanionStateMergeLogic::IsTerminalProposalStatus(dbStatus))
+    {
+        std::lock_guard<std::mutex> lock(gPropMutex);
+        gTerminalPropIds.Insert(proposalId);
+    }
+    return confirmed;
 }
 
 CompanionCoopDrain::CoopMode CompanionBrain::GetCoopMode()

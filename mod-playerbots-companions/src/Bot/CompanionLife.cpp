@@ -12,6 +12,7 @@
 #include "CompanionBrain.h"
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
+#include "CompanionStateMergeLogic.h"
 #include "CompanionWorkOrderLogic.h"
 #include "Config.h"
 #include "Creature.h"
@@ -65,11 +66,15 @@ uint32 gRefreshTimerMs = 0;
 uint32 gAutoOrderTimerMs = 0;
 bool gInitialOrderPulseDone = false;
 
-std::unordered_map<uint32, CompanionLife::Profile> gProfiles;                  // low guid -> profile
-std::unordered_map<std::string, uint32> gGuidByLowerName;                      // lower name -> low guid
-std::unordered_map<uint32, std::deque<CompanionLife::EventRecord>> gEvents;    // low guid -> newest first (<=10)
-std::unordered_map<uint64, CompanionLife::Relation> gRelations;                // packed(lo, hi) -> pair relation
-CompanionWorkOrderLogic::Tracker gOrderTracker;                                // verified work-order state machine
+std::unordered_map<uint32, CompanionLife::Profile> gProfiles;                              // low guid -> profile
+std::unordered_map<std::string, uint32> gGuidByLowerName;                                  // lower name -> low guid
+std::unordered_map<uint32, std::deque<CompanionStateMergeLogic::EventEntry>> gEvents;      // low guid -> newest first (<=10)
+uint64 gEventSeq = 0;
+std::unordered_map<uint32, uint64> gEventSeqByGuid;                                        // low guid -> last local event seq
+CompanionStateMergeLogic::RelationStore gRelationStore;                                    // pair key -> relation + reload merge
+CompanionWorkOrderLogic::Tracker gOrderTracker;                                            // verified work-order state machine
+uint64 gOrderSeq = 0;
+std::unordered_map<uint64, uint64> gOrderSeqById;                                          // order id -> last local mutation seq
 bool gOrderVerificationCols = false;                                           // true when migration 003 cols exist
 bool gOrderMigrationWarned = false;
 // Cached guild_bank_right rows: key = (guildId << 16) | (tabId << 8) | rankId -> {gbright, slotPerDay}
@@ -174,9 +179,10 @@ void RecordEventInternal(uint32 guid, std::string const& type, std::string const
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
         auto& q = gEvents[guid];
-        q.push_front(CompanionLife::EventRecord{type, summary, partnerGuid, zoneId, now});
+        q.push_front(CompanionStateMergeLogic::EventEntry{type, summary, partnerGuid, zoneId, now});
         while (q.size() > MAX_EVENTS_PER_BOT)
             q.pop_back();
+        gEventSeqByGuid[guid] = ++gEventSeq;
     }
 
     // Async insert (zero map-thread stall). Decouple durable autobiographical history from the
@@ -222,30 +228,30 @@ void BumpRelationInternal(uint32 guidA, uint32 guidB, uint32 addRuns, uint32 add
     uint64 const key = PairKey(lo, hi);
     uint32 const now = NowSec();
 
-    CompanionLife::Relation snap;
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
-        CompanionLife::Relation& r = gRelations[key];
-        r.otherGuid = hi;
-        r.runsTogether += addRuns;
-        r.wipes += addWipes;
-        r.helpGiven += addHelp;
-        r.lootContests += addLoot;
-        r.affinity += addAffinity;
-        r.lastEvent = lastEvent;
-        r.updatedAt = now;
-        snap = r;
+        gRelationStore.ApplyLocalBump(
+            key, hi,
+            CompanionStateMergeLogic::RelationDelta{addRuns, addWipes, addHelp, addLoot, addAffinity, lastEvent}, now);
     }
 
+    // Atomic SQL increment (Issue #37): out-of-order async writes cannot clobber newer counter deltas
+    // or regress updated_at/last_event.
+    std::string const escEvent = SqlEsc(lastEvent);
     CharacterDatabase.Execute(
         "INSERT INTO companion_relationships (`guid_a`, `guid_b`, `runs_together`, `wipes`, `help_given`, "
         "`loot_contests`, `affinity`, `last_event`, `updated_at`) "
         "VALUES ({}, {}, {}, {}, {}, {}, {}, '{}', {}) "
-        "ON DUPLICATE KEY UPDATE `runs_together` = {}, `wipes` = {}, `help_given` = {}, "
-        "`loot_contests` = {}, `affinity` = {}, `last_event` = '{}', `updated_at` = {}",
-        lo, hi, snap.runsTogether, snap.wipes, snap.helpGiven, snap.lootContests, snap.affinity,
-        SqlEsc(snap.lastEvent), now, snap.runsTogether, snap.wipes, snap.helpGiven, snap.lootContests, snap.affinity,
-        SqlEsc(snap.lastEvent), now);
+        "ON DUPLICATE KEY UPDATE "
+        "`runs_together` = `runs_together` + {}, "
+        "`wipes` = `wipes` + {}, "
+        "`help_given` = `help_given` + {}, "
+        "`loot_contests` = `loot_contests` + {}, "
+        "`affinity` = `affinity` + {}, "
+        "`last_event` = IF({} >= `updated_at`, '{}', `last_event`), "
+        "`updated_at` = GREATEST(`updated_at`, {})",
+        lo, hi, addRuns, addWipes, addHelp, addLoot, addAffinity, escEvent, now,
+        addRuns, addWipes, addHelp, addLoot, addAffinity, now, escEvent, now);
 }
 
 bool TableExists(char const* tableName)
@@ -532,9 +538,23 @@ void MaybeBumpNearbyGuildBonds(Player* actor, std::string const& reason)
 
 void CompanionLife::ReloadAll()
 {
+    static std::mutex sReloadSerializeMutex;
+    std::lock_guard<std::mutex> reloadLock(sReloadSerializeMutex);
+
     gLoaded = true;
     if (!TableExists("companion_profiles"))
         return;
+
+    // Capture reload start epochs BEFORE querying DB so any local mutation during ReloadAll is preserved (Issue #37).
+    uint64 reloadRelSeq = 0;
+    uint64 reloadEventSeq = 0;
+    uint64 reloadOrderSeq = 0;
+    {
+        std::lock_guard<std::mutex> lock(gLifeMutex);
+        reloadRelSeq = gRelationStore.BeginReload();
+        reloadEventSeq = gEventSeq;
+        reloadOrderSeq = gOrderSeq;
+    }
 
     std::unordered_map<uint32, Profile> profiles;
     std::unordered_map<std::string, uint32> byName;
@@ -556,7 +576,7 @@ void CompanionLife::ReloadAll()
         } while (res->NextRow());
     }
 
-    std::unordered_map<uint32, std::deque<EventRecord>> events;
+    std::unordered_map<uint32, std::deque<CompanionStateMergeLogic::EventEntry>> events;
     if (TableExists("companion_events"))
     {
         if (QueryResult res = CharacterDatabase.Query(
@@ -570,13 +590,14 @@ void CompanionLife::ReloadAll()
                 auto& q = events[guid];
                 if (q.size() >= MAX_EVENTS_PER_BOT)
                     continue;
-                q.push_back(EventRecord{f[1].Get<std::string>(), f[2].Get<std::string>(), f[3].Get<uint32>(),
-                                        f[4].Get<uint32>(), f[5].Get<uint32>()});
+                q.push_back(CompanionStateMergeLogic::EventEntry{f[1].Get<std::string>(), f[2].Get<std::string>(),
+                                                                 f[3].Get<uint32>(), f[4].Get<uint32>(),
+                                                                 f[5].Get<uint32>()});
             } while (res->NextRow());
         }
     }
 
-    std::unordered_map<uint64, Relation> rels;
+    std::unordered_map<uint64, CompanionStateMergeLogic::RelationRecord> rels;
     if (TableExists("companion_relationships"))
     {
         if (QueryResult res = CharacterDatabase.Query(
@@ -588,7 +609,7 @@ void CompanionLife::ReloadAll()
                 Field* f = res->Fetch();
                 uint32 const a = f[0].Get<uint32>();
                 uint32 const b = f[1].Get<uint32>();
-                Relation r;
+                CompanionStateMergeLogic::RelationRecord r;
                 r.otherGuid = std::max(a, b);
                 r.runsTogether = f[2].Get<uint32>();
                 r.wipes = f[3].Get<uint32>();
@@ -720,25 +741,32 @@ void CompanionLife::ReloadAll()
 
     uint32 const now = NowSec();
     std::lock_guard<std::mutex> lock(gLifeMutex);
-    // Preserve any in-memory higher-revision order progress whose async UPDATE may still be in flight.
-    std::unordered_map<uint64, CompanionWorkOrderLogic::OrderState> prevById;
-    for (CompanionWorkOrderLogic::OrderState const& prev : gOrderTracker.Orders())
-        if (prev.id > 0)
-            prevById[prev.id] = prev;
-    for (CompanionWorkOrderLogic::OrderState& loaded : orders)
-    {
-        auto it = prevById.find(loaded.id);
-        if (it != prevById.end() && it->second.revision > loaded.revision &&
-            it->second.updatedAt + 60 >= now && loaded.status != "expired")
-            loaded = it->second;
-    }
+    // Merge loaded DB snapshots against in-memory state using reload start epochs so stale snapshots
+    // never overwrite newer/in-flight local mutations or pending inserts (Issue #37).
+    orders = CompanionStateMergeLogic::MergeWorkOrders(gOrderTracker.Orders(), orders, gOrderSeqById, reloadOrderSeq,
+                                                       now);
+    gEvents = CompanionStateMergeLogic::MergeEventQueues(gEvents, events, gEventSeqByGuid, reloadEventSeq, now,
+                                                         MAX_EVENTS_PER_BOT);
+    gRelationStore.MergeReload(rels, reloadRelSeq, now);
     gProfiles.swap(profiles);
     gGuidByLowerName.swap(byName);
-    gEvents.swap(events);
-    gRelations.swap(rels);
     gBankTabRights.swap(bankRights);
     gOrderVerificationCols = hasVerificationCols;
     gOrderTracker.LoadOrders(std::move(orders), maxAttemptId);
+
+    // Prune sequence tracking for orders no longer tracked so gOrderSeqById remains bounded.
+    std::unordered_set<uint64> activeIds;
+    activeIds.reserve(gOrderTracker.Orders().size());
+    for (CompanionWorkOrderLogic::OrderState const& wo : gOrderTracker.Orders())
+        if (wo.id > 0)
+            activeIds.insert(wo.id);
+    for (auto it = gOrderSeqById.begin(); it != gOrderSeqById.end();)
+    {
+        if (activeIds.count(it->first) == 0)
+            it = gOrderSeqById.erase(it);
+        else
+            ++it;
+    }
 }
 
 void CompanionLife::UpdateWorld(uint32 elapsed)
@@ -1064,6 +1092,8 @@ bool CompanionLife::ClaimWorkOrder(uint64 orderId, Player* crafter, uint64& outA
         if (!WarnIfMissingVerificationSchema(hasVerificationCols))
             return false;
         res = gOrderTracker.ClaimOrder(orderId, low, crafter->GetName(), isTransferable, recipientOk, now);
+        if (res.stateChanged && res.orderId > 0)
+            gOrderSeqById[res.orderId] = ++gOrderSeq;
     }
     if (!res.ok)
     {
@@ -1139,6 +1169,8 @@ void CompanionLife::OnCraftMade(Player* bot, uint32 itemEntry, std::string const
         res = gOrderTracker.RecordProduction(low, bot->GetName(), itemEntry, producedCount,
                                              hasPropOrder ? preferredOrderId : 0, itemIsTransferable,
                                              recipientInSameGuild, callbackEventId, now);
+        if (res.stateChanged && res.orderId > 0)
+            gOrderSeqById[res.orderId] = ++gOrderSeq;
     }
     if (res.stateChanged)
     {
@@ -1224,6 +1256,8 @@ void CompanionLife::CreditHeldMaterials(Player* bot, MatsNeed const& need, uint3
             return;
         res = gOrderTracker.RecordProduction(low, bot->GetName(), need.itemEntry, count, need.orderId, transferable,
                                              recipientInSameGuild, callbackEventId, now);
+        if (res.stateChanged && res.orderId > 0)
+            gOrderSeqById[res.orderId] = ++gOrderSeq;
     }
     if (res.stateChanged)
     {
@@ -1267,6 +1301,8 @@ void CompanionLife::OnBankDepositVerified(Player* bot, uint32 itemEntry, uint32 
         res = gOrderTracker.RecordBankDelivery(low, itemEntry, transferredCount, receivedCount, bankTab,
                                                itemIsTransferable, recipientInSameGuild, recipientCanAccessTab,
                                                callbackEventId, now);
+        if (res.stateChanged && res.orderId > 0)
+            gOrderSeqById[res.orderId] = ++gOrderSeq;
     }
     if (!res.ok)
     {
@@ -1571,8 +1607,8 @@ bool CompanionLife::CreateWorkOrder(uint32 requesterGuid, std::string const& req
     wo.updatedAt = now;
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
-        auto& orders = gOrderTracker.OrdersMutable();
-        orders.insert(orders.begin(), std::move(wo));
+        CompanionStateMergeLogic::UpsertOrderDedup(gOrderTracker.OrdersMutable(), std::move(wo));
+        gOrderSeqById[insertedId] = ++gOrderSeq;
     }
     LOG_INFO("playerbots", "[GuildLife] New work order #{}: {}", insertedId, finalStory);
     return true;
@@ -1889,7 +1925,7 @@ std::vector<std::string> CompanionLife::StatusLines(std::string const& botNameFi
     {
         uint32 guid = 0;
         Profile prof;
-        std::deque<EventRecord> evs;
+        std::deque<CompanionStateMergeLogic::EventEntry> evs;
         {
             std::lock_guard<std::mutex> lock(gLifeMutex);
             guid = FindGuidByNameLocked(filter);
@@ -1914,7 +1950,7 @@ std::vector<std::string> CompanionLife::StatusLines(std::string const& botNameFi
             out.push_back("  Quirk: " + prof.flaw + " | Bio: " + prof.bio);
         out.push_back("  Recent real events (" + std::to_string(evs.size()) + "):");
         size_t shown = 0;
-        for (EventRecord const& e : evs)
+        for (CompanionStateMergeLogic::EventEntry const& e : evs)
         {
             if (shown++ >= 5)
                 break;
@@ -1930,7 +1966,7 @@ std::vector<std::string> CompanionLife::StatusLines(std::string const& botNameFi
         profCount = gProfiles.size();
         for (auto const& [g, q] : gEvents)
             eventCount += q.size();
-        relCount = gRelations.size();
+        relCount = gRelationStore.Entries().size();
         for (CompanionWorkOrderLogic::OrderState const& wo : gOrderTracker.Orders())
             if (wo.status == "open" || wo.status == "claimed")
                 ++openOrders;
@@ -1966,7 +2002,7 @@ std::vector<std::string> CompanionLife::EventLines(std::string const& botName)
 {
     std::vector<std::string> out;
     uint32 guid = 0;
-    std::deque<EventRecord> evs;
+    std::deque<CompanionStateMergeLogic::EventEntry> evs;
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
         guid = FindGuidByNameLocked(botName);
@@ -1983,7 +2019,7 @@ std::vector<std::string> CompanionLife::EventLines(std::string const& botName)
         return out;
     }
     out.push_back("Event memory for " + NameOfGuid(guid) + " (" + std::to_string(evs.size()) + " events):");
-    for (EventRecord const& e : evs)
+    for (CompanionStateMergeLogic::EventEntry const& e : evs)
         out.push_back("  - [" + e.type + "] " + e.summary);
     return out;
 }
@@ -1992,18 +2028,18 @@ std::vector<std::string> CompanionLife::RelationLines(std::string const& botName
 {
     std::vector<std::string> out;
     uint32 filterGuid = 0;
-    std::vector<std::pair<uint64, Relation>> copy;
+    std::vector<std::pair<uint64, CompanionStateMergeLogic::RelationRecord>> copy;
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
         if (!botNameFilter.empty())
             filterGuid = FindGuidByNameLocked(botNameFilter);
-        for (auto const& kv : gRelations)
+        for (auto const& kv : gRelationStore.Entries())
         {
             uint32 const a = static_cast<uint32>(kv.first >> 32);
             uint32 const b = static_cast<uint32>(kv.first & 0xFFFFFFFFu);
             if (filterGuid && a != filterGuid && b != filterGuid)
                 continue;
-            copy.push_back(kv);
+            copy.emplace_back(kv.first, kv.second.rec);
         }
     }
     std::sort(copy.begin(), copy.end(),
