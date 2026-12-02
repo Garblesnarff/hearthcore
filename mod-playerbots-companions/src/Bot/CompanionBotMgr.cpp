@@ -125,6 +125,9 @@ void CompanionBotMgr::LoadConfig()
     uint32 const rawStale = sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.XpCap.StaleSeconds", 300, false);
     _xpStaleSeconds.store(CompanionOwnerXpCap::ClampStaleSeconds(rawStale, OWNER_LEVEL_REFRESH_MS / 1000u));
     _xpMaxFailures.store(std::max<uint32>(1u, sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.XpCap.MaxConsecutiveFailures", 2, false)));
+    _heirloomReevalLevel.store(sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.HeirloomReevalLevel", 60, false));
+    _heirloomAllowUpgrade.store(sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.HeirloomAllowUpgrade", false, false));
+    _heirloomUpgradeMarginPct.store(sConfigMgr->GetOption<float>("AiPlayerbot.Companion.HeirloomUpgradeMarginPct", 15.0f, false));
 
     // Per-companion owner override: AiPlayerbot.Companion.Owner.<Name> = "Logan" (defaults to CompanionOwner).
     std::unordered_map<std::string, std::string> botOwnerOverrides;
@@ -1085,6 +1088,9 @@ void CompanionBotMgr::RefreshOwnerLevel(bool forceAll)
     uint32 const rawStale = sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.XpCap.StaleSeconds", 300, false);
     _xpStaleSeconds.store(CompanionOwnerXpCap::ClampStaleSeconds(rawStale, OWNER_LEVEL_REFRESH_MS / 1000u));
     _xpMaxFailures.store(std::max<uint32>(1u, sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.XpCap.MaxConsecutiveFailures", 2, false)));
+    _heirloomReevalLevel.store(sConfigMgr->GetOption<uint32>("AiPlayerbot.Companion.HeirloomReevalLevel", 60, false));
+    _heirloomAllowUpgrade.store(sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.HeirloomAllowUpgrade", false, false));
+    _heirloomUpgradeMarginPct.store(sConfigMgr->GetOption<float>("AiPlayerbot.Companion.HeirloomUpgradeMarginPct", 15.0f, false));
 
     std::unordered_map<std::string, std::string> botOwnerOverrides;
     for (std::string const& display : _displayNames)
@@ -1404,6 +1410,35 @@ bool CompanionBotMgr::SlotHoldsHeirloom(Player const* player, uint8 slot) const
     return equipped && equipped->GetTemplate()->Quality == ITEM_QUALITY_HEIRLOOM;
 }
 
+CompanionHeirloomPolicy::PolicyConfig CompanionBotMgr::GetHeirloomPolicy() const
+{
+    CompanionHeirloomPolicy::PolicyConfig cfg;
+    cfg.reevalLevel = _heirloomReevalLevel.load();
+    cfg.allowUpgradeAtThreshold = _heirloomAllowUpgrade.load();
+    cfg.upgradeMarginPct = _heirloomUpgradeMarginPct.load();
+    return cfg;
+}
+
+bool CompanionBotMgr::CanReplaceSlot(Player const* player, uint8 slot, float newScore, float currentScore,
+                                     bool tankShieldOffhandException) const
+{
+    if (!player)
+        return false;
+    Item* equipped = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+    CompanionHeirloomPolicy::SlotState st;
+    st.slot = slot;
+    st.occupied = (equipped != nullptr);
+    if (equipped)
+    {
+        ItemTemplate const* proto = equipped->GetTemplate();
+        st.isHeirloom = (proto && proto->Quality == ITEM_QUALITY_HEIRLOOM);
+        st.isWeapon = (proto && proto->Class == ITEM_CLASS_WEAPON);
+        st.score = currentScore;
+    }
+    return CompanionHeirloomPolicy::CanReplaceSlot(st, player->GetLevel(), newScore, tankShieldOffhandException,
+                                                   GetHeirloomPolicy());
+}
+
 bool CompanionBotMgr::ArmorTypeAllowed(Player const* player, ItemTemplate const* proto) const
 {
     if (!player || !proto)
@@ -1448,19 +1483,63 @@ bool CompanionBotMgr::CanEquip(Player* player, ItemTemplate const* proto) const
     bool const tankShield = TankKeepsShield(player);
     if (tankShield && IsOffhandNonShield(proto))
         return false;
-    if (tankShield && IsShield(proto))
+    bool const tankShieldOffhandException = tankShield && IsShield(proto);
+
+    // Issue #36: Evaluate actual legal equipment transition across candidate slots (rings, trinkets, DW)
+    // and guard against indirect offhand displacement by non-Titan's-Grip two-hand weapons.
+    std::vector<uint8> const rawSlots = CandidateSlots(player, proto);
+    if (rawSlots.empty())
+        return true; // Preserve non-equipment items (bags, ammo, quivers) that FindEquipSlot does not map here.
+
+    std::vector<CompanionHeirloomPolicy::SlotState> candidates;
+    candidates.reserve(rawSlots.size());
+    for (uint8 slot : rawSlots)
+    {
+        Item* eq = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        CompanionHeirloomPolicy::SlotState st;
+        st.slot = slot;
+        st.occupied = (eq != nullptr);
+        if (eq)
+        {
+            ItemTemplate const* eqProto = eq->GetTemplate();
+            st.isHeirloom = (eqProto && eqProto->Quality == ITEM_QUALITY_HEIRLOOM);
+            st.isWeapon = (eqProto && eqProto->Class == ITEM_CLASS_WEAPON);
+            // Heirlooms have ItemLevel=1 in 3.3.5a DB; real stat-weight comparison runs in EquipAction.
+            st.score = 0.0f;
+        }
+        candidates.push_back(st);
+    }
+
+    // Two-hand weapon equipped into MAINHAND indirectly unequips OFFHAND (unless Warrior Titan's Grip on valid 2H).
+    CompanionHeirloomPolicy::SlotState displaced;
+    CompanionHeirloomPolicy::SlotState const* displacedPtr = nullptr;
+    bool const isValidTG = player->CanTitanGrip() &&
+        (proto->SubClass == ITEM_SUBCLASS_WEAPON_AXE2 || proto->SubClass == ITEM_SUBCLASS_WEAPON_MACE2 ||
+         proto->SubClass == ITEM_SUBCLASS_WEAPON_SWORD2);
+    if (proto->InventoryType == INVTYPE_2HWEAPON && !isValidTG)
     {
         Item* off = player->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
-        if (off && off->GetTemplate()->Class == ITEM_CLASS_WEAPON)
-            return true;
+        if (off)
+        {
+            ItemTemplate const* offProto = off->GetTemplate();
+            displaced.slot = EQUIPMENT_SLOT_OFFHAND;
+            displaced.occupied = true;
+            displaced.isHeirloom = (offProto && offProto->Quality == ITEM_QUALITY_HEIRLOOM);
+            displaced.isWeapon = (offProto && offProto->Class == ITEM_CLASS_WEAPON);
+            displaced.score = 0.0f;
+            displacedPtr = &displaced;
+        }
     }
-    // Never unequip an heirloom. Checked on every slot the item could take, so a robe cannot replace a chest heirloom.
-    for (uint8 slot : CandidateSlots(player, proto))
-    {
-        if (SlotHoldsHeirloom(player, slot))
-            return false;
-    }
-    return true;
+
+    CompanionHeirloomPolicy::PolicyConfig const policy = GetHeirloomPolicy();
+    // Coarse gate: pass score=1.0 only when owner-authorized threshold is reached so EquipAction performs
+    // the authoritative StatsWeightCalculator stat-weight margin check; otherwise score=0.0 keeps heirlooms locked.
+    float const gateScore = (policy.allowUpgradeAtThreshold && policy.reevalLevel > 0 &&
+                             player->GetLevel() >= policy.reevalLevel) ? 1.0f : 0.0f;
+    auto const decision = CompanionHeirloomPolicy::EvaluateTransition(
+        candidates, displacedPtr, player->GetLevel(), gateScore, tankShieldOffhandException,
+        /*requireScoreUpgrade=*/false, policy);
+    return decision.allowed;
 }
 
 bool CompanionBotMgr::IsShield(ItemTemplate const* proto)
