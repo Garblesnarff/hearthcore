@@ -124,6 +124,7 @@ public:
     struct Info
     {
         bool active = false;
+        uint64 generation = 0;   // monotonic per-bot lease generation (Issue #28/#29)
         std::string owner;
         Destination dest;
         Policy policy;
@@ -137,6 +138,16 @@ public:
         std::string pausedBy;    // "combat" or "death"
         uint32 pausedSinceSec = 0;
         uint32 pausedTotalSec = 0;
+    };
+
+    // Snapshot of the most recently ended lease for a companion (Issue #28).
+    struct LastEnd
+    {
+        uint64 generation = 0;
+        std::string owner;
+        std::string reason;
+        Outcome outcome = Outcome::Neutral;
+        uint32 atSec = 0;
     };
 
     // Any thread. AiPlayerbot.Companion.Lease.Enabled.
@@ -154,7 +165,7 @@ public:
     // running owner is ended with reason replaced:<owner> (neutral). score is the new owner's current score (used for
     // opportunity interrupts). commitSeconds 0 = AiPlayerbot.Companion.Lease.CommitSeconds.
     static bool Begin(Player* bot, std::string const& owner, Destination const& dest, uint32 commitSeconds,
-                      Policy const& policy, float score, bool force = false);
+                      Policy const& policy, float score, bool force = false, uint64* outGeneration = nullptr);
     // Map thread. Reports progress; a larger value is better (e.g. minus the distance to the destination).
     static void Progress(uint32 lowGuid, float value);
     // A planned wait (dock wait for a boat, a crafting session at a station) counts as progress:
@@ -167,16 +178,29 @@ public:
     static bool RequestInterrupt(Player* bot, Interrupt kind, float gain = 0.0f, float distance = 0.0f);
     // Any thread. Ends the lease if owner holds it (empty owner = whoever holds it). reason is a short code.
     static void End(uint32 lowGuid, std::string const& owner, char const* reason, Outcome outcome);
+    // Generation-guarded End (Issue #28): ends only if owner AND exact generation match.
+    static void EndGeneration(uint32 lowGuid, std::string const& owner, uint64 generation, char const* reason,
+                              Outcome outcome);
     // Map thread, from CompanionBotMgr::TickBot every sync. Suspends on combat / death, resumes after, and ends the
     // lease on stall or timeout.
     static void Tick(PlayerbotAI* botAI);
 
+    // Session lifecycle hooks (Issue #29 + consolidated #67):
+    // - OnLogout ends active lease neutrally, resets transient session retries, preserves durable caution & area danger.
+    // - OnLevelUp reconsiders retry-exhausted destinations when character gains a level.
+    static void OnLogout(uint32 lowGuid);
+    static void OnLevelUp(uint32 lowGuid, uint32 newLevel);
+
     // Any thread. Copy of the current lease (active = false when none).
     static Info Current(uint32 lowGuid);
+    // Any thread. Exact outcome/reason of the most recently ended lease for this companion (Issue #28).
+    static LastEnd LastEnded(uint32 lowGuid);
     // Any thread. True when owner holds the active lease (true for anyone when the lease is disabled).
     static bool Holds(uint32 lowGuid, std::string const& owner);
-    // Any thread. False while the destination is on cooldown or skipped for the session.
-    static bool MayTry(uint32 lowGuid, std::string const& destKey);
+    // Any thread. True when owner holds the active lease with exact generation (Issue #28).
+    static bool HoldsGeneration(uint32 lowGuid, std::string const& owner, uint64 generation);
+    // Any thread. False while the destination is on cooldown or under active durable caution.
+    static bool MayTry(uint32 lowGuid, std::string const& destKey, uint32 currentLevel = 0);
     // Any thread. True while a lease is held whose policy does not allow new-rpg status changes.
     static bool BlocksRpg(uint32 lowGuid);
 
