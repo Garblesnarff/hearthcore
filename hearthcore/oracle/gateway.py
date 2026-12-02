@@ -39,6 +39,8 @@ def _call(adapter, tool, args, scope, principal, now) -> dict[str, Any]:
         raise OracleError("forbidden", "this scope requires a principal character")
     clean = validate_args(tool, args)
     ctx = Ctx(adapter=adapter, now=now, scope=scope, principal=principal)
+    if scope in PARTY_BOUND:
+        ctx.party_guids()  # fail closed if the principal or party cannot be established
     data = HANDLERS[tool](ctx, clean)
     metas = ctx.metas
     unavailable = [m["section"] for m in metas if m.get("unavailable")]
