@@ -21,6 +21,7 @@
 namespace CompanionWorkOrderLogic
 {
 inline constexpr std::uint8_t TAB_NONE = 255;
+inline constexpr std::uint8_t TAB_MAIL = 254;   // delivery_tab of an order delivered to the requester by mail
 inline constexpr std::size_t MAX_CALLBACK_CACHE = 2048;
 inline constexpr std::uint32_t DELIVERY_RESERVE_TTL_SEC = 172800;   // 48h reservation window for delivered orders
 
@@ -218,6 +219,16 @@ public:
         return PendingDeliveryQty(crafterGuid, itemEntry, outRequesterGuid) > 0;
     }
 
+    // Items a requester got by mail for an order delivered within the reservation window: it keeps them.
+    bool ReceivedByMail(std::uint32_t requesterGuid, std::uint32_t itemEntry, std::uint32_t nowSec) const
+    {
+        for (OrderState const& wo : _orders)
+            if (wo.id > 0 && wo.requesterGuid == requesterGuid && wo.itemEntry == itemEntry &&
+                wo.deliveryTab == TAB_MAIL && wo.receivedQty > 0 && wo.updatedAt + DELIVERY_RESERVE_TTL_SEC >= nowSec)
+                return true;
+        return false;
+    }
+
     // Quantity of itemEntry currently reserved in the guild bank for requesters of active partial or recent
     // delivered work orders. Prevents bank auto-organize/sell/withdraw from stripping delivered order stock.
     std::uint32_t ReservedBankQty(std::uint32_t itemEntry, std::uint32_t nowSec,
@@ -228,7 +239,7 @@ public:
         std::uint64_t total = 0;
         for (OrderState const& wo : _orders)
         {
-            if (wo.id == 0 || wo.itemEntry != itemEntry || wo.receivedQty == 0)
+            if (wo.id == 0 || wo.itemEntry != itemEntry || wo.receivedQty == 0 || wo.deliveryTab == TAB_MAIL)
                 continue;
             if (excludeRequesterGuid && wo.requesterGuid == excludeRequesterGuid)
                 continue;

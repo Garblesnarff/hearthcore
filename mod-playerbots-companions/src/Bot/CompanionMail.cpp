@@ -1,0 +1,249 @@
+/*
+ * This file is part of the mod-playerbots module for AzerothCore. See AUTHORS file for Copyright
+ * information; released under GNU GPL v2 license, redistribute/modify under version 2 of the License,
+ * or (at your option) any later version.
+ */
+
+#include "CompanionMail.h"
+
+#include <algorithm>
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+#include "Bag.h"
+#include "CharacterCache.h"
+#include "CompanionDuty.h"
+#include "CompanionLife.h"
+#include "CompanionWorkOrderLogic.h"
+#include "DatabaseEnv.h"
+#include "GameTime.h"
+#include "Item.h"
+#include "Log.h"
+#include "Mail.h"
+#include "ObjectAccessor.h"
+#include "Player.h"
+#include "PlayerbotOperation.h"
+#include "PlayerbotWorldThreadProcessor.h"
+#include "WorldPacket.h"
+#include "WorldSession.h"
+
+namespace
+{
+constexpr float SEND_NEED = 85.0f;
+constexpr float COLLECT_NEED = 75.0f;
+constexpr uint32 RETRY_SECONDS = 600;          // after a visit, so a refused move cannot loop
+constexpr uint32 MAX_TAKEN_PER_VISIT = 12;
+constexpr uint32 MIN_FREE_SLOTS = 2;
+
+char const* const WORK_ORDER_SUBJECT = "Guild work order";
+
+std::mutex gMailMutex;
+std::unordered_map<uint32, uint32> gNextVisitSec;   // bot low guid -> earliest next MAIL need, game seconds
+std::atomic<uint64> gDeliveryEventId{uint64(1) << 62};
+
+uint32 NowSec() { return static_cast<uint32>(GameTime::GetGameTime().count()); }
+
+// The bot's loose (bag, not equipped) tradable stacks of an item.
+std::vector<Item*> LooseStacks(Player* bot, uint32 entry)
+{
+    std::vector<Item*> stacks;
+    auto add = [&](Item* item)
+    {
+        if (item && item->GetEntry() == entry && item->CanBeTraded(true))
+            stacks.push_back(item);
+    };
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        add(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+        if (Bag* bag = bot->GetBagByPos(bagSlot))
+            for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+                add(bag->GetItemByPos(static_cast<uint8>(i)));
+    return stacks;
+}
+
+// A requester in the bot's guild.
+bool CanReceive(Player* bot, uint32 requesterLow)
+{
+    if (!requesterLow || requesterLow == bot->GetGUID().GetCounter() || !bot->GetGuildId())
+        return false;
+    return sCharacterCache->GetCharacterGuildIdByGuid(ObjectGuid::Create<HighGuid::Player>(requesterLow)) ==
+           bot->GetGuildId();
+}
+
+// Delivered, free work-order mail. Companions leave every other mail alone: only work-order items are kept from the
+// bank and sell duties.
+bool IsWorkOrderParcel(Mail const* mail)
+{
+    return mail && mail->state != MAIL_STATE_DELETED && mail->deliver_time <= GameTime::GetGameTime().count() &&
+           !mail->COD && mail->messageType == MAIL_NORMAL && mail->subject == WORK_ORDER_SUBJECT;
+}
+
+// True when at least one parcel item fits in the bags now.
+bool HasParcelToCollect(Player* bot)
+{
+    for (Mail const* mail : bot->GetMails())
+    {
+        if (!IsWorkOrderParcel(mail))
+            continue;
+        for (MailItemInfo const& info : mail->items)
+        {
+            ItemPosCountVec dest;
+            Item* item = bot->GetMItem(info.item_guid);
+            if (item && bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false) == EQUIP_ERR_OK)
+                return true;
+        }
+    }
+    return false;
+}
+
+// World thread. Mails what the bot owes on its work orders, one mail per order item.
+void SendOrders(Player* bot)
+{
+    for (CompanionLife::MailDelivery const& order : CompanionLife::PendingMailDeliveries(bot->GetGUID().GetCounter()))
+    {
+        if (!CanReceive(bot, order.requesterGuid))
+            continue;
+        std::vector<Item*> const stacks = LooseStacks(bot, order.itemEntry);
+        if (stacks.empty())
+            continue;
+
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        MailDraft draft(WORK_ORDER_SUBJECT, "Your guild work order #" + std::to_string(order.orderId) + ".");
+        uint32 remaining = order.quantity;
+        uint32 attached = 0;
+        for (Item* item : stacks)
+        {
+            if (!remaining || attached >= MAX_MAIL_ITEMS)
+                break;
+            Item* parcel = item;
+            uint32 take = item->GetCount();
+            if (take <= remaining)
+            {
+                // The core's own send path: leave the inventory, change owner, save.
+                item->SetNotRefundable(bot);
+                bot->MoveItemFromInventory(item->GetBagSlot(), item->GetSlot(), true);
+                item->DeleteFromInventoryDB(trans);
+                if (item->GetState() == ITEM_UNCHANGED)
+                    item->FSetState(ITEM_CHANGED);
+            }
+            else
+            {
+                take = remaining;
+                parcel = item->CloneItem(take, bot);
+                if (!parcel)
+                    break;
+                item->SetCount(item->GetCount() - take);
+                bot->ItemRemovedQuestCheck(order.itemEntry, take);
+                item->SetState(ITEM_CHANGED, bot);
+            }
+            parcel->SetOwnerGUID(ObjectGuid::Create<HighGuid::Player>(order.requesterGuid));
+            parcel->SaveToDB(trans);
+            draft.AddItem(parcel);
+            remaining -= take;
+            ++attached;
+        }
+        if (!attached)
+            continue;
+
+        uint32 const sent = order.quantity - remaining;
+        bot->SaveInventoryAndGoldToDB(trans);
+        Player* requester = ObjectAccessor::FindPlayerByLowGUID(order.requesterGuid);
+        draft.SendMailTo(trans, MailReceiver(requester, order.requesterGuid), MailSender(bot));
+        CharacterDatabase.CommitTransaction(trans);
+
+        CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "mail", order.itemEntry, sent, -1, "work order sent");
+        LOG_INFO("playerbots", "[Companion] {} mailed item {} x{} to {} for work order #{}", bot->GetName(),
+                 order.itemEntry, sent, order.requesterName, order.orderId);
+        CompanionLife::OnBankDepositVerified(bot, order.itemEntry, sent, sent, CompanionWorkOrderLogic::TAB_MAIL,
+                                             gDeliveryEventId.fetch_add(1));
+    }
+}
+
+// World thread. Takes the items of the bot's work-order mail at this mailbox.
+void Collect(Player* bot, ObjectGuid mailbox)
+{
+    // Read the ids first: taking an item changes the mail.
+    std::vector<std::pair<uint32, MailItemInfo>> parcels;
+    for (Mail const* mail : bot->GetMails())
+        if (IsWorkOrderParcel(mail))
+            for (MailItemInfo const& info : mail->items)
+                parcels.emplace_back(mail->messageID, info);
+
+    uint32 taken = 0;
+    for (auto const& [mailId, info] : parcels)
+    {
+        if (taken >= MAX_TAKEN_PER_VISIT || bot->GetFreeInventorySpace() < MIN_FREE_SLOTS)
+            break;
+        Item* item = bot->GetMItem(info.item_guid);
+        if (!item)
+            continue;
+        uint32 const count = item->GetCount();   // the item object may be merged into a stack by the take
+        WorldPacket packet;
+        packet << mailbox;
+        packet << mailId;
+        packet << uint32(info.item_guid);
+        bot->GetSession()->HandleMailTakeItem(packet);
+        if (bot->GetMItem(info.item_guid))
+            continue;   // refused (unique item, no room)
+        ++taken;
+        CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "mail", info.item_template, count, -1, "collected");
+        LOG_INFO("playerbots", "[Companion] {} collected mail item {} x{}", bot->GetName(), info.item_template, count);
+    }
+}
+
+class CompanionMailOperation : public PlayerbotOperation
+{
+public:
+    CompanionMailOperation(ObjectGuid bot, ObjectGuid mailbox) : _bot(bot), _mailbox(mailbox) {}
+
+    bool Execute() override
+    {
+        Player* bot = ObjectAccessor::FindPlayer(_bot);
+        if (!bot || !bot->IsAlive() || bot->IsInCombat() || bot->IsBeingTeleported() ||
+            !bot->GetGameObjectIfCanInteractWith(_mailbox, GAMEOBJECT_TYPE_MAILBOX))
+            return false;
+        SendOrders(bot);
+        Collect(bot, _mailbox);
+        return true;
+    }
+
+    ObjectGuid GetBotGuid() const override { return _bot; }
+    std::string GetName() const override { return "CompanionMail"; }
+    bool IsValid() const override { return ObjectAccessor::FindPlayer(_bot) != nullptr; }
+
+private:
+    ObjectGuid _bot;
+    ObjectGuid _mailbox;
+};
+}  // namespace
+
+float CompanionMail::Need(Player* bot)
+{
+    if (!bot)
+        return 0.0f;
+    {
+        std::lock_guard<std::mutex> lock(gMailMutex);
+        auto it = gNextVisitSec.find(bot->GetGUID().GetCounter());
+        if (it != gNextVisitSec.end() && NowSec() < it->second)
+            return 0.0f;
+    }
+    for (CompanionLife::MailDelivery const& order : CompanionLife::PendingMailDeliveries(bot->GetGUID().GetCounter()))
+        if (CanReceive(bot, order.requesterGuid) && !LooseStacks(bot, order.itemEntry).empty())
+            return SEND_NEED;
+    return bot->GetFreeInventorySpace() >= MIN_FREE_SLOTS && HasParcelToCollect(bot) ? COLLECT_NEED : 0.0f;
+}
+
+bool CompanionMail::QueueVisit(Player* bot, ObjectGuid mailbox)
+{
+    if (!bot)
+        return false;
+    {
+        std::lock_guard<std::mutex> lock(gMailMutex);
+        gNextVisitSec[bot->GetGUID().GetCounter()] = NowSec() + RETRY_SECONDS;
+    }
+    return PlayerbotWorldThreadProcessor::instance().QueueOperation(
+        std::make_unique<CompanionMailOperation>(bot->GetGUID(), mailbox));
+}

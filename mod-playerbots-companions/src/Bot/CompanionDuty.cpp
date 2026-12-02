@@ -5,6 +5,7 @@
  */
 
 #include "CompanionDuty.h"
+#include "CompanionMail.h"
 
 #include <atomic>
 
@@ -802,7 +803,8 @@ bool TakeLease(Player* bot, Candidate const& candidate, bool force)
     policy.nearYards = sPlayerbotAIConfig.companionLeaseNearYards;
     policy.cooldownOnSuccess =
         !IsSelfRunDuty(candidate.score.name) &&
-        (candidate.point.valid || candidate.score.name == "bank" || candidate.score.name == "train");
+        (candidate.point.valid || candidate.score.name == "bank" || candidate.score.name == "train") &&
+        candidate.score.name != "mail";   // CompanionMail has its own retry delay
     return CompanionLease::Begin(bot, LeaseOwnerOf(bot->GetGUID().GetCounter(), candidate.score.name), candidate.dest,
                                  0, policy, candidate.score.score, force);
 }
@@ -1080,6 +1082,15 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     else
         Fill(bank, "bank", 0.0f, bankW, travelW, nullptr, bot);
 
+    // MAIL: send finished work orders, collect item mail.
+    Candidate mail;
+    float const mailW = CompanionBrain::Weight(low, "mail", CompanionBrain::DutyDefault("mail"));
+    float const mailNeed = CompanionMail::Need(bot);
+    if (mailNeed > 0.0f)   // near or far, only mailboxes that pass the zone, team and danger filters
+        FillFar(mail, "mail", mailNeed, mailW, travelW, FarPoint(bot, low, DutyKind::Mailbox, 0.0f), bot);
+    else
+        Fill(mail, "mail", 0.0f, mailW, travelW, nullptr, bot);
+
     bool trainActive = false;
     bool craftActive = false;
     bool fishActive = false;
@@ -1155,7 +1166,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     FillOffer(fish, "fish", fishOffer, fishW, travelW, bot);
     FillOffer(gather, "gather", gatherOffer, gatherW, travelW, bot);
 
-    Candidate* duties[] = {&sell, &repair, &bank, &train, &craft, &fish, &gather, &hearth};
+    Candidate* duties[] = {&sell, &repair, &bank, &train, &craft, &fish, &gather, &hearth, &mail};
     Candidate* best = nullptr;
     std::vector<Score> scores;
     // Every duty is listed, valid or not (an invalid one has need 0 and travel 0), so "why" shows the full picture.
@@ -1279,6 +1290,8 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     ReportDuty(low, repair, repairNoNeed, activeName, refusedName, activity, margin);
     ReportDuty(low, bank, bankNoNeed, activeName, refusedName, activity, margin);
     ReportDuty(low, train, trainNoNeed, activeName, refusedName, activity, margin);
+    ReportDuty(low, mail, "no work order to send and no item mail to collect (or visited a mailbox recently)",
+               activeName, refusedName, activity, margin);
     ReportDuty(low, craft, craftOffer.reason.empty() ? std::string("no need") : craftOffer.reason, activeName,
                refusedName, activity, margin);
     ReportDuty(low, fish, fishOffer.reason.empty() ? std::string("no need") : fishOffer.reason, activeName,
@@ -1426,6 +1439,11 @@ bool CompanionDuty::PerformDuty(PlayerbotAI* botAI, std::string const& name, Wor
         GameObject* bank = target->ToGameObject();
         return bank && GuildBankAction(botAI).RunCompanionBankDuty(bank);
     }
+    if (name == "mail")
+    {
+        GameObject* mailbox = target->ToGameObject();
+        return mailbox && CompanionMail::QueueVisit(bot, mailbox->GetGUID());
+    }
     if (name == "hearth")
     {
         // Same path as a player's "Make this inn your home" (WorldSession::HandleBinderActivateOpcode): the interact
@@ -1464,7 +1482,8 @@ WorldObject* CompanionDuty::FindSpawnNear(PlayerbotAI* botAI, DutyPoint const& p
         float bestDist = 0.0f;
         for (GameObject* go : targets)
         {
-            if (go->GetSpawnId() != point.spawnId || go->GetGoType() != GAMEOBJECT_TYPE_GUILD_BANK)
+            if (go->GetSpawnId() != point.spawnId ||
+                (go->GetGoType() != GAMEOBJECT_TYPE_GUILD_BANK && go->GetGoType() != GAMEOBJECT_TYPE_MAILBOX))
                 continue;
             float dist = bot->GetDistance(go);
             if (!best || dist < bestDist)

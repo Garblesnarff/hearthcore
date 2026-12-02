@@ -131,6 +131,17 @@ public:
     static bool HasPendingDeliveryFor(uint32 crafterGuid, uint32 itemEntry);
     static uint32 PendingDeliveryQty(uint32 crafterGuid, uint32 itemEntry);
     static uint32 ReservedBankQty(uint32 itemEntry, uint32 excludeRequesterGuid = 0);
+    // Produced work-order items this crafter has not mailed yet.
+    struct MailDelivery
+    {
+        uint64 orderId = 0;
+        uint32 itemEntry = 0;
+        uint32 quantity = 0;
+        uint32 requesterGuid = 0;
+        std::string requesterName;
+    };
+    static std::vector<MailDelivery> PendingMailDeliveries(uint32 crafterGuid);
+    static bool ReceivedByMail(uint32 requesterGuid, uint32 itemEntry);
     static bool IsGuildBankTransferable(ItemTemplate const* proto);
     static bool RequesterCanAccessBankTab(Guild const* guild, uint32 crafterGuid, uint32 itemEntry, uint8 bankTab);
     static float NeighborhoodHubBonus(Player* bot, uint32 hubZoneId);
