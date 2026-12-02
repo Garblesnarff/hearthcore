@@ -62,6 +62,11 @@ LoganReads_Coach_Audio = {
 	["praise1"] = true,
 	["praise2"] = true,
 	["praise3"] = true,
+	["skin_knife"] = true,
+	["skin_loot"] = true,
+	["skin_ready"] = true,
+	["skin_skill"] = true,
+	["skin_train"] = true,
 	["stance"] = true,
 	["tab"] = true,
 }
