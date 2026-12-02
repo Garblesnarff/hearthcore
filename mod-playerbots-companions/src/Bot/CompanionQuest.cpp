@@ -30,6 +30,7 @@
 #include "CompanionLease.h"
 #include "CompanionLife.h"
 #include "CompanionOwnerQuestLogic.h"
+#include "CompanionQuestCleanupLogic.h"
 #include "CompanionTransport.h"
 #include "CompanionTrip.h"
 #include "Config.h"
@@ -1700,38 +1701,125 @@ void CompanionQuest::NoteAccepted(uint32 lowGuid)
         ++it->second.trip.accepted;
 }
 
+namespace
+{
+CompanionQuestCleanupLogic::TripOutcome ToCleanupOutcome(CompanionLease::Outcome o)
+{
+    switch (o)
+    {
+        case CompanionLease::Outcome::Success:
+            return CompanionQuestCleanupLogic::TripOutcome::Success;
+        case CompanionLease::Outcome::Failure:
+            return CompanionQuestCleanupLogic::TripOutcome::Failure;
+        case CompanionLease::Outcome::Neutral:
+            return CompanionQuestCleanupLogic::TripOutcome::Neutral;
+    }
+    return CompanionQuestCleanupLogic::TripOutcome::Neutral;
+}
+
+CompanionLease::Outcome FromCleanupOutcome(CompanionQuestCleanupLogic::TripOutcome o)
+{
+    switch (o)
+    {
+        case CompanionQuestCleanupLogic::TripOutcome::Success:
+            return CompanionLease::Outcome::Success;
+        case CompanionQuestCleanupLogic::TripOutcome::Failure:
+            return CompanionLease::Outcome::Failure;
+        case CompanionQuestCleanupLogic::TripOutcome::Neutral:
+            return CompanionLease::Outcome::Neutral;
+    }
+    return CompanionLease::Outcome::Neutral;
+}
+}  // namespace
+
 void CompanionQuest::EndTrip(PlayerbotAI* botAI, char const* result, bool success)
+{
+    EndTripOutcome(botAI, result, success ? CompanionLease::Outcome::Success : CompanionLease::Outcome::Failure, 0);
+}
+
+void CompanionQuest::EndTripOutcome(PlayerbotAI* botAI, char const* result, CompanionLease::Outcome outcome,
+                                    uint64 expectedGeneration)
+{
+    Player* bot = botAI ? botAI->GetBot() : nullptr;
+    if (!bot)
+        return;
+    uint32 const low = bot->GetGUID().GetCounter();
+    std::string const reasonStr = result ? result : "done";
+    Trip trip;
+    CompanionQuestCleanupLogic::TripCleanupDecision dec;
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        QuestBotState& st = gStates[low];
+        if (!st.trip.active)
+            return;
+        // Generation guard (Issue #28): stale cleanup must NEVER terminate a replacement trip/lease.
+        if (expectedGeneration != 0 && st.trip.leaseGeneration != expectedGeneration)
+            return;
+        trip = st.trip;
+        st.trip = Trip();
+        st.lastEvalSec = 0;   // decide again at the next sync
+
+        dec = CompanionQuestCleanupLogic::EvaluateTripCleanup(
+            ToCleanupOutcome(outcome), reasonStr, trip.kind == TripKind::Work, trip.kind == TripKind::TurnIn,
+            trip.zUnknown, trip.cross, st.crossArriveSec != 0);
+
+        if (dec.resetsCrossMapStay)
+            st.crossToMap = NO_CROSS_MAP;
+        if (dec.countsAsWorkFailure)
+            ++st.workFails[trip.questId];
+        if (dec.setsTransportSkipCooldown && trip.questId)
+            st.skipUntil[trip.questId] = NowSec() + 900;   // 15m per-quest cooldown on transport-only failure
+        if (dec.resetsTurnInAge && st.completeSince.count(trip.questId))
+            st.completeSince[trip.questId] = NowSec();
+    }
+    uint32 const now = NowSec();
+    // Only reset transport when this trip generation still owns the active lease so stale cleanup
+    // after HandleLeaseLost never kills a replacement owner's transport (Issue #28).
+    bool const stillHolds = trip.leaseGeneration == 0
+                                ? CompanionLease::Holds(low, trip.owner)
+                                : CompanionLease::HoldsGeneration(low, trip.owner, trip.leaseGeneration);
+    if (stillHolds)
+        CompanionTransport::Reset(low);
+    CompanionLease::Outcome const leaseOutcome = FromCleanupOutcome(dec.outcome);
+    LOG_INFO("playerbots", "Companion {}: trip end kind={} id={} to={} result={} outcome={} dur={}s", bot->GetName(),
+             KindName(trip.kind), trip.questId, trip.zone, dec.reason,
+             leaseOutcome == CompanionLease::Outcome::Success
+                 ? "success"
+                 : (leaseOutcome == CompanionLease::Outcome::Failure ? "failure" : "neutral"),
+             now > trip.startSec ? now - trip.startSec : 0);
+    if (trip.leaseGeneration != 0)
+        CompanionLease::EndGeneration(low, trip.owner, trip.leaseGeneration,
+                                      leaseOutcome == CompanionLease::Outcome::Success ? "done" : dec.reason.c_str(),
+                                      leaseOutcome);
+    else
+        CompanionLease::End(low, trip.owner,
+                            leaseOutcome == CompanionLease::Outcome::Success ? "done" : dec.reason.c_str(),
+                            leaseOutcome);
+}
+
+void CompanionQuest::HandleLeaseLost(PlayerbotAI* botAI, uint64 expectedGeneration)
 {
     Player* bot = botAI ? botAI->GetBot() : nullptr;
     if (!bot)
         return;
     uint32 const low = bot->GetGUID().GetCounter();
     Trip trip;
-    {
-        std::lock_guard<std::mutex> lock(gStateMutex);
-        QuestBotState& st = gStates[low];
-        if (!st.trip.active)
-            return;
-        trip = st.trip;
-        st.trip = Trip();
-        st.lastEvalSec = 0;   // decide again at the next sync
-        // A crossing that failed before its arrival starts no stay.
-        if (!success && trip.cross && !st.crossArriveSec)
-            st.crossToMap = NO_CROSS_MAP;
-        // A cross-map work trip that never reached its map failed on the crossing, not on the quest: it does not
-        // count toward the failed-3x abandon.
-        if (!success && trip.kind == TripKind::Work && !trip.zUnknown)
-            ++st.workFails[trip.questId];
-        // A failed turn-in trip restarts its waiting bonus, so a turn-in that keeps failing does not win every pick.
-        if (!success && trip.kind == TripKind::TurnIn && st.completeSince.count(trip.questId))
-            st.completeSince[trip.questId] = NowSec();
-    }
-    uint32 const now = NowSec();
-    CompanionTransport::Reset(low);
-    LOG_INFO("playerbots", "Companion {}: trip end kind={} id={} to={} result={} dur={}s", bot->GetName(),
-             KindName(trip.kind), trip.questId, trip.zone, result, now > trip.startSec ? now - trip.startSec : 0);
-    CompanionLease::End(low, trip.owner, success ? "done" : result,
-                        success ? CompanionLease::Outcome::Success : CompanionLease::Outcome::Failure);
+    if (!ActiveTrip(low, trip))
+        return;
+    if (expectedGeneration != 0 && trip.leaseGeneration != expectedGeneration)
+        return;
+
+    CompanionLease::LastEnd const last = CompanionLease::LastEnded(low);
+    CompanionQuestCleanupLogic::LeaseLostInput lin;
+    lin.tripGeneration = trip.leaseGeneration;
+    lin.tripOwner = trip.owner;
+    lin.lastEndGeneration = last.generation;
+    lin.lastEndOwner = last.owner;
+    lin.lastEndReason = last.reason;
+    lin.lastEndOutcome = ToCleanupOutcome(last.outcome);
+    CompanionQuestCleanupLogic::ResolvedLeaseLoss const resolved =
+        CompanionQuestCleanupLogic::ResolveLeaseLostOutcome(lin);
+    EndTripOutcome(botAI, resolved.reason.c_str(), FromCleanupOutcome(resolved.outcome), trip.leaseGeneration);
 }
 
 namespace
@@ -2186,7 +2274,8 @@ static bool StartTrip(PlayerbotAI* botAI, Option chosen, std::string const& via,
     policy.allowRpg = false;   // new-rpg must not change status while the trip runs
     policy.nearYards = sPlayerbotAIConfig.companionLeaseNearYards;
     policy.cooldownOnSuccess = chosen.kind == TripKind::Hub;
-    if (!CompanionLease::Begin(bot, owner, dest, 0, policy, chosen.score, force))
+    uint64 leaseGen = 0;
+    if (!CompanionLease::Begin(bot, owner, dest, 0, policy, chosen.score, force, &leaseGen))
     {
         Block(low, "the lease refused " + owner + " (cooldown, budget or commit)");
         return false;
@@ -2199,6 +2288,7 @@ static bool StartTrip(PlayerbotAI* botAI, Option chosen, std::string const& via,
     trip.active = true;
     trip.kind = chosen.kind;
     trip.owner = owner;
+    trip.leaseGeneration = leaseGen;
     trip.questId = chosen.questId;
     trip.zone = chosen.zone;
     trip.fromZone = bot->GetZoneId();
@@ -2392,7 +2482,7 @@ static void StartForced(PlayerbotAI* botAI, CompanionTransport::ForceRequest con
     {
         CompanionQuest::Trip running;
         if (CompanionQuest::ActiveTrip(low, running))
-            CompanionQuest::EndTrip(botAI, "replaced:forced", true);
+            CompanionQuest::EndTripOutcome(botAI, "replaced:forced", CompanionLease::Outcome::Neutral);
         if (!StartTrip(botAI, option, "", true))
             fail = "lease-refused";
     }
@@ -2437,6 +2527,7 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
     uint32 const now = NowSec();
     bool tripActive = false;
     std::string tripOwner;
+    uint64 tripGen = 0;
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
         QuestBotState& st = gStates[low];
@@ -2445,15 +2536,18 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
         st.lastEvalSec = now;
         tripActive = st.trip.active;
         tripOwner = st.trip.owner;
+        tripGen = st.trip.leaseGeneration;
     }
     if (tripActive)
     {
-        if (CompanionLease::Holds(low, tripOwner))
+        bool const held = tripGen != 0 ? CompanionLease::HoldsGeneration(low, tripOwner, tripGen)
+                                       : CompanionLease::Holds(low, tripOwner);
+        if (held)
         {
             Block(low, "running now: " + tripOwner);
             return;
         }
-        EndTrip(botAI, "lease-ended", false);
+        HandleLeaseLost(botAI, tripGen);
     }
     if (CompanionDuty::HasActiveDuty(low))
     {

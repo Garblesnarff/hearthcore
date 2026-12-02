@@ -97,9 +97,12 @@ public:
         CompanionQuest::Trip trip;
         if (!CompanionQuest::ActiveTrip(low, trip))
             return false;
-        if (!CompanionLease::Holds(low, trip.owner))
+        bool const held = trip.leaseGeneration != 0
+                              ? CompanionLease::HoldsGeneration(low, trip.owner, trip.leaseGeneration)
+                              : CompanionLease::Holds(low, trip.owner);
+        if (!held)
         {
-            CompanionQuest::EndTrip(botAI, "lease-ended", false);
+            CompanionQuest::HandleLeaseLost(botAI, trip.leaseGeneration);
             return false;
         }
 
