@@ -148,7 +148,9 @@ def classify_plan_outcome(row: dict[str, Any]) -> str:
     return "unknown"
 
 
-TERMINAL_ORDER_STATUSES = frozenset({"delivered", "expired", "cancelled", "completed"})
+TERMINAL_ORDER_STATUSES = frozenset({"delivered", "expired", "cancelled", "completed", "admin_closed"})
+# Terminal states that did NOT deliver anything. Their intentions end as "closed", never "completed".
+NON_DELIVERY_TERMINAL_STATUSES = frozenset({"expired", "cancelled", "admin_closed"})
 
 
 class MemoryEngine:
@@ -554,6 +556,7 @@ class MemoryEngine:
                 kind = r["kind"]
                 tkey = r["target_key"]
                 done_reason = ""
+                done_status = "completed"
                 if kind == "skill_tier":
                     parts = tkey.split(":")
                     if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
@@ -569,13 +572,17 @@ class MemoryEngine:
                             seen = order_status.get(oid)
                             if seen in TERMINAL_ORDER_STATUSES:
                                 done_reason = f"Order #{oid} {seen}"
+                                if seen in NON_DELIVERY_TERMINAL_STATUSES:
+                                    # No delivery happened: the intention ended, but it was not accomplished.
+                                    done_status = "closed"
+                                    done_reason = f"Order #{oid} {seen} (no delivery)"
                         elif oid not in open_order_ids:
                             done_reason = f"Order #{oid} closed/delivered"
 
                 if done_reason:
                     db.execute(
-                        "UPDATE intentions SET status = 'completed', updated_at = ?, evidence = ? WHERE id = ?",
-                        (now_ts, done_reason, int(r["id"])),
+                        "UPDATE intentions SET status = ?, updated_at = ?, evidence = ? WHERE id = ?",
+                        (done_status, now_ts, done_reason, int(r["id"])),
                     )
                 else:
                     open_items.append({

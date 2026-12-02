@@ -19,7 +19,7 @@ ORIGIN_SYNTHETIC = "synthetic"  # optional social/flavor activity, never counts 
 _ORIGIN_RANK = {ORIGIN_REAL: 0, ORIGIN_PROJECT: 1, ORIGIN_SYNTHETIC: 2}
 
 ACTIVE_STATUSES = frozenset({"open", "claimed"})
-TERMINAL_STATUSES = frozenset({"delivered", "expired", "cancelled", "completed"})
+TERMINAL_STATUSES = frozenset({"delivered", "expired", "cancelled", "completed", "admin_closed"})
 
 
 @dataclass(frozen=True)

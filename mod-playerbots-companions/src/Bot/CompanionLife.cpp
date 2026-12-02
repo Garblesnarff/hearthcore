@@ -649,10 +649,12 @@ void CompanionLife::ReloadAll()
         {
             // Synchronous expiry UPDATE before SELECT so loaded state never predates expiry (Issue #27).
             if (hasVerificationCols)
+                // Lifetime policy (Issue #34): unclaimed orders lapse after 2 days; claimed work only when idle, and
+                // never while the requester already holds delivered bank stock. See CompanionWorkOrderLogic.h.
                 CharacterDatabase.DirectExecute(Acore::StringFormat(
                     "UPDATE companion_work_orders SET status = 'expired', revision = revision + 1, updated_at = {} "
-                    "WHERE status IN ('open', 'claimed') AND created_at < {}",
-                    now, now - 172800));
+                    "WHERE {}",
+                    now, CompanionWorkOrderLogic::ExpirySqlWhere(now)));
             else
                 CharacterDatabase.DirectExecute(Acore::StringFormat(
                     "UPDATE companion_work_orders SET status = 'expired', updated_at = {} "
@@ -1200,6 +1202,24 @@ uint32 CompanionLife::GearCraftRemaining(uint32 crafterGuid, uint32 itemEntry)
     };
     std::lock_guard<std::mutex> lock(gLifeMutex);
     return gOrderTracker.GearCraftRemaining(crafterGuid, itemEntry, sameGuild);
+}
+
+uint32 CompanionLife::GenuineCraftRemaining(uint32 crafterGuid, uint32 itemEntry)
+{
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders ||
+        !crafterGuid || !itemEntry)
+        return 0;
+    if (!IsGuildBankTransferable(sObjectMgr->GetItemTemplate(itemEntry)))
+        return 0;
+    uint32 const guildId = sCharacterCache->GetCharacterGuildIdByGuid(
+        ObjectGuid::Create<HighGuid::Player>(crafterGuid));
+    auto sameGuild = [guildId](uint32 requester)
+    {
+        return guildId && sCharacterCache->GetCharacterGuildIdByGuid(
+                              ObjectGuid::Create<HighGuid::Player>(requester)) == guildId;
+    };
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    return gOrderTracker.GenuineCraftRemaining(crafterGuid, itemEntry, sameGuild);
 }
 
 bool CompanionLife::GearForRequester(uint32 requesterGuid, uint32 itemEntry)
@@ -1850,22 +1870,25 @@ uint32 CompanionLife::TriggerWorkOrderPulse()
         return 0;
 
     uint32 const targetOpen = CurrentWeeklyEvent() == WeeklyEventKind::CraftNight ? 7u : 4u;
-    uint32 openCount = 0;
+    uint32 realActive = 0;
+    uint32 syntheticActive = 0;
     std::unordered_set<uint32> openRequesters;
     std::unordered_set<uint32> openItems;
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
+        gOrderTracker.CountActive(realActive, syntheticActive);
         for (CompanionWorkOrderLogic::OrderState const& wo : gOrderTracker.Orders())
         {
             if (wo.status == "open" || wo.status == "claimed")
             {
-                ++openCount;
                 openRequesters.insert(wo.requesterGuid);
                 openItems.insert(wo.itemEntry);
             }
         }
     }
-    if (openCount >= targetOpen)
+    // Issue #51: template demand is invented, so it only fills what real demand leaves free and is capped.
+    uint32 const syntheticSlots = CompanionWorkOrderLogic::SyntheticSlots(realActive, syntheticActive, targetOpen);
+    if (syntheticSlots == 0)
         return 0;
 
     // Collect online companions & which crafting skills exist among currently online guildmates.
@@ -1896,7 +1919,7 @@ uint32 CompanionLife::TriggerWorkOrderPulse()
     size_t const catSize = sizeof(gAutoOrderCatalog) / sizeof(gAutoOrderCatalog[0]);
     uint32 created = 0;
 
-    for (size_t step = 0; step < onlineComps.size() && openCount < targetOpen; ++step)
+    for (size_t step = 0; step < onlineComps.size() && created < syntheticSlots; ++step)
     {
         Player* req = onlineComps[(startIdx + step) % onlineComps.size()];
         uint32 const reqGuid = req->GetGUID().GetCounter();
@@ -1934,12 +1957,12 @@ uint32 CompanionLife::TriggerWorkOrderPulse()
             if (!otherCanCraft)
                 continue;
 
-            std::string const story = req->GetName() + " " + std::string(tpl.storyFmt) + ".";
+            std::string const story = std::string(CompanionWorkOrderLogic::SYNTHETIC_TAG) + " " + req->GetName() +
+                                      " " + std::string(tpl.storyFmt) + ".";
             if (CreateWorkOrder(reqGuid, req->GetName(), tpl.itemEntry, tpl.qty, story))
             {
                 openRequesters.insert(reqGuid);
                 openItems.insert(tpl.itemEntry);
-                ++openCount;
                 ++created;
                 break;
             }

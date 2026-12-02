@@ -41,3 +41,17 @@ Line numbers are for `734dfcc` unless marked "after".
 1. Wire `reconcile_demand` into `quartermaster.apply_quartermaster_plan` (needs live rows; shadow-run first).
 2. Native: claim TTL vs deadline (`:648`); ordinary-order grey eligibility (`CompanionCraft.cpp:1285`); `TriggerWorkOrderPulse` demand source. Each needs `CompanionWorkOrderLogic.h` C++17 tests and an installed-revision check.
 3. Verify on the installed revision before any runtime claim.
+
+
+## Update (branch `claude/lucid-planck-kf860k-nexus2`)
+
+The three native items above now have source changes with a C++17 harness and a `-fsyntax-only` check of the two
+edited translation units against the pinned tree. They are NOT yet compiled into a worldserver and NOT run.
+See [WORK_ORDER_LIFECYCLE.md](WORK_ORDER_LIFECYCLE.md) for what changed, what the dashboard "Complete" audit found,
+and the handoff.
+
+| Finding | Now |
+|---|---|
+| #34 fixed 2-day expiry | Source changed (idle-based policy). Native-unverified. |
+| #32 ordinary-order grey/capped | Source changed (`GenuineCraftRemaining`). Native-unverified. |
+| #51 template demand | Source changed (`[Auto]` tag, slot cap, real first). Python reconciler still not wired. |

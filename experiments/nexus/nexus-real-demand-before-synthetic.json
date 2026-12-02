@@ -1,0 +1,150 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "economy",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "With real orders meeting the target, the pulse creates no synthetic order; synthetic never exceeds its cap (issue #51).",
+  "expected_outcomes": [
+    {
+      "event": "synthetic_order_skipped",
+      "id": "skipped"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 30,
+        "name": "Synth-Requester",
+        "role": "requester",
+        "synthetic": true
+      },
+      {
+        "class": "warrior",
+        "level": 30,
+        "name": "Synth-Crafter",
+        "role": "crafter",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "synthetic_order_created",
+      "id": "no_synthetic_created",
+      "type": "event_absent"
+    },
+    {
+      "event": "order_open_synthetic",
+      "id": "synthetic_cap",
+      "max": 2,
+      "type": "event_max_count"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Requester",
+      "role": "requester"
+    },
+    {
+      "character": "Synth-Crafter",
+      "role": "crafter"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Crafter knows the recipe (legitimate eligibility)",
+      "id": "recipe"
+    },
+    {
+      "description": "Materials exist or are gatherable; reservations honoured (#33)",
+      "id": "mats"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "synthetic",
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 2,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "nexus-real-demand-before-synthetic",
+  "seed": 1804,
+  "spec_version": 1,
+  "synthetic": {
+    "duration_sec": 900,
+    "events": [
+      {
+        "order_id": 11,
+        "origin": "real",
+        "t": 5,
+        "type": "order_open"
+      },
+      {
+        "order_id": 12,
+        "origin": "real",
+        "t": 6,
+        "type": "order_open"
+      },
+      {
+        "order_id": 13,
+        "origin": "real",
+        "t": 7,
+        "type": "order_open"
+      },
+      {
+        "order_id": 14,
+        "origin": "real",
+        "t": 8,
+        "type": "order_open"
+      },
+      {
+        "reason": "real_demand_meets_target",
+        "t": 60,
+        "type": "synthetic_order_skipped"
+      }
+    ],
+    "perf": {
+      "bots": 5,
+      "mem_avail_mib": 1800,
+      "rss_mib": 2000,
+      "tick_mean_ms": 12,
+      "tick_sd_ms": 2
+    }
+  },
+  "title": "Real demand fills the pulse before synthetic demand"
+}

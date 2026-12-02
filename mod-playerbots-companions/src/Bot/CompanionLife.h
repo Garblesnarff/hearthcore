@@ -147,6 +147,9 @@ public:
     static bool ReceivedByMail(uint32 requesterGuid, uint32 itemEntry);
     // Any thread. Gear orders: pieces still to craft, and gear that is meant for this companion to wear.
     static uint32 GearCraftRemaining(uint32 crafterGuid, uint32 itemEntry);
+    // Pieces still owed for REAL open/claimed orders (gear, stock, buffs, GM-made), excluding synthetic template
+    // demand and Mats. Lets a grey or skill-capped recipe be crafted for a genuine order (Issue #32).
+    static uint32 GenuineCraftRemaining(uint32 crafterGuid, uint32 itemEntry);
     static bool GearForRequester(uint32 requesterGuid, uint32 itemEntry);
     // Materials orders: (order id, item, quantity) this companion may serve from what it holds.
     struct MatsNeed
