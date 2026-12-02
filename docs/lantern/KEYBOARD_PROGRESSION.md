@@ -32,7 +32,8 @@ bottom-left bar slots 61-67; Feed Pet sits on main bar button 12.
 
 ## Rules the code enforces (each has a test)
 
-1. **One new key at a time, additive only.** The next key (order R F Z X C T G V) is offered only when the previous
+1. **One new key at a time, additive only, approved by a parent by default.** The addon only *proposes* a key (one chat
+   line, once). A parent unlocks it. `keys auto on` is an explicit opt-in; v1 saved data is reset to manual once. The next key (order R F Z X C T G V) is offered only when the previous
    new key has a familiarity score of 8 (presses + practice hits), and the first needs two familiar number keys.
 2. **No automatic rearrangement.** When an ability is bound to a key it is remembered (`assigned`). A later addon update
    cannot move it. Only an explicit `layout` command changes layouts.
@@ -41,7 +42,12 @@ bottom-left bar slots 61-67; Feed Pet sits on main bar button 12.
 4. **Movement and essentials never used:** W A S D E, B, M, Space, Escape, Enter, Tab. No Shift/Ctrl/Alt anywhere.
 5. **Reversible migration.** `layout compact` takes a backup. `layout restore` returns to the previous layout.
    The coach's original-binding backup (`savedBindings`) is shared with `keys off`, which restores every key
-   the coach ever touched to the exact binding it had before.
+   the coach ever touched to the exact binding it had before. A key the player rebound since is **not** touched
+   (the player's choice wins). A refused `SetBinding` is not recorded as bound. The first backup is kept if a parent
+   switches layouts twice. A backup with the wrong shape is refused and nothing is changed. No binding call runs in
+   combat (it is queued until combat ends).
+6a. **Action bars are never overwritten.** The addon only places an ability on an *empty* slot (`HasAction`). A slot with
+   anything on it is left alone and listed by `/lr coach bars`; the key binding still works.
 6. **Voice tells the truth.** Recorded "Level 1" clips say a fixed key (for example "Press H! Wing Clip!").
    The addon plays one only if that is the real, currently usable key. Otherwise it plays the ability-only clip
    and the big on-screen letter shows the real key. Clips that would be wrong are listed in
@@ -59,7 +65,7 @@ bottom-left bar slots 61-67; Feed Pet sits on main bar button 12.
 /lr coach keys on|off|status|practice
 /lr coach keys unlock <key>|lock <key>
 /lr coach keys approve Q|revoke Q
-/lr coach keys auto on|off        (off = a parent adds every new key by hand)
+/lr coach keys auto on|off        (default off: the addon proposes, a parent unlocks)
 ```
 
 All binding changes happen out of combat only (queued until combat ends).
@@ -74,6 +80,6 @@ itself after 45 seconds, on Esc, and at once when combat starts. Practice hits a
 
 1. Parent types `/lr coach keys on` (if not already on), then `/lr coach layout compact`.
 2. Old scattered keys are returned to their original bindings. Keys 1-6 are bound to learned abilities.
-3. As the child uses the number keys, the coach announces one new key at a time. Parent can stop this
-   with `keys auto off` and unlock keys by hand.
+3. As the child uses the number keys, the coach proposes one new key at a time in chat. The parent unlocks it with
+   `keys unlock <key>`. (`keys auto on` lets the addon add them without asking.)
 4. To go back: `/lr coach layout restore` (or `layout legacy`). To remove everything: `/lr coach keys off`.

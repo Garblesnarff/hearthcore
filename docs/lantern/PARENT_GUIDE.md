@@ -16,18 +16,22 @@ Type these in the game chat box, out of combat:
 ```
 
 What happens: keys 1 to 6 are set to the hunter's learned abilities. The old scattered letter keys go back to what they were
-before. More keys appear **one at a time** as your child gets used to the earlier ones.
+before. More keys are added **one at a time, only when you approve**. When your child is ready for the next key, the
+addon prints one line in chat ("ready for a new key: R ...") and waits. Nothing changes until you type the unlock command.
+Your old saved settings are reset to this manual mode once when you upgrade.
 
 ## Settings you control
 
 | Want | Type |
 |---|---|
 | See what is set | `/lr coach layout status` and `/lr coach keys status` |
-| Stop new keys appearing by themselves | `/lr coach keys auto off` (add one by hand: `/lr coach keys unlock R`) |
+| Add the key the addon proposed | `/lr coach keys unlock R` (use the letter from the chat line) |
+| Let new keys appear by themselves (off by default) | `/lr coach keys auto on` — turn back with `/lr coach keys auto off` |
 | Take a key away again | `/lr coach keys lock R` |
 | Let the Q key be used (it replaces "strafe left") | `/lr coach keys approve Q` — undo with `/lr coach keys revoke Q` |
 | Short key-finding game (about 20 seconds, never in combat) | `/lr coach keys practice` (Esc stops it) |
-| Go back to the old keys | `/lr coach layout restore` |
+| Go back to the old keys | `/lr coach layout restore` (refused, with no change, if the saved backup is damaged) |
+| See action-bar slots the addon left alone | `/lr coach bars` — the addon only fills **empty** slots; anything you or your child put on a slot is never replaced |
 | Remove all coach key changes | `/lr coach keys off` (every key returns to its original action) |
 | Less on screen / quiet | `/lr coach level 3` (icon only, no voice) |
 

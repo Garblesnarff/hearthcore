@@ -17,6 +17,7 @@ local MAX_SKILL_CAP = 450   -- WotLK Grand Master cap
 local TRAIN_REMIND_GAP = 5  -- remind when within 5 points of current tier cap
 local OPTIONAL_SHOW = 25    -- seconds an optional prompt (training/crafting) stays on screen
 local OPTIONAL_GAP = 600    -- seconds before the same optional prompt may return (no nagging)
+local RECIPE_STALE_RANKS = 10 -- recipe colors are only trusted until Leatherworking rises this far past the scan
 local MAX_RECIPES = 80      -- recipe cache bound (names + reagent counts only)
 local CRAFT_LEVELS = { optimal = 1, medium = 2 } -- orange/yellow recipes can still raise skill; green/grey never suggested
 local CRAFT_PROF = "Leatherworking"
@@ -111,7 +112,7 @@ local function cfg()
 	if p.crafting == nil then p.crafting = false end
 	p.craftCredits = p.craftCredits or 0
 	p.skillUps = p.skillUps or 0
-	if p.recipeCache and not st.recipes then st.recipes = p.recipeCache end
+	if p.recipeCache and not st.recipes then st.recipes = p.recipeCache; st.recipesRank = p.recipeRank end
 	return p
 end
 
@@ -430,8 +431,9 @@ local function scanTradeSkill()
 		end
 	end
 	st.recipes = list
+	st.recipesRank = st.leatherworking.rank
 	local p = cfg()
-	if p then p.recipeCache = list end
+	if p then p.recipeCache = list; p.recipeRank = st.recipesRank end
 end
 
 -- Owned counts come from the bags right now (not from the cache), so they cannot go stale.
@@ -446,7 +448,15 @@ function P.reagentStatus(rec)
 end
 
 -- Best recipe the player can make right now that can still raise skill (orange first, then yellow).
+-- Difficulty colors change as skill rises. Past RECIPE_STALE_RANKS the cached colors are no longer evidence.
+function P.recipesStale()
+	local was, now = st.recipesRank, st.leatherworking.rank
+	if not was or not now then return true end -- unknown scan rank: do not trust the colors
+	return (now - was) >= RECIPE_STALE_RANKS
+end
+
 function P.pickRecipe()
+	if P.recipesStale() then return nil end
 	local best, bestRank, bestTotal
 	for _, rec in ipairs(st.recipes or {}) do
 		local rank = CRAFT_LEVELS[rec.difficulty]

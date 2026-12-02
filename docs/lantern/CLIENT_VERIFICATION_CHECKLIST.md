@@ -48,6 +48,17 @@ Setup: install the branch's `addons/LoganReads` folder, `/reload`, then `/lr on`
 - [ ] F6 Skill-up chat line is counted (English client).
 - [ ] F7 Prompts do not show while the quest, merchant, loot or trade-skill window is open.
 
+## H. Maintenance fixes (lantern2) — all MOCKED only until these pass
+- [ ] H1 Fresh hunter, `layout compact`, press 1 and 2 about 9 times each: chat shows ONE "ready for a new key: R" line; R is NOT bound; `keys unlock R` binds it.
+- [ ] H2 `keys auto on`: next key is added without asking; `keys auto off` stops it.
+- [ ] H3 Put an item/macro on main bar button 4, then `layout compact`: the item stays; key 4 still casts Serpent Sting; `/lr coach bars` lists "slot 4" as left alone.
+- [ ] H4 Same for bottom-left bar slots 61-67 (legacy layout).
+- [ ] H5 In the key-bindings window, rebind H to something else, then `keys off`: your H binding stays. Other keys return.
+- [ ] H6 Confirm in the client what `SetBinding` returns on success and on failure (the addon treats only `false` as failure) and that `HasAction` is true for items, macros and spells.
+- [ ] H7 `layout compact` / `keys off` while in combat: nothing changes until combat ends, then it applies once.
+- [ ] H8 Call the pet back (G or pet bar Follow), then attack a safe enemy: no "Pet Attack" prompt for 10 seconds. Send the pet in, leave combat: no "Pet Follow" for 10 seconds, but a pet below 35% still gets the Follow prompt.
+- [ ] H9 Leatherworking: open the window, skill up 10 points, do not reopen it: no "Make ..." idea until you reopen the window.
+
 ## G. Gathering (design only, nothing to test yet)
 - [ ] G1 Confirm whether any client API can list nearby gatherable nodes (source inspection says no). Record the answer.
 
