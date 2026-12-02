@@ -11,6 +11,7 @@ from hearthcore.atlas import histogram
 from hearthcore.atlas.__main__ import main as atlas_main
 from hearthcore.atlas.hostsample import parse_host_csv
 from hearthcore.atlas.perf_parse import parse_lines
+from hearthcore.atlas.pmon import parse_pmon
 from hearthcore.atlas.report import perf_report, steps_report
 from hearthcore.atlas.steps import analyse_step, load_step_file, marginal
 from hearthcore.atlas.ticklog import parse_ticklog
@@ -97,6 +98,37 @@ class TickLogTests(unittest.TestCase):
     def test_incomplete_block_dropped(self):
         lines = ticklog(1)[:3] + ticklog(1)
         self.assertEqual(len(parse_ticklog(lines)), 1)
+
+
+class PmonTests(unittest.TestCase):
+    FMT = "{:7.3f}% {:10.3f}s | {:7.1f} .. {:7.1f} ({:10.3f} of {:10d}) - {:6}    : {}"
+
+    def lines(self):
+        rows = [(12.5, 3.2, 0.1, 9.0, 0.02, 160000, "Trigger", "has aura Test"),
+                (30.1, 8.0, 0.2, 40.0, 0.5, 16000, "Trigger", "enemy out of spell"),
+                (45.0, 11.0, 0.1, 5.0, 0.01, 1100000, "Value", "attackers"),
+                (60.0, 11.2, 0.0, 40.0, 0.03, 370000, "Trigger", "Total")]
+        return ["[playerbots] " + self.FMT.format(*r) for r in rows] + ["garbage line", ""]
+
+    def test_parse_matches_cpp_format_and_sorts(self):
+        r = parse_pmon(self.lines())
+        self.assertEqual([x.name for x in r["Trigger"]], ["enemy out of spell", "has aura Test"])
+        self.assertEqual(r["Trigger"][0].count, 16000)
+        self.assertAlmostEqual(r["Trigger"][0].total_s, 8.0)
+        self.assertEqual(r["Total:Trigger"][0].count, 370000)
+        self.assertEqual(r["Value"][0].name, "attackers")
+
+    def test_cli(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "w.log"
+            p.write_text("\n".join(self.lines()))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(atlas_main(["pmon", "--log", str(p), "--top", "1"]), 0)
+            self.assertIn("enemy out of spell", buf.getvalue())
+            self.assertNotIn("has aura Test", buf.getvalue())
 
 
 class HostSampleTests(unittest.TestCase):

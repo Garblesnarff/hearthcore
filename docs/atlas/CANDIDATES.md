@@ -39,3 +39,5 @@ No claim here applies to the Acer, to native bot capacity, or to gameplay fideli
 ## Limits
 
 Synthetic roster. One host. No native code touched. No capacity claim.
+
+> Native-side cost model, hooks and experiments: see `COST_MODEL.md`, `HOOKS.md`, `EXPERIMENTS.md` in this folder.
