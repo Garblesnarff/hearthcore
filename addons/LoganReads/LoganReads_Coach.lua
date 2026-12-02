@@ -163,7 +163,7 @@ local PROFILES = {
 		barsNote = "",
 		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
 		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
-		meleeProbes = { "Raptor Strike", "Wing Clip" },
+		meleeProbes = { "Wing Clip", "Raptor Strike" },
 		rangedProbes = { "Auto Shot", "Arcane Shot", "Serpent Sting", "Concussive Shot", "Steady Shot" },
 		queuedSpell = "Raptor Strike",
 		abilities = {
@@ -287,15 +287,16 @@ local PROFILES = {
 			  end },
 
 			-- 14. Melee fallback: Wing Clip (slow) then Raptor Strike (on-next-melee strike)
+			-- Never suggest melee abilities while target is in ranged distance (>= 5 yd).
 			{ id = "wingclip", stage = 1, needTarget = true, ab = "Wing Clip",
 			  test = function(x)
-				return x.hostile and x.inMelee and x.inCombat
+				return x.hostile and x.inMelee and (not x.inRanged) and x.inCombat
 					and (not x.targetHasDebuff("Wing Clip"))
 					and x.tHealth > 0.20 and x.ready("Wing Clip") and x.res("Wing Clip")
 			  end },
 			{ id = "raptorstrike", stage = 1, needTarget = true, ab = "Raptor Strike",
 			  test = function(x)
-				if not (x.hostile and x.inMelee and x.ready("Raptor Strike") and x.res("Raptor Strike")) then return false end
+				if not (x.hostile and x.inMelee and (not x.inRanged) and x.ready("Raptor Strike") and x.res("Raptor Strike")) then return false end
 				if IsCurrentSpell("Raptor Strike") then return false end
 				return true
 			  end },
@@ -547,17 +548,6 @@ local function targetHasDebuff(name)
 	return false
 end
 
-local function inMeleeRange()
-	for _, sp in ipairs(MELEE_PROBES) do
-		if st.known[sp] then
-			local r = IsSpellInRange(sp, "target")
-			if r == 1 then return true end
-			if r == 0 then return false end
-		end
-	end
-	return CheckInteractDistance("target", 3) == 1
-end
-
 local function inRangedRange()
 	for _, sp in ipairs(RANGED_PROBES) do
 		if st.known[sp] then
@@ -567,6 +557,22 @@ local function inRangedRange()
 		end
 	end
 	return false
+end
+
+local function inMeleeRange()
+	-- For ranged classes (Hunter), ranged shots have a 5-yd minimum range in 3.3.5a:
+	-- if a ranged probe reports in-range (1), the target is >= 5 yd away and NOT in melee!
+	if #RANGED_PROBES > 0 and inRangedRange() then
+		return false
+	end
+	for _, sp in ipairs(MELEE_PROBES) do
+		if st.known[sp] then
+			local r = IsSpellInRange(sp, "target")
+			if r == 1 then return true end
+			if r == 0 then return false end
+		end
+	end
+	return CheckInteractDistance("target", 3) == 1
 end
 
 local function pctMana(unit)

@@ -186,7 +186,7 @@ _G.IsUsableSpell = function(name)
 	return 1, nil
 end
 _G.IsSpellInRange = function(name) return sim.inRange[name] end
-_G.CheckInteractDistance = function() return 0 end
+_G.CheckInteractDistance = function() return sim.interactDist or 0 end
 _G.IsCurrentSpell = function(name) return sim.currentSpell[name] == true end
 _G.IsAutoRepeatSpell = function(name) return sim.autoRepeat[name] == true end
 _G.GetBindingAction = function(k) return sim.bindings[k] or "" end
@@ -316,10 +316,20 @@ if CLASS_TOKEN == "HUNTER" then
 	fire("START_AUTOREPEAT_SPELL")
 	assert(LoganReadsPC.coach.starsTotal == starsBefore + 1, "START_AUTOREPEAT_SPELL should credit Auto Shot")
 
-	-- Mob closes into melee (<5 yd) -> Raptor Strike
-	sim.inRange = { ["Auto Shot"] = 0, ["Raptor Strike"] = 1 }
+	-- Regression: at 6-9 yd (ranged!), IsSpellInRange("Raptor Strike") is nil in 3.3.5a and
+	-- CheckInteractDistance(target, 3) is 1 (~9.9 yd), while Auto Shot is in range (1).
+	-- Must NOT suggest Raptor Strike while at ranged distance!
+	sim.inRange = { ["Auto Shot"] = 1, ["Raptor Strike"] = nil }
+	sim.interactDist = 1
 	step(0.25)
-	assert(shownSuggestion() == "Raptor Strike", "Expected Raptor Strike in melee, got " .. tostring(shownSuggestion()))
+	assert(shownSuggestion() == nil, "Must NOT suggest Raptor Strike at 6-9yd ranged distance, got " .. tostring(shownSuggestion()))
+
+	-- Mob closes into true melee (<5 yd: Auto Shot out of min range (0), CheckInteractDistance == 1) -> Raptor Strike!
+	sim.inRange = { ["Auto Shot"] = 0, ["Raptor Strike"] = nil }
+	sim.interactDist = 1
+	step(0.25)
+	assert(shownSuggestion() == "Raptor Strike", "Expected Raptor Strike in melee (<5yd), got " .. tostring(shownSuggestion()))
+	sim.interactDist = 0
 
 	-- Queue Raptor Strike -> credits star & clears!
 	starsBefore = LoganReadsPC.coach.starsTotal
