@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 // Pure C++17 per-party tactical context ("blackboard"). Lane E / docs/intel/BLACKBOARD_DESIGN.md.
 //
@@ -394,7 +395,8 @@ inline bool PointInHazard(Snapshot const&, Observation const& obs, HazardObs con
 inline void Build(Observation const& in, Snapshot& out)
 {
     std::uint32_t const keepEpoch = out.epoch;
-    out = Snapshot{};
+    std::memset(static_cast<void*>(&out), 0, sizeof(Snapshot));   // one flat clear instead of a temporary and a copy
+    out.contractVersion = CONTRACT_VERSION;
     out.epoch = keepEpoch;
     out.valid = true;
     out.builtMs = in.nowMs;
