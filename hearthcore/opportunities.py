@@ -789,7 +789,7 @@ class OpportunityCoordinator:
                 if spec is None:
                     conn.execute("ROLLBACK")
                     return {"ok": False, "reason": f"unknown_dungeon:{opp['dungeon_id']}"}
-                if is_protected_owner_group(eligibility.get("shift_group")):
+                if is_protected_owner_group(eligibility.get("shift_group")) and not bool(eligibility.get("enrolled_coop")):
                     conn.execute("ROLLBACK")
                     return {"ok": False, "reason": "protected_core_excluded"}
                 ev = validate_candidate_for_dungeon(
@@ -2160,9 +2160,10 @@ def validate_candidate_for_dungeon(
     equipment, native LFG eligibility, or stale telemetry NEVER passes!
     """
     shift_group = str(comp.get("shift_group") or "").strip().lower()
-    # Hard protected-core override (P2: never auto-admit core-wonky / core-logan even if DB row stale!)
+    # Protected-core default fail-closed: when enrolled_coop is None, core-* groups stay excluded;
+    # when PersonaRegistry explicitly supplies enrolled_coop=True (only settable via owner_override=True), honor it.
     is_protected_core = shift_group in PROTECTED_OWNER_GROUPS
-    eff_enrolled = (not is_protected_core) if enrolled_coop is None else (bool(enrolled_coop) and not is_protected_core)
+    eff_enrolled = (not is_protected_core) if enrolled_coop is None else bool(enrolled_coop)
 
     def _fail(stage: str, reason: str, *, unknown: bool = False, **extra: Any) -> dict[str, Any]:
         return {
@@ -2812,8 +2813,8 @@ def run_shadow_match_snapshot(
                 persona_state = str(comp.get("persona_state") or "active").lower()
                 char_active = True
 
-            # Hard protected-core override (honors sticky core_protected latch even after schedule changes!)
-            if (core_protected and not enrolled_coop) or not enrolled_coop or is_protected_owner_group(shift_group):
+            # Protected-core gate: honors sticky core_protected latch unless explicitly opted in via owner_override=True.
+            if (core_protected and not enrolled_coop) or not enrolled_coop:
                 excluded_core += 1
                 _bump("protected_core_excluded")
                 continue
