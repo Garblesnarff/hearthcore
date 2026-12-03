@@ -118,7 +118,7 @@
     {
       "pr": 215,
       "status": "Ready",
-      "note": "VAL-B fixes in; Atlas strict timestamp mode added by integration-fix 0001; exploratory evidence only until native baseline exists"
+      "note": "tip a4563f9 (CI green, fixes harness failure of 2e5913b); Atlas strict timestamp mode added by integration-fix 0001 (applies cleanly); exploratory evidence only until a native baseline exists"
     },
     {
       "pr": 216,
@@ -127,11 +127,11 @@
     }
   ],
   "evidence": {
-    "python3.13_real_lua5.1": "755 tests OK, 12 skipped (MySQL-gated) before fix 0001; atlas suite 41 OK + parity 2 OK after",
-    "python3.11": "755 tests OK, 12 skipped (before fix 0001)",
+    "python3.13_real_lua5.1": "757 tests OK, 12 skipped (MySQL-gated), incl. parity fix",
+    "python3.11": "757 tests OK, 12 skipped; validate-roster and plan rc=0",
     "mysql8.4": "12 tests OK",
     "native_logic_g++": "182 tests, 180 passed, 0 failures, 2 skipped (DB-gated); no worldserver started",
-    "native_syntax": "stand-in tree, NOT the installed server: -fsyntax-only rc=0 for all 7 changed overlay .cpp and 3 new headers; full ninja -j2 build not run (about 40 min under shared load)",
+    "native_syntax": "stand-in tree, NOT the installed server: -fsyntax-only rc=0 for the 4 key overlay TUs at #215 a4563f9; no ninja run this round",
     "native_full_build": "last full build was the earlier candidate (611/611, 0 errors); not repeated for these tips",
     "gameplay": "NONE"
   },
