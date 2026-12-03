@@ -30,9 +30,10 @@ EVENT_TYPES = (
 # Aggregate-counter capabilities, bits 32+ of the run_start capability mask. Implemented = emitted by the current hooks.
 COUNTER_CAPS = (
     "counter:activity", "counter:nav_yards", "counter:abilities", "counter:damage_healing",
-    "counter:decision_cost", "counter:threat", "counter:lease_outcomes",
+    "counter:decision_cost", "counter:threat", "counter:lease_outcomes", "counter:spell_casts",
 )
-IMPLEMENTED_COUNTER_CAPS = frozenset({"counter:activity", "counter:nav_yards"})
+IMPLEMENTED_COUNTER_CAPS = frozenset({"counter:activity", "counter:nav_yards", "counter:damage_healing",
+                                      "counter:spell_casts"})
 CAPABILITIES = frozenset(EVENT_TYPES) | frozenset(COUNTER_CAPS)
 # Event types with an emitter in the current worldserver hooks (docs/crucible/NATIVE_HOOKS.md).
 IMPLEMENTED_EVENTS = frozenset(EVENT_TYPES) - {"boss_engaged", "craft_failed", "lfg_admitted"}
@@ -56,6 +57,10 @@ GAMEPLAY_METRICS: dict[str, str] = {
     "orders_delivered": "higher",
     "items_equipped": "higher",
     "damage_done": "higher",
+    "pet_damage_done": "report",
+    "damage_taken": "lower",
+    "damage_taken_creature": "report",
+    "spell_casts": "report",
     "healing_done": "higher",
     "resources_spent": "lower",
     "decision_cost_us": "lower",
@@ -237,6 +242,10 @@ def derive_metrics(events: list[dict[str, Any]], counters: dict[tuple[int, str],
     out["nav_distance_yd"] = csum("nav_yards")
     out["damage_done"] = csum("damage_done")
     out["healing_done"] = csum("heal_done")
+    out["pet_damage_done"] = csum("pet_damage_done")
+    out["damage_taken"] = csum("damage_taken")
+    out["damage_taken_creature"] = csum("damage_taken_creature")
+    out["spell_casts"] = csum("spell_casts")
     out["resources_spent"] = csum("copper_spent")
     out["decision_cost_us"] = csum("decision_us")
     attempts = sum(v for (g, k), v in counters.items() if k.startswith("spell:") and k.endswith(":attempt"))

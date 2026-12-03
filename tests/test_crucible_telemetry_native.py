@@ -20,6 +20,8 @@ HARNESS = r'''
 #include "CompanionTelemetryLogic.h"
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
+#include <vector>
 using namespace CompanionTelemetryLogic;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
@@ -150,6 +152,32 @@ int main() {
     CHECK(ValidScenarioId("tank-pull_1.a")); CHECK(!ValidScenarioId("ab")); CHECK(!ValidScenarioId("Bad Id")); CHECK(!ValidScenarioId("x'--"));
     CHECK(ValidMarkLabel("healer_drained")); CHECK(!ValidMarkLabel("a b")); CHECK(!ValidMarkLabel(""));
 
+    // CombatAccumulator: lock-free totals, claimed slots, drain clears, overflow is counted not stored.
+    { CombatAccumulator a;
+      a.Add(11, CombatAccumulator::DamageDone, 100); a.Add(11, CombatAccumulator::DamageDone, 50);
+      a.Add(11, CombatAccumulator::HealDone, 7); a.Add(12, CombatAccumulator::DamageTaken, 3);
+      a.Add(0, CombatAccumulator::DamageDone, 999);                      // guid 0 is never stored
+      auto rows = a.Drain(); uint64_t dd = 0, hd = 0, dt = 0; size_t n = 0;
+      for (auto const& r : rows) { ++n; if (r.guid == 11 && r.field == CombatAccumulator::DamageDone) dd = r.value;
+                                   if (r.guid == 11 && r.field == CombatAccumulator::HealDone) hd = r.value;
+                                   if (r.guid == 12 && r.field == CombatAccumulator::DamageTaken) dt = r.value; }
+      CHECK(dd == 150); CHECK(hd == 7); CHECK(dt == 3); CHECK(n == 3);
+      CHECK(a.Drain().empty());                                          // drain cleared the totals
+      a.Add(11, CombatAccumulator::DamageDone, 5); CHECK(a.Drain().size() == 1);   // slot is still claimed
+      CombatAccumulator full;
+      for (uint32_t g = 1; g <= CombatAccumulator::kSlots; ++g) full.Add(g, CombatAccumulator::SpellCasts, 1);
+      CHECK(full.Dropped() == 0);
+      full.Add(100000, CombatAccumulator::SpellCasts, 1); CHECK(full.Dropped() == 1);
+      a.Reset(); CHECK(a.Drain().empty()); CHECK(a.Dropped() == 0);
+      CHECK(std::string(CombatAccumulator::FieldKey(CombatAccumulator::HealReceived)) == "heal_received");
+      CHECK(std::string(CombatAccumulator::FieldKey(99)).empty()); }
+    // Concurrent adds from several threads lose nothing (the hooks fire on map threads).
+    { CombatAccumulator a; std::vector<std::thread> ts;
+      for (int t = 0; t < 4; ++t) ts.emplace_back([&a]() { for (int i = 0; i < 20000; ++i) a.Add(5 + (i % 3), CombatAccumulator::DamageDone, 2); });
+      for (auto& t : ts) t.join();
+      uint64_t sum = 0; for (auto const& r : a.Drain()) sum += r.value;
+      CHECK(sum == 4ull * 20000ull * 2ull); CHECK(a.Dropped() == 0); }
+
     std::printf("MASK=%llu\n", static_cast<unsigned long long>(ImplementedMask()));
     std::printf("COUNT=%u\n", static_cast<unsigned>(EventType::Count));
     for (unsigned i = 0; i < static_cast<unsigned>(EventType::Count); ++i) std::printf("NAME=%s\n", Name(static_cast<EventType>(i)));
@@ -167,7 +195,7 @@ class NativeTelemetryLogicTests(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         src, exe = Path(cls.tmp.name) / "t.cpp", Path(cls.tmp.name) / "t"
         src.write_text(HARNESS)
-        comp = subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", f"-I{BOT}", str(src), "-o", str(exe)],
+        comp = subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pthread", f"-I{BOT}", str(src), "-o", str(exe)],
                               capture_output=True, text=True)
         cls.compile = comp
         if comp.returncode == 0:

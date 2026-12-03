@@ -18,6 +18,8 @@
 #define PLAYERBOTS_COMPANION_TELEMETRY_LOGIC_H
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -109,9 +111,12 @@ constexpr uint64_t ImplementedMask()
     for (EventType t : implemented)
         m |= (uint64_t(1) << static_cast<unsigned>(t));
     // Counter capabilities start at bit 32; order matches hearthcore.crucible.telemetry.COUNTER_CAPS.
-    // 32 counter:activity (act:<duty>:sel|done|fail|int) and 33 counter:nav_yards are emitted. 34 abilities, 35 damage/healing,
-    // 36 decision cost, 37 threat and 38 lease outcomes have no hook yet: scenarios needing them stay unsupported.
-    m |= (uint64_t(1) << 32) | (uint64_t(1) << 33);
+    // 32 counter:activity (act:<duty>:sel|done|fail|int), 33 counter:nav_yards, 35 counter:damage_healing
+    // (CombatAccumulator: damage_done, pet_damage_done, damage_taken, damage_taken_creature, heal_done,
+    // heal_received) and 39 counter:spell_casts (cast starts only) are emitted. 34 abilities (attempt/ok/fail),
+    // 36 decision cost, 37 threat table and 38 lease outcomes have no native counter: lease outcomes already exist as
+    // a log channel (hearthcore.crucible.logchannel); the others stay unsupported.
+    m |= (uint64_t(1) << 32) | (uint64_t(1) << 33) | (uint64_t(1) << 35) | (uint64_t(1) << 39);
     return m;
 }
 
@@ -610,6 +615,116 @@ inline std::string BuildCounterUpsert(std::vector<CounterSet::Row> const& rows, 
     sql += " AS new_row ON DUPLICATE KEY UPDATE `companion_telemetry_counters`.`value` = `companion_telemetry_counters`.`value` + new_row.`value`";
     return sql;
 }
+
+// Lock-free per-companion combat totals for hooks that fire on map threads (damage, heal, spell cast). A fixed
+// open-addressing table of kSlots entries: no allocation, no lock, no SQL on the hot path. A guid that finds no free
+// slot is counted in Dropped() and not stored. Drain() runs on the world thread at the poll interval and moves the
+// totals into the bounded CounterSet, so the SQL volume is the same as for any other counter.
+class CombatAccumulator
+{
+public:
+    static constexpr size_t kSlots = 128;
+    enum Field : unsigned
+    {
+        DamageDone = 0,     // player's own damage (spells, melee, DoT ticks) as reported to UnitScript::OnDamage
+        PetDamageDone,      // damage by the player's pet or guardian, credited to the owner
+        DamageTaken,        // damage taken from any source
+        DamageTakenCreature,  // the part of DamageTaken that came from a creature
+        HealDone,           // effective healing (UnitScript::OnHeal gain; overheal is not visible there)
+        HealReceived,
+        SpellCasts,         // spell cast starts (PlayerScript::OnPlayerSpellCast); NOT success or failure
+        FieldCount
+    };
+
+    static char const* FieldKey(unsigned f)
+    {
+        static char const* const keys[FieldCount] = {"damage_done", "pet_damage_done", "damage_taken",
+                                                     "damage_taken_creature", "heal_done", "heal_received",
+                                                     "spell_casts"};
+        return f < FieldCount ? keys[f] : "";
+    }
+
+    void Add(uint32_t guid, Field f, uint64_t amount)
+    {
+        if (guid == 0 || f >= FieldCount)
+            return;
+        Slot* s = Find(guid);
+        if (!s)
+        {
+            _dropped.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        s->v[f].fetch_add(amount, std::memory_order_relaxed);
+    }
+
+    struct Row
+    {
+        uint32_t guid;
+        Field field;
+        uint64_t value;
+    };
+
+    // Returns and clears every non-zero total. Slots stay claimed, so a guid keeps its slot for the run.
+    std::vector<Row> Drain()
+    {
+        std::vector<Row> out;
+        for (Slot& s : _slots)
+        {
+            uint32_t const g = s.guid.load(std::memory_order_acquire);
+            if (!g)
+                continue;
+            for (unsigned f = 0; f < FieldCount; ++f)
+            {
+                uint64_t const v = s.v[f].exchange(0, std::memory_order_relaxed);
+                if (v)
+                    out.push_back(Row{g, static_cast<Field>(f), v});
+            }
+        }
+        return out;
+    }
+
+    uint64_t Dropped() const { return _dropped.load(std::memory_order_relaxed); }
+
+    void Reset()
+    {
+        for (Slot& s : _slots)
+        {
+            for (auto& a : s.v)
+                a.store(0, std::memory_order_relaxed);
+            s.guid.store(0, std::memory_order_release);
+        }
+        _dropped.store(0, std::memory_order_relaxed);
+    }
+
+private:
+    struct Slot
+    {
+        std::atomic<uint32_t> guid{0};
+        std::array<std::atomic<uint64_t>, FieldCount> v{};
+    };
+
+    Slot* Find(uint32_t guid)
+    {
+        size_t const start = (static_cast<size_t>(guid) * 2654435761u) % kSlots;
+        for (size_t i = 0; i < kSlots; ++i)
+        {
+            Slot& s = _slots[(start + i) % kSlots];
+            uint32_t cur = s.guid.load(std::memory_order_acquire);
+            if (cur == guid)
+                return &s;
+            if (cur == 0)
+            {
+                uint32_t expected = 0;
+                if (s.guid.compare_exchange_strong(expected, guid, std::memory_order_acq_rel) || expected == guid)
+                    return &s;
+            }
+        }
+        return nullptr;
+    }
+
+    std::array<Slot, kSlots> _slots;
+    std::atomic<uint64_t> _dropped{0};
+};
 
 }  // namespace CompanionTelemetryLogic
 

@@ -12,6 +12,8 @@
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "Spell.h"
+#include "SpellInfo.h"
 #include "Unit.h"
 
 #include <atomic>
@@ -34,6 +36,7 @@ std::mutex gMutex;  // guards gBuffer, gCounters, gScenario, gAttempt, gLastFlus
 CT::Buffer gBuffer;
 CT::CounterSet gCounters;
 CT::EdgeTracker gReady;
+CT::CombatAccumulator gAccum;  // lock-free; map threads add, the world thread drains in Poll()
 std::string gScenario;
 uint32 gAttempt = 0;
 uint64 gLastFlushMs = 0;
@@ -131,8 +134,39 @@ uint64 EquipHash(Player* p)
     return h;
 }
 
+// Companion low guid for a unit that is a companion player, or the owner of a companion's pet/guardian/totem.
+uint32 CompanionLowGuid(Unit* u, bool* viaOwner)
+{
+    if (viaOwner)
+        *viaOwner = false;
+    if (!u)
+        return 0;
+    Player* p = u->ToPlayer();
+    if (!p)
+    {
+        Unit* owner = u->GetOwner();
+        p = owner ? owner->ToPlayer() : nullptr;
+        if (viaOwner)
+            *viaOwner = p != nullptr;
+    }
+    if (!p || !sCompanionBotMgr.IsCompanion(p))
+        return 0;
+    return p->GetGUID().GetCounter();
+}
+
+void DrainAccumulator()
+{
+    std::vector<CT::CombatAccumulator::Row> const rows = gAccum.Drain();
+    if (rows.empty())
+        return;
+    std::lock_guard<std::mutex> lock(gMutex);
+    for (auto const& r : rows)
+        gCounters.Add(r.guid, CT::CombatAccumulator::FieldKey(r.field), static_cast<int64>(r.value));
+}
+
 void Poll()
 {
+    DrainAccumulator();
     std::unordered_set<uint32> seen;
     HashMapHolder<Player>::MapType const& players = ObjectAccessor::GetPlayers();  // same pattern as live_positions
     bool const baseline = gSnap.empty();  // first poll of a run: logins here were already online
@@ -340,6 +374,44 @@ void OnLifeEvent(uint32 lowGuid, std::string const& type, std::string const& sum
         Push(t, lowGuid, 0, 0, 0, zoneId, 0, "");
 }
 
+void OnDamage(Unit* attacker, Unit* victim, uint32 damage)
+{
+    if (!Active() || !damage)
+        return;
+    bool pet = false;
+    if (uint32 const a = CompanionLowGuid(attacker, &pet))
+        gAccum.Add(a, pet ? CT::CombatAccumulator::PetDamageDone : CT::CombatAccumulator::DamageDone, damage);
+    if (uint32 const v = CompanionLowGuid(victim, nullptr))
+    {
+        gAccum.Add(v, CT::CombatAccumulator::DamageTaken, damage);
+        if (attacker && attacker->GetTypeId() == TYPEID_UNIT && !attacker->GetOwner())
+            gAccum.Add(v, CT::CombatAccumulator::DamageTakenCreature, damage);
+    }
+}
+
+void OnHeal(Unit* healer, Unit* receiver, uint32 gain)
+{
+    if (!Active() || !gain)
+        return;
+    if (uint32 const h = CompanionLowGuid(healer, nullptr))
+        gAccum.Add(h, CT::CombatAccumulator::HealDone, gain);
+    if (uint32 const r = CompanionLowGuid(receiver, nullptr))
+        gAccum.Add(r, CT::CombatAccumulator::HealReceived, gain);
+}
+
+void OnSpellCast(Player* caster, Spell* spell)
+{
+    if (!Active() || !caster || !spell || !sCompanionBotMgr.IsCompanion(caster))
+        return;
+    SpellInfo const* info = spell->GetSpellInfo();
+    if (!info)
+        return;
+    uint32 const guid = caster->GetGUID().GetCounter();
+    gAccum.Add(guid, CT::CombatAccumulator::SpellCasts, 1);
+    std::lock_guard<std::mutex> lock(gMutex);
+    gCounters.Add(guid, CT::SpellKey(info->Id, "cast"));   // per-spell cast starts; bounded by the counter key cap
+}
+
 void OnAbility(uint32 lowGuid, uint32 spellId, uint8 outcome, char const* reason)
 {
     if (!Active())
@@ -385,6 +457,7 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
             gCounters.SetMaxKeys(gCfg.maxCounterKeys);
             gReady.Clear();
             gTankTarget.clear();
+            gAccum.Reset();
             gScenario = a[1];
             gAttempt = attempt;
             gLastFlushMs = NowMs();
@@ -416,6 +489,7 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
         std::lock_guard<std::mutex> lock(gMutex);
         st = gBuffer.GetStats();
         // Integrity counters let the exporter prove that nothing was silently lost.
+        gCounters.Add(0, "_accum_dropped", static_cast<int64>(gAccum.Dropped()));
         gCounters.Add(0, "_emitted", static_cast<int64>(st.emitted));
         gCounters.Add(0, "_deduped", static_cast<int64>(st.deduped));
         gCounters.Add(0, "_rate_limited", static_cast<int64>(st.rateLimited));
