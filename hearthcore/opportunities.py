@@ -1979,7 +1979,13 @@ def _read_shadow_db_context_readonly(db_path: Path, *, now_ts: int) -> dict[str,
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
 
         if "paused_characters" in tables:
-            for r in conn.execute("SELECT character_id FROM paused_characters WHERE paused = 1").fetchall():
+            pc_cols = {r[1] for r in conn.execute("PRAGMA table_info(paused_characters)").fetchall()}
+            pc_sql = (
+                "SELECT character_id FROM paused_characters WHERE paused = 1"
+                if "paused" in pc_cols
+                else "SELECT character_id FROM paused_characters"
+            )
+            for r in conn.execute(pc_sql).fetchall():
                 out["paused_slugs"].add(str(r["character_id"]).strip().lower())
 
         if "opportunities" in tables and "opportunity_interests" in tables:
