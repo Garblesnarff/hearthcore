@@ -203,7 +203,7 @@ def load_experiment_full(path: str):
             slow_blob = _read_bytes(rp(r["slowlog"]))
             blobs.append(slow_blob)
             slow_lines = slow_blob.decode("utf-8", "replace").splitlines(keepends=True)
-            slow = parse_slowlog(slow_lines)
+            slow = parse_slowlog(slow_lines, require_timestamp=True)
         presence = None
         if r.get("presence"):
             pblob = _read_bytes(rp(r["presence"]))
