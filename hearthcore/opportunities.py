@@ -2222,7 +2222,10 @@ def validate_candidate_for_dungeon(
     native_lfg_elig = (live_telem or {}).get("native_lfg_eligible")
     native_lfg_lock = str((live_telem or {}).get("native_lfg_lock_reason") or "")
     ll_state = comp.get("level_lead_state") if isinstance(comp.get("level_lead_state"), dict) else {}
-    level_lead_blocked = bool(ll_state.get("at_level_cap")) or (comp.get("xp_eligible") is False)
+    allow_xp_capped = (os.getenv("HEARTHCORE_COOP_ALLOW_XP_CAPPED") or "0").strip().lower() in ("1", "true", "yes", "on")
+    level_lead_blocked = (not allow_xp_capped) and (
+        bool(ll_state.get("at_level_cap")) or (comp.get("xp_eligible") is False)
+    )
 
     # Stage 1: Hard legal/capability/policy eligibility (independent of transient combat/group/dead/gear/shift)
     elig_ok, elig_reason = check_character_eligibility(
@@ -2261,12 +2264,14 @@ def validate_candidate_for_dungeon(
     in_group_raw = comp.get("in_group")
     in_lfg_raw = (live_telem or {}).get("in_lfg_queue")
 
+    rdf_teleport_mode = (os.getenv("HEARTHCORE_COOP_RDF_TELEPORT") or "0").strip().lower() in ("1", "true", "yes", "on")
     travel_prep = estimate_travel_and_prep_minutes(
         spec,
         current_map_id=comp.get("map_id"),
         current_zone_id=comp.get("zone_id"),
         equipped=equipped,
         is_dead=is_dead_raw,
+        via_rdf=rdf_teleport_mode and bool(getattr(spec, "lfg_dungeon_id", 0)),
     )
 
     if comp.get("available_minutes") is not None:

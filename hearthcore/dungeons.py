@@ -690,8 +690,14 @@ def estimate_travel_and_prep_minutes(
     current_zone_id: int | None = None,
     equipped: dict[str, Any] | None = None,
     is_dead: bool | None = False,
+    via_rdf: bool = False,
 ) -> dict[str, Any]:
-    """Compute realistic travel + prep time and concrete prep blockers (Issue #14)."""
+    """Compute realistic travel + prep time and concrete prep blockers (Issue #14).
+
+    When `via_rdf=True` and the dungeon has a valid `lfg_dungeon_id`, native RDF teleports
+    the party directly into the instance (0 overland travel time; only exiting another instance
+    adds brief prep overhead).
+    """
     travel_min = int(dungeon.travel_minutes)
     prep_min = 0
     prep_needs: list[str] = []
@@ -709,6 +715,11 @@ def estimate_travel_and_prep_minutes(
 
     if already_inside:
         travel_min = 0
+    elif via_rdf and int(getattr(dungeon, "lfg_dungeon_id", 0) or 0) > 0:
+        travel_min = 0
+        if current_map_id is not None and int(current_map_id) not in OVERLAND_MAPS:
+            travel_min = 5
+            prep_needs.append("leave_current_instance")
     elif not entrance_known:
         travel_min = max(travel_min + 15, 25)  # conservative: assume the long trip
         prep_needs.append("entrance_unknown")
