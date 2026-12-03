@@ -949,7 +949,13 @@ def evaluate_live_role_capability(
         if cls_name == "druid":
             if not (bool(known_spells & {5487, 9634}) and (6795 in known_spells)):
                 return False, False, "missing_druid_tank_spells"
-            if talent_spells is not None and not (talent_spells & DRUID_THICK_HIDE_TALENTS) and active_spec not in TANK_SPECS:
+            native_tank_ok = (native_mask is not None) and bool(native_mask & LFG_ROLE_TANK)
+            if (
+                talent_spells is not None
+                and not (talent_spells & DRUID_THICK_HIDE_TALENTS)
+                and active_spec not in TANK_SPECS
+                and not native_tank_ok
+            ):
                 return False, False, "missing_druid_tank_talents"
         elif cls_name == "paladin":
             # Righteous Fury (25780) is required for Paladin tanking (never tank at Lv<16 without threat tools!)
