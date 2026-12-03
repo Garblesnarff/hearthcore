@@ -418,9 +418,15 @@ inline void Build(Observation const& in, Snapshot& out)
     MemberObs const* M = in.members.data();
     EnemyObs const* E = in.enemies.data();
 
+    // Dense array of the ids of living enemies: lookups scan 4 byte entries instead of strided EnemyObs records.
+    std::array<std::uint32_t, MAX_ENEMIES> aliveIds{};
+    std::size_t nalive = 0;
+    for (std::size_t i = 0; i < ne; ++i)
+        if (E[i].alive)
+            aliveIds[nalive++] = E[i].id;
     auto enemyAlive = [&](std::uint32_t id) {
-        for (std::size_t i = 0; i < ne; ++i)
-            if (E[i].id == id && E[i].alive)
+        for (std::size_t i = 0; i < nalive; ++i)
+            if (aliveIds[i] == id)
                 return true;
         return false;
     };
