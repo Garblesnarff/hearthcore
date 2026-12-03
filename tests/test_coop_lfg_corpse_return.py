@@ -72,11 +72,28 @@ static void TestGhostReturnDecisions()
     assert(DecideCoopLfgGhostReturn({true, true, true, false, false, false, 0, 0, 36, kCorpseRunDelaySec}) == GhostReturnDecision::REVIVE_AND_TELEPORT_LFG);
 }
 
+static void TestOrphanedCrossMapGhostRecovery()
+{
+    // Non-companion, non-ghost, or no corpse -> NOT_APPLICABLE
+    assert(DecideOrphanedCrossMapGhostRecovery({false, true, true, false, 0, 36, 30}) == OrphanedGhostDecision::NOT_APPLICABLE);
+    assert(DecideOrphanedCrossMapGhostRecovery({true, false, true, false, 0, 36, 30}) == OrphanedGhostDecision::NOT_APPLICABLE);
+    assert(DecideOrphanedCrossMapGhostRecovery({true, true, false, false, 0, 36, 30}) == OrphanedGhostDecision::NOT_APPLICABLE);
+    // Still in a group (player-formed or LFG) -> NOT_APPLICABLE (never hijacks active group corpse runs)
+    assert(DecideOrphanedCrossMapGhostRecovery({true, true, true, true, 0, 36, 30}) == OrphanedGhostDecision::NOT_APPLICABLE);
+    // Same map -> normal corpse run
+    assert(DecideOrphanedCrossMapGhostRecovery({true, true, true, false, 0, 0, 30}) == OrphanedGhostDecision::NOT_APPLICABLE);
+    // Ungrouped companion ghost on map 0 with orphaned corpse on map 36: wait 20s then revive in place
+    assert(DecideOrphanedCrossMapGhostRecovery({true, true, true, false, 0, 36, 0}) == OrphanedGhostDecision::WAIT_GRACE);
+    assert(DecideOrphanedCrossMapGhostRecovery({true, true, true, false, 0, 36, kCorpseRunDelaySec - 1}) == OrphanedGhostDecision::WAIT_GRACE);
+    assert(DecideOrphanedCrossMapGhostRecovery({true, true, true, false, 0, 36, kCorpseRunDelaySec}) == OrphanedGhostDecision::REVIVE_IN_PLACE);
+}
+
 int main()
 {
     TestBoundedWaitSampleResetsAfterRezGap();
     TestReleaseDecisions();
     TestGhostReturnDecisions();
+    TestOrphanedCrossMapGhostRecovery();
     std::cout << "COOP_LFG_CORPSE_TESTS_PASS\n";
     return 0;
 }

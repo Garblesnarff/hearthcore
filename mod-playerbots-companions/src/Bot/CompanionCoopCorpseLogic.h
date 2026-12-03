@@ -123,6 +123,37 @@ inline GhostReturnDecision DecideCoopLfgGhostReturn(GhostReturnInput const& in)
     return GhostReturnDecision::REVIVE_AND_TELEPORT_LFG;
 }
 
+enum class OrphanedGhostDecision : std::uint8_t
+{
+    NOT_APPLICABLE = 0,
+    WAIT_GRACE = 1,
+    REVIVE_IN_PLACE = 2,
+};
+
+struct OrphanedGhostInput
+{
+    bool isCompanion = false;
+    bool isGhost = false;
+    bool hasCorpse = false;
+    bool inAnyGroup = false;           // true if still in a player/LFG group (normal group/LFG recovery handles it)
+    std::uint32_t botMapId = 0;
+    std::uint32_t corpseMapId = 0;
+    std::int64_t ghostSeconds = 0;
+};
+
+// Recovers an ungrouped companion ghost whose corpse is stranded on another map (e.g. a disbanded or
+// reset dungeon instance) where Player::GetCorpse() returns nullptr forever.
+inline OrphanedGhostDecision DecideOrphanedCrossMapGhostRecovery(OrphanedGhostInput const& in)
+{
+    if (!in.isCompanion || !in.isGhost || !in.hasCorpse || in.inAnyGroup)
+        return OrphanedGhostDecision::NOT_APPLICABLE;
+    if (in.botMapId == in.corpseMapId)
+        return OrphanedGhostDecision::NOT_APPLICABLE;
+    if (in.ghostSeconds < kCorpseRunDelaySec)
+        return OrphanedGhostDecision::WAIT_GRACE;
+    return OrphanedGhostDecision::REVIVE_IN_PLACE;
+}
+
 }   // namespace CompanionCoopCorpse
 
 #endif
