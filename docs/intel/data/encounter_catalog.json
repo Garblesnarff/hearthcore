@@ -1,0 +1,2609 @@
+{
+  "hearthcore_dungeons": [
+    {
+      "difficulty": 0,
+      "dungeon_id": "stockade_n",
+      "map_id": 34,
+      "name": "The Stockade",
+      "raid_stage_min": 0,
+      "recommended": [
+        22,
+        30
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "deadmines_n",
+      "map_id": 36,
+      "name": "The Deadmines",
+      "raid_stage_min": 0,
+      "recommended": [
+        17,
+        24
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "wailing_caverns_n",
+      "map_id": 43,
+      "name": "Wailing Caverns",
+      "raid_stage_min": 0,
+      "recommended": [
+        17,
+        20
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "ragefire_chasm_n",
+      "map_id": 389,
+      "name": "Ragefire Chasm",
+      "raid_stage_min": 0,
+      "recommended": [
+        15,
+        16
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "sfk_n",
+      "map_id": 33,
+      "name": "Shadowfang Keep",
+      "raid_stage_min": 0,
+      "recommended": [
+        18,
+        21
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "bfd_n",
+      "map_id": 48,
+      "name": "Blackfathom Deeps",
+      "raid_stage_min": 0,
+      "recommended": [
+        21,
+        24
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "razorfen_kraul_n",
+      "map_id": 47,
+      "name": "Razorfen Kraul",
+      "raid_stage_min": 0,
+      "recommended": [
+        24,
+        27
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "gnomeregan_n",
+      "map_id": 90,
+      "name": "Gnomeregan",
+      "raid_stage_min": 0,
+      "recommended": [
+        25,
+        28
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "scarlet_monastery_graveyard_n",
+      "map_id": 189,
+      "name": "Scarlet Monastery - Graveyard",
+      "raid_stage_min": 0,
+      "recommended": [
+        29,
+        32
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "scarlet_monastery_library_n",
+      "map_id": 189,
+      "name": "Scarlet Monastery - Library",
+      "raid_stage_min": 0,
+      "recommended": [
+        32,
+        35
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "razorfen_downs_n",
+      "map_id": 129,
+      "name": "Razorfen Downs",
+      "raid_stage_min": 0,
+      "recommended": [
+        34,
+        37
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "scarlet_monastery_armory_n",
+      "map_id": 189,
+      "name": "Scarlet Monastery - Armory",
+      "raid_stage_min": 0,
+      "recommended": [
+        34,
+        37
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "uldaman_n",
+      "map_id": 70,
+      "name": "Uldaman",
+      "raid_stage_min": 0,
+      "recommended": [
+        37,
+        40
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "scarlet_monastery_cathedral_n",
+      "map_id": 189,
+      "name": "Scarlet Monastery - Cathedral",
+      "raid_stage_min": 0,
+      "recommended": [
+        37,
+        40
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "maraudon_purple_crystals_n",
+      "map_id": 349,
+      "name": "Maraudon - Purple Crystals",
+      "raid_stage_min": 0,
+      "recommended": [
+        41,
+        44
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "zulfarrak_n",
+      "map_id": 209,
+      "name": "Zul'Farrak",
+      "raid_stage_min": 0,
+      "recommended": [
+        43,
+        46
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "maraudon_orange_crystals_n",
+      "map_id": 349,
+      "name": "Maraudon - Orange Crystals",
+      "raid_stage_min": 0,
+      "recommended": [
+        43,
+        46
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "maraudon_pristine_waters_n",
+      "map_id": 349,
+      "name": "Maraudon - Pristine Waters",
+      "raid_stage_min": 0,
+      "recommended": [
+        45,
+        48
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "sunken_temple_n",
+      "map_id": 109,
+      "name": "Sunken Temple",
+      "raid_stage_min": 0,
+      "recommended": [
+        47,
+        50
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "blackrock_depths_prison_n",
+      "map_id": 230,
+      "name": "Blackrock Depths - Prison",
+      "raid_stage_min": 0,
+      "recommended": [
+        49,
+        52
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "blackrock_depths_upper_city_n",
+      "map_id": 230,
+      "name": "Blackrock Depths - Upper City",
+      "raid_stage_min": 0,
+      "recommended": [
+        53,
+        56
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "dire_maul_east_n",
+      "map_id": 429,
+      "name": "Dire Maul - East",
+      "raid_stage_min": 0,
+      "recommended": [
+        55,
+        58
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "scholomance_n",
+      "map_id": 289,
+      "name": "Scholomance",
+      "raid_stage_min": 0,
+      "recommended": [
+        55,
+        65
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "lower_blackrock_spire_n",
+      "map_id": 229,
+      "name": "Lower Blackrock Spire",
+      "raid_stage_min": 0,
+      "recommended": [
+        57,
+        58
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "dire_maul_west_n",
+      "map_id": 429,
+      "name": "Dire Maul - West",
+      "raid_stage_min": 0,
+      "recommended": [
+        58,
+        58
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "dire_maul_north_n",
+      "map_id": 429,
+      "name": "Dire Maul - North",
+      "raid_stage_min": 0,
+      "recommended": [
+        55,
+        65
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "stratholme_main_gate_n",
+      "map_id": 329,
+      "name": "Stratholme - Main Gate",
+      "raid_stage_min": 0,
+      "recommended": [
+        55,
+        65
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "stratholme_service_entrance_n",
+      "map_id": 329,
+      "name": "Stratholme - Service Entrance",
+      "raid_stage_min": 0,
+      "recommended": [
+        55,
+        65
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "hellfire_ramparts_n",
+      "map_id": 543,
+      "name": "Hellfire Ramparts",
+      "raid_stage_min": 1,
+      "recommended": [
+        59,
+        62
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-ramp"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "blood_furnace_n",
+      "map_id": 542,
+      "name": "Blood Furnace",
+      "raid_stage_min": 1,
+      "recommended": [
+        61,
+        63
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "slave_pens_n",
+      "map_id": 547,
+      "name": "Slave Pens",
+      "raid_stage_min": 1,
+      "recommended": [
+        62,
+        64
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "underbog_n",
+      "map_id": 546,
+      "name": "Underbog",
+      "raid_stage_min": 1,
+      "recommended": [
+        63,
+        65
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-ub"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "mana_tombs_n",
+      "map_id": 557,
+      "name": "Mana-Tombs",
+      "raid_stage_min": 1,
+      "recommended": [
+        64,
+        66
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "auchenai_crypts_n",
+      "map_id": 558,
+      "name": "Auchenai Crypts",
+      "raid_stage_min": 1,
+      "recommended": [
+        65,
+        67
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-ac"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "escape_from_durnholde_n",
+      "map_id": 560,
+      "name": "The Escape From Durnholde",
+      "raid_stage_min": 1,
+      "recommended": [
+        66,
+        68
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "sethekk_halls_n",
+      "map_id": 556,
+      "name": "Sethekk Halls",
+      "raid_stage_min": 1,
+      "recommended": [
+        67,
+        68
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-seth"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "shattered_halls_n",
+      "map_id": 540,
+      "name": "Shattered Halls",
+      "raid_stage_min": 1,
+      "recommended": [
+        67,
+        75
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "steamvault_n",
+      "map_id": 545,
+      "name": "The Steamvault",
+      "raid_stage_min": 1,
+      "recommended": [
+        67,
+        75
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "shadow_labyrinth_n",
+      "map_id": 555,
+      "name": "Shadow Labyrinth",
+      "raid_stage_min": 1,
+      "recommended": [
+        67,
+        75
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "mechanar_n",
+      "map_id": 554,
+      "name": "The Mechanar",
+      "raid_stage_min": 1,
+      "recommended": [
+        67,
+        75
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-mech"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "botanica_n",
+      "map_id": 553,
+      "name": "The Botanica",
+      "raid_stage_min": 1,
+      "recommended": [
+        67,
+        75
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "black_morass_n",
+      "map_id": 269,
+      "name": "The Black Morass",
+      "raid_stage_min": 1,
+      "recommended": [
+        68,
+        75
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "arcatraz_n",
+      "map_id": 552,
+      "name": "The Arcatraz",
+      "raid_stage_min": 1,
+      "recommended": [
+        68,
+        75
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "magisters_terrace_n",
+      "map_id": 585,
+      "name": "Magisters' Terrace",
+      "raid_stage_min": 1,
+      "recommended": [
+        68,
+        75
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-mgt"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "auchenai_crypts_h",
+      "map_id": 558,
+      "name": "Auchenai Crypts (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-ac"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "mana_tombs_h",
+      "map_id": 557,
+      "name": "Mana-Tombs (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "sethekk_halls_h",
+      "map_id": 556,
+      "name": "Sethekk Halls (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-seth"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "shadow_labyrinth_h",
+      "map_id": 555,
+      "name": "Shadow Labyrinth (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "black_morass_h",
+      "map_id": 269,
+      "name": "The Black Morass (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "escape_from_durnholde_h",
+      "map_id": 560,
+      "name": "The Escape From Durnholde (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "slave_pens_h",
+      "map_id": 547,
+      "name": "Slave Pens (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "steamvault_h",
+      "map_id": 545,
+      "name": "The Steamvault (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "underbog_h",
+      "map_id": 546,
+      "name": "Underbog (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-ub"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "blood_furnace_h",
+      "map_id": 542,
+      "name": "Blood Furnace (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "hellfire_ramparts_h",
+      "map_id": 543,
+      "name": "Hellfire Ramparts (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-ramp"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "shattered_halls_h",
+      "map_id": 540,
+      "name": "Shattered Halls (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "arcatraz_h",
+      "map_id": 552,
+      "name": "The Arcatraz (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "botanica_h",
+      "map_id": 553,
+      "name": "The Botanica (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "mechanar_h",
+      "map_id": 554,
+      "name": "The Mechanar (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-mech"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "magisters_terrace_h",
+      "map_id": 585,
+      "name": "Magisters' Terrace (Heroic)",
+      "raid_stage_min": 1,
+      "recommended": [
+        70,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": "tbc-mgt"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "utgarde_keep_n",
+      "map_id": 574,
+      "name": "Utgarde Keep",
+      "raid_stage_min": 2,
+      "recommended": [
+        69,
+        72
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-uk"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "nexus_n",
+      "map_id": 576,
+      "name": "The Nexus",
+      "raid_stage_min": 2,
+      "recommended": [
+        71,
+        73
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-nex"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "azjol_nerub_n",
+      "map_id": 601,
+      "name": "Azjol-Nerub",
+      "raid_stage_min": 2,
+      "recommended": [
+        72,
+        74
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-an"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "ahnkahet_the_old_kingdom_n",
+      "map_id": 619,
+      "name": "Ahn'kahet: The Old Kingdom",
+      "raid_stage_min": 2,
+      "recommended": [
+        73,
+        75
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-ok"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "draktharon_keep_n",
+      "map_id": 600,
+      "name": "Drak'Tharon Keep",
+      "raid_stage_min": 2,
+      "recommended": [
+        74,
+        76
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-dtk"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "violet_hold_n",
+      "map_id": 608,
+      "name": "Violet Hold",
+      "raid_stage_min": 2,
+      "recommended": [
+        75,
+        77
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-vh"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "gundrak_n",
+      "map_id": 604,
+      "name": "Gundrak",
+      "raid_stage_min": 2,
+      "recommended": [
+        76,
+        78
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-gd"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "halls_of_stone_n",
+      "map_id": 599,
+      "name": "Halls of Stone",
+      "raid_stage_min": 2,
+      "recommended": [
+        77,
+        79
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-hos"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "utgarde_pinnacle_n",
+      "map_id": 575,
+      "name": "Utgarde Pinnacle",
+      "raid_stage_min": 2,
+      "recommended": [
+        79,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-up"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "oculus_n",
+      "map_id": 578,
+      "name": "The Oculus",
+      "raid_stage_min": 2,
+      "recommended": [
+        79,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-occ"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "halls_of_lightning_n",
+      "map_id": 602,
+      "name": "Halls of Lightning",
+      "raid_stage_min": 2,
+      "recommended": [
+        79,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-hol"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "culling_of_stratholme_n",
+      "map_id": 595,
+      "name": "The Culling of Stratholme",
+      "raid_stage_min": 2,
+      "recommended": [
+        79,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-cos"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "trial_of_the_champion_n",
+      "map_id": 650,
+      "name": "Trial of the Champion",
+      "raid_stage_min": 2,
+      "recommended": [
+        79,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-toc"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "forge_of_souls_n",
+      "map_id": 632,
+      "name": "The Forge of Souls",
+      "raid_stage_min": 2,
+      "recommended": [
+        79,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-fos"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "pit_of_saron_n",
+      "map_id": 658,
+      "name": "Pit of Saron",
+      "raid_stage_min": 2,
+      "recommended": [
+        79,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-pos"
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "halls_of_reflection_n",
+      "map_id": 668,
+      "name": "Halls of Reflection",
+      "raid_stage_min": 2,
+      "recommended": [
+        79,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "utgarde_pinnacle_h",
+      "map_id": 575,
+      "name": "Utgarde Pinnacle (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-up"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "culling_of_stratholme_h",
+      "map_id": 595,
+      "name": "The Culling of Stratholme (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-cos"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "oculus_h",
+      "map_id": 578,
+      "name": "The Oculus (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-occ"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "halls_of_lightning_h",
+      "map_id": 602,
+      "name": "Halls of Lightning (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-hol"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "halls_of_stone_h",
+      "map_id": 599,
+      "name": "Halls of Stone (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-hos"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "draktharon_keep_h",
+      "map_id": 600,
+      "name": "Drak'Tharon Keep (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-dtk"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "gundrak_h",
+      "map_id": 604,
+      "name": "Gundrak (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-gd"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "ahnkahet_the_old_kingdom_h",
+      "map_id": 619,
+      "name": "Ahn'kahet: The Old Kingdom (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-ok"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "violet_hold_h",
+      "map_id": 608,
+      "name": "Violet Hold (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-vh"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "nexus_h",
+      "map_id": 576,
+      "name": "The Nexus (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-nex"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "azjol_nerub_h",
+      "map_id": 601,
+      "name": "Azjol-Nerub (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-an"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "utgarde_keep_h",
+      "map_id": 574,
+      "name": "Utgarde Keep (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-uk"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "trial_of_the_champion_h",
+      "map_id": 650,
+      "name": "Trial of the Champion (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-toc"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "forge_of_souls_h",
+      "map_id": 632,
+      "name": "The Forge of Souls (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-fos"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "pit_of_saron_h",
+      "map_id": 658,
+      "name": "Pit of Saron (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": "wotlk-pos"
+    },
+    {
+      "difficulty": 1,
+      "dungeon_id": "halls_of_reflection_h",
+      "map_id": 668,
+      "name": "Halls of Reflection (Heroic)",
+      "raid_stage_min": 2,
+      "recommended": [
+        80,
+        80
+      ],
+      "supported": true,
+      "upstream_strategy": null
+    },
+    {
+      "difficulty": 0,
+      "dungeon_id": "molten_core_r",
+      "map_id": 409,
+      "name": "Molten Core",
+      "raid_stage_min": 0,
+      "recommended": [
+        60,
+        60
+      ],
+      "supported": false,
+      "upstream_strategy": "moltencore"
+    }
+  ],
+  "hearthcore_supported_with_upstream_strategy": [
+    "Ahn'kahet: The Old Kingdom",
+    "Ahn'kahet: The Old Kingdom (Heroic)",
+    "Auchenai Crypts",
+    "Auchenai Crypts (Heroic)",
+    "Azjol-Nerub",
+    "Azjol-Nerub (Heroic)",
+    "Drak'Tharon Keep",
+    "Drak'Tharon Keep (Heroic)",
+    "Gundrak",
+    "Gundrak (Heroic)",
+    "Halls of Lightning",
+    "Halls of Lightning (Heroic)",
+    "Halls of Stone",
+    "Halls of Stone (Heroic)",
+    "Hellfire Ramparts",
+    "Hellfire Ramparts (Heroic)",
+    "Magisters' Terrace",
+    "Magisters' Terrace (Heroic)",
+    "Pit of Saron",
+    "Pit of Saron (Heroic)",
+    "Sethekk Halls",
+    "Sethekk Halls (Heroic)",
+    "The Culling of Stratholme",
+    "The Culling of Stratholme (Heroic)",
+    "The Forge of Souls",
+    "The Forge of Souls (Heroic)",
+    "The Mechanar",
+    "The Mechanar (Heroic)",
+    "The Nexus",
+    "The Nexus (Heroic)",
+    "The Oculus",
+    "The Oculus (Heroic)",
+    "Trial of the Champion",
+    "Trial of the Champion (Heroic)",
+    "Underbog",
+    "Underbog (Heroic)",
+    "Utgarde Keep",
+    "Utgarde Keep (Heroic)",
+    "Utgarde Pinnacle",
+    "Utgarde Pinnacle (Heroic)",
+    "Violet Hold",
+    "Violet Hold (Heroic)"
+  ],
+  "hearthcore_supported_without_upstream_strategy": [
+    "Blackfathom Deeps",
+    "Blackrock Depths - Prison",
+    "Blackrock Depths - Upper City",
+    "Blood Furnace",
+    "Blood Furnace (Heroic)",
+    "Dire Maul - East",
+    "Dire Maul - North",
+    "Dire Maul - West",
+    "Gnomeregan",
+    "Halls of Reflection",
+    "Halls of Reflection (Heroic)",
+    "Lower Blackrock Spire",
+    "Mana-Tombs",
+    "Mana-Tombs (Heroic)",
+    "Maraudon - Orange Crystals",
+    "Maraudon - Pristine Waters",
+    "Maraudon - Purple Crystals",
+    "Ragefire Chasm",
+    "Razorfen Downs",
+    "Razorfen Kraul",
+    "Scarlet Monastery - Armory",
+    "Scarlet Monastery - Cathedral",
+    "Scarlet Monastery - Graveyard",
+    "Scarlet Monastery - Library",
+    "Scholomance",
+    "Shadow Labyrinth",
+    "Shadow Labyrinth (Heroic)",
+    "Shadowfang Keep",
+    "Shattered Halls",
+    "Shattered Halls (Heroic)",
+    "Slave Pens",
+    "Slave Pens (Heroic)",
+    "Stratholme - Main Gate",
+    "Stratholme - Service Entrance",
+    "Sunken Temple",
+    "The Arcatraz",
+    "The Arcatraz (Heroic)",
+    "The Black Morass",
+    "The Black Morass (Heroic)",
+    "The Botanica",
+    "The Botanica (Heroic)",
+    "The Deadmines",
+    "The Escape From Durnholde",
+    "The Escape From Durnholde (Heroic)",
+    "The Steamvault",
+    "The Steamvault (Heroic)",
+    "The Stockade",
+    "Uldaman",
+    "Wailing Caverns",
+    "Zul'Farrak"
+  ],
+  "intel_catalog_version": 1,
+  "notes": [
+    "primitives_heuristic is keyword tagging of class names, not behaviour verification"
+  ],
+  "upstream_instance_strategies": [
+    {
+      "actions": 7,
+      "cpp_lines": 574,
+      "dir": "Ony",
+      "kind": "raid",
+      "map_id": 249,
+      "multipliers": 2,
+      "name": "Onyxia's Lair",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "OnyxiaAvoidEggsAction"
+        ],
+        "positioning": [
+          "RaidOnyxiaMoveToSideAction"
+        ],
+        "spread": [
+          "RaidOnyxiaSpreadOutAction"
+        ],
+        "stop_damage": [
+          "OnyxiaStopAttackAction"
+        ],
+        "threat_transition": [
+          "OnyxiaPhaseThreeThreatMultiplier"
+        ]
+      },
+      "source_line": 1769,
+      "strategy": "onyxia",
+      "triggers": 7
+    },
+    {
+      "actions": 0,
+      "cpp_lines": 117,
+      "dir": "ZG",
+      "kind": "raid",
+      "map_id": 309,
+      "multipliers": 2,
+      "name": "Zul'Gurub",
+      "primitives_heuristic": {},
+      "source_line": 1772,
+      "strategy": "zulgurub",
+      "triggers": 0
+    },
+    {
+      "actions": 12,
+      "cpp_lines": 798,
+      "dir": "MC",
+      "kind": "raid",
+      "map_id": 409,
+      "multipliers": 4,
+      "name": "Molten Core",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "McShazzrahMoveAwayAction"
+        ],
+        "positioning": [
+          "McGolemaggHealerPositionAction"
+        ],
+        "protect_vulnerable": [
+          "McGolemaggHealerPositionAction"
+        ],
+        "stop_damage": [
+          "McMajordomoStopAttackAction"
+        ]
+      },
+      "source_line": 1775,
+      "strategy": "moltencore",
+      "triggers": 11
+    },
+    {
+      "actions": 11,
+      "cpp_lines": 980,
+      "dir": "BWL",
+      "kind": "raid",
+      "map_id": 469,
+      "multipliers": 6,
+      "name": "Blackwing Lair",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "BwlBlackDrakeAvoidBreathAction",
+          "BwlBroodlordRangedMoveAwayAction",
+          "BwlDeathTalonWyrmguardRangedMoveAwayAction",
+          "BwlDeathTalonWyrmguardTankMoveAwayAction",
+          "BwlRazorgoreAvoidAoeAction",
+          "BwlVaelastraszMoveAwayAction"
+        ],
+        "protect_vulnerable": [
+          "NefarianCorruptedHealingMultiplier"
+        ]
+      },
+      "source_line": 1778,
+      "strategy": "bwl",
+      "triggers": 13
+    },
+    {
+      "actions": 1,
+      "cpp_lines": 151,
+      "dir": "Aq20",
+      "kind": "raid",
+      "map_id": 509,
+      "multipliers": 0,
+      "name": "Ruins of Ahn'Qiraj",
+      "primitives_heuristic": {},
+      "source_line": 1781,
+      "strategy": "aq20",
+      "triggers": 1
+    },
+    {
+      "actions": 72,
+      "cpp_lines": 5220,
+      "dir": "Aq40",
+      "kind": "raid",
+      "map_id": 531,
+      "multipliers": 33,
+      "name": "Temple of Ahn'Qiraj",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AnubisathDefenderAvoidReflectedSchoolsMultiplier",
+          "BattleguardSarturaMoveAwayFromWhirlwindAction",
+          "BugTrioMoveAwayFromPoisonCloudAction",
+          "EyeOfCthunDodgeDarkGlareAction",
+          "OuroAvoidDirtMoundAction",
+          "OuroMoveOutOfFrontalConeAction",
+          "TwinEmperorsEscapeBlizzardAction",
+          "TwinEmperorsMeleeLeaveLandingSpotsAction",
+          "TwinEmperorsMoveAwayFromExplodingBugAction",
+          "TwinEmperorsMoveAwayFromVeklorAction",
+          "ViscidusEscapeToxinCloudsAction",
+          "ViscidusMeleeControlToxinAvoidanceMultiplier"
+        ],
+        "positioning": [
+          "CthunAssignSpotsAction",
+          "CthunPullerMoveToPullSpotAction",
+          "EyeOfCthunMoveToAssignedSpotAction",
+          "EyeOfCthunPullerHoldPullSpotAction",
+          "TheProphetSkeramAssignPlatformsAction",
+          "TheProphetSkeramMoveToAssignedPlatformAction",
+          "TwinEmperorsAssignTanksAndSidesAction",
+          "TwinEmperorsClearVeknilashLandingSpotAction",
+          "TwinEmperorsDpsMoveToAssignedEmperorAction",
+          "TwinEmperorsHealersPositionBetweenTankAndWarlockAction",
+          "TwinEmperorsLeadEmperorToPlatformAction",
+          "TwinEmperorsMeleeLeaveLandingSpotsAction",
+          "TwinEmperorsTanksPositionEmperorsAction",
+          "TwinEmperorsWarlockMoveToStartSpotAction",
+          "ViscidusPositionRangedOnRingAction"
+        ],
+        "prioritize_adds": [
+          "Aq40AssignAddTanksAction",
+          "CthunAssignTentacleKillersAction",
+          "CthunHealersDamageFleshTentaclesAction",
+          "FankrissTheUnyieldingTanksPickUpSpawnsAction"
+        ],
+        "protect_vulnerable": [
+          "CthunHealersDamageCthunAction",
+          "CthunHealersDamageFleshTentaclesAction",
+          "CthunStomachNoFloorHealsMultiplier",
+          "PrincessHuhuranAssignPoisonBoltSoakersAction",
+          "PrincessHuhuranControlWyvernStingDispelMultiplier",
+          "PrincessHuhuranCureWyvernStingAction",
+          "PrincessHuhuranSoakersStandNearBossAction",
+          "PrincessHuhuranSpreadRangedAndHealersAction",
+          "TwinEmperorsControlHealerMovementMultiplier",
+          "TwinEmperorsHealEmperorTargetsAction",
+          "TwinEmperorsHealersPositionBetweenTankAndWarlockAction",
+          "TwinEmperorsOpeningHealHoldMultiplier"
+        ],
+        "spread": [
+          "PrincessHuhuranSpreadRangedAndHealersAction"
+        ],
+        "stack": [
+          "CthunMoveToStackAction"
+        ],
+        "stop_damage": [
+          "Aq40StopAttackingAction",
+          "Aq40WaitForKnockbackMultiplier",
+          "EmperorVeklorWaitingTankTauntBossAction",
+          "EyeOfCthunPullerHoldPullSpotAction"
+        ],
+        "switch_target": [
+          "Aq40AttackAssignedTargetAction",
+          "BattleguardSarturaMarkKillTargetAction",
+          "FankrissTheUnyieldingMarkKillTargetAction"
+        ],
+        "threat_transition": [
+          "Aq40ControlTauntingMultiplier",
+          "Aq40TankTauntAssignedTargetAction",
+          "EmperorVeklorWaitingTankTauntBossAction",
+          "FankrissTheUnyieldingSwapTanksAction",
+          "FankrissTheUnyieldingTanksPickUpSpawnsAction",
+          "OuroAcceptNewMainTankAction",
+          "PrincessHuhuranSwapTanksAction",
+          "TwinEmperorsDropEmperorThreatAction",
+          "TwinEmperorsSpareTankThreatCapMultiplier",
+          "TwinEmperorsVeklorThreatCapMultiplier"
+        ]
+      },
+      "source_line": 1784,
+      "strategy": "aq40",
+      "triggers": 62
+    },
+    {
+      "actions": 54,
+      "cpp_lines": 5494,
+      "dir": "Kara",
+      "kind": "raid",
+      "map_id": 532,
+      "multipliers": 23,
+      "name": "Karazhan",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "BigBadWolfRedHoodUseEscapeAbilityAction",
+          "JulianneLeaveCombatForFakeDeathAction",
+          "NightbaneLeaveCombatForLandingAction",
+          "PrinceMalchezaarEnfeebledBotFocusOnEscapeMultiplier"
+        ],
+        "behind_cover": [
+          "AttumenTheHuntsmanStackBehindAction",
+          "MaidenOfVirtuePositionRangedBetweenPillarsAction",
+          "ShadeOfAranMoveBehindBlizzardAction"
+        ],
+        "interrupt_cast": [
+          "ShadeOfAranDelayInterruptsMultiplier"
+        ],
+        "positioning": [
+          "AttumenTheHuntsmanAssistTankPositionUnmountedAction",
+          "AttumenTheHuntsmanTankPositionMountedAction",
+          "BigBadWolfTankPositionBossAction",
+          "MaidenOfVirtuePositionRangedBetweenPillarsAction",
+          "MaidenOfVirtueTankPositionBossAction",
+          "NightbaneTankPositionBossAction",
+          "PrinceMalchezaarTankPositionBossAction",
+          "TheCuratorTankPositionBossAction"
+        ],
+        "protect_vulnerable": [
+          "BigBadWolfProtectRedHoodAction",
+          "MaidenOfVirtueMoveBossToStunnedHealerAction",
+          "RomuloAndJulianneSkullHigherHealthAction"
+        ],
+        "spread": [
+          "TheCuratorSpreadRangedAction"
+        ],
+        "stack": [
+          "AttumenTheHuntsmanStackBehindAction",
+          "AttumenTheHuntsmanStayStackedMultiplier",
+          "NightbaneStackAwayFromRainOfBonesAction"
+        ],
+        "stop_damage": [
+          "AttumenTheHuntsmanManageDpsTimerAction",
+          "AttumenTheHuntsmanStopAttackingAction",
+          "NetherspiteStopAttackingAction",
+          "NetherspiteWaitToBlockBeamAction",
+          "NightbaneStopAttackingAction"
+        ],
+        "switch_target": [
+          "MoroesMarkTargetAction",
+          "PrinceMalchezaarEnfeebledBotFocusOnEscapeMultiplier",
+          "TerestianIllhoofMarkTargetAction",
+          "WizardOfOzMarkTargetAction"
+        ]
+      },
+      "source_line": 1787,
+      "strategy": "karazhan",
+      "triggers": 51
+    },
+    {
+      "actions": 28,
+      "cpp_lines": 2103,
+      "dir": "Naxx",
+      "kind": "raid",
+      "map_id": 533,
+      "multipliers": 11,
+      "name": "Naxxramas",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "GrobbulusMoveAwayAction",
+          "SapphironAvoidChillAction"
+        ],
+        "behind_cover": [
+          "GrobbulusGoBehindAction"
+        ],
+        "positioning": [
+          "AnubrekhanPositionAction",
+          "GluthPositionAction",
+          "GrobbulusRotateAction",
+          "KelthuzadPositionAction",
+          "LoathebPositionAction",
+          "PatchwerkRangedPositionAction",
+          "SapphironFlightPositionAction",
+          "SapphironGroundMainTankPositionAction",
+          "SapphironGroundPositionAction",
+          "ThaddiusMoveToPlatformAction"
+        ]
+      },
+      "source_line": 1790,
+      "strategy": "naxx",
+      "triggers": 28
+    },
+    {
+      "actions": 30,
+      "cpp_lines": 2622,
+      "dir": "Hyjal",
+      "kind": "raid",
+      "map_id": 534,
+      "multipliers": 18,
+      "name": "The Battle for Mount Hyjal (Hyjal Summit)",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AnetheronAvoidAccidentalInfernalAggroMultiplier",
+          "AnetheronGetOutOfImmolationAction",
+          "AnetheronMoveAwayFromInfernoTargetAction",
+          "ArchimondeAvoidDoomfireAction",
+          "ArchimondeControlDoomfireAvoidanceMultiplier",
+          "AzgalorMeleeDpsControlAvoidanceMultiplier",
+          "AzgalorRangedControlAvoidanceMultiplier",
+          "AzgalorRangedGetOutOfRainOfFireAction",
+          "KazrogalMoveAwayFromGroupAction",
+          "RageWinterchillMeleeControlAvoidanceMultiplier",
+          "RageWinterchillRangedControlAvoidanceMultiplier",
+          "RageWinterchillRangedGetOutOfDeathAndDecayAction"
+        ],
+        "positioning": [
+          "AnetheronInfernalTankTakePositionAction",
+          "AnetheronInfernalTargetRunToPositionMultiplier",
+          "AzgalorDisableAutoTargetingAndPositioningMultiplier",
+          "AzgalorDoomedBotPrioritizePositioningMultiplier",
+          "AzgalorTankPositionDoomguardAction",
+          "HyjalMainTankPositionBossAction"
+        ],
+        "spread": [
+          "AnetheronSpreadRangedInCircleAction",
+          "ArchimondeSpreadRangedAction",
+          "KazrogalSpreadRangedInArcAction",
+          "RageWinterchillSpreadRangedInCircleAction"
+        ],
+        "switch_target": [
+          "AnetheronAssignDpsPriorityAction"
+        ],
+        "threat_transition": [
+          "AnetheronControlMisdirectionMultiplier",
+          "AnetheronMisdirectBossAndInfernalsToTanksAction",
+          "HyjalMisdirectBossToMainTankAction"
+        ]
+      },
+      "source_line": 1793,
+      "strategy": "hyjal",
+      "triggers": 32
+    },
+    {
+      "actions": 10,
+      "cpp_lines": 467,
+      "dir": "Ramp",
+      "kind": "dungeon",
+      "map_id": 543,
+      "multipliers": 4,
+      "name": "Hellfire Citadel: Hellfire Ramparts",
+      "primitives_heuristic": {
+        "positioning": [
+          "VazrudenTankPositionBossAction"
+        ],
+        "spread": [
+          "OmorRangedSpreadAction"
+        ]
+      },
+      "source_line": 1796,
+      "strategy": "tbc-ramp",
+      "triggers": 10
+    },
+    {
+      "actions": 12,
+      "cpp_lines": 1326,
+      "dir": "Mag",
+      "kind": "raid",
+      "map_id": 544,
+      "multipliers": 6,
+      "name": "Magtheridon's Lair",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "MagtheridonAvoidDebrisDangerMultiplier",
+          "MagtheridonMoveOutOfDebrisAction"
+        ],
+        "positioning": [
+          "MagtheridonMainTankPositionBossAction"
+        ],
+        "spread": [
+          "MagtheridonSpreadRangedAction"
+        ],
+        "switch_target": [
+          "MagtheridonAssignDpsPriorityAction"
+        ],
+        "threat_transition": [
+          "MagtheridonMisdirectChannelersToMainTankAction"
+        ]
+      },
+      "source_line": 1799,
+      "strategy": "magtheridon",
+      "triggers": 13
+    },
+    {
+      "actions": 3,
+      "cpp_lines": 530,
+      "dir": "UB",
+      "kind": "dungeon",
+      "map_id": 546,
+      "multipliers": 3,
+      "name": "Coilfang Reservoir: The Underbog",
+      "primitives_heuristic": {},
+      "source_line": 1802,
+      "strategy": "tbc-ub",
+      "triggers": 3
+    },
+    {
+      "actions": 66,
+      "cpp_lines": 7796,
+      "dir": "SSC",
+      "kind": "raid",
+      "map_id": 548,
+      "multipliers": 42,
+      "name": "Serpentshrine Cavern",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "FathomLordKarathressDontDropOutOfSightTargetMultiplier",
+          "LadyVashjAvoidToxicSporesAction",
+          "LadyVashjMeleeControlSporeAvoidanceMultiplier",
+          "LadyVashjStaticChargeMoveAwayFromGroupAction",
+          "LadyVashjStaticChargeStayAwayFromGroupMultiplier",
+          "LeotherasTheBlindAvoidWhirlwindMultiplier",
+          "LeotherasTheBlindMeleeAvoidChaosBlastMultiplier",
+          "TheLurkerBelowMeleeGetOutOfWaterAction",
+          "TheLurkerBelowStayAwayFromSpoutMultiplier",
+          "UnderbogColossusEscapeToxicPoolAction"
+        ],
+        "behind_cover": [
+          "MorogrimTidewalkerStackRangedBehindBossAction",
+          "TheLurkerBelowMeleeWaitToSetBehindMultiplier",
+          "TheLurkerBelowRunAroundBehindBossAction"
+        ],
+        "positioning": [
+          "FathomLordKarathressMaintainPositionMultiplier",
+          "FathomLordKarathressPositionCaribdisTankHealerAction",
+          "FathomLordKarathressTanksPositionTargetsAction",
+          "HydrossTheUnstablePositionAndSwapTanksAction",
+          "LadyVashjCoreHandlersPrioritizePositioningMultiplier",
+          "LadyVashjMainTankPositionBossAction",
+          "LadyVashjPhase2PositionAtStationAction",
+          "LadyVashjPhase3PositionRangedAction",
+          "LadyVashjPositionCoilfangEliteAction",
+          "LadyVashjPositionCoilfangStriderAction",
+          "MorogrimTidewalkerPositionMainTankAction",
+          "TheLurkerBelowMaintainPositionsMultiplier",
+          "TheLurkerBelowPositionMainTankAction"
+        ],
+        "protect_vulnerable": [
+          "FathomLordKarathressPositionCaribdisTankHealerAction"
+        ],
+        "spread": [
+          "LadyVashjMaintainPhase1RangedSpreadMultiplier",
+          "LadyVashjPhase1SpreadRangedInArcAction",
+          "SscSpreadRangedAction",
+          "TheLurkerBelowSpreadRangedInArcAction"
+        ],
+        "stack": [
+          "MorogrimTidewalkerStackRangedBehindBossAction",
+          "MorogrimTidewalkerStayStackedMultiplier"
+        ],
+        "stop_damage": [
+          "FathomLordKarathressManageDpsTimerAction",
+          "HydrossTheUnstableStopAttackingAction",
+          "LadyVashjTankWaitInTheMiddleAction",
+          "SscStopAttackingAction",
+          "TheLurkerBelowMeleeWaitToSetBehindMultiplier"
+        ],
+        "switch_target": [
+          "FathomLordKarathressAssignDpsPriorityAction",
+          "LadyVashjAssignTargetPriorityAction",
+          "LeotherasTheBlindFocusOnInnerDemonMultiplier",
+          "TheLurkerBelowTanksFocusAssignedGuardianMultiplier"
+        ],
+        "threat_transition": [
+          "FathomLordKarathressMisdirectToTanksAction",
+          "HydrossTheUnstableMisdirectToTankAction",
+          "HydrossTheUnstablePositionAndSwapTanksAction",
+          "LeotherasTheBlindMisdirectDemonFormToTankAction",
+          "SscControlMisdirectionMultiplier",
+          "SscMisdirectToMainTankAction",
+          "TheLurkerBelowTanksPickUpGuardiansAction"
+        ]
+      },
+      "source_line": 1805,
+      "strategy": "ssc",
+      "triggers": 65
+    },
+    {
+      "actions": 42,
+      "cpp_lines": 3996,
+      "dir": "TK",
+      "kind": "raid",
+      "map_id": 550,
+      "multipliers": 22,
+      "name": "Tempest Keep: The Eye",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AlarAvoidFlamePatchesAndDiveBombsAction",
+          "AlarMoveAwayFromRebirthAction",
+          "AlarStayAwayFromRebirthMultiplier",
+          "HighAstromancerSolarianMoveAwayFromGroupAction",
+          "HighAstromancerSolarianWrathStayAwayMultiplier",
+          "KaelthasSunstriderAvoidFlameStrikeAction",
+          "KaelthasSunstriderKiteThaladredAction",
+          "KaelthasSunstriderKiteThaladredMultiplier",
+          "KaelthasSunstriderSpreadAndMoveAwayFromCapernianAction",
+          "VoidReaverAvoidArcaneOrbAction"
+        ],
+        "positioning": [
+          "AlarBossTanksMoveBetweenPlatformsAction",
+          "AlarJumpFromPlatformAction",
+          "AlarMeleeDpsMoveBetweenPlatformsAction",
+          "AlarRangedAndEmberTankMoveUnderPlatformsAction",
+          "KaelthasSunstriderMeleeTanksPositionAdvisorsAction",
+          "KaelthasSunstriderTanksPositionBossAction",
+          "KaelthasSunstriderWarlockTankPositionCapernianAction",
+          "TempestKeepTankPositionAction",
+          "VoidReaverMaintainPositionsMultiplier",
+          "VoidReaverTanksPositionBossAction"
+        ],
+        "spread": [
+          "KaelthasSunstriderSpreadAndMoveAwayFromCapernianAction",
+          "KaelthasSunstriderSpreadOutInMidairAction",
+          "KaelthasSunstriderStaySpreadDuringGravityLapseMultiplier",
+          "VoidReaverRangedBackOffAndSpreadAction"
+        ],
+        "threat_transition": [
+          "AlarAssistTanksPickUpEmbersAction",
+          "AlarControlTauntingMultiplier",
+          "AlarMisdirectBossToMainTankAction",
+          "AlarSwapTanksOnBossAction",
+          "KaelthasSunstriderControlMisdirectionMultiplier",
+          "KaelthasSunstriderMisdirectAdvisorsToTanksAction"
+        ]
+      },
+      "source_line": 1808,
+      "strategy": "tempestkeep",
+      "triggers": 37
+    },
+    {
+      "actions": 4,
+      "cpp_lines": 937,
+      "dir": "Mech",
+      "kind": "dungeon",
+      "map_id": 554,
+      "multipliers": 2,
+      "name": "Tempest Keep: The Mechanar",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "SepethreaAvoidFlameAction",
+          "SepethreaAvoidTrailAction",
+          "SepethreaKiteFlameAction",
+          "SepethreaKiteFlameMultiplier"
+        ],
+        "switch_target": [
+          "SepethreaFocusBossAction",
+          "SepethreaFocusBossMultiplier"
+        ]
+      },
+      "source_line": 1814,
+      "strategy": "tbc-mech",
+      "triggers": 4
+    },
+    {
+      "actions": 9,
+      "cpp_lines": 488,
+      "dir": "Seth",
+      "kind": "dungeon",
+      "map_id": 556,
+      "multipliers": 4,
+      "name": "Auchindoun: Sethekk Halls",
+      "primitives_heuristic": {
+        "behind_cover": [
+          "TalonKingIkissPositionTankNearPillarAction"
+        ],
+        "positioning": [
+          "TalonKingIkissPositionTankNearPillarAction"
+        ],
+        "protect_vulnerable": [
+          "AnzuCastHealOverTimeSpellOnBirdSpiritAction"
+        ]
+      },
+      "source_line": 1811,
+      "strategy": "tbc-seth",
+      "triggers": 9
+    },
+    {
+      "actions": 3,
+      "cpp_lines": 219,
+      "dir": "AC",
+      "kind": "dungeon",
+      "map_id": 558,
+      "multipliers": 1,
+      "name": "Auchindoun: Auchenai Crypts",
+      "primitives_heuristic": {
+        "positioning": [
+          "ShirrakTankPositionBossAction"
+        ],
+        "switch_target": [
+          "ShirrakFleeFocusFireAction",
+          "ShirrakFleeFocusFireMultiplier"
+        ]
+      },
+      "source_line": 1817,
+      "strategy": "tbc-ac",
+      "triggers": 3
+    },
+    {
+      "actions": 69,
+      "cpp_lines": 9242,
+      "dir": "BT",
+      "kind": "raid",
+      "map_id": 564,
+      "multipliers": 38,
+      "name": "Black Temple",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "GurtoggBloodboilRangedMoveOutOfFrontalConeAction",
+          "IllidanStormrageClearHazardsAction",
+          "IllidanStormrageMeleeStayAwayFromDemonFormAction",
+          "IllidariCouncilNonTanksAvoidZerevorAction",
+          "ShadeOfAkamaDoNotDropOutOfSightTargetMultiplier",
+          "SupremusKiteBossAction",
+          "SupremusMoveAwayFromFireAction",
+          "TeronGorefiendAvoidShadowOfDeathAction"
+        ],
+        "behind_cover": [
+          "GurtoggBloodboilMeleeMoveBehindAction",
+          "IllidanStormragePositionAboveGrateAction",
+          "IllidanStormragePositionOnGrateDuringSpeechAction",
+          "MotherShahrazPositionRangedUnderStatueAction",
+          "MotherShahrazTanksPositionBossUnderPillarAction",
+          "TeronGorefiendMoveToCornerToDieAction"
+        ],
+        "interrupt_cast": [
+          "BlackTempleCastSpellReflectionAction",
+          "IllidariCouncilInterruptCircleOfHealingAction",
+          "IllidariCouncilManageInterruptsMultiplier",
+          "IllidariCouncilPositionToInterruptMalandeAction",
+          "ReliquaryOfSoulsSaveSpellReflectionForDeadenMultiplier",
+          "ReliquaryOfSoulsSpellstealRuneShieldAction"
+        ],
+        "positioning": [
+          "BlackTemplePositionBossAction",
+          "GurtoggBloodboilRotateRangedGroupsAction",
+          "HighWarlordNajentusTidalShieldHoldPositionMultiplier",
+          "IllidanStormrageHoldPullPositionsMultiplier",
+          "IllidanStormrageMainTankRepositionBossAction",
+          "IllidanStormragePositionAboveGrateAction",
+          "IllidanStormragePositionForLandingAction",
+          "IllidanStormragePositionOnGrateDuringSpeechAction",
+          "IllidariCouncilMageTankPositionZerevorAction",
+          "IllidariCouncilMainTankPositionGathiosAction",
+          "IllidariCouncilPositionMageTankHealerAction",
+          "IllidariCouncilPositionToInterruptMalandeAction",
+          "IllidariCouncilSecondAssistTankPositionVerasAction",
+          "MotherShahrazMeleeDpsWaitAtSafePositionAction",
+          "MotherShahrazPositionRangedUnderStatueAction",
+          "MotherShahrazTanksPositionBossUnderPillarAction",
+          "TeronGorefiendPositionRangedOnBalconyAction"
+        ],
+        "prioritize_adds": [
+          "IllidanStormrageNeglectThreatOnAddsMultiplier",
+          "TeronGorefiendDestroyShadowyConstructsAction"
+        ],
+        "protect_vulnerable": [
+          "HighWarlordNajentusRemoveImpalingSpineAction",
+          "IllidariCouncilHoldMisdirectionAndDispelsMultiplier",
+          "IllidariCouncilInterruptCircleOfHealingAction",
+          "IllidariCouncilPositionMageTankHealerAction",
+          "MotherShahrazBreakFatalAttractionAction",
+          "ReliquaryOfSoulsDoNotWasteHealingMultiplier",
+          "ReliquaryOfSoulsHealersDpsSufferingAction"
+        ],
+        "spread": [
+          "BlackTempleSpreadRangedAction",
+          "IllidanStormrageSpreadRangedAction"
+        ],
+        "stop_damage": [
+          "GurtoggBloodboilStopAttackingAction",
+          "IllidanStormrageManageDpsTimersAction",
+          "IllidanStormrageStopAttackingAction",
+          "IllidariCouncilManageDpsTimerAction",
+          "MotherShahrazMeleeDpsWaitAtSafePositionAction",
+          "ShadowmoonReaverStopWandAction"
+        ],
+        "switch_target": [
+          "IllidanStormrageAssignTargetPriorityAction",
+          "IllidariCouncilAssignDpsTargetsAction",
+          "IllidariCouncilFirstAssistTankFocusMalandeAction",
+          "ShadeOfAkamaAttackChannelersAndSorcerersAction",
+          "SisterOfPleasureFocusDpsAction"
+        ],
+        "threat_transition": [
+          "BlackTempleMisdirectToMainTankAction",
+          "BlackTempleNoThreatRedirectsMultiplier",
+          "GurtoggBloodboilHoldThreatMultiplier",
+          "IllidanStormrageMisdirectToTanksAction",
+          "IllidanStormrageNeglectThreatOnAddsMultiplier",
+          "IllidariCouncilHoldMisdirectionAndDispelsMultiplier",
+          "IllidariCouncilMisdirectToTanksAction",
+          "ReliquaryOfSoulsMisdirectToMainTankAction"
+        ]
+      },
+      "source_line": 1820,
+      "strategy": "blacktemple",
+      "triggers": 75
+    },
+    {
+      "actions": 15,
+      "cpp_lines": 1161,
+      "dir": "Gruul",
+      "kind": "raid",
+      "map_id": 565,
+      "multipliers": 13,
+      "name": "Gruul's Lair",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "GruulTheDragonkillerControlAvoidanceMultiplier",
+          "GruulTheDragonkillerGetOutOfCaveInAction",
+          "HighKingMaulgarAvoidWhirlwindMultiplier"
+        ],
+        "positioning": [
+          "GruulTheDragonkillerTanksPositionBossAction",
+          "HighKingMaulgarMeleeTanksPositionBossesAction"
+        ],
+        "spread": [
+          "GruulTheDragonkillerShatterSpreadAction",
+          "GruulTheDragonkillerSpreadRangedAction",
+          "GruulTheDragonkillerStaySpreadForShatterMultiplier"
+        ],
+        "switch_target": [
+          "HighKingMaulgarAssignDpsPriorityAction"
+        ],
+        "threat_transition": [
+          "HighKingMaulgarControlMisdirectionMultiplier",
+          "HighKingMaulgarMisdirectOgresToTanksAction",
+          "HighKingMaulgarRestrictTauntingMultiplier"
+        ]
+      },
+      "source_line": 1823,
+      "strategy": "gruulslair",
+      "triggers": 15
+    },
+    {
+      "actions": 18,
+      "cpp_lines": 1574,
+      "dir": "ZA",
+      "kind": "raid",
+      "map_id": 568,
+      "multipliers": 15,
+      "name": "Zul'Aman",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "HexLordMalacrassMoveAwayFromFreezingTrapAction",
+          "HexLordMalacrassStayAwayFromFreezingTrapMultiplier",
+          "JanalaiAvoidFireBombsAction",
+          "JanalaiStayAwayFromFireBombsMultiplier",
+          "ZulAmanAvoidWhirlwindMultiplier",
+          "ZuljinEagleDisableAvoidAoeMultiplier"
+        ],
+        "interrupt_cast": [
+          "HexLordMalacrassSpellReflectionMultiplier"
+        ],
+        "positioning": [
+          "NalorakkTanksPositionBossAction",
+          "ZulAmanTanksPositionBossAction",
+          "ZuljinPositionRangedForCyclonesAction"
+        ],
+        "protect_vulnerable": [
+          "ZuljinMassDispelCreepingParalysisAction"
+        ],
+        "spread": [
+          "JanalaiSpreadRangedInCircleAction",
+          "ZulAmanSpreadRangedAction"
+        ],
+        "switch_target": [
+          "HexLordMalacrassAssignDpsPriorityAction"
+        ],
+        "threat_transition": [
+          "ZulAmanControlMisdirectionMultiplier",
+          "ZulAmanMisdirectBossToMainTankAction"
+        ]
+      },
+      "source_line": 1826,
+      "strategy": "zulaman",
+      "triggers": 25
+    },
+    {
+      "actions": 4,
+      "cpp_lines": 273,
+      "dir": "UK",
+      "kind": "dungeon",
+      "map_id": 574,
+      "multipliers": 3,
+      "name": "Utgarde Keep",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "IngvarDodgeSmashAction"
+        ]
+      },
+      "source_line": 1829,
+      "strategy": "wotlk-uk",
+      "triggers": 6
+    },
+    {
+      "actions": 2,
+      "cpp_lines": 215,
+      "dir": "UP",
+      "kind": "dungeon",
+      "map_id": 575,
+      "multipliers": 2,
+      "name": "Utgarde Pinnacle",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AvoidFreezingCloudAction",
+          "AvoidSkadiWhirlwindAction"
+        ]
+      },
+      "source_line": 1832,
+      "strategy": "wotlk-up",
+      "triggers": 3
+    },
+    {
+      "actions": 6,
+      "cpp_lines": 424,
+      "dir": "Nex",
+      "kind": "dungeon",
+      "map_id": 576,
+      "multipliers": 4,
+      "name": "The Nexus",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "DodgeSpikesAction"
+        ],
+        "spread": [
+          "FirebombSpreadAction"
+        ]
+      },
+      "source_line": 1835,
+      "strategy": "wotlk-nex",
+      "triggers": 8
+    },
+    {
+      "actions": 7,
+      "cpp_lines": 582,
+      "dir": "OC",
+      "kind": "dungeon",
+      "map_id": 578,
+      "multipliers": 4,
+      "name": "The Oculus",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AvoidArcaneExplosionAction",
+          "AvoidUnstableSphereAction"
+        ],
+        "spread": [
+          "TimeBombSpreadAction"
+        ]
+      },
+      "source_line": 1838,
+      "strategy": "wotlk-occ",
+      "triggers": 8
+    },
+    {
+      "actions": 18,
+      "cpp_lines": 2572,
+      "dir": "MgT",
+      "kind": "dungeon",
+      "map_id": 585,
+      "multipliers": 10,
+      "name": "Magisters' Terrace",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "MgTEscapeAction",
+          "MgTLeaveDampeningFieldAction",
+          "MgTLeaveFlameStrikeAction",
+          "MgTLeavePhoenixBurnAction"
+        ],
+        "interrupt_cast": [
+          "MgTDelrissaInterruptAction",
+          "MgTKaelInterruptAction",
+          "MgTPriorityInterruptAction"
+        ],
+        "positioning": [
+          "MgTTakeLapseSpotAction"
+        ],
+        "switch_target": [
+          "MgTCrystalFocusMultiplier",
+          "MgTDelrissaFocusTargetAction",
+          "MgTFocusAction",
+          "MgTFocusBurstMultiplier",
+          "MgTFocusOrderMultiplier",
+          "MgTFocusTargetAction",
+          "MgTKaelFocusTargetAction"
+        ],
+        "threat_transition": [
+          "MgTTauntEnragedWretchedAction"
+        ]
+      },
+      "source_line": 1841,
+      "strategy": "tbc-mgt",
+      "triggers": 16
+    },
+    {
+      "actions": 2,
+      "cpp_lines": 130,
+      "dir": "CoS",
+      "kind": "dungeon",
+      "map_id": 595,
+      "multipliers": 1,
+      "name": "The Culling of Stratholme",
+      "primitives_heuristic": {
+        "spread": [
+          "ExplodeGhoulSpreadAction"
+        ],
+        "stack": [
+          "EpochStackAction"
+        ]
+      },
+      "source_line": 1844,
+      "strategy": "wotlk-cos",
+      "triggers": 2
+    },
+    {
+      "actions": 2,
+      "cpp_lines": 154,
+      "dir": "HoS",
+      "kind": "dungeon",
+      "map_id": 599,
+      "multipliers": 2,
+      "name": "Halls of Stone",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AvoidLightningRingAction"
+        ],
+        "spread": [
+          "ShatterSpreadAction"
+        ]
+      },
+      "source_line": 1847,
+      "strategy": "wotlk-hos",
+      "triggers": 2
+    },
+    {
+      "actions": 8,
+      "cpp_lines": 311,
+      "dir": "DTK",
+      "kind": "dungeon",
+      "map_id": 600,
+      "multipliers": 2,
+      "name": "Drak'Tharon Keep",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AvoidArcaneFieldAction"
+        ],
+        "positioning": [
+          "NovosDefaultPositionAction"
+        ],
+        "spread": [
+          "CorpseExplodeSpreadAction"
+        ],
+        "switch_target": [
+          "NovosTargetPriorityAction"
+        ],
+        "threat_transition": [
+          "CastTauntAction"
+        ]
+      },
+      "source_line": 1850,
+      "strategy": "wotlk-dtk",
+      "triggers": 3
+    },
+    {
+      "actions": 3,
+      "cpp_lines": 248,
+      "dir": "AN",
+      "kind": "dungeon",
+      "map_id": 601,
+      "multipliers": 1,
+      "name": "Azjol-Nerub",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AnubarakDodgePoundAction"
+        ]
+      },
+      "source_line": 1853,
+      "strategy": "wotlk-an",
+      "triggers": 3
+    },
+    {
+      "actions": 9,
+      "cpp_lines": 444,
+      "dir": "HoL",
+      "kind": "dungeon",
+      "map_id": 602,
+      "multipliers": 4,
+      "name": "Halls of Lightning",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AvoidLightningNovaAction",
+          "AvoidWhirlwindAction"
+        ],
+        "positioning": [
+          "DispersePositionAction",
+          "IonarTankPositionAction"
+        ],
+        "spread": [
+          "BallLightningSpreadAction",
+          "StaticOverloadSpreadAction"
+        ],
+        "stack": [
+          "LokenStackAction"
+        ]
+      },
+      "source_line": 1856,
+      "strategy": "wotlk-hol",
+      "triggers": 9
+    },
+    {
+      "actions": 56,
+      "cpp_lines": 5772,
+      "dir": "Uld",
+      "kind": "raid",
+      "map_id": 603,
+      "multipliers": 0,
+      "name": "Ulduar",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "FreyaMoveAwayNatureBombAction",
+          "RazorscaleAvoidDevouringFlameAction",
+          "RazorscaleAvoidSentinelAction",
+          "RazorscaleAvoidWhirlwindAction"
+        ],
+        "positioning": [
+          "MimironPhase1PositioningAction",
+          "ThorimArenaPositioningAction",
+          "ThorimGauntletPositioningAction",
+          "ThorimPhase2PositioningAction",
+          "YoggSaronGuardianPositioningAction",
+          "YoggSaronPhase3PositioningAction"
+        ],
+        "protect_vulnerable": [
+          "FreyaMoveToHealingSporeAction"
+        ],
+        "switch_target": [
+          "YoggSaronMarkTargetAction"
+        ]
+      },
+      "source_line": 1859,
+      "strategy": "ulduar",
+      "triggers": 58
+    },
+    {
+      "actions": 5,
+      "cpp_lines": 415,
+      "dir": "GD",
+      "kind": "dungeon",
+      "map_id": 604,
+      "multipliers": 2,
+      "name": "Gundrak",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AvoidPoisonNovaAction",
+          "AvoidWhirlingSlashAction"
+        ],
+        "stack": [
+          "SladranStackOnTankAction"
+        ]
+      },
+      "source_line": 1862,
+      "strategy": "wotlk-gd",
+      "triggers": 5
+    },
+    {
+      "actions": 3,
+      "cpp_lines": 234,
+      "dir": "VH",
+      "kind": "dungeon",
+      "map_id": 608,
+      "multipliers": 3,
+      "name": "Violet Hold",
+      "primitives_heuristic": {},
+      "source_line": 1865,
+      "strategy": "wotlk-vh",
+      "triggers": 5
+    },
+    {
+      "actions": 6,
+      "cpp_lines": 442,
+      "dir": "OS",
+      "kind": "raid",
+      "map_id": 615,
+      "multipliers": 1,
+      "name": "Obsidian Sanctum",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AvoidFlameTsunamiAction",
+          "AvoidTwilightFissureAction"
+        ],
+        "positioning": [
+          "SartharionTankPositionAction"
+        ]
+      },
+      "source_line": 1868,
+      "strategy": "wotlk-os",
+      "triggers": 7
+    },
+    {
+      "actions": 6,
+      "cpp_lines": 578,
+      "dir": "EoE",
+      "kind": "raid",
+      "map_id": 616,
+      "multipliers": 1,
+      "name": "Eye Of Eternity",
+      "primitives_heuristic": {
+        "positioning": [
+          "MalygosPositionAction"
+        ],
+        "prioritize_adds": [
+          "KillPowerSparkAction"
+        ]
+      },
+      "source_line": 1871,
+      "strategy": "wotlk-eoe",
+      "triggers": 2
+    },
+    {
+      "actions": 3,
+      "cpp_lines": 229,
+      "dir": "AK",
+      "kind": "dungeon",
+      "map_id": 619,
+      "multipliers": 3,
+      "name": "Ahn'kahet: The Old Kingdom",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "AvoidShadowCrashAction"
+        ]
+      },
+      "source_line": 1874,
+      "strategy": "wotlk-ok",
+      "triggers": 3
+    },
+    {
+      "actions": 4,
+      "cpp_lines": 380,
+      "dir": "VoA",
+      "kind": "raid",
+      "map_id": 624,
+      "multipliers": 0,
+      "name": "Vault of Archavon",
+      "primitives_heuristic": {},
+      "source_line": 1877,
+      "strategy": "voa",
+      "triggers": 4
+    },
+    {
+      "actions": 55,
+      "cpp_lines": 18537,
+      "dir": "ICC",
+      "kind": "raid",
+      "map_id": 631,
+      "multipliers": 14,
+      "name": "Icecrown Citadel",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "IccFestergutAvoidMalleableGooAction",
+          "IccPutricideAvoidMalleableGooAction",
+          "IccRotfaceAvoidVileGasAction",
+          "IccRotfaceMoveAwayFromExplosionAction",
+          "IccValithriaZombieKiteAction"
+        ],
+        "positioning": [
+          "IccBqlGroupPositionAction",
+          "IccDbsTankPositionAction",
+          "IccDogsTankPositionAction",
+          "IccFestergutGroupPositionAction",
+          "IccLmTankPositionAction",
+          "IccRangedPositionLadyDeathwhisperAction",
+          "IccRotfaceGroupPositionAction",
+          "IccRotfaceGroupPositionMultiplier",
+          "IccRotfaceTankPositionAction",
+          "IccRottingFrostGiantTankPositionAction",
+          "IccSindragosaGroupPositionAction"
+        ],
+        "prioritize_adds": [
+          "IccAddsDbsAction",
+          "IccAddsDbsMultiplier",
+          "IccAddsLadyDeathwhisperAction",
+          "IccAddsPutricideMultiplier",
+          "IccLichKingAddsAction",
+          "IccLichKingAddsMultiplier"
+        ],
+        "protect_vulnerable": [
+          "IccValithriaHealAction"
+        ]
+      },
+      "source_line": 1880,
+      "strategy": "icc",
+      "triggers": 53
+    },
+    {
+      "actions": 4,
+      "cpp_lines": 300,
+      "dir": "FoS",
+      "kind": "dungeon",
+      "map_id": 632,
+      "multipliers": 2,
+      "name": "The Forge of Souls",
+      "primitives_heuristic": {
+        "positioning": [
+          "BronjahmGroupPositionAction"
+        ]
+      },
+      "source_line": 1883,
+      "strategy": "wotlk-fos",
+      "triggers": 3
+    },
+    {
+      "actions": 5,
+      "cpp_lines": 911,
+      "dir": "TOC",
+      "kind": "dungeon",
+      "map_id": 650,
+      "multipliers": 1,
+      "name": "Trial of the Champion",
+      "primitives_heuristic": {},
+      "source_line": 1886,
+      "strategy": "wotlk-toc",
+      "triggers": 5
+    },
+    {
+      "actions": 2,
+      "cpp_lines": 385,
+      "dir": "PoS",
+      "kind": "dungeon",
+      "map_id": 658,
+      "multipliers": 1,
+      "name": "Pit of Saron",
+      "primitives_heuristic": {},
+      "source_line": 1889,
+      "strategy": "wotlk-pos",
+      "triggers": 2
+    },
+    {
+      "actions": 28,
+      "cpp_lines": 3891,
+      "dir": "RS",
+      "kind": "raid",
+      "map_id": 724,
+      "multipliers": 12,
+      "name": "Ruby Sanctum",
+      "primitives_heuristic": {
+        "avoid_area": [
+          "RsBaltharusAvoidFrontAction",
+          "RsHalionAvoidConesAction",
+          "RsHalionP2AvoidConesAction",
+          "RsSavianaAvoidFrontAction"
+        ],
+        "positioning": [
+          "RsBaltharusHealerPositionAction",
+          "RsBaltharusTankPositionAction",
+          "RsHalionP2TankPositionAction",
+          "RsHalionStartPositionAction",
+          "RsHalionTankPositionAction",
+          "RsSavianaTankPositionAction"
+        ],
+        "prioritize_adds": [
+          "RsHalionAddsAction",
+          "RsTrashAddsAction",
+          "RsTrashAddsMultiplier",
+          "RsZarithrianAddsAction",
+          "RsZarithrianAddsMultiplier"
+        ],
+        "protect_vulnerable": [
+          "RsBaltharusHealerPositionAction",
+          "RsHalionHealConsumptionAction"
+        ],
+        "spread": [
+          "RsSavianaMeleeSpreadAction",
+          "RsSavianaMeleeSpreadMultiplier"
+        ]
+      },
+      "source_line": 1892,
+      "strategy": "rs",
+      "triggers": 28
+    }
+  ],
+  "upstream_rev": "86d1a19c774a"
+}
