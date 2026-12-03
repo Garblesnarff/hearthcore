@@ -129,8 +129,11 @@ public:
     // World thread. Refreshes the guild bank snapshot every BANK_REFRESH_SECONDS.
     static void UpdateWorld(uint32 elapsed);
     // Any thread. Snapshot of a guild's purchased tabs (ascending tab id, with used slots) and every item in them.
-    // False when the guild has no snapshot yet.
-    static bool BankSnapshot(uint32 guildId, std::vector<BankTabUsage>& tabs, std::vector<BankSlot>& slots);
+    // False when the guild has no snapshot yet. When outVersion != nullptr, writes the monotonic snapshot version.
+    static bool BankSnapshot(uint32 guildId, std::vector<BankTabUsage>& tabs, std::vector<BankSlot>& slots,
+                             uint64* outVersion = nullptr);
+    // Any thread. Current monotonic snapshot version for guildId (0 when no snapshot / invalidated).
+    static uint64 BankSnapshotVersion(uint32 guildId);
     // Any thread. Item count of one entry in a guild's bank snapshot (0 when no snapshot). No copy.
     static uint64 BankStock(uint32 guildId, uint32 entry);
     // Any thread. Drops a guild's snapshot after the bot moved items, until the next refresh.

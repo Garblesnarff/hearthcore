@@ -23,6 +23,7 @@
 #include "CompanionBrain.h"
 #include "CompanionCraftDemandLogic.h"
 #include "CompanionDuty.h"
+#include "CompanionEvalContextLogic.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
 #include "CompanionNodeClaimLogic.h"
@@ -645,16 +646,19 @@ std::string Num(float value)
 // Returns false (fail-closed) if no bank snapshot is currently available.
 bool BuildBankPolicySnapshot(Player* bot, Guild const* guild,
                              std::vector<CompanionReserveLogic::BankSlotView>& outSlots,
-                             std::vector<CompanionReserveLogic::TabWithdrawPolicy>& outPolicies)
+                             std::vector<CompanionReserveLogic::TabWithdrawPolicy>& outPolicies,
+                             uint64* outSnapshotVersion = nullptr)
 {
     outSlots.clear();
     outPolicies.clear();
+    if (outSnapshotVersion)
+        *outSnapshotVersion = 0;
     if (!bot || !guild)
         return false;
     uint32 const guildId = guild->GetId();
     std::vector<CompanionDuty::BankTabUsage> tabs;
     std::vector<CompanionDuty::BankSlot> slots;
-    if (!CompanionDuty::BankSnapshot(guildId, tabs, slots))
+    if (!CompanionDuty::BankSnapshot(guildId, tabs, slots, outSnapshotVersion))
         return false;
 
     uint32 const low = bot->GetGUID().GetCounter();
@@ -687,6 +691,24 @@ bool BuildBankPolicySnapshot(Player* bot, Guild const* guild,
         outSlots.push_back(CompanionReserveLogic::BankSlotView{s.tab, s.entry, s.count});
     }
     return true;
+}
+
+// Issue #45: Builds an immutable indexed guild-bank view once per planning pass (eliminates O(reagents * bankSlots)
+// snapshot copies while preserving exact tab rights, finite daily slot caps, and monotonic freshness checks).
+CompanionEvalContext::IndexedBankContext BuildIndexedBankContext(Player* bot)
+{
+    uint32 const guildId = bot ? bot->GetGuildId() : 0;
+    if (!guildId)
+        return {};
+    Guild* guild = sGuildMgr->GetGuildById(guildId);
+    if (!guild)
+        return {};
+    std::vector<CompanionReserveLogic::BankSlotView> slots;
+    std::vector<CompanionReserveLogic::TabWithdrawPolicy> policies;
+    uint64 snapshotVersion = 0;
+    bool const snapshotValid = BuildBankPolicySnapshot(bot, guild, slots, policies, &snapshotVersion);
+    return CompanionEvalContext::IndexedBankContext::Build(guildId, bot->GetGUID().GetCounter(), snapshotVersion,
+                                                           snapshotValid, slots, policies);
 }
 
 void LogExpiredReservations(std::vector<CompanionReserveLogic::ExpiredReservation> const& expired)
@@ -840,6 +862,7 @@ bool CompanionCraft::TryReserveRecipe(Player* bot, std::vector<Material> const& 
     }
     return true;
 }
+
 
 bool CompanionCraft::Reserve(Player* bot, uint32 entry, uint32 count)
 {
@@ -1174,14 +1197,46 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
     uint32 skipped = 0;
     std::string firstMissing;
 
-    // Guild bank counts, read once per entry in this call (BankAvailable copies the snapshot).
+    // Issue #45: Lazily build indexed guild bank view + active reservation snapshot ONCE on first bank lookup
+    // in ChooseRecipe (rebuilds only if the guild bank snapshot version changes mid-call; tracks lastSeenBankVersion
+    // to prevent rebuild thrash if guild lookup returns null; TryReserveRecipe still revalidates live under gMutex).
+    uint32 const guildId = bot->GetGuildId();
+    CompanionEvalContext::IndexedBankContext bankCtx;
+    std::unordered_map<uint32, uint32> reservedByOthers;
+    bool bankCtxInitialized = false;
+    uint64 lastSeenBankVersion = 0;
+
     std::unordered_map<uint32, uint32> bankMemo;
-    auto bankOf = [&bankMemo, bot](uint32 entry) -> uint32
+    auto bankOf = [&bankMemo, &bankCtx, &reservedByOthers, &bankCtxInitialized, &lastSeenBankVersion, bot, guildId,
+                   low](uint32 entry) -> uint32
     {
+        if (!guildId || !entry)
+            return 0;
+        uint64 const liveVersion = CompanionDuty::BankSnapshotVersion(guildId);
+        if (!bankCtxInitialized || liveVersion != lastSeenBankVersion ||
+            (liveVersion != 0 && bankCtx.valid && !bankCtx.IsFresh(guildId, liveVersion)))
+        {
+            bankCtxInitialized = true;
+            lastSeenBankVersion = liveVersion;
+            bankCtx = liveVersion ? BuildIndexedBankContext(bot) : CompanionEvalContext::IndexedBankContext{};
+            reservedByOthers.clear();
+            if (bankCtx.valid)
+            {
+                uint32 const now = NowSec();
+                std::lock_guard<std::mutex> lock(gMutex);
+                reservedByOthers = gReserveLedger.SnapshotReservedByOthers(guildId, low, now);
+            }
+            bankMemo.clear();
+        }
+        if (!bankCtx.valid)
+            return 0;
         auto it = bankMemo.find(entry);
         if (it != bankMemo.end())
             return it->second;
-        uint32 const count = BankAvailable(bot, entry);
+        uint32 const promised = CompanionLife::ReservedBankQty(entry, low);
+        auto rit = reservedByOthers.find(entry);
+        uint32 const otherReserved = rit != reservedByOthers.end() ? rit->second : 0;
+        uint32 const count = bankCtx.AvailableFor(entry, promised, otherReserved);
         bankMemo[entry] = count;
         return count;
     };
@@ -2738,6 +2793,7 @@ bool CompanionCraft::GetRun(uint32 lowGuid, std::string const& duty, Run& out)
     return true;
 }
 
+
 void CompanionCraft::SaveRun(uint32 lowGuid, Run const& run)
 {
     std::lock_guard<std::mutex> lock(gMutex);
@@ -3024,6 +3080,7 @@ bool CompanionCraft::SavedWeapons(uint32 lowGuid, ObjectGuid& mainHand, ObjectGu
     offHand = it->second.savedOff;
     return true;
 }
+
 
 void CompanionCraft::ClearSavedWeapons(uint32 lowGuid)
 {
