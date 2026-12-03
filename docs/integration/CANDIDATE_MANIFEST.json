@@ -1,0 +1,144 @@
+{
+  "schema": "hearthcore.integration-candidate/1",
+  "base": {
+    "sha": "5848056d56f244ced60cc8bb712dd1ce244ad540",
+    "ref": "origin/master"
+  },
+  "branch": "claude/lucid-planck-kf860k-integration-candidate",
+  "built_at": "2026-12-03T12:00:00+00:00",
+  "merge_order": [
+    {
+      "order": 1,
+      "pr": 207,
+      "ref": "claude/lucid-planck-kf860k-int-b-provenance",
+      "head": "7a1c2c89aa4a4b8bf734f28536ff8b5ceebc46d2"
+    },
+    {
+      "order": 2,
+      "pr": 208,
+      "ref": "claude/lucid-planck-kf860k-int-e-intel",
+      "head": "c3b252685d8a68dba71c2069998e991da6da8f81"
+    },
+    {
+      "order": 3,
+      "pr": 209,
+      "ref": "claude/lucid-planck-kf860k-int-f-persona",
+      "head": "1d8a136090963a333d174c4636401d57373fab38"
+    },
+    {
+      "order": 4,
+      "pr": 210,
+      "ref": "claude/lucid-planck-kf860k-int-f-lantern",
+      "head": "b76bb11b98ba959d8c00cca1414f42c1b4ff0941"
+    },
+    {
+      "order": 5,
+      "pr": 211,
+      "ref": "claude/lucid-planck-kf860k-int-b-recon",
+      "head": "350338a8cd60887ba04e632f4bc6ec856a139fb3"
+    },
+    {
+      "order": 6,
+      "pr": 212,
+      "ref": "claude/lucid-planck-kf860k-int-e-blackboard",
+      "head": "18527d0de922f5a86919f48a22e0f2a53ef09026"
+    },
+    {
+      "order": 7,
+      "pr": 213,
+      "ref": "claude/lucid-planck-kf860k-int-c-salvage",
+      "head": "0a4d50b4c4c1fa67e779ed5e330ca52dd5c02304"
+    },
+    {
+      "order": 8,
+      "pr": 214,
+      "ref": "claude/lucid-planck-kf860k-int-c-crucible",
+      "head": "e7f906e0b2b5e0ce6ba6f903a3f8e2be40cd3d59"
+    },
+    {
+      "order": 9,
+      "pr": 215,
+      "ref": "claude/lucid-planck-kf860k-int-d-atlas",
+      "head": "ba8182ad8e1c609580e65062992fea8343fd856a"
+    },
+    {
+      "order": 10,
+      "pr": 216,
+      "ref": "claude/lucid-planck-kf860k-int-a-native",
+      "head": "d5fc2ac5abe26f082d8092f5dc07d4bb486680e9"
+    }
+  ],
+  "integration_fixes": [],
+  "readiness": [
+    {
+      "pr": 207,
+      "status": "Ready",
+      "note": "provenance/stand-in separation; python tests only"
+    },
+    {
+      "pr": 208,
+      "status": "Ready",
+      "note": "header-only logic; inert in worldserver build"
+    },
+    {
+      "pr": 209,
+      "status": "Ready",
+      "note": "python only"
+    },
+    {
+      "pr": 210,
+      "status": "Ready",
+      "note": "Lua 5.1 tests pass locally and in CI"
+    },
+    {
+      "pr": 211,
+      "status": "Needs-fix",
+      "note": "Acer recovery tooling: VAL-D review pending (pins.json says 72 overlay files, tree has 78)"
+    },
+    {
+      "pr": 212,
+      "status": "Blocked-on-Acer",
+      "note": "no native call site; shadow mode needs verified interfaces"
+    },
+    {
+      "pr": 213,
+      "status": "Needs-fix",
+      "note": "Crucible: VAL-A adversarial findings pending"
+    },
+    {
+      "pr": 214,
+      "status": "Blocked-on-Acer",
+      "note": "native telemetry hooks need core hook availability check and a fresh cmake configure"
+    },
+    {
+      "pr": 215,
+      "status": "Needs-fix",
+      "note": "Atlas: VAL-B fixes pushed after this merge (tip 2e5913b); rebuild with --tips"
+    },
+    {
+      "pr": 216,
+      "status": "Blocked-on-Acer",
+      "note": "pins are inferred; installed-server source unproven"
+    }
+  ],
+  "evidence": {
+    "python3.13_real_lua5.1": "605 tests OK, 12 skipped (all MySQL-gated)",
+    "python3.11": "605 tests OK, 12 skipped; CI CLI commands rc=0",
+    "mysql8.4": "12 tests OK (bash ops/test-mysql.sh)",
+    "native_logic_g++": "45 modules, 154 tests, 152 pass, 0 fail, 2 skipped (DB-gated); no worldserver started",
+    "native_build": "stand-in tree, NOT the installed server: 611/611 steps, 0 errors, 0 warnings, worldserver sha256 8c2709beb151e2b5...",
+    "gameplay": "NONE. No isolated or live gameplay evidence exists for any change."
+  },
+  "known_incompatibilities": [
+    "new .cpp (CompanionTelemetry.cpp): Acer needs cmake re-run; C++ mirror direction is Acer->repo, copy by hand",
+    "Atlas slowlog.parse accepts un-timestamped [SlowTickBot] lines; stall_report.parse (used by Crucible) rejects them",
+    "ci.yml MySQL job omits test_character_sheet_and_controls.py and test_review_risks.py (pre-existing on master)",
+    "pins.json verified_overlay_files=72 but overlay has 78 files",
+    "MIRROR_STATE.json absent: mirror hash drift unverifiable",
+    "CompanionEquivalence.h, CompanionSchedPolicy.h, CompanionPartyBlackboardLogic.h are included by no server TU",
+    "core hooks PLAYERHOOK_ON_SPELL_CAST, PLAYERHOOK_ON_PLAYER_ENTER_COMBAT, UNITHOOK_ON_HEAL exist in the inferred core pin only"
+  ],
+  "result": {
+    "content_tree": "ee984798577679d99d5ba18b034bee77107516ca"
+  }
+}
