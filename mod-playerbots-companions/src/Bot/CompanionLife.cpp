@@ -633,7 +633,8 @@ void CompanionLife::ReloadAll()
             uint8 const tabId = f[1].Get<uint8>();
             uint8 const rankId = f[2].Get<uint8>();
             uint8 const gbright = f[3].Get<uint8>();
-            int32 const slotsPerDay = f[4].Get<int32>();
+            // SlotPerDay is INT UNSIGNED in MySQL (4294967295 == 0xFFFFFFFF == unlimited -> -1 when cast to int32).
+            int32 const slotsPerDay = static_cast<int32>(f[4].Get<uint32>());
             bankRights[BankRightKey(gid, tabId, rankId)] = {gbright, slotsPerDay};
         } while (br->NextRow());
     }
