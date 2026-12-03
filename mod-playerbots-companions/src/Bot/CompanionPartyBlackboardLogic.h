@@ -734,7 +734,7 @@ inline void Build(Observation const& in, Snapshot& out)
                 triDone[t] = true;
                 out.heals[out.healCount++] = HealAssignment{M[tankIdx].id, tri[t].memberId};
             }
-    for (std::size_t t = 0; t < ntri; ++t)
+    for (std::size_t t = 0; t < (ntri < 6 ? ntri : 6); ++t)
     {
         if (triDone[t])
             continue;
