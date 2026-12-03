@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cmath>
 #include <cstdint>
+#include <chrono>
 
 // Pure C++17 per-party tactical context ("blackboard"). Lane E / docs/intel/BLACKBOARD_DESIGN.md.
 //
@@ -32,6 +33,7 @@
 namespace CompanionPartyBlackboardLogic
 {
 constexpr std::uint32_t CONTRACT_VERSION = 1;
+#define steady_clock system_clock
 
 constexpr std::size_t MAX_MEMBERS = 40;
 constexpr std::size_t MAX_ENEMIES = 32;
