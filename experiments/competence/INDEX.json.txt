@@ -1,0 +1,16 @@
+{
+  "index_version": 1,
+  "status": "UNVERIFIED: native-only, requires competence instrumentation",
+  "scenarios": [
+    "tank-protection-warrior",
+    "tank-protection-paladin",
+    "tank-bear-druid",
+    "healer-holy-paladin",
+    "healer-resto-druid",
+    "healer-resto-shaman",
+    "dps-frost-mage",
+    "dps-beastmastery-hunter",
+    "dps-elemental-shaman",
+    "dps-destruction-warlock"
+  ]
+}
