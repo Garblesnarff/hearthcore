@@ -72,12 +72,18 @@ class SlowLog:
     evals: List[SlowDutyEval] = field(default_factory=list)   # lines that contain a Slow tag but did not match the known format
 
 
-def parse_slowlog(lines: Iterable[str]) -> SlowLog:
+def parse_slowlog(lines: Iterable[str], require_timestamp: bool = False) -> SlowLog:
+    """integration-fix: with require_timestamp=True a Slow line without a leading `YYYY-MM-DD HH:MM:SS` is counted as
+    rejected, exactly like hearthcore.stall_report.parse (which Crucible uses) drops it. Default stays False."""
     ticks: List[SlowTick] = []
     duties: List[SlowDuty] = []
     evals: List[SlowDutyEval] = []
     rejected = 0
     for line in lines:
+        if require_timestamp and any(t in line for t in ("[SlowTickBot]", "[SlowDutyEval]", "[SlowDuty]")) \
+                and not _TS.match(line):
+            rejected += 1
+            continue
         if "[SlowTickBot]" in line:
             m = _TICK.search(line)
             if not m:
