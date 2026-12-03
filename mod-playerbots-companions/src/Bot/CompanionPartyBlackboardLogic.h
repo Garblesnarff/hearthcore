@@ -692,27 +692,28 @@ inline void Build(Observation const& in, Snapshot& out)
         if (m.maxMana > 0 && m.manaPct < cfg.healerLowManaPct)
             ++out.healersLowMana;
     }
+    // Usable healers ordered once by (healPower descending, id ascending); each pick takes the first free one.
+    std::array<std::size_t, MAX_MEMBERS> hq{};
+    std::size_t nhq = 0;
+    for (std::size_t i = 0; i < nm; ++i)
+        if (healerUsable[i])
+            hq[nhq++] = i;
+    detail::SortN(hq.data(), nhq, [&](std::size_t a, std::size_t b) {
+        if (M[a].healPower != M[b].healPower) return M[a].healPower > M[b].healPower;
+        return M[a].id < M[b].id;
+    });
     auto bestHealer = [&](bool avoidLowMana) -> std::size_t {
-        std::size_t best = nm;
-        for (std::size_t i = 0; i < nm; ++i)
+        for (std::size_t q = 0; q < nhq; ++q)
         {
+            std::size_t const i = hq[q];
             ++out.stats.candidateChecks;
-            if (!healerUsable[i] || healerBusy[i])
+            if (healerBusy[i])
                 continue;
-            bool const low = M[i].maxMana > 0 && M[i].manaPct < cfg.healerLowManaPct;
-            if (avoidLowMana && low)
+            if (avoidLowMana && M[i].maxMana > 0 && M[i].manaPct < cfg.healerLowManaPct)
                 continue;
-            if (best == nm)
-            {
-                best = i;
-                continue;
-            }
-            MemberObs const& a = M[i];
-            MemberObs const& b = M[best];
-            if (a.healPower != b.healPower ? a.healPower > b.healPower : a.id < b.id)
-                best = i;
+            return i;
         }
-        return best;
+        return nm;
     };
     // The tank healer is the best usable healer (not low on mana if possible). It takes the main tank first.
     std::size_t tankIdx = nm;
