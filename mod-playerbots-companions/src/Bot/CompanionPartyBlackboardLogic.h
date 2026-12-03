@@ -576,7 +576,7 @@ inline void Build(Observation const& in, Snapshot& out)
         if (!en)
             return NO_ID;
         std::size_t best = nm;
-        for (std::size_t i = 0; i < nm; ++i)
+        for (std::size_t i = 0; i < (nm < 16 ? nm : 16); ++i)
         {
             ++out.stats.candidateChecks;
             MemberObs const& m = M[i];
