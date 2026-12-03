@@ -167,6 +167,9 @@ public:
     };
     static std::vector<MatsNeed> MatsNeeds(uint32 holderGuid);
     static uint32 PromisedQty(uint32 holderGuid, uint32 itemEntry);
+    // Any thread. Sum of remaining undelivered quantity across open/claimed work orders for itemEntry (optionally
+    // scoped to guildId) (Issue #51).
+    static uint32 OpenOrderRemainingQty(uint32 itemEntry, uint32 guildId = 0);
     static bool WantsMats(uint32 holderGuid, uint32 itemEntry);
     // Records held materials as ready to send against one materials order.
     static void CreditHeldMaterials(Player* bot, MatsNeed const& need, uint32 count, uint64 callbackEventId);

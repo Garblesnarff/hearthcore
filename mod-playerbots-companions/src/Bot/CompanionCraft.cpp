@@ -22,6 +22,7 @@
 #include "Trainer.h"
 #include "CompanionBrain.h"
 #include "CompanionCraftDemandLogic.h"
+#include "CompanionDemandReconcileLogic.h"
 #include "CompanionDuty.h"
 #include "CompanionEvalContextLogic.h"
 #include "CompanionLease.h"
@@ -782,6 +783,37 @@ uint32 CompanionCraft::SkillGap(Player* bot, uint32 skillId)
 }
 
 // --- material flow -----------------------------------------------------------------------------------------------
+
+bool CompanionCraft::KnowsRecipeForItem(Player* bot, uint32 itemEntry, uint32 requiredSkill)
+{
+    if (!bot || !itemEntry)
+        return false;
+    for (auto const& [spellId, playerSpell] : bot->GetSpellMap())
+    {
+        if (!playerSpell || playerSpell->State == PLAYERSPELL_REMOVED || !playerSpell->Active)
+            continue;
+        SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId);
+        if (!info)
+            continue;
+        bool createsItem = false;
+        for (uint8 i = 0; i < MAX_SPELL_EFFECTS && !createsItem; ++i)
+        {
+            uint32 const eff = info->Effects[i].Effect;
+            if ((eff == SPELL_EFFECT_CREATE_ITEM || eff == SPELL_EFFECT_CREATE_ITEM_2) &&
+                info->Effects[i].ItemType == itemEntry)
+                createsItem = true;
+        }
+        if (!createsItem)
+            continue;
+        if (requiredSkill == 0)
+            return true;
+        SkillLineAbilityMapBounds const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
+        for (auto it = bounds.first; it != bounds.second; ++it)
+            if (it->second && it->second->SkillLine == requiredSkill)
+                return true;
+    }
+    return false;
+}
 
 uint32 CompanionCraft::BankAvailable(Player* bot, uint32 entry)
 {
@@ -2380,6 +2412,29 @@ float PrimeFarmZoneBonus(uint32 gatherItem, uint32 zoneId)
     }
     return 0.0f;
 }
+
+// Issue #51: Sum net planned gathering supply across other bots in the same guild actively running a
+// guild-request gather duty for gatherItem (excludes personal skill-up / craft runs and other guilds).
+uint32 InFlightGatherQty(uint32 guildId, uint32 gatherItem, uint32 excludeBotGuid)
+{
+    if (!guildId || !gatherItem)
+        return 0;
+    uint32 total = 0;
+    std::lock_guard<std::mutex> lock(gMutex);
+    for (auto const& [guid, st] : gBots)
+    {
+        if (guid == excludeBotGuid)
+            continue;
+        CompanionCraft::Run const& r = st.gather;
+        if (!r.valid || !r.gatherForGuild || r.gatherGuildId != guildId || r.duty != "gather" ||
+            r.gatherItem != gatherItem)
+            continue;
+        uint32 const planned =
+            r.gatherTargetCount > r.gatherStartCount ? r.gatherTargetCount - r.gatherStartCount : 0;
+        total = CompanionDemandReconcile::SaturatingAddU32(total, planned);
+    }
+    return total;
+}
 }  // namespace
 
 CompanionCraft::Place CompanionCraft::NextGatherSpot(Player* bot, uint32 gatherItem, uint32 gatherSkill,
@@ -2529,12 +2584,14 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
             gn.blocked = br.itemEntry;
             gn.source = gatherItem;
             gn.skill = 0;  // marker: guild bank request (needScore handled below)
+            gn.minCount = br.minCount;
             needs.push_back(gn);
         }
     }
     if (needs.empty())
         return offer;
 
+    uint32 const guildId = bot->GetGuildId();
     uint32 const cfgBatch = std::max<uint32>(20, sPlayerbotAIConfig.companionGatherFarmBatchSize);
     uint32 const bagScaled = FreeSlots(bot) * 8;
     // Upper bound is never below the lower bound, so this is defined for any configured batch size.
@@ -2543,7 +2600,42 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
     {
         if (!need.source)
             continue;
-        if (bot->GetItemCount(need.source, false) >= targetCount)
+        uint32 effectiveTarget = targetCount;
+        bool const isGuildReq = (need.skill == 0);
+        if (isGuildReq)
+        {
+            // Issue #51: Reconcile guild bank stock, open work orders, and other active gatherers' in-flight supply
+            // so multiple gatherers do not oversupply a bank request.
+            CompanionDemandReconcile::GatherDemandInput din;
+            din.itemEntry = need.blocked;
+            din.gatherItem = need.source;
+            din.minCount = need.minCount > 0 ? need.minCount : cfgBatch;
+            auto clampU32 = [](uint64 v) -> uint32
+            {
+                return v > std::numeric_limits<uint32>::max() ? std::numeric_limits<uint32>::max()
+                                                              : static_cast<uint32>(v);
+            };
+            din.bankStockTarget = guildId ? clampU32(CompanionDuty::BankStock(guildId, need.blocked)) : 0;
+            din.bankStockRaw = guildId ? clampU32(CompanionDuty::BankStock(guildId, need.source)) : 0;
+            din.inFlightGatherQty = InFlightGatherQty(guildId, need.source, low);
+            uint32 openOrders = CompanionLife::OpenOrderRemainingQty(need.blocked, guildId);
+            if (need.source != need.blocked)
+                openOrders = CompanionDemandReconcile::SaturatingAddU32(
+                    openOrders, CompanionLife::OpenOrderRemainingQty(need.source, guildId));
+            din.openOrderDemandQty = openOrders;
+            din.botHeldQty = bot->GetItemCount(need.source, false);
+            din.maxBatchSize = targetCount;
+
+            auto const dec = CompanionDemandReconcile::ReconcileGatherDemand(din);
+            if (!dec.shouldGather)
+            {
+                if (offer.reason.empty())
+                    offer.reason = "guild request " + std::to_string(need.source) + " skipped (" + dec.reason + ")";
+                continue;
+            }
+            effectiveTarget = dec.targetCount;
+        }
+        else if (bot->GetItemCount(need.source, false) >= targetCount)
             continue;
 
         uint32 gatherSkill = 0;
@@ -2592,7 +2684,6 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
         if (!spot.valid)
             continue;
 
-        bool const isGuildReq = (need.skill == 0);
         uint32 const gap = isGuildReq ? std::max<uint32>(20, SkillGap(bot, gatherSkill))
                                       : std::max<uint32>(10, SkillGap(bot, need.skill));
         float const needScore = isGuildReq ? std::min(88.0f, 52.0f + static_cast<float>(gap) * 0.8f)
@@ -2604,8 +2695,10 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
         run.step = STEP_STATION;
         run.gatherSkill = gatherSkill;
         run.gatherItem = need.source;
-        run.gatherTargetCount = targetCount;
+        run.gatherTargetCount = effectiveTarget;
         run.gatherStartCount = bot->GetItemCount(need.source, false);
+        run.gatherForGuild = isGuildReq;
+        run.gatherGuildId = isGuildReq ? guildId : 0;
         run.gatherSpot = spot;
         run.gatherNodeEntries = std::move(matchingEntries);
         SaveRun(low, run);

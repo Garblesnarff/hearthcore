@@ -11,6 +11,8 @@
 #include "Chat.h"
 #include "CompanionBotMgr.h"
 #include "CompanionBrain.h"
+#include "CompanionCraft.h"
+#include "CompanionDemandReconcileLogic.h"
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionStateMergeLogic.h"
@@ -1302,6 +1304,26 @@ uint32 CompanionLife::PromisedQty(uint32 holderGuid, uint32 itemEntry)
     return gOrderTracker.PromisedQty(holderGuid, itemEntry);
 }
 
+uint32 CompanionLife::OpenOrderRemainingQty(uint32 itemEntry, uint32 guildId)
+{
+    if (!itemEntry || !sPlayerbotAIConfig.companionGuildLifeEnabled || !sPlayerbotAIConfig.companionGuildLifeWorkOrders)
+        return 0;
+    uint32 total = 0;
+    std::lock_guard<std::mutex> lock(gLifeMutex);
+    for (CompanionWorkOrderLogic::OrderState const& wo : gOrderTracker.Orders())
+    {
+        if (wo.itemEntry != itemEntry || (wo.status != "open" && wo.status != "claimed"))
+            continue;
+        if (guildId &&
+            sCharacterCache->GetCharacterGuildIdByGuid(ObjectGuid::Create<HighGuid::Player>(wo.requesterGuid)) !=
+                guildId)
+            continue;
+        uint32 const rem = wo.quantity > wo.deliveredQty ? wo.quantity - wo.deliveredQty : 0;
+        total = CompanionDemandReconcile::SaturatingAddU32(total, rem);
+    }
+    return total;
+}
+
 bool CompanionLife::WantsMats(uint32 holderGuid, uint32 itemEntry)
 {
     for (MatsNeed const& need : MatsNeeds(holderGuid))
@@ -1967,7 +1989,7 @@ uint32 CompanionLife::TriggerWorkOrderPulse()
     uint32 const targetOpen = CurrentWeeklyEvent() == WeeklyEventKind::CraftNight ? 7u : 4u;
     uint32 openCount = 0;
     std::unordered_set<uint32> openRequesters;
-    std::unordered_set<uint32> openItems;
+    std::unordered_map<uint32, uint32> openQtyByItem;
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
         for (CompanionWorkOrderLogic::OrderState const& wo : gOrderTracker.Orders())
@@ -1976,7 +1998,9 @@ uint32 CompanionLife::TriggerWorkOrderPulse()
             {
                 ++openCount;
                 openRequesters.insert(wo.requesterGuid);
-                openItems.insert(wo.itemEntry);
+                uint32 const rem = wo.quantity > wo.deliveredQty ? wo.quantity - wo.deliveredQty : 0;
+                openQtyByItem[wo.itemEntry] =
+                    CompanionDemandReconcile::SaturatingAddU32(openQtyByItem[wo.itemEntry], rem > 0 ? rem : 1u);
             }
         }
     }
@@ -2034,26 +2058,51 @@ uint32 CompanionLife::TriggerWorkOrderPulse()
                 continue;
             if (tpl.meleeOnly && !isMelee)
                 continue;
-            if (openItems.count(tpl.itemEntry))
-                continue;
             if (!onlineSkills.count(tpl.crafterSkill))
                 continue;
-            // Ensure at least one *other* online guildie holds that skill (not self-ordering).
+
+            // Issue #51: Check cheap stock/dedup rejections BEFORE scanning online crafters' spell maps.
+            uint32 const reqGuildId = req->GetGuildId();
+            uint64 const rawBank = reqGuildId ? CompanionDuty::BankStock(reqGuildId, tpl.itemEntry) : 0;
+            CompanionDemandReconcile::WorkOrderCandidate cand;
+            cand.requesterGuid = reqGuid;
+            cand.itemEntry = tpl.itemEntry;
+            cand.templateQty = tpl.qty;
+            cand.requesterHeldQty = req->GetItemCount(tpl.itemEntry, true);
+            cand.guildBankStock = rawBank > std::numeric_limits<uint32>::max()
+                                      ? std::numeric_limits<uint32>::max()
+                                      : static_cast<uint32>(rawBank);
+            auto oit = openQtyByItem.find(tpl.itemEntry);
+            cand.openOrClaimedForItem = oit != openQtyByItem.end() ? oit->second : 0;
+            cand.requesterHasOpenOrder = openRequesters.count(reqGuid) > 0;
+            cand.otherCrafterKnowsRecipe = true;   // pre-check stock & dedup before spell-map scan
+            cand.origin = CompanionDemandReconcile::DemandOrigin::SYNTHETIC_SOCIAL;
+
+            if (!CompanionDemandReconcile::EvaluateWorkOrderCandidate(cand).allow)
+                continue;
+
+            // Verify at least one *other* online guildie holds the skill AND actually knows a recipe producing
+            // tpl.itemEntry under tpl.crafterSkill (no unsuitable orders for unlearned recipes).
             bool otherCanCraft = false;
             for (Player* p : onlineComps)
-                if (p != req && p->HasSkill(tpl.crafterSkill))
+                if (p != req && (!reqGuildId || p->GetGuildId() == reqGuildId) && p->HasSkill(tpl.crafterSkill) &&
+                    CompanionCraft::KnowsRecipeForItem(p, tpl.itemEntry, tpl.crafterSkill))
                 {
                     otherCanCraft = true;
                     break;
                 }
-            if (!otherCanCraft)
+            cand.otherCrafterKnowsRecipe = otherCanCraft;
+
+            auto const dec = CompanionDemandReconcile::EvaluateWorkOrderCandidate(cand);
+            if (!dec.allow)
                 continue;
 
-            std::string const story = req->GetName() + " " + std::string(tpl.storyFmt) + ".";
-            if (CreateWorkOrder(reqGuid, req->GetName(), tpl.itemEntry, tpl.qty, story))
+            std::string const story = CompanionDemandReconcile::TagSyntheticSocialStory(
+                req->GetName() + " " + std::string(tpl.storyFmt) + ".");
+            if (CreateWorkOrder(reqGuid, req->GetName(), tpl.itemEntry, dec.adjustedQty, story))
             {
                 openRequesters.insert(reqGuid);
-                openItems.insert(tpl.itemEntry);
+                openQtyByItem[tpl.itemEntry] = dec.adjustedQty;
                 ++openCount;
                 ++created;
                 break;

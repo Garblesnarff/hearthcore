@@ -548,7 +548,7 @@ def apply_quartermaster_plan(
             "(requester_guid, requester_name, crafter_guid, crafter_name, item_entry, item_name, quantity, story, status, created_at, updated_at) "
             f"SELECT {int(req_guid)}, '{_sql_esc(req_name)}', 0, '', {entry}, "
             f"'{_sql_esc(wo['name'])}', {qty}, '{_sql_esc(story)}', 'open', {now}, {now} FROM DUAL "
-            f"WHERE (SELECT COUNT(*) FROM (SELECT id FROM companion_work_orders WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%') AS open_cnt) < {int(target_open_orders)} "
+            f"WHERE (SELECT COUNT(*) FROM (SELECT id FROM companion_work_orders WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%' AND story NOT LIKE '[Social]%') AS open_cnt) < {int(target_open_orders)} "
             f"AND NOT EXISTS (SELECT 1 FROM (SELECT item_entry FROM companion_work_orders WHERE status IN ('open', 'claimed') AND story NOT LIKE '%[Gear]%' AND story NOT LIKE '%[Mats]%') AS open_items WHERE item_entry = {entry});"
         )
         stmts.append("SET @qm_orders_added = @qm_orders_added + ROW_COUNT();")
