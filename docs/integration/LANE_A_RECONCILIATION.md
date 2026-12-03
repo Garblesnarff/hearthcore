@@ -51,7 +51,25 @@ With stand-ins: see "Full build" below.
 
 ## Full build (private tree)
 
-FULL_BUILD_RESULT_PLACEHOLDER
+Command: `ninja -C /home/user/native-a/build -j4 -k 0 worldserver` (core `7f12e89e`, module `7bae1b5c`, 72-file overlay
+plus stand-ins, gcc 13.3.0, Release, `APPS_BUILD=world-only`, ccache cold).
+
+| Result | Value |
+|---|---|
+| ninja steps | 1813 of 1813, return code 0 |
+| Wall time | 2849 s (47.5 min) on 4 cores shared with other lanes. User 9486 s, sys 1090 s, peak RSS of the largest child 1.9 GiB |
+| Errors / warnings in log | 0 / 0 |
+| ccache | 580 hits, 3618 misses (cold cache; every overlay `.cpp` compiled) |
+| Binary | `worldserver`, 74,791,640 bytes, sha256 `26bdf0f3...232cdd1f`. Not run, not deployed |
+| Manifest | `evidence/manifest-master.json` (validates). `fidelity.is_installed_server=false`, gap-fill hashes listed |
+
+Per-`.cpp` status with stand-ins: all 23 overlay `.cpp` files compiled and linked (they are part of the 1813 steps; the
+build has 0 errors). Without stand-ins: 6 compile, 17 fail (section above).
+This is evidence level 4. It does **not** show the stand-in code (config defaults `0/false`, no-op `CompanionGather`,
+`LogoutCompanionBots` returns 0, `LearnAt` empty) behaves like the installed fork.
+
+Native logic tests: `run-native-tests.py` over master: 39 modules, 95 tests, 0 failures (level 5, header-only,
+`/home/user/native-a/out/native-tests-master.json`).
 
 ## Open owner actions
 

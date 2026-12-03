@@ -38,3 +38,10 @@ so it shares no cache entries with the gcc build).
 
 A manual workflow `native-build` on `ubuntu-24.04` using `actions/cache` for `~/.cache/ccache` should bring a PR build
 close to the warm numbers above. Estimated, not measured: the cold build on a 4-core GitHub runner is about 35 minutes.
+
+## Addendum: master `5848056d`, 2026-12-03 (Lane A)
+
+Cold full `worldserver` build of the 72-file overlay: **2849 s** (47.5 min), 1813 steps, 0 errors, 0 warnings, ccache
+4198 calls (580 hits, 3618 misses). Slower than the 34 min above because other lanes shared the 4 cores. Use a private
+build tree per full build; use `ccache -o base_dir=<parent> -o hash_dir=false` so copied trees share hits.
+Source: `evidence/manifest-master.json`.
