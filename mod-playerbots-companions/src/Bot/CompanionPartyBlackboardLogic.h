@@ -779,6 +779,13 @@ inline void Build(Observation const& in, Snapshot& out)
                 !(E[i].ccActiveUntilMs != 0 && detail::After(E[i].ccActiveUntilMs, now)))
                 ccWant[nwant++] = E[i].id;
     std::array<bool, MAX_MEMBERS> ccTaken{};
+    // Members that can crowd control right now: independent of the enemy being matched, so filter once.
+    std::array<std::size_t, MAX_MEMBERS> ccCand{};
+    std::size_t ncc = 0;
+    if (nwant > 0)
+        for (std::size_t i = 0; i < nm; ++i)
+            if (M[i].alive && M[i].role != Role::Tank && M[i].ccKinds != 0 && !detail::After(M[i].ccReadyMs, now))
+                ccCand[ncc++] = i;
     for (std::size_t w = 0; w < nwant; ++w)
     {
         EnemyObs const* en = nullptr;
@@ -786,13 +793,12 @@ inline void Build(Observation const& in, Snapshot& out)
             if (E[i].id == ccWant[w])
                 en = &E[i];
         std::size_t best = nm;
-        for (std::size_t i = 0; i < nm; ++i)
+        for (std::size_t q = 0; q < ncc; ++q)
         {
+            std::size_t const i = ccCand[q];
             ++out.stats.candidateChecks;
             MemberObs const& m = M[i];
-            if (!m.alive || ccTaken[i] || m.role == Role::Tank || (m.ccKinds & en->ccMask) == 0)
-                continue;
-            if (detail::After(m.ccReadyMs, now))
+            if (ccTaken[i] || (m.ccKinds & en->ccMask) == 0)
                 continue;
             if (!detail::InRange(m.x, m.y, en->x, en->y, m.ccRange))
                 continue;
