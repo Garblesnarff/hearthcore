@@ -1318,7 +1318,7 @@ uint32 CompanionLife::OpenOrderRemainingQty(uint32 itemEntry, uint32 guildId)
             sCharacterCache->GetCharacterGuildIdByGuid(ObjectGuid::Create<HighGuid::Player>(wo.requesterGuid)) !=
                 guildId)
             continue;
-        uint32 const rem = wo.quantity > wo.deliveredQty ? wo.quantity - wo.deliveredQty : 0;
+        uint32 const rem = wo.quantity > wo.receivedQty ? wo.quantity - wo.receivedQty : 0;
         total = CompanionDemandReconcile::SaturatingAddU32(total, rem);
     }
     return total;
@@ -1998,7 +1998,7 @@ uint32 CompanionLife::TriggerWorkOrderPulse()
             {
                 ++openCount;
                 openRequesters.insert(wo.requesterGuid);
-                uint32 const rem = wo.quantity > wo.deliveredQty ? wo.quantity - wo.deliveredQty : 0;
+                uint32 const rem = wo.quantity > wo.receivedQty ? wo.quantity - wo.receivedQty : 0;
                 openQtyByItem[wo.itemEntry] =
                     CompanionDemandReconcile::SaturatingAddU32(openQtyByItem[wo.itemEntry], rem > 0 ? rem : 1u);
             }
