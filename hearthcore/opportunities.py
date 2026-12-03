@@ -800,6 +800,7 @@ class OpportunityCoordinator:
                     raid_stage=int(eligibility.get("raid_stage") or 0),
                     now_ts=ts,
                     tz=eligibility.get("tz"),
+                    enrolled_coop=eligibility.get("enrolled_coop"),
                 )
                 if not ev["available"]:
                     conn.execute("ROLLBACK")
@@ -930,6 +931,7 @@ class OpportunityCoordinator:
             raid_stage=raid_stage,
             now_ts=ts,
             tz=tz,
+            enrolled_coop=candidate.get("enrolled_coop"),
         )
         if not ev["available"]:
             return {"ok": False, "reason": ev["reason"], "evaluation": ev}
