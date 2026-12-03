@@ -1,0 +1,213 @@
+{
+  "module_root": "/home/user/native-nogf/mod-playerbots",
+  "compiled_ok": 6,
+  "failed": 17,
+  "total": 23,
+  "files": [
+    {
+      "file": "src/Ai/Base/Actions/AcceptInvitationAction.cpp",
+      "rc": 0,
+      "seconds": 9.0,
+      "error_count": 0,
+      "first_errors": []
+    },
+    {
+      "file": "src/Ai/Base/Actions/EquipAction.cpp",
+      "rc": 0,
+      "seconds": 8.3,
+      "error_count": 0,
+      "first_errors": []
+    },
+    {
+      "file": "src/Ai/Base/Actions/GuildBankAction.cpp",
+      "rc": 1,
+      "seconds": 0.6,
+      "error_count": 1,
+      "first_errors": [
+        "CompanionClassStrategy.h: No such file or directory"
+      ]
+    },
+    {
+      "file": "src/Ai/Base/Actions/LfgActions.cpp",
+      "rc": 0,
+      "seconds": 8.9,
+      "error_count": 0,
+      "first_errors": []
+    },
+    {
+      "file": "src/Ai/Base/Actions/ReleaseSpiritAction.cpp",
+      "rc": 1,
+      "seconds": 8.6,
+      "error_count": 2,
+      "first_errors": [
+        "\u2018HandleBattlefieldSpiritHealer\u2019 was not declared in this scope; did you mean \u2018HandleBattlegroundSpiritHealer\u2019?",
+        "no declaration matches \u2018bool AutoReleaseSpiritAction::HandleBattlefieldSpiritHealer()\u2019"
+      ]
+    },
+    {
+      "file": "src/Ai/Base/Actions/ReviveFromCorpseAction.cpp",
+      "rc": 1,
+      "seconds": 9.8,
+      "error_count": 1,
+      "first_errors": [
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionDangerSpiritHealer\u2019"
+      ]
+    },
+    {
+      "file": "src/Ai/Base/Strategy/CompanionClassStrategy.cpp",
+      "rc": 1,
+      "seconds": 0.0,
+      "error_count": 1,
+      "first_errors": [
+        "CompanionClassStrategy.h: No such file or directory"
+      ]
+    },
+    {
+      "file": "src/Ai/Base/Strategy/CompanionCraftStrategy.cpp",
+      "rc": 1,
+      "seconds": 0.0,
+      "error_count": 1,
+      "first_errors": [
+        "CompanionCraftStrategy.h: No such file or directory"
+      ]
+    },
+    {
+      "file": "src/Ai/Base/Strategy/CompanionLeadStrategy.cpp",
+      "rc": 1,
+      "seconds": 0.5,
+      "error_count": 1,
+      "first_errors": [
+        "CompanionClassStrategy.h: No such file or directory"
+      ]
+    },
+    {
+      "file": "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.cpp",
+      "rc": 1,
+      "seconds": 0.0,
+      "error_count": 1,
+      "first_errors": [
+        "CompanionQuestStrategy.h: No such file or directory"
+      ]
+    },
+    {
+      "file": "src/Bot/CompanionBotMgr.cpp",
+      "rc": 1,
+      "seconds": 0.3,
+      "error_count": 1,
+      "first_errors": [
+        "CompanionClassStrategy.h: No such file or directory"
+      ]
+    },
+    {
+      "file": "src/Bot/CompanionBrain.cpp",
+      "rc": 1,
+      "seconds": 0.3,
+      "error_count": 1,
+      "first_errors": [
+        "CompanionClassStrategy.h: No such file or directory"
+      ]
+    },
+    {
+      "file": "src/Bot/CompanionCraft.cpp",
+      "rc": 1,
+      "seconds": 11.9,
+      "error_count": 3,
+      "first_errors": [
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionCraftGuideAligned\u2019",
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionGatherFarmEnabled\u2019",
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionGatherFarmBatchSize\u2019"
+      ]
+    },
+    {
+      "file": "src/Bot/CompanionDuty.cpp",
+      "rc": 1,
+      "seconds": 0.8,
+      "error_count": 1,
+      "first_errors": [
+        "CompanionClassStrategy.h: No such file or directory"
+      ]
+    },
+    {
+      "file": "src/Bot/CompanionLease.cpp",
+      "rc": 1,
+      "seconds": 8.6,
+      "error_count": 10,
+      "first_errors": [
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionLeaseStallSeconds\u2019",
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionLeaseCooldownMinutes\u2019",
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionLeaseRetryBudget\u2019",
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionLeaseMaxMinutes\u2019"
+      ]
+    },
+    {
+      "file": "src/Bot/CompanionLife.cpp",
+      "rc": 1,
+      "seconds": 8.7,
+      "error_count": 50,
+      "first_errors": [
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionGuildLifeEnabled\u2019",
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionGuildLifeWorkOrders\u2019",
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionGuildLifeEnabled\u2019",
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionGuildLifeEmotes\u2019"
+      ]
+    },
+    {
+      "file": "src/Bot/CompanionMail.cpp",
+      "rc": 0,
+      "seconds": 6.8,
+      "error_count": 0,
+      "first_errors": []
+    },
+    {
+      "file": "src/Bot/CompanionQuest.cpp",
+      "rc": 1,
+      "seconds": 8.9,
+      "error_count": 1,
+      "first_errors": [
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionLeaseNearYards\u2019"
+      ]
+    },
+    {
+      "file": "src/Bot/CompanionRoute.cpp",
+      "rc": 1,
+      "seconds": 7.3,
+      "error_count": 1,
+      "first_errors": [
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionTripAvoidDutyAndCraft\u2019"
+      ]
+    },
+    {
+      "file": "src/Bot/CompanionTransport.cpp",
+      "rc": 0,
+      "seconds": 9.6,
+      "error_count": 0,
+      "first_errors": []
+    },
+    {
+      "file": "src/Bot/CompanionTrip.cpp",
+      "rc": 1,
+      "seconds": 9.6,
+      "error_count": 1,
+      "first_errors": [
+        "\u2018class PlayerbotAIConfig\u2019 has no member named \u2018companionTripAvoidDutyAndCraft\u2019"
+      ]
+    },
+    {
+      "file": "src/Script/PlayerbotCommandScript.cpp",
+      "rc": 0,
+      "seconds": 10.8,
+      "error_count": 0,
+      "first_errors": []
+    },
+    {
+      "file": "src/Script/Playerbots.cpp",
+      "rc": 1,
+      "seconds": 10.7,
+      "error_count": 2,
+      "first_errors": [
+        "\u2018class RandomPlayerbotMgr\u2019 has no member named \u2018LogoutCompanionBots\u2019",
+        "\u2018class PlayerbotMgr\u2019 has no member named \u2018LogoutCompanionBots\u2019"
+      ]
+    }
+  ]
+}
