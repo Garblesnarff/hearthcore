@@ -616,11 +616,37 @@ inline void Build(Observation const& in, Snapshot& out)
     }
 
     // ---- threat -----------------------------------------------------------------------------------------------
+    // Open addressing table id -> first member index (64 slots, at most 40 members, so probes always end).
+    std::array<std::uint8_t, 64> mslot{};
+    for (std::size_t i = 0; i < nm; ++i)
+    {
+        std::size_t h = (M[i].id * 2654435761u) >> 26;
+        bool seen = false;
+        while (mslot[h])
+        {
+            if (M[mslot[h] - 1].id == M[i].id)
+            {
+                seen = true;
+                break;
+            }
+            h = (h + 1) & 63;
+        }
+        if (!seen)
+            mslot[h] = static_cast<std::uint8_t>(i + 1);
+    }
+    auto memberSlot = [&](std::uint32_t id) -> std::size_t {
+        std::size_t h = (id * 2654435761u) >> 26;
+        while (mslot[h])
+        {
+            if (M[mslot[h] - 1].id == id)
+                return static_cast<std::size_t>(mslot[h] - 1);
+            h = (h + 1) & 63;
+        }
+        return nm;
+    };
     auto findMember = [&](std::uint32_t id) -> MemberObs const* {
-        for (std::size_t i = 0; i < nm; ++i)
-            if (M[i].id == id)
-                return &M[i];
-        return nullptr;
+        std::size_t const k = memberSlot(id);
+        return k < nm ? &M[k] : nullptr;
     };
     for (std::size_t i = 0; i < nt; ++i)
     {
@@ -883,12 +909,7 @@ inline void Build(Observation const& in, Snapshot& out)
         moveSlot[k] = d;
         hasMove[k] = true;
     };
-    auto indexOf = [&](std::uint32_t id) {
-        for (std::size_t k = 0; k < nm; ++k)
-            if (M[k].id == id)
-                return k;
-        return nm;
-    };
+    auto indexOf = [&](std::uint32_t id) { return memberSlot(id); };
     for (std::size_t i = 0; i < nrules; ++i)
     {
         EncounterRule const& r = rules[i];
