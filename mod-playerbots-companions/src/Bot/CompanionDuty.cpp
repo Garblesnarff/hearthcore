@@ -28,6 +28,7 @@
 #include "CompanionBankPickupLogic.h"
 #include "CompanionRepairLogic.h"
 #include "CompanionBrain.h"
+#include "CompanionEvalContextLogic.h"
 #include "Config.h"
 #include "CompanionClassStrategy.h"
 #include "CompanionCraft.h"
@@ -101,6 +102,7 @@ struct DutyState
 
 struct GuildBankSnapshot
 {
+    uint64 version = 0;                              // monotonic snapshot version (Issue #45)
     std::vector<CompanionDuty::BankTabUsage> tabs;   // purchased tabs, ascending
     std::vector<CompanionDuty::BankSlot> slots;      // every item in those tabs
 };
@@ -119,6 +121,7 @@ std::mutex gStateMutex;                                   // DutyState map: map 
 std::unordered_map<uint32, DutyState> gStates;             // low guid -> state
 std::mutex gBankMutex;                                    // guild bank snapshots: world thread and map threads
 std::unordered_map<uint32, GuildBankSnapshot> gBanks;     // guild id -> tab snapshot
+std::atomic<uint64> gBankVersionSeq{0};                   // monotonic snapshot version counter
 std::atomic<bool> gBankRefreshNow{false};                // set by InvalidateBank (any thread)
 uint32 gBankTimerMs = 0;                                  // world thread only
 
@@ -535,6 +538,7 @@ uint32 SellAtVendor(Player* bot, PlayerbotAI* botAI, Creature* vendor)
             candidates.emplace_back(item->GetGUID(), item->GetEntry());
     }
 
+    auto invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
     for (auto const& [itemGuid, expectedEntry] : candidates)
     {
         // Revalidate live item by GUID before selling: never dereference a stale pointer, never sell equipped/foreign items.
@@ -542,7 +546,9 @@ uint32 SellAtVendor(Player* bot, PlayerbotAI* botAI, Creature* vendor)
         if (!liveItem || liveItem->IsEquipped() || liveItem->GetOwnerGUID() != bot->GetGUID() ||
             liveItem->GetEntry() != expectedEntry)
             continue;
-        if (CompanionBrain::ClassifyItem(botAI, liveItem) != CompanionBrain::ItemClass::SELL)
+        if (!invCtx.valid)
+            invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
+        if (CompanionBrain::ClassifyItem(botAI, liveItem, &invCtx) != CompanionBrain::ItemClass::SELL)
             continue;
 
         // Read everything before the sale: the item object is gone after it.
@@ -560,6 +566,8 @@ uint32 SellAtVendor(Player* bot, PlayerbotAI* botAI, Creature* vendor)
 
         if (!bot->GetItemByGuid(itemGuid))
         {
+            // Sale freed/mutated inventory; invalidate context so bagsTight threshold updates for the next item (Issue #45).
+            invCtx.Invalidate();
             LOG_INFO("playerbots", "[Companion] {} sold {} x{} to {}", bot->GetName(), name, count,
                      vendor->GetName());
             CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "sell", entry, count, -1, "vendor duty");
@@ -775,7 +783,8 @@ bool CanStore(Player* bot, Item* item)
     return bot->CanBankItem(NULL_BAG, NULL_SLOT, dest, item, false) == EQUIP_ERR_OK;
 }
 
-bool ShouldTakeBack(PlayerbotAI* botAI, Item* item)
+bool ShouldTakeBack(PlayerbotAI* botAI, Item* item,
+                    CompanionEvalContext::InventoryEvalContext const* invCtx = nullptr)
 {
     Player* bot = botAI->GetBot();
     ItemTemplate const* proto = item->GetTemplate();
@@ -786,7 +795,7 @@ bool ShouldTakeBack(PlayerbotAI* botAI, Item* item)
         return true;
     uint32 const guildId = bot->GetGuildId();
     // Only what would then be used or deposited: an item that would be stored again straight away stays put.
-    CompanionBrain::ItemClass const cls = CompanionBrain::ClassifyItem(botAI, item);
+    CompanionBrain::ItemClass const cls = CompanionBrain::ClassifyItem(botAI, item, invCtx);
     if (cls != CompanionBrain::ItemClass::KEEP && cls != CompanionBrain::ItemClass::BANK)
         return false;
     bool const ownReagent = CompanionCraft::IsKnownReagent(bot, proto->ItemId);
@@ -808,12 +817,14 @@ bool StashWaiting(PlayerbotAI* botAI, std::vector<Item*> const& bagItems)
         if (it != gNextStashSec.end() && NowSec() < it->second)
             return false;
     }
+    auto const invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
     for (Item* item : bagItems)
-        if (CompanionBrain::ClassifyItem(botAI, item) == CompanionBrain::ItemClass::STASH && CanStore(bot, item))
+        if (CompanionBrain::ClassifyItem(botAI, item, &invCtx) == CompanionBrain::ItemClass::STASH &&
+            CanStore(bot, item))
             return true;
     if (bot->GetFreeInventorySpace() >= 3)
         for (Item* item : PersonalBankItems(bot))
-            if (ShouldTakeBack(botAI, item))
+            if (ShouldTakeBack(botAI, item, &invCtx))
                 return true;
     return false;
 }
@@ -830,9 +841,12 @@ bool VisitPersonalBank(PlayerbotAI* botAI, Creature* banker)
         return false;
     std::set<uint32> takenBack;   // never stored again in the same visit
     uint32 taken = 0;
+    auto invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
     for (Item* item : PersonalBankItems(bot))
     {
-        if (bot->GetFreeInventorySpace() <= 2 || !ShouldTakeBack(botAI, item))
+        if (!invCtx.valid)
+            invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
+        if (bot->GetFreeInventorySpace() <= 2 || !ShouldTakeBack(botAI, item, &invCtx))
             continue;
         uint32 const entry = item->GetEntry();
         uint32 const count = item->GetCount();
@@ -842,6 +856,7 @@ bool VisitPersonalBank(PlayerbotAI* botAI, Creature* banker)
         bot->RemoveItem(item->GetBagSlot(), item->GetSlot(), true);
         bot->StoreItem(dest, item, true);
         bot->ItemAddedQuestCheck(entry, count);
+        invCtx.Invalidate();
         takenBack.insert(entry);
         ++taken;
         CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "unstash", entry, count, -1, "personal bank");
@@ -851,9 +866,10 @@ bool VisitPersonalBank(PlayerbotAI* botAI, Creature* banker)
     uint32 total = 0;
     CountBags(bot, items, used, total);
     std::vector<Item*> surplus;
+    auto const surplusCtx = CompanionBrain::BuildInventoryEvalContext(bot);
     for (Item* item : items)
         if (!takenBack.count(item->GetEntry()) &&
-            CompanionBrain::ClassifyItem(botAI, item) == CompanionBrain::ItemClass::STASH)
+            CompanionBrain::ClassifyItem(botAI, item, &surplusCtx) == CompanionBrain::ItemClass::STASH)
             surplus.push_back(item);
     uint32 stored = 0;
     for (Item* item : surplus)
@@ -1347,9 +1363,10 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     CountBags(bot, items, used, total);
     uint32 sellCount = 0;
     uint32 bankCount = 0;
+    auto const evalInvCtx = CompanionBrain::BuildInventoryEvalContext(bot);
     for (Item* item : items)
     {
-        CompanionBrain::ItemClass cls = CompanionBrain::ClassifyItem(botAI, item);
+        CompanionBrain::ItemClass cls = CompanionBrain::ClassifyItem(botAI, item, &evalInvCtx);
         if (cls == CompanionBrain::ItemClass::SELL)
             ++sellCount;
         else if (cls == CompanionBrain::ItemClass::BANK)
@@ -2103,20 +2120,35 @@ void CompanionDuty::UpdateWorld(uint32 elapsed)
             } while (items->NextRow());
         }
 
+        snapshot.version = gBankVersionSeq.fetch_add(1, std::memory_order_relaxed) + 1;
         std::lock_guard<std::mutex> lock(gBankMutex);
         gBanks[guildId] = snapshot;
     }
 }
 
-bool CompanionDuty::BankSnapshot(uint32 guildId, std::vector<BankTabUsage>& tabs, std::vector<BankSlot>& slots)
+bool CompanionDuty::BankSnapshot(uint32 guildId, std::vector<BankTabUsage>& tabs, std::vector<BankSlot>& slots,
+                                 uint64* outVersion)
 {
     std::lock_guard<std::mutex> lock(gBankMutex);
     auto it = gBanks.find(guildId);
     if (it == gBanks.end())
+    {
+        if (outVersion)
+            *outVersion = 0;
         return false;
+    }
     tabs = it->second.tabs;
     slots = it->second.slots;
+    if (outVersion)
+        *outVersion = it->second.version;
     return true;
+}
+
+uint64 CompanionDuty::BankSnapshotVersion(uint32 guildId)
+{
+    std::lock_guard<std::mutex> lock(gBankMutex);
+    auto it = gBanks.find(guildId);
+    return it != gBanks.end() ? it->second.version : 0;
 }
 
 uint64 CompanionDuty::BankStock(uint32 guildId, uint32 entry)
@@ -2137,6 +2169,7 @@ void CompanionDuty::InvalidateBank(uint32 guildId)
     {
         std::lock_guard<std::mutex> lock(gBankMutex);
         gBanks.erase(guildId);
+        gBankVersionSeq.fetch_add(1, std::memory_order_relaxed);
     }
     gBankRefreshNow.store(true);
 }

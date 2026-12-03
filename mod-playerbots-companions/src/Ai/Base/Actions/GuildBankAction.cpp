@@ -12,6 +12,7 @@
 #include "CompanionBankPickupLogic.h"
 #include "CompanionBotMgr.h"
 #include "CompanionBrain.h"
+#include "CompanionEvalContextLogic.h"
 #include "CompanionClassStrategy.h"
 #include "CompanionDuty.h"
 #include "CompanionLife.h"
@@ -461,9 +462,12 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
 
     // Entries deposited in this visit are never withdrawn in it (no same-visit ping-pong).
     std::set<uint32> deposited;
+    auto invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
     for (Item* item : bagItems)
     {
-        if (CompanionBrain::ClassifyItem(botAI, item) != CompanionBrain::ItemClass::BANK)
+        if (!invCtx.valid)
+            invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
+        if (CompanionBrain::ClassifyItem(botAI, item, &invCtx) != CompanionBrain::ItemClass::BANK)
             continue;
 
         // Read everything before the move: the item object is gone after it.
@@ -537,6 +541,8 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
 
         if (takenTab != TAB_UNDEFINED && movedCount > 0)
         {
+            // Deposit moved items out of bags; invalidate cached inventory context for subsequent items (Issue #45).
+            invCtx.Invalidate();
             deposited.insert(entry);
             stock[entry] += movedCount;
             LOG_INFO("playerbots", "[Companion] {} deposited {} x{} in guild bank tab {} (time {})", bot->GetName(),

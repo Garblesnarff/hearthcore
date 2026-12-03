@@ -432,6 +432,28 @@ public:
         return reserved;
     }
 
+    // Issue #45: Single-pass snapshot of all active reservations by other guildmates (acquires mutex once per planning call).
+    std::unordered_map<std::uint32_t, std::uint32_t> SnapshotReservedByOthers(std::uint32_t guildId,
+                                                                               std::uint32_t excludeBotGuid,
+                                                                               std::uint32_t nowSec) const
+    {
+        std::unordered_map<std::uint32_t, std::uint32_t> reservedByEntry;
+        for (auto const& [otherGuid, vec] : _byBot)
+        {
+            if (otherGuid == excludeBotGuid)
+                continue;
+            for (ReservationRecord const& r : vec)
+            {
+                if (r.guildId == guildId && nowSec < r.untilSec && r.entry != 0 && r.count > 0)
+                {
+                    auto& acc = reservedByEntry[r.entry];
+                    acc = SaturatingAddU32(acc, r.count);
+                }
+            }
+        }
+        return reservedByEntry;
+    }
+
     std::uint32_t HeldByBot(std::uint32_t botGuid, std::uint32_t entry, std::uint32_t nowSec) const
     {
         auto it = _byBot.find(botGuid);

@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBrain.h"
+#include "CompanionEvalContextLogic.h"
 #include "CompanionItemDisposition.h"
 #include "CompanionPoisonLogic.h"
 #include "CompanionBotMgr.h"
@@ -536,7 +537,45 @@ std::atomic<uint32> CompanionBrain::_bankMaxStacks{3};
 //  13. BANK: armour or weapon of quality 2 or better, Bonding BIND_WHEN_EQUIPPED, not an upgrade (usage other
 //      than EQUIP or REPLACE; any usage such as AH, DISENCHANT, NONE, BAD_EQUIP or BROKEN_EQUIP).
 //  14. KEEP: everything else.
-CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item* item)
+CompanionEvalContext::InventoryEvalContext CompanionBrain::BuildInventoryEvalContext(Player* bot)
+{
+    CompanionEvalContext::InventoryEvalContext ctx;
+    if (!bot)
+        return ctx;
+
+    uint32 backpackFree = 0;
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+            ++backpackFree;
+
+    std::vector<CompanionEvalContext::GeneralBagSummary> bags;
+    bags.reserve(INVENTORY_SLOT_BAG_END - INVENTORY_SLOT_BAG_START);
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
+        if (!bag || !bag->GetTemplate())
+            continue;
+        bool const isGeneral = (bag->GetTemplate()->Class == ITEM_CLASS_CONTAINER &&
+                                bag->GetTemplate()->SubClass == ITEM_SUBCLASS_CONTAINER);
+        if (!isGeneral)
+            continue;
+        uint32 freeSlots = 0;
+        uint32 const bagSize = bag->GetBagSize();
+        for (uint32 i = 0; i < bagSize; ++i)
+            if (!bag->GetItemByPos(i))
+                ++freeSlots;
+        bags.push_back(CompanionEvalContext::GeneralBagSummary{true, bagSize, freeSlots});
+    }
+
+    Item* const equippedOffhand = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
+    bool const alreadyHasShieldEquipped = equippedOffhand && CompanionBotMgr::IsShield(equippedOffhand->GetTemplate());
+    bool const tankKeepsShield = !alreadyHasShieldEquipped && sCompanionBotMgr.TankKeepsShield(bot);
+    return CompanionEvalContext::InventoryEvalContext::Build(bot->GetGUID().GetCounter(), backpackFree, bags,
+                                                             alreadyHasShieldEquipped, tankKeepsShield);
+}
+
+CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item* item,
+                                                       CompanionEvalContext::InventoryEvalContext const* invCtx)
 {
     if (!botAI || !item)
         return ItemClass::KEEP;
@@ -558,28 +597,20 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     if (!bot)
         return ItemClass::KEEP;
 
-    // Count only general-purpose backpack + container slots (exclude Quivers/Ammo Pouches/Soul Bags).
-    uint32 generalFree = 0;
-    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
-        if (!bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
-            ++generalFree;
-    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    // Issue #45: Reuse caller's immutable per-batch inventory context only when valid for this exact bot.
+    uint32 const botLow = bot->GetGUID().GetCounter();
+    CompanionEvalContext::InventoryEvalContext localCtx;
+    CompanionEvalContext::InventoryEvalContext const* ctx =
+        (invCtx && invCtx->IsValidForBot(botLow)) ? invCtx : nullptr;
+    if (!ctx)
     {
-        Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
-        if (!bag || !bag->GetTemplate() || bag->GetTemplate()->Class != ITEM_CLASS_CONTAINER ||
-            bag->GetTemplate()->SubClass != ITEM_SUBCLASS_CONTAINER)
-            continue;
-        for (uint32 i = 0; i < bag->GetBagSize(); ++i)
-            if (!bag->GetItemByPos(i))
-                ++generalFree;
+        localCtx = BuildInventoryEvalContext(bot);
+        ctx = &localCtx;
     }
-    bool const bagsTight = generalFree <= 2;
+    bool const bagsTight = ctx->BagsTight();
 
     // Issue #40: Centralized item-instance protection & precedence contract:
     //   ambiguous fail-closed > owner/core protected > active commitments > current/future gear > ordinary.
-    Item* const equippedOffhand = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
-    bool const alreadyHasShieldEquipped = equippedOffhand && CompanionBotMgr::IsShield(equippedOffhand->GetTemplate());
-
     CompanionItemDisposition::ItemContext dctx;
     dctx.itemEntry = proto->ItemId;
     dctx.count = item->GetCount();
@@ -593,7 +624,7 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     dctx.isBopTradable = item->IsBOPTradable();
     dctx.isRefundable = item->IsRefundable();
     dctx.isOwnerProtected = CompanionClass::IsKeepItem(bot, proto->ItemId);
-    dctx.isNeededTankShield = !alreadyHasShieldEquipped && sCompanionBotMgr.TankKeepsShield(bot) && CompanionBotMgr::IsShield(proto);
+    dctx.isNeededTankShield = ctx->tankKeepsShield && CompanionBotMgr::IsShield(proto);
     dctx.isUsableByBotClass = dctx.isEquipment && sCompanionBotMgr.ArmorTypeAllowed(bot, proto) &&
                               (proto->Class != ITEM_CLASS_WEAPON || bot->CanUseItem(proto) == EQUIP_ERR_OK ||
                                proto->RequiredLevel > bot->GetLevel());
@@ -622,23 +653,9 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     // Protect containers UNLESS the companion already has 4 larger general bags equipped (sell obsolete small bags).
     if (proto->Class == ITEM_CLASS_CONTAINER)
     {
-        if (bot && proto->SubClass == ITEM_SUBCLASS_CONTAINER && proto->SellPrice > 0)
-        {
-            uint32 smallestEquipped = 999;
-            uint32 equippedCount = 0;
-            for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
-            {
-                Bag* eqBag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
-                if (eqBag && eqBag->GetTemplate() && eqBag->GetTemplate()->Class == ITEM_CLASS_CONTAINER &&
-                    eqBag->GetTemplate()->SubClass == ITEM_SUBCLASS_CONTAINER)
-                {
-                    ++equippedCount;
-                    smallestEquipped = std::min<uint32>(smallestEquipped, eqBag->GetBagSize());
-                }
-            }
-            if (equippedCount >= 4 && proto->ContainerSlots < smallestEquipped)
-                return ItemClass::SELL;
-        }
+        if (proto->SubClass == ITEM_SUBCLASS_CONTAINER && proto->SellPrice > 0 &&
+            ctx->IsObsoleteGeneralBag(proto->ContainerSlots))
+            return ItemClass::SELL;
         return ItemClass::KEEP;
     }
     // A recipe this companion can learn now stays until it is used (it is otherwise banked or sold).

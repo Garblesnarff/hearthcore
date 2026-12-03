@@ -40,6 +40,10 @@ namespace CompanionLfgBridge
 struct JoinDecision;
 struct ProposalDecision;
 }
+namespace CompanionEvalContext
+{
+struct InventoryEvalContext;
+}
 
 // Companion brain: bag item classes and per-companion weights (acore_characters.companion_weights).
 //
@@ -62,8 +66,14 @@ public:
     // Hearthstone item entry (item_template 6948). Always KEEP: never sold, banked or destroyed by a companion.
     static constexpr uint32 ITEM_HEARTHSTONE = 6948;
 
+    // Any thread (own map thread). Builds an immutable inventory context (general-purpose free slots, shield state,
+    // equipped general bag sizes) once per batch so repeated ClassifyItem calls avoid O(N^2) bag scans (Issue #45).
+    static CompanionEvalContext::InventoryEvalContext BuildInventoryEvalContext(Player* bot);
+
     // Any thread (own map thread). Classifies one bag item for a companion. Rules are documented in the .cpp.
-    static ItemClass ClassifyItem(PlayerbotAI* botAI, Item* item);
+    // Pass a freshly built invCtx when classifying multiple items in a batch; rebuild/invalidate after any mutation.
+    static ItemClass ClassifyItem(PlayerbotAI* botAI, Item* item,
+                                  CompanionEvalContext::InventoryEvalContext const* invCtx = nullptr);
 
     // World thread. Call once per world tick. Loads defaults from config once, then re-reads the weight table at
     // the first call and every WEIGHT_REFRESH_MS.
