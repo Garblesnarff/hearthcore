@@ -31,6 +31,7 @@
 #include "CompanionLife.h"
 #include "CompanionOwnerQuestLogic.h"
 #include "CompanionQuestCleanupLogic.h"
+#include "CompanionQuestSelectionLogic.h"
 #include "CompanionTransport.h"
 #include "CompanionTrip.h"
 #include "Config.h"
@@ -137,6 +138,7 @@ struct EnderSpot
     uint32 zone = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     uint32 hostileMask = 0;
+    uint32 phaseMask = 1;
 };
 
 struct Hub
@@ -363,6 +365,7 @@ void LoadEnders()
             spot.z = fields[4].Get<float>();
             uint32 questId = fields[5].Get<uint32>();
             uint32 entry = fields[6].Get<uint32>();
+            spot.phaseMask = fields[7].Get<uint32>();
             if (!OnCompanionMap(spot.map) || !sObjectMgr->GetQuestTemplate(questId))
                 continue;
             if (!isGo)
@@ -376,12 +379,18 @@ void LoadEnders()
             gEnders[questId].push_back(spot);
         } while (result->NextRow());
     };
-    // Every ender (creature or game object) of every quest: a completed quest of any kind can be turned in.
-    load("SELECT c.guid, c.map, c.position_x, c.position_y, c.position_z, cq.quest, c.id FROM creature c "
-         "JOIN creature_questender cq ON cq.id = c.id",
+    // Every non-event-spawned, normal-world ender (creature or game object) of every quest (Issue #84c):
+    // Excludes positive-eventEntry game_event spawns (preserving permanent NPCs with negative eventEntry)
+    // and keeps phaseMask on EnderSpot for runtime (spot.phaseMask & bot->GetPhaseMask()) checks.
+    load("SELECT c.guid, c.map, c.position_x, c.position_y, c.position_z, cq.quest, c.id, c.phaseMask FROM creature c "
+         "JOIN creature_questender cq ON cq.id = c.id "
+         "WHERE (c.spawnMask & 1) != 0 "
+         "AND NOT EXISTS (SELECT 1 FROM game_event_creature gec WHERE gec.guid = c.guid AND gec.eventEntry > 0)",
          false);
-    load("SELECT g.guid, g.map, g.position_x, g.position_y, g.position_z, gq.quest, g.id FROM gameobject g "
-         "JOIN gameobject_questender gq ON gq.id = g.id",
+    load("SELECT g.guid, g.map, g.position_x, g.position_y, g.position_z, gq.quest, g.id, g.phaseMask FROM gameobject g "
+         "JOIN gameobject_questender gq ON gq.id = g.id "
+         "WHERE (g.spawnMask & 1) != 0 "
+         "AND NOT EXISTS (SELECT 1 FROM game_event_gameobject geg WHERE geg.guid = g.guid AND geg.eventEntry > 0)",
          true);
 }
 
@@ -1138,6 +1147,53 @@ bool WorkTarget(Player* bot, Quest const* quest, RoutePlanner const& planner, bo
 }
 
 // True when an objective creature of the quest is above maxLevel (minimum template level).
+bool HasNearbyGroupMate(Player* bot)
+{
+    if (!bot || !bot->IsInWorld())
+        return false;
+    Group* group = bot->GetGroup();
+    if (!group)
+        return false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        if (slot.guid == bot->GetGUID())
+            continue;
+        Player* member = ObjectAccessor::GetPlayer(*bot, slot.guid);
+        if (member && member->IsAlive() && member->GetMap() == bot->GetMap() && bot->GetDistance(member) <= 60.0f)
+            return true;
+    }
+    return false;
+}
+
+CompanionQuestSelectionLogic::SoloWorkDecision CheckSoloWorkEligible(
+    Player* bot, Quest const* quest, QuestStatusMap const& qsm, bool groupedNearby, bool inInstance)
+{
+    CompanionQuestSelectionLogic::SoloWorkEligibilityInput swIn;
+    swIn.groupedNearby = groupedNearby;
+    swIn.inInstance = inInstance;
+    swIn.botLevel = bot->GetLevel();
+    swIn.maxLevelAbove = 3;
+    swIn.questLevel = quest->GetQuestLevel();
+    swIn.questType = quest->GetType();
+    swIn.suggestedPlayers = quest->GetSuggestedPlayers();
+    auto qit = qsm.find(quest->GetQuestId());
+    for (int i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
+    {
+        int32 npcOrGo = quest->RequiredNpcOrGo[i];
+        if (npcOrGo <= 0)
+            continue;
+        CompanionQuestSelectionLogic::ObjectiveMobInfo mob;
+        mob.completed = (qit != qsm.end() && qit->second.CreatureOrGOCount[i] >= quest->RequiredNpcOrGoCount[i]);
+        if (CreatureTemplate const* cInfo = sObjectMgr->GetCreatureTemplate(static_cast<uint32>(npcOrGo)))
+        {
+            mob.minLevel = cInfo->minlevel;
+            mob.rank = cInfo->rank;
+        }
+        swIn.objectiveMobs.push_back(mob);
+    }
+    return CompanionQuestSelectionLogic::EvaluateSoloWorkEligibility(swIn);
+}
+
 bool ObjectiveMobAbove(Quest const* quest, Player* bot, uint32 maxLevel)
 {
     QuestStatusMap const& statusMap = bot->getQuestStatusMap();
@@ -1889,36 +1945,91 @@ bool CompanionQuest::FreeLogSlot(Player* bot)
         }
     }
 
-    // Lowest value first; a quest the assigned owner has is skipped (B2 / Issue #30) and the next safe quest is dropped.
-    struct Candidate
+    uint32 activeTripQuestId = 0;
     {
-        float value;
-        uint8 slot;
-        uint32 questId;
-    };
-    std::vector<Candidate> candidates;
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        QuestBotState const& st = gStates[bot->GetGUID().GetCounter()];
+        if (st.trip.active)
+            activeTripQuestId = st.trip.questId;
+    }
+
+    // Issue #84b: Never drop the active trip's quest, workable in-progress quests, turn-in-ready completes,
+    // or owner-kept quests; order candidates by policy tiers and check KeepForOwner lazily one-by-one.
+    std::vector<CompanionQuestSelectionLogic::LogSlotCandidate> candidates;
+    QuestStatusMap const& statusMap = bot->getQuestStatusMap();
+    bool const groupedNearby = HasNearbyGroupMate(bot);
+    bool const inInstance = bot->GetMap() && bot->GetMap()->Instanceable();
+    uint32 const hostileBit = bot->GetTeamId() == TEAM_HORDE ? 4u : 2u;
+    uint32 const botPhase = bot->GetPhaseMask();
     for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
     {
         uint32 questId = bot->GetQuestSlotQuestId(slot);
         if (!questId)
             return false;   // a free slot exists
         QuestStatus status = bot->GetQuestStatus(questId);
-        if (status == QUEST_STATUS_COMPLETE)
-            continue;   // turn it in instead
         Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
-        candidates.push_back({QuestValue(bot, quest), slot, questId});
+
+        bool hasProgress = false;
+        auto sit = statusMap.find(questId);
+        if (sit != statusMap.end())
+        {
+            QuestStatusData const& qs = sit->second;
+            if (qs.Explored || qs.PlayerCount > 0)
+                hasProgress = true;
+            for (int i = 0; !hasProgress && i < QUEST_OBJECTIVES_COUNT; ++i)
+                if (qs.CreatureOrGOCount[i] > 0)
+                    hasProgress = true;
+            for (int i = 0; !hasProgress && i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+                if (qs.ItemCount[i] > 0)
+                    hasProgress = true;
+        }
+
+        bool hasNoTurnIn = false;
+        if (status == QUEST_STATUS_COMPLETE && gTablesReady.load())
+        {
+            auto eit = gEnders.find(questId);
+            bool anyReachable = false;
+            if (eit != gEnders.end())
+            {
+                for (EnderSpot const& spot : eit->second)
+                {
+                    if (!(spot.hostileMask & hostileBit) && (spot.phaseMask & botPhase))
+                    {
+                        anyReachable = true;
+                        break;
+                    }
+                }
+            }
+            hasNoTurnIn = !anyReachable;
+        }
+
+        CompanionQuestSelectionLogic::LogSlotCandidate cand;
+        cand.questId = questId;
+        cand.slot = slot;
+        cand.value = QuestValue(bot, quest);
+        cand.isComplete = (status == QUEST_STATUS_COMPLETE);
+        cand.isFailed = (status == QUEST_STATUS_FAILED);
+        cand.isActiveTrip = (activeTripQuestId != 0 && questId == activeTripQuestId);
+        cand.hasProgress = hasProgress;
+        cand.isDailyOrRepeatable =
+            quest && (quest->IsDailyOrWeekly() || quest->IsRepeatable() || quest->IsSeasonal());
+        cand.isSoloIneligible =
+            (status == QUEST_STATUS_INCOMPLETE && quest &&
+             !CheckSoloWorkEligible(bot, quest, statusMap, groupedNearby, inInstance).eligible);
+        cand.hasNoTurnIn = hasNoTurnIn;
+        candidates.push_back(cand);
     }
-    std::stable_sort(candidates.begin(), candidates.end(),
-                     [](Candidate const& a, Candidate const& b) { return a.value < b.value; });
-    for (Candidate const& candidate : candidates)
+
+    for (size_t idx : CompanionQuestSelectionLogic::OrderLogSlotAbandonCandidates(candidates))
     {
-        if (KeepForOwner(bot, candidate.questId, "log-full"))
+        auto const& drop = candidates[idx];
+        if (KeepForOwner(bot, drop.questId, "log-full"))
             continue;
         {
             std::lock_guard<std::mutex> lock(gStateMutex);
             gStates[bot->GetGUID().GetCounter()].lastLogFullDropSec = now;
         }
-        AbandonQuest(bot, candidate.slot, candidate.questId, "log-full", candidate.value);
+        AbandonQuest(bot, drop.slot, drop.questId, "log-full", drop.value);
         return true;
     }
     return false;
@@ -2387,10 +2498,11 @@ static void StartForced(PlayerbotAI* botAI, CompanionTransport::ForceRequest con
         else
         {
             uint32 const hostileBit = bot->GetTeamId() == TEAM_HORDE ? 4u : 2u;
+            uint32 const botPhase = bot->GetPhaseMask();
             bool found = false;
             for (EnderSpot const& spot : it->second)
             {
-                if (spot.hostileMask & hostileBit)
+                if ((spot.hostileMask & hostileBit) || !(spot.phaseMask & botPhase))
                     continue;
                 Route route = planner.Plan(spot.map, spot.x, spot.y, spot.z, spot.zone);
                 if (!route.ok || (found && route.seconds >= option.route.seconds))
@@ -2644,9 +2756,10 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
         uint32 otherZone = 0;
         uint32 unsafeZone = 0;
         bool unsafeRoute = false;
+        uint32 const botPhase = bot->GetPhaseMask();
         for (EnderSpot const& spot : it->second)
         {
-            if (spot.hostileMask & hostileBit)
+            if ((spot.hostileMask & hostileBit) || !(spot.phaseMask & botPhase))
                 continue;
             if (spot.map != mapId && !transportOn)
             {
@@ -2720,6 +2833,9 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
     // b. Work: incomplete quests with an objective POI on this map (or, C route, on another companion map),
     // objective mobs at most 3 levels above.
     bool const crossWork = transportOn && gCrossWork.load();
+    bool const groupedNearby = HasNearbyGroupMate(bot);
+    bool const inInstance = bot->GetMap() && bot->GetMap()->Instanceable();
+    QuestStatusMap const& workStatusMap = bot->getQuestStatusMap();
     for (uint8 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
     {
         uint32 questId = bot->GetQuestSlotQuestId(slot);
@@ -2728,7 +2844,12 @@ void CompanionQuest::Evaluate(PlayerbotAI* botAI)
             continue;
         Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
         QuestPOIVector const* pois = quest ? sObjectMgr->GetQuestPOIVector(questId) : nullptr;
-        if (!pois || ObjectiveMobAbove(quest, bot, level + 3))
+        if (!pois)
+            continue;
+        // Issue #84a: Filter typed/group-suggested quests, elite creature objectives, and over-level item/GO quests
+        // for solo work unless a living group member is nearby on the same map.
+        auto const swDec = CheckSoloWorkEligible(bot, quest, workStatusMap, groupedNearby, inInstance);
+        if (!swDec.eligible)
             continue;
         if (!CompanionLease::MayTry(low, "quest:" + std::to_string(questId)))
         {
