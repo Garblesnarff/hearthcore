@@ -31,6 +31,7 @@
 #include "CompanionLife.h"
 #include "CompanionOwnerQuestLogic.h"
 #include "CompanionQuestCleanupLogic.h"
+#include "CompanionQuestRewardLogic.h"
 #include "CompanionQuestSelectionLogic.h"
 #include "CompanionTransport.h"
 #include "CompanionTrip.h"
@@ -1649,18 +1650,190 @@ float CompanionQuest::QuestValue(Player* bot, Quest const* quest)
         rep += part;
     }
 
-    // Items: vendor value of the reward items and the best choice item (1 per 50 copper, capped).
-    float items = 0.0f;
+    // Items & chain unlock utility (Issue #50): evaluates actual gear/bag upgrades and legitimate
+    // prerequisite chain unlocks alongside vendor value, respecting heirloom/slot protection (#36/#40).
+    uint32 smallestBagSlots = UINT32_MAX;
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        Bag* bag = bot->GetBagByPos(bagSlot);
+        uint32 const sz = bag ? bag->GetBagSize() : 0u;
+        smallestBagSlots = std::min(smallestBagSlots, sz);
+    }
+    if (smallestBagSlots == UINT32_MAX)
+        smallestBagSlots = 0u;
+
+    bool const xpCapped = sCompanionBotMgr.IsXpCapped(bot);
+    uint32 const botLevel = bot->GetLevel();
+    CompanionOwnerXpCap::BotXpCapResolution const capRes = sCompanionBotMgr.ResolveXpCapFor(bot);
+    uint32 const nextBracketMaxLevel =
+        xpCapped ? botLevel
+                 : std::min<uint32>(botLevel + CompanionQuestRewardLogic::NEXT_BRACKET_MAX_LEVEL_GAP,
+                                    capRes.capLevel > 0 ? capRes.capLevel : botLevel + CompanionQuestRewardLogic::NEXT_BRACKET_MAX_LEVEL_GAP);
+    bool const canDualWield = bot->CanDualWield();
+    bool const tankKeepsShield = sCompanionBotMgr.TankKeepsShield(bot);
+
+    auto candidateSlotsFor = [&](uint32 invType) -> std::vector<uint8>
+    {
+        switch (invType)
+        {
+            case INVTYPE_HEAD: return {EQUIPMENT_SLOT_HEAD};
+            case INVTYPE_NECK: return {EQUIPMENT_SLOT_NECK};
+            case INVTYPE_SHOULDERS: return {EQUIPMENT_SLOT_SHOULDERS};
+            case INVTYPE_CHEST:
+            case INVTYPE_ROBE: return {EQUIPMENT_SLOT_CHEST};
+            case INVTYPE_WAIST: return {EQUIPMENT_SLOT_WAIST};
+            case INVTYPE_LEGS: return {EQUIPMENT_SLOT_LEGS};
+            case INVTYPE_FEET: return {EQUIPMENT_SLOT_FEET};
+            case INVTYPE_WRISTS: return {EQUIPMENT_SLOT_WRISTS};
+            case INVTYPE_HANDS: return {EQUIPMENT_SLOT_HANDS};
+            case INVTYPE_CLOAK: return {EQUIPMENT_SLOT_BACK};
+            case INVTYPE_FINGER: return {EQUIPMENT_SLOT_FINGER1, EQUIPMENT_SLOT_FINGER2};
+            case INVTYPE_TRINKET: return {EQUIPMENT_SLOT_TRINKET1, EQUIPMENT_SLOT_TRINKET2};
+            case INVTYPE_WEAPON:
+                if (canDualWield && !tankKeepsShield)
+                    return {EQUIPMENT_SLOT_MAINHAND, EQUIPMENT_SLOT_OFFHAND};
+                return {EQUIPMENT_SLOT_MAINHAND};
+            case INVTYPE_WEAPONMAINHAND:
+            case INVTYPE_2HWEAPON: return {EQUIPMENT_SLOT_MAINHAND};
+            case INVTYPE_SHIELD:
+            case INVTYPE_WEAPONOFFHAND:
+            case INVTYPE_HOLDABLE: return {EQUIPMENT_SLOT_OFFHAND};
+            case INVTYPE_RANGED:
+            case INVTYPE_RANGEDRIGHT:
+            case INVTYPE_THROWN:
+            case INVTYPE_RELIC: return {EQUIPMENT_SLOT_RANGED};
+            default: return {}; // Explicitly excludes INVTYPE_BODY (shirts) and INVTYPE_TABARD
+        }
+    };
+
+    auto evalRewardProto = [&](ItemTemplate const* proto) -> CompanionQuestRewardLogic::RewardItemEval
+    {
+        CompanionQuestRewardLogic::RewardItemEval ev;
+        if (!proto)
+            return ev;
+        ev.itemId = proto->ItemId;
+        ev.sellPriceCopper = proto->SellPrice;
+        ev.itemLevel = proto->ItemLevel;
+        ev.quality = proto->Quality;
+        ev.requiredLevel = proto->RequiredLevel;
+        ev.botLevel = botLevel;
+        ev.alreadyOwned = bot->HasItemCount(proto->ItemId, 1, true);
+        if (proto->Class == ITEM_CLASS_CONTAINER && proto->SubClass == ITEM_SUBCLASS_CONTAINER)
+        {
+            ev.isBag = true;
+            ev.bagSlots = proto->ContainerSlots;
+            ev.smallestEquippedBagSlots = smallestBagSlots;
+            return ev;
+        }
+        std::vector<uint8> const slots = candidateSlotsFor(proto->InventoryType);
+        if (!slots.empty() && (proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON))
+        {
+            InventoryResult const useRes = bot->CanUseItem(proto);
+            bool const usableAtLevel = (useRes == EQUIP_ERR_OK);
+            bool const levelOnlyBlocked = (useRes == EQUIP_ERR_CANT_EQUIP_LEVEL_I);
+            bool const armorOk = sCompanionBotMgr.ArmorTypeAllowed(bot, proto);
+            if (!armorOk || (!usableAtLevel && !levelOnlyBlocked))
+                return ev;
+
+            // Choose empty candidate slot first, else the weakest occupied slot (handles rings/trinkets/DW).
+            uint8 chosenSlot = slots[0];
+            uint32 weakestPower = UINT32_MAX;
+            for (uint8 sl : slots)
+            {
+                Item* cur = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, sl);
+                if (!cur)
+                {
+                    chosenSlot = sl;
+                    weakestPower = 0;
+                    break;
+                }
+                ItemTemplate const* cp = cur->GetTemplate();
+                uint32 const pw = cp ? CompanionQuestRewardLogic::EffectiveItemPower(cp->ItemLevel, cp->Quality, botLevel) : 0u;
+                if (pw < weakestPower)
+                {
+                    weakestPower = pw;
+                    chosenSlot = sl;
+                }
+            }
+
+            ev.targetEquipSlot = chosenSlot;
+            ev.isEquippableGear = true;
+            ev.usableNow = usableAtLevel && (proto->RequiredLevel <= botLevel);
+            ev.usableNextBracket =
+                !ev.usableNow && proto->RequiredLevel > botLevel && proto->RequiredLevel <= nextBracketMaxLevel;
+
+            // Tank shield protection: shield tanks never replace offhand shield with non-shield offhand or 2H.
+            if (tankKeepsShield &&
+                (CompanionBotMgr::IsOffhandNonShield(proto) || proto->InventoryType == INVTYPE_2HWEAPON))
+            {
+                ev.slotProtected = true;
+            }
+
+            if (Item* cur = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, chosenSlot))
+            {
+                if (ItemTemplate const* curProto = cur->GetTemplate())
+                {
+                    ev.currentSlotItemLevel = curProto->ItemLevel;
+                    ev.currentSlotQuality = curProto->Quality;
+                }
+                if (sCompanionBotMgr.SlotHoldsHeirloom(bot, chosenSlot))
+                {
+                    float const newEff = static_cast<float>(
+                        CompanionQuestRewardLogic::EffectiveItemPower(proto->ItemLevel, proto->Quality, botLevel));
+                    float const curEff = static_cast<float>(CompanionQuestRewardLogic::EffectiveItemPower(
+                        ev.currentSlotItemLevel, ev.currentSlotQuality, botLevel));
+                    bool const shieldExc =
+                        tankKeepsShield && chosenSlot == EQUIPMENT_SLOT_OFFHAND && CompanionBotMgr::IsShield(proto);
+                    if (!sCompanionBotMgr.CanReplaceSlot(bot, chosenSlot, newEff, curEff, shieldExc))
+                        ev.slotProtected = true;
+                }
+            }
+        }
+        return ev;
+    };
+
+    CompanionQuestRewardLogic::QuestRewardScoreInput rIn;
+    rIn.alreadyCompleted = bot->GetQuestRewardStatus(quest->GetQuestId());
+    uint32 const nextQId = quest->GetNextQuestInChain() ? quest->GetNextQuestInChain() : quest->GetNextQuestId();
+    if (nextQId != 0 && !bot->GetQuestRewardStatus(nextQId))
+    {
+        if (Quest const* nextQ = sObjectMgr->GetQuestTemplate(nextQId))
+        {
+            bool const nextLevelOk = nextQ->GetMinLevel() <= nextBracketMaxLevel;
+            bool const nextEligible =
+                nextLevelOk &&
+                CheckSoloWorkEligible(bot, nextQ, bot->getQuestStatusMap(), HasNearbyGroupMate(bot),
+                                      bot->GetMap() && bot->GetMap()->Instanceable()).eligible;
+            if (nextEligible)
+            {
+                rIn.unlocksFollowupQuest = true;
+                bool nextHasUsableUpgrade = false;
+                for (uint8 i = 0; i < QUEST_REWARDS_COUNT && !nextHasUsableUpgrade; ++i)
+                    if (nextQ->RewardItemId[i])
+                        if (ItemTemplate const* p = sObjectMgr->GetItemTemplate(nextQ->RewardItemId[i]))
+                            nextHasUsableUpgrade =
+                                (CompanionQuestRewardLogic::ComputeSingleItemGearUtility(evalRewardProto(p)) > 0.0f);
+                for (uint8 i = 0; i < QUEST_REWARD_CHOICES_COUNT && !nextHasUsableUpgrade; ++i)
+                    if (nextQ->RewardChoiceItemId[i])
+                        if (ItemTemplate const* p = sObjectMgr->GetItemTemplate(nextQ->RewardChoiceItemId[i]))
+                            nextHasUsableUpgrade =
+                                (CompanionQuestRewardLogic::ComputeSingleItemGearUtility(evalRewardProto(p)) > 0.0f);
+                rIn.followupUtilityHint = nextHasUsableUpgrade ? 1.0f : 0.0f;
+            }
+        }
+    }
     for (uint8 i = 0; i < QUEST_REWARDS_COUNT; ++i)
         if (quest->RewardItemId[i])
             if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(quest->RewardItemId[i]))
-                items += proto->SellPrice / 50.0f;
-    float bestChoice = 0.0f;
+                rIn.fixedRewards.push_back(evalRewardProto(proto));
     for (uint8 i = 0; i < QUEST_REWARD_CHOICES_COUNT; ++i)
         if (quest->RewardChoiceItemId[i])
             if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(quest->RewardChoiceItemId[i]))
-                bestChoice = std::max(bestChoice, proto->SellPrice / 50.0f);
-    items = std::min(15.0f, items + bestChoice);
+                rIn.choiceRewards.push_back(evalRewardProto(proto));
+
+    CompanionQuestRewardLogic::QuestRewardScoreResult const rRes =
+        CompanionQuestRewardLogic::EvaluateQuestRewardUtility(rIn);
+    float const items = rRes.totalScore;
 
     // Gold: 1 per 2 silver, capped; doubled while the bot saves for a mount.
     int32 money = quest->GetRewOrReqMoney(bot->GetLevel());
