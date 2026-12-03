@@ -1363,6 +1363,41 @@ std::string ScoreLine(CompanionDuty::Score const& score)
         << ", travel " << score.travel << ")";
     return out.str();
 }
+
+// Atlas: one bounded slow-path line for a WHOLE duty evaluation (logs only when total >= 200 ms, like [SlowDuty] and
+// [SlowTickBot]). It splits the time into pre (bag scan, bank snapshot, NPC collection, sell/repair/bank/train
+// candidates), mid (craft + fish + gather evaluation, the span [SlowDuty] already reports) and post (scoring, lease,
+// adoption). No behaviour change; no allocation or SQL unless the line is written.
+class SlowEvalScope
+{
+public:
+    explicit SlowEvalScope(Player* bot) : _bot(bot), _t0(getMSTime()) {}
+    void SetMid(uint32 start, uint32 end)
+    {
+        _midStart = start;
+        _midEnd = end;
+        _haveMid = true;
+    }
+    ~SlowEvalScope()
+    {
+        uint32 const end = getMSTime();
+        uint32 const total = getMSTimeDiff(_t0, end);
+        if (total < 200)
+            return;
+        uint32 const pre = _haveMid ? getMSTimeDiff(_t0, _midStart) : total;
+        uint32 const mid = _haveMid ? getMSTimeDiff(_midStart, _midEnd) : 0;
+        uint32 const post = _haveMid ? getMSTimeDiff(_midEnd, end) : 0;
+        LOG_WARN("playerbots", "[SlowDutyEval] {} total={}ms pre={}ms mid={}ms post={}ms", _bot->GetName(), total, pre,
+                 mid, post);
+    }
+
+private:
+    Player* _bot;
+    uint32 _t0;
+    uint32 _midStart = 0;
+    uint32 _midEnd = 0;
+    bool _haveMid = false;
+};
 }  // namespace
 
 void CompanionDuty::Evaluate(PlayerbotAI* botAI)
@@ -1380,6 +1415,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
             return;
         st.lastEvalSec = now;
     }
+    SlowEvalScope slowEval(bot);   // Atlas: logs [SlowDutyEval] only when this evaluation takes >= 200 ms
 
     if (!Eligible(bot))
     {
@@ -1660,6 +1696,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     uint32 const d2 = getMSTime();
     CompanionCraft::Offer const gatherOffer = CompanionCraft::EvaluateGatherFarm(bot, gatherActive);
     uint32 const d3 = getMSTime();
+    slowEval.SetMid(d0, d3);
     if (getMSTimeDiff(d0, d3) >= 200)
         LOG_WARN("playerbots", "[SlowDuty] {} craft={}ms fish={}ms gather={}ms", bot->GetName(),
                  getMSTimeDiff(d0, d1), getMSTimeDiff(d1, d2), getMSTimeDiff(d2, d3));
