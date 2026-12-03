@@ -1480,7 +1480,14 @@ def complete_work_order(
     sql_exec=None,
     now_ts: int | None = None,
 ) -> dict[str, Any]:
-    """Mark an open or claimed guild work order as delivered from the dashboard."""
+    """Administratively CLOSE an open or claimed guild work order from the dashboard.
+
+    This is an operator decision, not proof of gameplay. It writes the distinct terminal status
+    ``admin_closed`` and does NOT touch ``produced_qty``/``received_qty``/``attempt_id``, so no reader can
+    mistake it for a verified craft or bank delivery (see hearthcore/nexus_provenance.py). A factual
+    ``order_admin_close`` event records who/what happened. The function name and HTTP route are kept for
+    dashboard compatibility.
+    """
     runner = sql_exec if sql_exec is not None else run_operator_sql
     try:
         oid = int(order_id)
@@ -1491,25 +1498,38 @@ def complete_work_order(
 
     rows = parse_mysql_tsv(
         runner(
-            "SELECT id, requester_name, crafter_name, item_name, quantity, status "
+            "SELECT id, requester_name, crafter_name, item_name, quantity, status, requester_guid, crafter_guid "
             f"FROM companion_work_orders WHERE id = {oid} LIMIT 1;\n"
         )
     )
     if not rows:
         raise KeyError(f"Work order #{oid} not found")
 
-    _, requester_name, crafter_name, item_name, qty_raw, status = rows[0]
+    row = rows[0]
+    _, requester_name, crafter_name, item_name, qty_raw, status = row[:6]
+    requester_guid = int(row[6]) if len(row) > 6 and str(row[6]).isdigit() else 0
+    crafter_guid = int(row[7]) if len(row) > 7 and str(row[7]).isdigit() else 0
     if status not in ("open", "claimed"):
         raise Invalid(f"Work order #{oid} is already {status}")
 
     ts = int(now_ts if now_ts is not None else time.time())
+    from .nexus_provenance import admin_close_event
+
+    ev = admin_close_event(
+        {"id": oid, "item_name": item_name, "requester_guid": requester_guid, "crafter_guid": crafter_guid}, ts
+    )
+    safe_summary = str(ev["summary"]).replace("\\", "\\\\").replace("'", "\\'")
     runner(
         "UPDATE companion_work_orders "
-        "SET status = 'delivered', "
-        "produced_qty = GREATEST(produced_qty, quantity), "
-        "received_qty = GREATEST(received_qty, quantity), "
+        "SET status = 'admin_closed', revision = revision + 1, "
         f"updated_at = {ts} "
         f"WHERE id = {oid} AND status IN ('open', 'claimed');\n"
+        + (
+            "INSERT INTO companion_events (guid, event_type, summary, partner_guid, zone_id, created_at) "
+            f"SELECT {requester_guid}, '{ev['event_type']}', '{safe_summary}', {crafter_guid}, 0, {ts} "
+            f"FROM companion_work_orders WHERE id = {oid} AND status = 'admin_closed' AND updated_at = {ts};\n"
+            if requester_guid > 0 else ""
+        )
     )
     return {
         "ok": True,
@@ -1518,7 +1538,9 @@ def complete_work_order(
         "crafter_name": crafter_name,
         "item_name": item_name,
         "quantity": int(qty_raw) if str(qty_raw).isdigit() else 1,
-        "status": "delivered",
+        "status": "admin_closed",
+        "provenance": "administrative",
+        "note": "Closed by an operator. This is not a verified delivery and credits no crafter.",
     }
 
 

@@ -117,19 +117,19 @@
         const data = await res.json().catch(() => ({}));
         if (res.status === 401) {
           btn.disabled = false;
-          btn.textContent = "Complete";
+          btn.textContent = "Close";
           if ($("btn-admin-auth")) $("btn-admin-auth").click();
           return;
         }
         if (!res.ok || !data.ok) {
           btn.disabled = false;
-          btn.textContent = "Complete";
+          btn.textContent = "Close";
           showBrainToast(data.error || `Failed (${res.status})`, true);
           return;
         }
         const row = btn.closest("tr");
         if (row) row.remove();
-        showBrainToast(`Work order #${oid} marked delivered.`);
+        showBrainToast(`Work order #${oid} closed by operator (not a delivery).`);
         const st = await fetch("/api/state", { cache: "no-store" });
         if (st.ok) {
           state.data = await st.json();
@@ -137,7 +137,7 @@
         }
       } catch (err) {
         btn.disabled = false;
-        btn.textContent = "Complete";
+        btn.textContent = "Close";
         showBrainToast(`Error: ${err.message}`, true);
       }
     });
@@ -1509,6 +1509,16 @@
       <div class="muted">${esc(detail)}</div></div>`;
   }
 
+  // Only a verified delivery is shown as delivered. Operator closes and unproven rows say so.
+  function orderStatusLabel(w) {
+    if (w.status === "admin_closed") return "closed by operator";
+    if (w.status === "delivered") {
+      if (w.provenance === "verified_delivery") return "delivered ✓";
+      if (w.provenance === "unverified_delivered") return "delivered (unverified)";
+    }
+    return w.status;
+  }
+
   function renderOrdersView(d) {
     const board = d.order_board || [];
     const plan = d.gear_plan || {};
@@ -1530,9 +1540,9 @@
           <td class="num">${w.made}/${w.qty}</td>
           <td>${esc(w.requester)}</td>
           <td>${esc(w.crafter || "unclaimed")}</td>
-          <td>${esc(w.status)}</td>
+          <td>${esc(orderStatusLabel(w))}</td>
           <td class="num">${ageText(w.created_at)}</td>
-          <td>${live(w) ? `<button class="chip order-complete-btn" data-order-id="${w.id}" title="Mark work order #${w.id} delivered">Complete</button>` : ""}</td>
+          <td>${live(w) ? `<button class="chip order-complete-btn" data-order-id="${w.id}" title="Close work order #${w.id} administratively. This is NOT a delivery and credits nobody.">Close</button>` : ""}</td>
         </tr>`).join("")
       : `<tr><td colspan="9" class="muted">Nothing here.</td></tr>`);
 
