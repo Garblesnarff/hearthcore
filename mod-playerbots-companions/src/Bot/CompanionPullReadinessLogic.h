@@ -299,6 +299,130 @@ inline RosterReadinessResult EvaluateRosterReadiness(std::vector<RosterMember> c
     out.ready = true;
     return out;
 }
+
+// ---------------------------------------------------------------------------
+// Bounded Healer Tether Recovery & Stall Watchdog (Issue #35 + consolidated #77)
+// ---------------------------------------------------------------------------
+inline constexpr std::uint32_t DEFAULT_TETHER_REGROUP_EXTRA_MS = 10000;  // regroup 10s after announce
+inline constexpr std::uint32_t DEFAULT_TETHER_WATCHDOG_MS = 45000;       // 45s stall watchdog
+
+enum class TetherAction : std::uint8_t
+{
+    Proceed = 0,
+    Wait = 1,
+    AnnounceAndWait = 2,
+    RegroupToHealer = 3,
+    StallWatchdog = 4,
+};
+
+struct TetherInput
+{
+    bool hasAnyHealerSlot = false;
+    bool healerAliveInInstance = false;
+    bool healerInRangeAndLos = false;
+    bool healerSafeForOwnerOverride = false;  // false when healer dead/absent or 0%-mana drinking
+    bool ownerOverrideActive = false;         // owner-led pull command override (within 15s)
+    bool engagedSkull = false;                // already-engaged skull always bypasses new-pull tether
+    std::uint32_t waitedMs = 0;
+    std::uint32_t waitAnnounceMs = 5000;
+    std::uint32_t regroupAfterMs = 15000;
+    std::uint32_t stallWatchdogMs = DEFAULT_TETHER_WATCHDOG_MS;
+    bool alreadyAnnounced = false;
+    bool watchdogLogged = false;
+};
+
+struct TetherDecision
+{
+    TetherAction action = TetherAction::Wait;
+    bool allowPull = false;
+    bool shouldAnnounce = false;
+    bool shouldLogWatchdog = false;
+    bool shouldRegroup = false;
+    std::string reason;
+};
+
+inline TetherDecision EvaluateHealerTether(TetherInput const& in)
+{
+    TetherDecision dec;
+    if (in.engagedSkull)
+    {
+        dec.action = TetherAction::Proceed;
+        dec.allowPull = true;
+        dec.reason = "engaged_skull";
+        return dec;
+    }
+    if (!in.hasAnyHealerSlot)
+    {
+        // Intentional no-healer short run: do not stall waiting for a nonexistent healer.
+        dec.action = TetherAction::Proceed;
+        dec.allowPull = true;
+        dec.reason = "no_healer_slot";
+        return dec;
+    }
+    if (!in.healerAliveInInstance)
+    {
+        // Hard safety constraint: owner pull override NEVER bypasses a dead or absent healer.
+        if (in.waitedMs >= in.stallWatchdogMs)
+        {
+            dec.action = TetherAction::StallWatchdog;
+            dec.shouldAnnounce = !in.alreadyAnnounced;
+            dec.shouldLogWatchdog = !in.watchdogLogged;
+            dec.reason = "healer_dead_or_absent_watchdog";
+            return dec;
+        }
+        if (in.waitedMs >= in.waitAnnounceMs && !in.alreadyAnnounced)
+        {
+            dec.action = TetherAction::AnnounceAndWait;
+            dec.shouldAnnounce = true;
+            dec.reason = "healer_dead_or_absent";
+            return dec;
+        }
+        dec.action = TetherAction::Wait;
+        dec.reason = "healer_dead_or_absent";
+        return dec;
+    }
+    if (in.healerInRangeAndLos)
+    {
+        dec.action = TetherAction::Proceed;
+        dec.allowPull = true;
+        dec.reason = "healer_ready";
+        return dec;
+    }
+    if (in.ownerOverrideActive && in.healerSafeForOwnerOverride)
+    {
+        dec.action = TetherAction::Proceed;
+        dec.allowPull = true;
+        dec.reason = "owner_override";
+        return dec;
+    }
+    if (in.waitedMs >= in.stallWatchdogMs)
+    {
+        dec.action = TetherAction::StallWatchdog;
+        dec.shouldAnnounce = !in.alreadyAnnounced;
+        dec.shouldLogWatchdog = !in.watchdogLogged;
+        dec.shouldRegroup = true;
+        dec.reason = "tether_stall_watchdog";
+        return dec;
+    }
+    if (in.waitedMs >= in.regroupAfterMs)
+    {
+        dec.action = TetherAction::RegroupToHealer;
+        dec.shouldAnnounce = !in.alreadyAnnounced;
+        dec.shouldRegroup = true;
+        dec.reason = "tether_regroup";
+        return dec;
+    }
+    if (in.waitedMs >= in.waitAnnounceMs && !in.alreadyAnnounced)
+    {
+        dec.action = TetherAction::AnnounceAndWait;
+        dec.shouldAnnounce = true;
+        dec.reason = "tether_announce";
+        return dec;
+    }
+    dec.action = TetherAction::Wait;
+    dec.reason = "tether_wait";
+    return dec;
+}
 }  // namespace CompanionPullReadinessLogic
 
 #endif
