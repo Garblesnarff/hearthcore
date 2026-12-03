@@ -153,6 +153,55 @@ namespace
         return true;
     }
 
+    // Orphaned cross-map corpse recovery: if an ungrouped companion ghost (e.g. dungeon group disbanded or
+    // server restarted after dungeon death) has its corpse on another map, Player::GetCorpse() returns nullptr
+    // forever. Revive cleanly at the graveyard after a brief grace window.
+    bool TryCompanionOrphanedCrossMapGhostRecovery(Player* bot, PlayerbotAI* botAI, AiObjectContext* context)
+    {
+        if (!bot || !botAI || !bot->IsInWorld() || bot->IsBeingTeleported() || !botAI->IsCompanion() ||
+            !bot->HasPlayerFlag(PLAYER_FLAGS_GHOST) || !bot->HasCorpse() || bot->GetGroup() != nullptr)
+            return false;
+
+        uint32 const low = bot->GetGUID().GetCounter();
+        CompanionCoopCorpse::OrphanedGhostInput in;
+        in.isCompanion = true;
+        in.isGhost = true;
+        in.hasCorpse = true;
+        in.inAnyGroup = false;
+        in.botMapId = bot->GetMapId();
+        in.corpseMapId = bot->GetCorpseLocation().GetMapId();
+        in.ghostSeconds = TrackCoopGhostSeconds(low, time(nullptr));
+
+        auto const dec = CompanionCoopCorpse::DecideOrphanedCrossMapGhostRecovery(in);
+        if (dec == CompanionCoopCorpse::OrphanedGhostDecision::NOT_APPLICABLE)
+            return false;
+        if (dec == CompanionCoopCorpse::OrphanedGhostDecision::WAIT_GRACE)
+        {
+            botAI->SetNextCheckDelay(2000);
+            return true;
+        }
+
+        bot->GetMotionMaster()->Clear();
+        bot->StopMoving();
+        botAI->rpgInfo.ChangeToIdle();
+        ReviveProtectedBotCleanly(bot, context);
+        if (bot->IsAlive())
+        {
+            ClearCoopGhostWait(low);
+            LOG_INFO("playerbots",
+                     "Companion {}: revived from orphaned cross-map corpse (ghostMap={}, corpseMap={}, wait={}s)",
+                     bot->GetName(), in.botMapId, in.corpseMapId, in.ghostSeconds);
+        }
+        else
+        {
+            botAI->SetNextCheckDelay(5000);
+            LOG_WARN("playerbots",
+                     "Companion {}: failed to revive from orphaned cross-map corpse (ghostMap={}, corpseMap={}); backing off",
+                     bot->GetName(), in.botMapId, in.corpseMapId);
+        }
+        return true;
+    }
+
     // Companion danger-death escape: when a companion died in a danger fight or a zone far above its level
     // (e.g. Burning Steppes at level 27, or Darkshore at level 12), revive cleanly and teleport to its
     // homebind instead of corpse-looping.
@@ -318,6 +367,8 @@ bool FindCorpseAction::Execute(Event /*event*/)
     Player* groupLeader = botAI->GetGroupLeader();
     if (TryCompanionCoopLfgCorpseReturn(bot, botAI, context))
         return true;
+    if (TryCompanionOrphanedCrossMapGhostRecovery(bot, botAI, context))
+        return true;
     Corpse* corpse = bot->GetCorpse();
     if (!corpse)
         return false;
@@ -480,15 +531,20 @@ bool FindCorpseAction::isUseful()
     if (bot->GetCorpse())
         return true;
 
-    if (botAI->IsCompanion() && bot->HasPlayerFlag(PLAYER_FLAGS_GHOST) && bot->GetGroup() &&
-        bot->GetGroup()->isLFGGroup())
+    if (botAI->IsCompanion() && bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
     {
-        if (lfg::LFGDungeonData const* dungeon =
-                sLFGMgr->GetLFGDungeon(sLFGMgr->GetDungeon(bot->GetGroup()->GetGUID())))
+        if (bot->GetGroup() && bot->GetGroup()->isLFGGroup())
         {
-            return sLFGMgr->GetState(bot->GetGroup()->GetGUID()) != lfg::LFG_STATE_FINISHED_DUNGEON &&
-                   bot->GetMapId() != static_cast<uint32>(dungeon->map);
+            if (lfg::LFGDungeonData const* dungeon =
+                    sLFGMgr->GetLFGDungeon(sLFGMgr->GetDungeon(bot->GetGroup()->GetGUID())))
+            {
+                if (sLFGMgr->GetState(bot->GetGroup()->GetGUID()) != lfg::LFG_STATE_FINISHED_DUNGEON &&
+                    bot->GetMapId() != static_cast<uint32>(dungeon->map))
+                    return true;
+            }
         }
+        if (!bot->GetGroup() && bot->HasCorpse() && bot->GetCorpseLocation().GetMapId() != bot->GetMapId())
+            return true;
     }
     return false;
 }
