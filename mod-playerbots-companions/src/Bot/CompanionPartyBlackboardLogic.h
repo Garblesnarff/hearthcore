@@ -338,9 +338,9 @@ inline bool EarlierThan(std::uint32_t a, std::uint32_t b) { return static_cast<s
 // In range only when both positions are finite and the range is a number >= 0. NaN never passes (VAL-E D2).
 inline bool InRange(double ax, double ay, double bx, double by, double range)
 {
-    if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(bx) || !std::isfinite(by))
-        return false;
-    return range >= 0.0 && Dist2(ax, ay, bx, by) <= range * range;
+    // One finiteness test on the squared distance instead of four on the inputs.
+    double const d2 = Dist2(ax, ay, bx, by);
+    return range >= 0.0 && std::isfinite(d2) && d2 <= range * range;
 }
 
 inline bool IsDamageDealer(Role r) { return r == Role::Melee || r == Role::Ranged || r == Role::Other; }
@@ -483,6 +483,7 @@ inline void Build(Observation const& in, Snapshot& out)
         std::uint32_t id;
         std::int64_t score;
         std::uint32_t hp;
+        std::size_t idx;   // index of the enemy in the observation, carried through the sort
     };
     std::array<Scored, MAX_ENEMIES> sc{};
     std::size_t nsc = 0;
@@ -504,7 +505,7 @@ inline void Build(Observation const& in, Snapshot& out)
         if (e.isAdd) s += cfg.addBonus + addRuleBonus;
         s += static_cast<std::int64_t>(e.priorityOverride) * 10;
         s += static_cast<std::int64_t>(100 - std::min<std::uint32_t>(e.hpPct, 100)) * cfg.woundedWeight;
-        sc[nsc++] = Scored{e.id, s, e.hpPct};
+        sc[nsc++] = Scored{e.id, s, e.hpPct, i};
     }
     detail::SortN(sc.data(), nsc, [](Scored const& a, Scored const& b) {
         if (a.score != b.score) return a.score > b.score;
@@ -512,8 +513,12 @@ inline void Build(Observation const& in, Snapshot& out)
         return a.id < b.id;
     });
     detail::SortN(out.noDamage.data(), out.noDamageCount, [](std::uint32_t a, std::uint32_t b) { return a < b; });
+    std::array<std::size_t, MAX_ENEMIES> killIdx{};   // observation index of every kill order entry
     for (std::size_t i = 0; i < nsc; ++i)
+    {
+        killIdx[out.killCount] = sc[i].idx;
         out.killOrder[out.killCount++] = sc[i].id;
+    }
     if (switchTarget != NO_ID)
     {
         bool inList = false;
@@ -525,9 +530,14 @@ inline void Build(Observation const& in, Snapshot& out)
             std::size_t pos = 0;
             while (out.killOrder[pos] != switchTarget)
                 ++pos;
+            std::size_t const switchIdx = killIdx[pos];
             for (; pos > 0; --pos)
+            {
                 out.killOrder[pos] = out.killOrder[pos - 1];
+                killIdx[pos] = killIdx[pos - 1];
+            }
             out.killOrder[0] = switchTarget;
+            killIdx[0] = switchIdx;
             // VAL-E D1: never focus an enemy that is crowd-controlled and breaks on damage.
             Directive d;
             d.type = DirectiveType::FocusTarget;
@@ -568,6 +578,12 @@ inline void Build(Observation const& in, Snapshot& out)
         return a.spellId < b.spellId;
     });
     std::array<bool, MAX_MEMBERS> intTaken{};
+    // Only living members that own an interrupt can ever be picked: scan that short list, not the whole group.
+    std::array<std::size_t, MAX_MEMBERS> intCand{};
+    std::size_t nint = 0;
+    for (std::size_t i = 0; i < nm; ++i)
+        if (M[i].alive && M[i].hasInterrupt)
+            intCand[nint++] = i;
     auto pickInterrupter = [&](CastRef const& c) -> std::uint32_t {
         EnemyObs const* en = nullptr;
         for (std::size_t i = 0; i < ne; ++i)
@@ -576,11 +592,12 @@ inline void Build(Observation const& in, Snapshot& out)
         if (!en)
             return NO_ID;
         std::size_t best = nm;
-        for (std::size_t i = 0; i < nm; ++i)
+        for (std::size_t q = 0; q < nint; ++q)
         {
+            std::size_t const i = intCand[q];
             ++out.stats.candidateChecks;
             MemberObs const& m = M[i];
-            if (!m.alive || !m.hasInterrupt || intTaken[i])
+            if (intTaken[i])
                 continue;
             if (detail::After(m.interruptReadyMs, c.endMs - cfg.reactionMs))
                 continue;
@@ -692,27 +709,28 @@ inline void Build(Observation const& in, Snapshot& out)
         if (m.maxMana > 0 && m.manaPct < cfg.healerLowManaPct)
             ++out.healersLowMana;
     }
+    // Usable healers ordered once by (healPower descending, id ascending); each pick takes the first free one.
+    std::array<std::size_t, MAX_MEMBERS> hq{};
+    std::size_t nhq = 0;
+    for (std::size_t i = 0; i < nm; ++i)
+        if (healerUsable[i])
+            hq[nhq++] = i;
+    detail::SortN(hq.data(), nhq, [&](std::size_t a, std::size_t b) {
+        if (M[a].healPower != M[b].healPower) return M[a].healPower > M[b].healPower;
+        return M[a].id < M[b].id;
+    });
     auto bestHealer = [&](bool avoidLowMana) -> std::size_t {
-        std::size_t best = nm;
-        for (std::size_t i = 0; i < nm; ++i)
+        for (std::size_t q = 0; q < nhq; ++q)
         {
+            std::size_t const i = hq[q];
             ++out.stats.candidateChecks;
-            if (!healerUsable[i] || healerBusy[i])
+            if (healerBusy[i])
                 continue;
-            bool const low = M[i].maxMana > 0 && M[i].manaPct < cfg.healerLowManaPct;
-            if (avoidLowMana && low)
+            if (avoidLowMana && M[i].maxMana > 0 && M[i].manaPct < cfg.healerLowManaPct)
                 continue;
-            if (best == nm)
-            {
-                best = i;
-                continue;
-            }
-            MemberObs const& a = M[i];
-            MemberObs const& b = M[best];
-            if (a.healPower != b.healPower ? a.healPower > b.healPower : a.id < b.id)
-                best = i;
+            return i;
         }
-        return best;
+        return nm;
     };
     // The tank healer is the best usable healer (not low on mana if possible). It takes the main tank first.
     std::size_t tankIdx = nm;
@@ -771,20 +789,18 @@ inline void Build(Observation const& in, Snapshot& out)
     });
 
     // ---- crowd control ---------------------------------------------------------------------------------------
-    std::array<std::uint32_t, MAX_ENEMIES> ccWant{};
+    std::array<std::size_t, MAX_ENEMIES> ccWant{};   // observation indices, highest priority enemy first
     std::size_t nwant = 0;
-    for (std::size_t k = 0; k < out.killCount; ++k)   // highest priority enemy first
-        for (std::size_t i = 0; i < ne; ++i)
-            if (E[i].id == out.killOrder[k] && E[i].wantCc && E[i].ccMask != 0 &&
-                !(E[i].ccActiveUntilMs != 0 && detail::After(E[i].ccActiveUntilMs, now)))
-                ccWant[nwant++] = E[i].id;
+    for (std::size_t k = 0; k < out.killCount; ++k)
+    {
+        std::size_t const i = killIdx[k];
+        if (E[i].wantCc && E[i].ccMask != 0 && !(E[i].ccActiveUntilMs != 0 && detail::After(E[i].ccActiveUntilMs, now)))
+            ccWant[nwant++] = i;
+    }
     std::array<bool, MAX_MEMBERS> ccTaken{};
     for (std::size_t w = 0; w < nwant; ++w)
     {
-        EnemyObs const* en = nullptr;
-        for (std::size_t i = 0; i < ne; ++i)
-            if (E[i].id == ccWant[w])
-                en = &E[i];
+        EnemyObs const* en = &E[ccWant[w]];
         std::size_t best = nm;
         for (std::size_t i = 0; i < nm; ++i)
         {
