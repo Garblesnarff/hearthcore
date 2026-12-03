@@ -568,6 +568,12 @@ inline void Build(Observation const& in, Snapshot& out)
         return a.spellId < b.spellId;
     });
     std::array<bool, MAX_MEMBERS> intTaken{};
+    // Only living members that own an interrupt can ever be picked: scan that short list, not the whole group.
+    std::array<std::size_t, MAX_MEMBERS> intCand{};
+    std::size_t nint = 0;
+    for (std::size_t i = 0; i < nm; ++i)
+        if (M[i].alive && M[i].hasInterrupt)
+            intCand[nint++] = i;
     auto pickInterrupter = [&](CastRef const& c) -> std::uint32_t {
         EnemyObs const* en = nullptr;
         for (std::size_t i = 0; i < ne; ++i)
@@ -576,11 +582,12 @@ inline void Build(Observation const& in, Snapshot& out)
         if (!en)
             return NO_ID;
         std::size_t best = nm;
-        for (std::size_t i = 0; i < nm; ++i)
+        for (std::size_t q = 0; q < nint; ++q)
         {
+            std::size_t const i = intCand[q];
             ++out.stats.candidateChecks;
             MemberObs const& m = M[i];
-            if (!m.alive || !m.hasInterrupt || intTaken[i])
+            if (intTaken[i])
                 continue;
             if (detail::After(m.interruptReadyMs, c.endMs - cfg.reactionMs))
                 continue;
