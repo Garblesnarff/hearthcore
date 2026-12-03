@@ -540,6 +540,8 @@ def rule_on(o: pb.Obs, r: dict) -> bool:
         return False
     if r["trigSpell"] and not any(c["spell"] == r["trigSpell"] for c in o.casts):
         return False
+    if r["until"] != 0 and r["until"] <= o.nowMs:      # VAL-E D3: an expired rule is inert
+        return False
     return True
 
 
