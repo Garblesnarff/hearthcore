@@ -1,0 +1,159 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "combat",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Two healers, tank plus two injured allies on a fixed damage curve. Expected: healers split targets and do not both heal the same ally at once. Arm: blackboard on. DEFINITION ONLY, NOT EXECUTED. NATIVE-ONLY; asserted events are proposed in docs/intel/COMPETENCE_EVENTS.md; blackboard is not wired into the server yet. UNVERIFIED.",
+  "expected_outcomes": [
+    {
+      "event": "heal_cast",
+      "id": "ev_heal",
+      "min_count": 10
+    },
+    {
+      "event": "heal_cast_on_tank",
+      "id": "ev_heal_tank",
+      "min_count": 3
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 80,
+        "name": "Synth-Tank",
+        "role": "tank",
+        "spec": "protection",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 80,
+        "name": "Synth-Healer",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "druid",
+        "level": 80,
+        "name": "Synth-Healer2",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 80,
+        "name": "Synth-Dps1",
+        "role": "ranged",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 80,
+        "name": "Synth-Dps2",
+        "role": "melee",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "healer_idle_with_injured_ally",
+      "id": "no_idle_with_injured",
+      "type": "event_absent"
+    },
+    {
+      "event": "heal_duplicate_target",
+      "id": "no_double_heal_same_target",
+      "max": 2,
+      "type": "event_max_count"
+    },
+    {
+      "event": "party_wipe",
+      "id": "no_party_wipe",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 300,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Synth-Healer",
+      "role": "healer"
+    },
+    {
+      "character": "Synth-Healer2",
+      "role": "healer"
+    },
+    {
+      "character": "Synth-Dps1",
+      "role": "ranged"
+    },
+    {
+      "character": "Synth-Dps2",
+      "role": "melee"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Flat open-world test area with no other players or hostile spawns within 100 yards.",
+      "id": "open_area"
+    },
+    {
+      "description": "Three level-80 elite test mobs spawned by a GM script at a fixed point; damage curve is fixed by the scenario seed.",
+      "id": "scripted_pack"
+    },
+    {
+      "description": "All characters are synthetic and equipped by an explicit test fixture; no live character is used.",
+      "id": "gear_synthetic"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Blackboard.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "bb-heal-triage-on",
+  "seed": 6101,
+  "spec_version": 1,
+  "title": "Blackboard: healer triage under spike damage (on)"
+}
