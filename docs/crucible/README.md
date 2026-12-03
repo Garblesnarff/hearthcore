@@ -79,6 +79,7 @@ See `NATIVE_TELEMETRY.md` (events, counters, integrity checks), `NATIVE_HOOKS.md
 - `synthetic` — deterministic from the seed; fault injection via profile (`infra_error`, `drop_telemetry`, `abort_at_sec`, `unsupported`).
 - `native` — without `--capture-dir` it returns `unsupported_environment` with the missing prerequisites and never invents a result. With `--capture-dir` it classifies an exported staging capture (`telemetry.jsonl`, optional `benchmark.json`, `capture.json`).
 - `ingest` — classifies an owner capture (benchmark artifact + `events.jsonl`) with the same checks. See `FIRST_DUNGEON_EXPERIMENT.md`.
+- `deadmines-analyze`, `deadmines-compare` — the autonomous Deadmines experiment (ten stages, evidence source per metric). See `DEADMINES_EXPERIMENT.md`.
 
 ## Limits
 

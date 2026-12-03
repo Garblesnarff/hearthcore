@@ -78,6 +78,12 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--out", required=True)
     g.add_argument("--label", default="capture")
     g.add_argument("--event-map", help="JSON {source_type: crucible_type}; unmapped types pass through unchanged")
+    da = sub.add_parser("deadmines-analyze", help="score one Deadmines capture folder (ten stages, evidence source per metric)")
+    da.add_argument("capture")
+    da.add_argument("--out", help="write analysis.json here")
+    dc = sub.add_parser("deadmines-compare", help="baseline vs candidate Deadmines captures with the cost-versus-gameplay guard")
+    dc.add_argument("--baseline", nargs="+", required=True)
+    dc.add_argument("--candidate", nargs="+", required=True)
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
     a = ap.parse_args(argv)
@@ -152,6 +158,20 @@ def main(argv: list[str] | None = None) -> int:
             res["bundle"] = str(write_bundle(res, sc, a.out))
             _print({**_brief(res), "bundle": res["bundle"]})
             return 0 if res["classification"] == "success" else 2
+        if a.cmd == "deadmines-analyze":
+            from .deadmines import analyze_capture
+            res = analyze_capture(a.capture)
+            if a.out:
+                Path(a.out).mkdir(parents=True, exist_ok=True)
+                (Path(a.out) / "analysis.json").write_text(json.dumps(res, indent=1, sort_keys=True, default=str) + "\n")
+            _print({k: res[k] for k in ("evidence_level", "completion_state", "outcome_class", "channels_present")}
+                   | {"stages": {x["id"]: x["verdict"] for x in res["stages"]}, "metrics": res["metrics"]})
+            return 0 if res["outcome_class"] == "success" else 2
+        if a.cmd == "deadmines-compare":
+            from .deadmines import analyze_capture, compare_analyses
+            out = compare_analyses([analyze_capture(x) for x in a.baseline], [analyze_capture(x) for x in a.candidate])
+            _print(out)
+            return out["guard_exit"]
         if a.cmd == "bundle-validate":
             errs = validate_bundle(a.path)
             _print({"ok": not errs, "errors": errs})
