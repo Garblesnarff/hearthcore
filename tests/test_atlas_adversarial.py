@@ -98,9 +98,17 @@ class AbortWindowTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("bash") and Path("/proc/self/stat").exists(), "needs bash and /proc")
 class ScriptSafetyTests(unittest.TestCase):
     def _fake_ws(self, d):
+        # A copy of bash named "worldserver": comm == "worldserver", no children, no multi-call dispatch.
+        # (Do NOT copy `sleep`: on Ubuntu 26.04 it is a uutils multi-call binary that dispatches on argv[0],
+        # so a renamed copy exits 1 at once and the tests pass or fail for the wrong reason.)
         exe = Path(d) / "worldserver"
-        shutil.copy(shutil.which("sleep"), exe)
-        return subprocess.Popen([str(exe), "60"])
+        shutil.copy(shutil.which("bash"), exe)
+        ws = subprocess.Popen([str(exe), "-c", "read -t 60 _", ], stdin=subprocess.PIPE)
+        time.sleep(0.3)
+        if ws.poll() is not None:
+            self.fail(f"harness error: fake worldserver died at start (rc={ws.returncode})")
+        self.assertEqual(Path(f"/proc/{ws.pid}/comm").read_text().strip(), "worldserver")
+        return ws
 
     def test_sampler_refuses_wrong_process_and_existing_file(self):
         with tempfile.TemporaryDirectory() as d:
