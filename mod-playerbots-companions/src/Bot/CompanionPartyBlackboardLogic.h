@@ -827,6 +827,18 @@ inline void Build(Observation const& in, Snapshot& out)
     std::array<Directive, MAX_MEMBERS> moveSlot{};
     std::array<bool, MAX_MEMBERS> hasMove{};
     double const margin = static_cast<double>(cfg.hazardMarginMilli) / 1000.0;
+    std::array<double, MAX_HAZARDS + MAX_RULES> hr2{};   // squared effective radius, computed once per hazard
+    for (std::size_t i = 0; i < nhz; ++i)
+    {
+        double const r = hz[i].radius + margin;
+        hr2[i] = r * r;
+    }
+    auto inHazard = [&](double x, double y) {
+        for (std::size_t i = 0; i < nhz; ++i)
+            if (detail::Dist2(x, y, hz[i].x, hz[i].y) < hr2[i])
+                return true;
+        return false;
+    };
     if (nhz > 0)
     {
         for (std::size_t i = 0; i < nm; ++i)
@@ -834,7 +846,7 @@ inline void Build(Observation const& in, Snapshot& out)
             MemberObs const& m = M[i];
             if (!m.alive)
                 continue;
-            if (!PointInHazard(out, in, hz.data(), nhz, m.x, m.y, margin))
+            if (!inHazard(m.x, m.y))
                 continue;
             MemberHazardState st;
             st.memberId = m.id;
@@ -845,7 +857,7 @@ inline void Build(Observation const& in, Snapshot& out)
                 {
                     double const px = m.x + DIR_X[d] * steps[s];
                     double const py = m.y + DIR_Y[d] * steps[s];
-                    if (!PointInHazard(out, in, hz.data(), nhz, px, py, margin))
+                    if (!inHazard(px, py))
                     {
                         st.safeFound = true;
                         st.safeX = px;
@@ -873,7 +885,7 @@ inline void Build(Observation const& in, Snapshot& out)
     auto offerMove = [&](std::size_t k, double x, double y) {
         if (hasMove[k] || !std::isfinite(x) || !std::isfinite(y))
             return;
-        if (nhz > 0 && PointInHazard(out, in, hz.data(), nhz, x, y, margin))
+        if (nhz > 0 && inHazard(x, y))
             return;
         Directive d;
         d.type = DirectiveType::MoveTo;
