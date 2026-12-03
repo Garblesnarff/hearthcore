@@ -617,7 +617,11 @@ public:
                 dec.reason = "assembly_timeout";
                 return dec;
             }
-            if (botInNonRaidDungeon)
+            // Native WotLK RDF (LFGMgr::MakeNewGroup) creates the LFG group and teleports all 5 members
+            // into run.targetMapId in the same tick before the deferred world-thread DB bind completes.
+            // Permit bounded assembly/bind ONLY when snap.isLfg AND the bot is already in the exact
+            // authorized target map & difficulty; reject any non-LFG or wrong-map entry before bind!
+            if (botInNonRaidDungeon && !(snap.isLfg && botMapId == run.targetMapId && botDifficulty == run.difficulty))
             {
                 dec.reason = "dungeon_entry_before_bind";
                 return dec;
@@ -666,7 +670,9 @@ public:
         // Bound run: check explicit pre-made -> native LFG group rebind transition first.
         if (snap.groupId != run.expectedGroupId)
         {
-            if (!run.isLfgBound && snap.isLfg && !botInNonRaidDungeon && snap.inviteeCount == 0 &&
+            if (!run.isLfgBound && snap.isLfg &&
+                (!botInNonRaidDungeon || (botMapId == run.targetMapId && botDifficulty == run.difficulty)) &&
+                snap.inviteeCount == 0 &&
                 !IsGroupBoundToOtherRun(run.opportunityId, snap.groupId, snap.groupToken, nowSec))
             {
                 std::string roleErr;
