@@ -483,6 +483,7 @@ inline void Build(Observation const& in, Snapshot& out)
         std::uint32_t id;
         std::int64_t score;
         std::uint32_t hp;
+        std::size_t idx;   // index of the enemy in the observation, carried through the sort
     };
     std::array<Scored, MAX_ENEMIES> sc{};
     std::size_t nsc = 0;
@@ -504,7 +505,7 @@ inline void Build(Observation const& in, Snapshot& out)
         if (e.isAdd) s += cfg.addBonus + addRuleBonus;
         s += static_cast<std::int64_t>(e.priorityOverride) * 10;
         s += static_cast<std::int64_t>(100 - std::min<std::uint32_t>(e.hpPct, 100)) * cfg.woundedWeight;
-        sc[nsc++] = Scored{e.id, s, e.hpPct};
+        sc[nsc++] = Scored{e.id, s, e.hpPct, i};
     }
     detail::SortN(sc.data(), nsc, [](Scored const& a, Scored const& b) {
         if (a.score != b.score) return a.score > b.score;
@@ -512,8 +513,12 @@ inline void Build(Observation const& in, Snapshot& out)
         return a.id < b.id;
     });
     detail::SortN(out.noDamage.data(), out.noDamageCount, [](std::uint32_t a, std::uint32_t b) { return a < b; });
+    std::array<std::size_t, MAX_ENEMIES> killIdx{};   // observation index of every kill order entry
     for (std::size_t i = 0; i < nsc; ++i)
+    {
+        killIdx[out.killCount] = sc[i].idx;
         out.killOrder[out.killCount++] = sc[i].id;
+    }
     if (switchTarget != NO_ID)
     {
         bool inList = false;
@@ -525,9 +530,14 @@ inline void Build(Observation const& in, Snapshot& out)
             std::size_t pos = 0;
             while (out.killOrder[pos] != switchTarget)
                 ++pos;
+            std::size_t const switchIdx = killIdx[pos];
             for (; pos > 0; --pos)
+            {
                 out.killOrder[pos] = out.killOrder[pos - 1];
+                killIdx[pos] = killIdx[pos - 1];
+            }
             out.killOrder[0] = switchTarget;
+            killIdx[0] = switchIdx;
             // VAL-E D1: never focus an enemy that is crowd-controlled and breaks on damage.
             Directive d;
             d.type = DirectiveType::FocusTarget;
@@ -771,20 +781,18 @@ inline void Build(Observation const& in, Snapshot& out)
     });
 
     // ---- crowd control ---------------------------------------------------------------------------------------
-    std::array<std::uint32_t, MAX_ENEMIES> ccWant{};
+    std::array<std::size_t, MAX_ENEMIES> ccWant{};   // observation indices, highest priority enemy first
     std::size_t nwant = 0;
-    for (std::size_t k = 0; k < out.killCount; ++k)   // highest priority enemy first
-        for (std::size_t i = 0; i < ne; ++i)
-            if (E[i].id == out.killOrder[k] && E[i].wantCc && E[i].ccMask != 0 &&
-                !(E[i].ccActiveUntilMs != 0 && detail::After(E[i].ccActiveUntilMs, now)))
-                ccWant[nwant++] = E[i].id;
+    for (std::size_t k = 0; k < out.killCount; ++k)
+    {
+        std::size_t const i = killIdx[k];
+        if (E[i].wantCc && E[i].ccMask != 0 && !(E[i].ccActiveUntilMs != 0 && detail::After(E[i].ccActiveUntilMs, now)))
+            ccWant[nwant++] = i;
+    }
     std::array<bool, MAX_MEMBERS> ccTaken{};
     for (std::size_t w = 0; w < nwant; ++w)
     {
-        EnemyObs const* en = nullptr;
-        for (std::size_t i = 0; i < ne; ++i)
-            if (E[i].id == ccWant[w])
-                en = &E[i];
+        EnemyObs const* en = &E[ccWant[w]];
         std::size_t best = nm;
         for (std::size_t i = 0; i < nm; ++i)
         {
