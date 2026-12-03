@@ -79,6 +79,19 @@ class NativeBackend(unittest.TestCase):
         self.assertEqual(res["anchor_lost"], ["no-such-anchor"])
         self.assertEqual(res["survived"], [])
 
+    def test_holdout_equivalence_and_timing_paths_run_for_real(self):
+        twin = self.be.build("twin2", self.base_src)
+        salt = b"unit-test-salt"
+        eq = self.be.equivalence(self.base, twin, "holdout", salt)
+        self.assertTrue(eq["ok"], eq)
+        self.assertEqual(eq["cases"], 4 * 400)
+        wl = [dict(w, iters=100) for w in blackboard.holdout_workloads(self.program, salt)[:2]]
+        res = self.be.measure(self.base, twin, wl, blocks=6)
+        self.assertTrue(res["chk_ok"])
+        self.assertEqual(len(res["summary"]["per_workload"]), 2)
+        self.assertEqual(len(res["raw"]), 6 * 2 * 4)
+        self.assertTrue(0.5 < res["summary"]["agg"]["ratio"] < 2.0)
+
     def test_holdout_shapes_come_from_the_salt_only(self):
         a = blackboard.holdout_workloads(self.program, b"salt-one")
         b = blackboard.holdout_workloads(self.program, b"salt-two")

@@ -395,14 +395,16 @@ def toolchain_info() -> Dict[str, Any]:
 
 
 # ---- report ---------------------------------------------------------------------------------------------------------
-def render_report(entries: List[Dict[str, Any]]) -> str:
+def render_report(entries: List[Dict[str, Any]], problems: Optional[List[str]] = None) -> str:
     lock = next((e["data"] for e in entries if e["type"] == "LOCK"), None)
     base = next((e["data"] for e in entries if e["type"] == "BASELINE"), None)
     lines = ["# AutoResearch ledger report", "", "Evidence level: microbenchmark on a shared cloud VM. Not a live worldserver measurement.", ""]
+    if problems:
+        lines += ["**LEDGER FAILS VERIFICATION: " + "; ".join(problems[:3]) + "**", ""]
     if lock:
-        lines += [f"- program: `{lock['program']}`  baseline `{lock['baseline_rev'][:10]}`  evaluator `{lock['evaluator_rev'][:10]}`",
+        lines += [f"- program: `{lock['program']}`  baseline `{str(lock.get('baseline_rev', '?'))[:10]}`  evaluator `{str(lock.get('evaluator_rev', '?'))[:10]}`",
                   f"- ledger head: `{entries[-1]['hash']}`  entries: {len(entries)}"]
-    if base:
+    if base and "noise_floor" in base:
         lines += [f"- A/A noise floor: {base['noise_floor']:.1%}; adoption margin: {base['margin']:.1%}", ""]
     lines += ["| id | outcome | stage | dev ratio (CI) | holdout ratio (CI) | reason |", "|---|---|---|---|---|---|"]
     counts: Dict[str, int] = {}
@@ -411,6 +413,8 @@ def render_report(entries: List[Dict[str, Any]]) -> str:
             continue
         d = e["data"]
         counts[d["outcome"]] = counts.get(d["outcome"], 0) + 1
+
+        d.setdefault("stage", "?"); d.setdefault("reason", "")
 
         def fmt(k):
             s = d.get(k, {}).get("summary") if isinstance(d.get(k), dict) else None

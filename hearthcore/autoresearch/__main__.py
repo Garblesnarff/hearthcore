@@ -53,7 +53,8 @@ def main(argv=None) -> int:
             print(json.dumps({"ok": not probs, "problems": probs}))
             return 0 if not probs else 1
         elif a.cmd == "report":
-            text = render_report(Ledger(Paths(repo, a.program).ledger).entries())
+            led = Ledger(Paths(repo, a.program).ledger)
+            text = render_report(led.entries(), led.verify())
             if a.out:
                 Path(a.out).write_text(text)
             else:
