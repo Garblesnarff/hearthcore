@@ -1,0 +1,187 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "dungeon",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "After a wipe the party recovers within a bounded number of attempts and time, with no corpse camping.",
+  "expected_outcomes": [
+    {
+      "event": "party_wipe",
+      "id": "wipe_seen"
+    },
+    {
+      "event": "party_regrouped",
+      "id": "regrouped",
+      "within_sec": 600
+    },
+    {
+      "event": "pull_resumed",
+      "id": "resumed"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Synth-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 20,
+        "name": "Synth-Heal",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 20,
+        "name": "Synth-Dps1",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 20,
+        "name": "Synth-Dps2",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "hunter",
+        "level": 20,
+        "name": "Synth-Dps3",
+        "role": "damage",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "recovery_attempt",
+      "id": "max_two_recoveries",
+      "max": 2,
+      "type": "event_max_count"
+    },
+    {
+      "event": "corpse_camping",
+      "id": "no_corpse_camp",
+      "type": "event_absent"
+    },
+    {
+      "after": "party_regrouped",
+      "before": "party_wipe",
+      "id": "wipe_before_regroup",
+      "type": "event_order"
+    }
+  ],
+  "max_duration_sec": 900,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Synth-Heal",
+      "role": "healer"
+    },
+    {
+      "character": "Synth-Dps1",
+      "role": "damage"
+    },
+    {
+      "character": "Synth-Dps2",
+      "role": "damage"
+    },
+    {
+      "character": "Synth-Dps3",
+      "role": "damage"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Staging allows a forced wipe on a trash pull",
+      "id": "wipe_injectable"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Coop.Enabled": "1",
+      "AiPlayerbot.Companion.Coop.EnabledDungeonMaps": "36",
+      "AiPlayerbot.Companion.Coop.MaxManagedGroups": "1"
+    },
+    "environments": [
+      "synthetic",
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "dungeon-wipe-bounded-recovery",
+  "seed": 1703,
+  "spec_version": 1,
+  "synthetic": {
+    "duration_sec": 700,
+    "events": [
+      {
+        "t": 100,
+        "type": "party_wipe"
+      },
+      {
+        "jitter": 20,
+        "t": 130,
+        "type": "recovery_attempt"
+      },
+      {
+        "jitter": 60,
+        "t": 300,
+        "type": "party_regrouped"
+      },
+      {
+        "t": 360,
+        "type": "pull_resumed"
+      }
+    ],
+    "perf": {
+      "bots": 5,
+      "mem_avail_mib": 1800,
+      "rss_mib": 2000,
+      "tick_mean_ms": 12,
+      "tick_sd_ms": 2
+    }
+  },
+  "title": "Wipe followed by bounded recovery"
+}

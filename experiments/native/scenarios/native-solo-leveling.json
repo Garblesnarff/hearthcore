@@ -1,0 +1,135 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "quest",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "One companion levels alone through quests. Measures completion, stuck events and travel without an owner commanding it.",
+  "expected_counters": [
+    {
+      "id": "activity_counted",
+      "key": "activity:*",
+      "min_total": 1
+    }
+  ],
+  "expected_outcomes": [
+    {
+      "event": "quest_turned_in",
+      "id": "quest_done",
+      "min_count": 2
+    },
+    {
+      "event": "activity_completed",
+      "id": "activity_done"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "paladin",
+        "level": 12,
+        "name": "Stage-Quester",
+        "role": "quester",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "party_wipe",
+      "id": "no_wipe",
+      "type": "event_absent"
+    },
+    {
+      "event": "stuck_detected",
+      "id": "stuck_bounded",
+      "max": 3,
+      "type": "event_max_count"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-solo-leveling 1",
+      "Log in Stage-Quester alone, level 12, in a staging quest hub, no owner online",
+      ".companion telemetry mark start",
+      "Let it run until two quests are turned in",
+      ".companion telemetry mark done",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "bot_login",
+      "quest_turned_in",
+      "activity_completed",
+      "stuck_detected",
+      "party_wipe",
+      "counter:activity"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Quester",
+      "role": "quester"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-solo-leveling <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 1,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-solo-leveling",
+  "seed": 4436,
+  "spec_version": 1,
+  "title": "Solo leveling: quest loop without owner"
+}

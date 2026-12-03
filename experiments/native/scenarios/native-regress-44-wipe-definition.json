@@ -1,0 +1,183 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "dungeon",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Two dead companions in town are not a wipe; one real wipe inside the instance is exactly one wipe. Boss kills must not stand in for wipes. Issue #44.",
+  "expected_outcomes": [
+    {
+      "event": "party_wipe",
+      "id": "real_wipe",
+      "window": {
+        "end_mark": "real_wipe_end",
+        "start_mark": "real_wipe"
+      }
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Stage-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 20,
+        "name": "Stage-Heal",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 20,
+        "name": "Stage-Dps1",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 20,
+        "name": "Stage-Dps2",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "hunter",
+        "level": 20,
+        "name": "Stage-Dps3",
+        "role": "damage",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "party_wipe",
+      "id": "no_wipe_in_town",
+      "type": "event_absent",
+      "window": {
+        "end_mark": "town_deaths_end",
+        "start_mark": "town_deaths"
+      }
+    },
+    {
+      "event": "party_wipe",
+      "id": "single_wipe",
+      "max": 1,
+      "type": "event_max_count"
+    },
+    {
+      "event": "party_wipe",
+      "id": "wipe_has_ids",
+      "type": "event_absent",
+      "where": {
+        "instance_id": 0
+      }
+    }
+  ],
+  "max_duration_sec": 3600,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-regress-44-wipe-definition 1",
+      ".companion telemetry mark town_deaths",
+      "In town, GM kills two party members",
+      ".companion telemetry mark town_deaths_end",
+      "GM resurrects them and enters Deadmines",
+      ".companion telemetry mark real_wipe",
+      "GM kills all five inside the instance",
+      ".companion telemetry mark real_wipe_end",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "party_wipe",
+      "bot_death",
+      "scenario_mark"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Stage-Heal",
+      "role": "healer"
+    },
+    {
+      "character": "Stage-Dps1",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps2",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps3",
+      "role": "damage"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-regress-44-wipe-definition <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-regress-44-wipe-definition",
+  "seed": 4596,
+  "spec_version": 1,
+  "title": "Regression #44: only a real wipe counts as a wipe"
+}
