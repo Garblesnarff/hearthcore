@@ -8,6 +8,8 @@ All arithmetic that decides an order is integer. Distances use squared values an
 """
 from __future__ import annotations
 
+import functools
+import math
 from dataclasses import dataclass, field
 
 CONTRACT_VERSION = 1
@@ -103,6 +105,32 @@ def _d2(ax, ay, bx, by):
     return dx * dx + dy * dy
 
 
+_U32 = 0xFFFFFFFF
+
+
+def _after(t, now):
+    """t strictly after now, wrap-safe for spans below 2**31 ms (mirrors detail::After)."""
+    return 0 < ((t - now) & _U32) < 0x80000000
+
+
+def _earlier(a, b):
+    """a strictly earlier than b, wrap-safe (mirrors detail::EarlierThan)."""
+    return ((a - b) & _U32) >= 0x80000000
+
+
+def _cmp(less):
+    def f(a, b):
+        return -1 if less(a, b) else (1 if less(b, a) else 0)
+    return f
+
+
+def _in_range(ax, ay, bx, by, rng):
+    """Finite positions and a range >= 0. NaN never passes (mirrors detail::InRange, defect D2)."""
+    if not all(math.isfinite(v) for v in (ax, ay, bx, by)):
+        return False
+    return rng >= 0.0 and _d2(ax, ay, bx, by) <= rng * rng
+
+
 def _role_cost(r):
     return 3 if r == ROLE_HEALER else (2 if r == ROLE_TANK else 0)
 
@@ -147,10 +175,17 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
             return False
         if r["trigSpell"] != 0 and not cast_exists(r["trigSpell"]):
             return False
+        if r["until"] != 0 and not _after(r["until"], now):   # D3: an expired rule is inert
+            return False
         return True
 
-    rules = sorted((r for r in R if rule_active(r)),
-                   key=lambda r: (r["type"], r["trigEnemy"], r["trigSpell"], r["a"], r["b"], r["x"], r["y"], r["until"]))
+    def _rule_less(a, b):
+        for k in ("type", "trigEnemy", "trigSpell", "a", "b", "x", "y"):
+            if a[k] != b[k]:
+                return a[k] < b[k]
+        return _earlier(a["until"], b["until"])
+
+    rules = sorted((r for r in R if rule_active(r)), key=functools.cmp_to_key(_cmp(_rule_less)))
     add_bonus = 0
     switch = NO_ID
     protected = NO_ID
@@ -170,7 +205,7 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
     for e in E:
         if not e["alive"]:
             continue
-        ccd = e["ccUntil"] != 0 and e["ccUntil"] > now
+        ccd = e["ccUntil"] != 0 and _after(e["ccUntil"], now)
         if ccd and e["ccBreak"]:
             s["nodmg"].append(e["id"])
             continue
@@ -189,10 +224,10 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
     s["nodmg"].sort()
     s["kill"] = [x[2] for x in sc]
     if switch != NO_ID:
-        if switch in s["kill"]:
+        if switch in s["kill"]:   # D1: never focus a crowd-controlled (break on damage) enemy
             s["kill"].remove(switch)
             s["kill"].insert(0, switch)
-        s["dirs"].append((D_FOCUS, NO_ID, switch, 0.0, 0.0, 0))
+            s["dirs"].append((D_FOCUS, NO_ID, switch, 0.0, 0.0, 0))
     s["primary"] = s["kill"][0] if s["kill"] else NO_ID
 
     # interrupts
@@ -206,10 +241,20 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
                 imp = r["a"] & 0xFF
         if imp < c["minInterruptImportance"]:
             continue
-        if x["end"] <= now + c["reactionMs"]:
+        if not _after(x["end"], (now + c["reactionMs"]) & _U32):
             continue
         crs.append((x["enemy"], x["spell"], x["end"], imp))
-    crs.sort(key=lambda q: (-q[3], q[2], q[0], q[1]))
+
+    def _cr_less(a, b):
+        if a[3] != b[3]:
+            return a[3] > b[3]
+        if a[2] != b[2]:
+            return _earlier(a[2], b[2])
+        if a[0] != b[0]:
+            return a[0] < b[0]
+        return a[1] < b[1]
+
+    crs.sort(key=functools.cmp_to_key(_cmp(_cr_less)))
     taken = [False] * len(M)
 
     def pick(cr):
@@ -224,9 +269,9 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
             s["candChecks"] += 1
             if not m["alive"] or not m["hasInt"] or taken[i]:
                 continue
-            if m["intReady"] > cr[2] - c["reactionMs"]:
+            if _after(m["intReady"], (cr[2] - c["reactionMs"]) & _U32):
                 continue
-            if _d2(m["x"], m["y"], en["x"], en["y"]) > m["intRange"] * m["intRange"]:
+            if not _in_range(m["x"], m["y"], en["x"], en["y"], m["intRange"]):
                 continue
             if best is None:
                 best = i
@@ -236,7 +281,7 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
             if mc != bc:
                 better = mc < bc
             elif m["intReady"] != b["intReady"]:
-                better = m["intReady"] < b["intReady"]
+                better = _earlier(m["intReady"], b["intReady"])
             else:
                 better = m["id"] < b["id"]
             if better:
@@ -327,7 +372,8 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
         return best
 
     tank_idx = None
-    if o.mainTankId != NO_ID:
+    live_tank = find_member(o.mainTankId)
+    if o.mainTankId != NO_ID and live_tank is not None and live_tank["alive"]:   # D4
         tank_idx = best_healer(True)
         if tank_idx is None:
             tank_idx = best_healer(False)
@@ -375,7 +421,7 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
     want = []
     for kid in s["kill"]:
         for e in E:
-            if e["id"] == kid and e["wantCc"] and e["ccMask"] != 0 and not (e["ccUntil"] != 0 and e["ccUntil"] > now):
+            if e["id"] == kid and e["wantCc"] and e["ccMask"] != 0 and not (e["ccUntil"] != 0 and _after(e["ccUntil"], now)):
                 want.append(e)
     cc_taken = [False] * len(M)
     for e in want:
@@ -384,9 +430,9 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
             s["candChecks"] += 1
             if not m["alive"] or cc_taken[i] or m["role"] == ROLE_TANK or (m["ccKinds"] & e["ccMask"]) == 0:
                 continue
-            if m["ccReady"] > now:
+            if _after(m["ccReady"], now):
                 continue
-            if _d2(m["x"], m["y"], e["x"], e["y"]) > m["ccRange"] * m["ccRange"]:
+            if not _in_range(m["x"], m["y"], e["x"], e["y"], m["ccRange"]):
                 continue
             if best is None:
                 best = i
@@ -403,12 +449,13 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
     s["cc"].sort(key=lambda q: q[0])
 
     # hazards
-    hz = [(h["x"], h["y"], h["radius"]) for h in H if h["expires"] == 0 or h["expires"] > now]
+    hz = [(h["x"], h["y"], h["radius"]) for h in H if h["expires"] == 0 or _after(h["expires"], now)]
     for r in rules:
-        if r["type"] == R_AVOID and (r["until"] == 0 or r["until"] > now):
+        if r["type"] == R_AVOID and (r["until"] == 0 or _after(r["until"], now)):
             hz.append((r["x"], r["y"], float(r["a"])))
     s["hazards"] = len(hz)
     margin = c["hazardMarginMilli"] / 1000.0
+    move_slot = {}   # member index -> directive tuple; one movement directive per member (D5/D6/D7)
 
     def in_hz(x, y):
         for hx, hy, rad in hz:
@@ -418,7 +465,7 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
         return False
 
     if hz:
-        for m in M:
+        for mi, m in enumerate(M):
             if not m["alive"] or not in_hz(m["x"], m["y"]):
                 continue
             found, sx, sy = 0, 0.0, 0.0
@@ -434,27 +481,41 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
                         found, sx, sy = 1, px, py
             s["haz"].append((m["id"], 1, found, sx, sy))
             if found:
-                s["dirs"].append((D_SAFE, m["id"], NO_ID, sx, sy, 0))
+                move_slot[mi] = (D_SAFE, m["id"], NO_ID, sx, sy, 0)
         s["haz"].sort(key=lambda q: q[0])
 
     # encounter primitives
     tank_m = find_member(o.mainTankId)
+
+    def offer(k, x, y):
+        if k in move_slot or not (math.isfinite(x) and math.isfinite(y)):
+            return
+        if hz and in_hz(x, y):
+            return
+        move_slot[k] = (D_MOVE, M[k]["id"], NO_ID, x, y, 0)
+
+    def index_of(mid):
+        for k, m in enumerate(M):
+            if m["id"] == mid:
+                return k
+        return None
+
     for r in rules:
         if r["type"] == R_STACK:
             sx, sy = r["x"], r["y"]
             if r["b"] == 1 and tank_m:
                 sx, sy = tank_m["x"], tank_m["y"]
-            for m in M:
+            for k, m in enumerate(M):
                 if m["alive"] and m["role"] != ROLE_TANK:
-                    s["dirs"].append((D_MOVE, m["id"], NO_ID, sx, sy, 0))
+                    offer(k, sx, sy)
         elif r["type"] == R_SPREAD:
             radius = float(r["a"]) if r["a"] > 0 else float(c["defaultSpreadYards"])
             ids = sorted(m["id"] for m in M if m["alive"] and m["role"] != ROLE_TANK)
             for idx, mid in enumerate(ids):
                 ring = radius * float(1 + idx // 8)
-                s["dirs"].append((D_MOVE, mid, NO_ID, r["x"] + DIR_X[idx % 8] * ring, r["y"] + DIR_Y[idx % 8] * ring, 0))
+                offer(index_of(mid), r["x"] + DIR_X[idx % 8] * ring, r["y"] + DIR_Y[idx % 8] * ring)
         elif r["type"] == R_COVER and CV:
-            for m in M:
+            for k0, m in enumerate(M):
                 if not m["alive"]:
                     continue
                 bi, bd = 0, _d2(m["x"], m["y"], CV[0][0], CV[0][1])
@@ -462,11 +523,16 @@ def build(o: Obs, cfg: dict | None = None) -> dict:
                     d2 = _d2(m["x"], m["y"], CV[k][0], CV[k][1])
                     if d2 < bd:
                         bi, bd = k, d2
-                s["dirs"].append((D_MOVE, m["id"], NO_ID, CV[bi][0], CV[bi][1], 0))
+                offer(k0, CV[bi][0], CV[bi][1])
         elif r["type"] == R_PROTECT:
+            pm = find_member(r["a"] & 0xFFFFFFFF)
+            if pm is None or not pm["alive"]:   # D8
+                continue
             s["dirs"].append((D_PROTECT, NO_ID, r["a"] & 0xFFFFFFFF, 0.0, 0.0, 0))
         elif r["type"] == R_STOP:
             s["dirs"].append((D_STOP, NO_ID, NO_ID, 0.0, 0.0, r["until"]))
+    for k in sorted(move_slot):
+        s["dirs"].append(move_slot[k])
     if len(s["dirs"]) > MAX_DIRECTIVES:
         s["dirs"] = s["dirs"][:MAX_DIRECTIVES]
         s["trunc"] = 1

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cmath>
 #include <cstdint>
 
 // Pure C++17 per-party tactical context ("blackboard"). Lane E / docs/intel/BLACKBOARD_DESIGN.md.
@@ -329,6 +330,19 @@ inline double Dist2(double ax, double ay, double bx, double by)
     return dx * dx + dy * dy;
 }
 
+// True when t lies strictly after `now`. Wrap-safe for spans below 2^31 ms (about 24 days).
+inline bool After(std::uint32_t t, std::uint32_t now) { return static_cast<std::int32_t>(t - now) > 0; }
+// True when a is strictly earlier than b, wrap-safe.
+inline bool EarlierThan(std::uint32_t a, std::uint32_t b) { return static_cast<std::int32_t>(a - b) < 0; }
+
+// In range only when both positions are finite and the range is a number >= 0. NaN never passes (VAL-E D2).
+inline bool InRange(double ax, double ay, double bx, double by, double range)
+{
+    if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(bx) || !std::isfinite(by))
+        return false;
+    return range >= 0.0 && Dist2(ax, ay, bx, by) <= range * range;
+}
+
 inline bool IsDamageDealer(Role r) { return r == Role::Melee || r == Role::Ranged || r == Role::Other; }
 
 // Insertion sort with a strict "before(a,b)" predicate. N is at most 40, no allocation, stable and deterministic.
@@ -421,6 +435,8 @@ inline void Build(Observation const& in, Snapshot& out)
             return false;
         if (r.triggerSpellId != 0 && !castExists(r.triggerSpellId))
             return false;
+        if (r.untilMs != 0 && !detail::After(r.untilMs, now))   // VAL-E D3: an expired rule is inert
+            return false;
         return true;
     };
 
@@ -438,7 +454,7 @@ inline void Build(Observation const& in, Snapshot& out)
         if (a.b != b.b) return a.b < b.b;
         if (a.x != b.x) return a.x < b.x;
         if (a.y != b.y) return a.y < b.y;
-        return a.untilMs < b.untilMs;
+        return detail::EarlierThan(a.untilMs, b.untilMs);
     });
 
     std::int64_t addRuleBonus = 0;
@@ -475,7 +491,7 @@ inline void Build(Observation const& in, Snapshot& out)
         EnemyObs const& e = E[i];
         if (!e.alive)
             continue;
-        bool const ccd = e.ccActiveUntilMs != 0 && e.ccActiveUntilMs > now;
+        bool const ccd = e.ccActiveUntilMs != 0 && detail::After(e.ccActiveUntilMs, now);
         if (ccd && e.ccBreaksOnDamage)
         {
             out.noDamage[out.noDamageCount++] = e.id;
@@ -512,11 +528,12 @@ inline void Build(Observation const& in, Snapshot& out)
             for (; pos > 0; --pos)
                 out.killOrder[pos] = out.killOrder[pos - 1];
             out.killOrder[0] = switchTarget;
+            // VAL-E D1: never focus an enemy that is crowd-controlled and breaks on damage.
+            Directive d;
+            d.type = DirectiveType::FocusTarget;
+            d.targetId = switchTarget;
+            detail::AddDirective(out, d);
         }
-        Directive d;
-        d.type = DirectiveType::FocusTarget;
-        d.targetId = switchTarget;
-        detail::AddDirective(out, d);
     }
     out.primaryTarget = out.killCount ? out.killOrder[0] : NO_ID;
 
@@ -540,13 +557,13 @@ inline void Build(Observation const& in, Snapshot& out)
                 imp = static_cast<CastImportance>(rules[k].a);
         if (static_cast<std::uint8_t>(imp) < static_cast<std::uint8_t>(cfg.minInterruptImportance))
             continue;
-        if (c.endMs <= now + cfg.reactionMs)
+        if (!detail::After(c.endMs, now + cfg.reactionMs))
             continue;
         crs[ncr++] = CastRef{c.enemyId, c.spellId, c.endMs, imp};
     }
     detail::SortN(crs.data(), ncr, [](CastRef const& a, CastRef const& b) {
         if (a.imp != b.imp) return static_cast<int>(a.imp) > static_cast<int>(b.imp);
-        if (a.endMs != b.endMs) return a.endMs < b.endMs;
+        if (a.endMs != b.endMs) return detail::EarlierThan(a.endMs, b.endMs);
         if (a.enemyId != b.enemyId) return a.enemyId < b.enemyId;
         return a.spellId < b.spellId;
     });
@@ -565,9 +582,9 @@ inline void Build(Observation const& in, Snapshot& out)
             MemberObs const& m = M[i];
             if (!m.alive || !m.hasInterrupt || intTaken[i])
                 continue;
-            if (m.interruptReadyMs > c.endMs - cfg.reactionMs)
+            if (detail::After(m.interruptReadyMs, c.endMs - cfg.reactionMs))
                 continue;
-            if (detail::Dist2(m.x, m.y, en->x, en->y) > m.interruptRange * m.interruptRange)
+            if (!detail::InRange(m.x, m.y, en->x, en->y, m.interruptRange))
                 continue;
             if (best == nm)
             {
@@ -576,8 +593,9 @@ inline void Build(Observation const& in, Snapshot& out)
             }
             MemberObs const& b = M[best];
             std::int64_t const mc = detail::RoleCost(m.role), bc = detail::RoleCost(b.role);
-            if (mc != bc ? mc < bc : (m.interruptReadyMs != b.interruptReadyMs ? m.interruptReadyMs < b.interruptReadyMs
-                                                                              : m.id < b.id))
+            if (mc != bc ? mc < bc : (m.interruptReadyMs != b.interruptReadyMs
+                                          ? detail::EarlierThan(m.interruptReadyMs, b.interruptReadyMs)   // D9: wrap-safe
+                                          : m.id < b.id))
                 best = i;
         }
         if (best == nm)
@@ -698,7 +716,8 @@ inline void Build(Observation const& in, Snapshot& out)
     };
     // The tank healer is the best usable healer (not low on mana if possible). It takes the main tank first.
     std::size_t tankIdx = nm;
-    if (in.mainTankId != NO_ID)
+    MemberObs const* const liveTank = findMember(in.mainTankId);
+    if (in.mainTankId != NO_ID && liveTank && liveTank->alive)   // VAL-E D4: no reservation for a dead or absent tank
     {
         tankIdx = bestHealer(true);
         if (tankIdx == nm)
@@ -757,7 +776,7 @@ inline void Build(Observation const& in, Snapshot& out)
     for (std::size_t k = 0; k < out.killCount; ++k)   // highest priority enemy first
         for (std::size_t i = 0; i < ne; ++i)
             if (E[i].id == out.killOrder[k] && E[i].wantCc && E[i].ccMask != 0 &&
-                !(E[i].ccActiveUntilMs != 0 && E[i].ccActiveUntilMs > now))
+                !(E[i].ccActiveUntilMs != 0 && detail::After(E[i].ccActiveUntilMs, now)))
                 ccWant[nwant++] = E[i].id;
     std::array<bool, MAX_MEMBERS> ccTaken{};
     for (std::size_t w = 0; w < nwant; ++w)
@@ -773,9 +792,9 @@ inline void Build(Observation const& in, Snapshot& out)
             MemberObs const& m = M[i];
             if (!m.alive || ccTaken[i] || m.role == Role::Tank || (m.ccKinds & en->ccMask) == 0)
                 continue;
-            if (m.ccReadyMs > now)
+            if (detail::After(m.ccReadyMs, now))
                 continue;
-            if (detail::Dist2(m.x, m.y, en->x, en->y) > m.ccRange * m.ccRange)
+            if (!detail::InRange(m.x, m.y, en->x, en->y, m.ccRange))
                 continue;
             if (best == nm)
             {
@@ -797,12 +816,16 @@ inline void Build(Observation const& in, Snapshot& out)
     std::array<HazardObs, MAX_HAZARDS + MAX_RULES> hz{};
     std::size_t nhz = 0;
     for (std::size_t i = 0; i < nh; ++i)
-        if (in.hazards[i].expiresMs == 0 || in.hazards[i].expiresMs > now)
+        if (in.hazards[i].expiresMs == 0 || detail::After(in.hazards[i].expiresMs, now))
             hz[nhz++] = in.hazards[i];
     for (std::size_t i = 0; i < nrules; ++i)
-        if (rules[i].type == RuleType::AvoidArea && (rules[i].untilMs == 0 || rules[i].untilMs > now))
+        if (rules[i].type == RuleType::AvoidArea && (rules[i].untilMs == 0 || detail::After(rules[i].untilMs, now)))
             hz[nhz++] = HazardObs{0, rules[i].x, rules[i].y, static_cast<double>(rules[i].a), rules[i].untilMs};
     out.activeHazards = static_cast<std::uint32_t>(nhz);
+    // VAL-E D5/D6: at most one movement directive per member (a safe point wins over rule moves; the first rule in
+    // canonical order wins over later rules). With this cap the directive list can never reach MAX_DIRECTIVES.
+    std::array<Directive, MAX_MEMBERS> moveSlot{};
+    std::array<bool, MAX_MEMBERS> hasMove{};
     double const margin = static_cast<double>(cfg.hazardMarginMilli) / 1000.0;
     if (nhz > 0)
     {
@@ -837,13 +860,35 @@ inline void Build(Observation const& in, Snapshot& out)
                 d.subjectId = m.id;
                 d.x = st.safeX;
                 d.y = st.safeY;
-                detail::AddDirective(out, d);
+                moveSlot[i] = d;
+                hasMove[i] = true;
             }
         }
     }
 
     // ---- remaining encounter primitives ----------------------------------------------------------------------
     MemberObs const* mainTank = findMember(in.mainTankId);
+    // Offer a rule move to member index k. Refused when the member already has a move, the destination is not a
+    // finite point, or the destination lies inside an active hazard (VAL-E D5/D6/D7).
+    auto offerMove = [&](std::size_t k, double x, double y) {
+        if (hasMove[k] || !std::isfinite(x) || !std::isfinite(y))
+            return;
+        if (nhz > 0 && PointInHazard(out, in, hz.data(), nhz, x, y, margin))
+            return;
+        Directive d;
+        d.type = DirectiveType::MoveTo;
+        d.subjectId = M[k].id;
+        d.x = x;
+        d.y = y;
+        moveSlot[k] = d;
+        hasMove[k] = true;
+    };
+    auto indexOf = [&](std::uint32_t id) {
+        for (std::size_t k = 0; k < nm; ++k)
+            if (M[k].id == id)
+                return k;
+        return nm;
+    };
     for (std::size_t i = 0; i < nrules; ++i)
     {
         EncounterRule const& r = rules[i];
@@ -857,14 +902,7 @@ inline void Build(Observation const& in, Snapshot& out)
             }
             for (std::size_t k = 0; k < nm; ++k)
                 if (M[k].alive && M[k].role != Role::Tank)
-                {
-                    Directive d;
-                    d.type = DirectiveType::MoveTo;
-                    d.subjectId = M[k].id;
-                    d.x = sx;
-                    d.y = sy;
-                    detail::AddDirective(out, d);
-                }
+                    offerMove(k, sx, sy);
         }
         else if (r.type == RuleType::Spread)
         {
@@ -880,12 +918,7 @@ inline void Build(Observation const& in, Snapshot& out)
             for (; idx < nid; ++idx)
             {
                 double const ring = radius * static_cast<double>(1 + idx / 8);
-                Directive d;
-                d.type = DirectiveType::MoveTo;
-                d.subjectId = ids[idx];
-                d.x = r.x + DIR_X[idx % 8] * ring;
-                d.y = r.y + DIR_Y[idx % 8] * ring;
-                detail::AddDirective(out, d);
+                offerMove(indexOf(ids[idx]), r.x + DIR_X[idx % 8] * ring, r.y + DIR_Y[idx % 8] * ring);
             }
         }
         else if (r.type == RuleType::BehindCover && ncv > 0)
@@ -905,16 +938,14 @@ inline void Build(Observation const& in, Snapshot& out)
                         bi = c;
                     }
                 }
-                Directive d;
-                d.type = DirectiveType::MoveTo;
-                d.subjectId = M[k].id;
-                d.x = in.cover[bi].x;
-                d.y = in.cover[bi].y;
-                detail::AddDirective(out, d);
+                offerMove(k, in.cover[bi].x, in.cover[bi].y);
             }
         }
         else if (r.type == RuleType::ProtectVulnerable)
         {
+            MemberObs const* pm = findMember(static_cast<std::uint32_t>(r.a));
+            if (!pm || !pm->alive)   // VAL-E D8: no protect directive for an absent or dead member
+                continue;
             Directive d;
             d.type = DirectiveType::Protect;
             d.targetId = static_cast<std::uint32_t>(r.a);
@@ -928,6 +959,9 @@ inline void Build(Observation const& in, Snapshot& out)
             detail::AddDirective(out, d);
         }
     }
+    for (std::size_t k = 0; k < nm; ++k)
+        if (hasMove[k])
+            detail::AddDirective(out, moveSlot[k]);
     // Directives: canonical order (type, subject, target, x, y).
     detail::SortN(out.directives.data(), out.directiveCount, [](Directive const& a, Directive const& b) {
         if (a.type != b.type) return a.type < b.type;
@@ -1002,7 +1036,7 @@ inline std::uint32_t HealTargetFor(Snapshot const& s, std::uint32_t healerId)
 
 inline bool MustStopDamage(Snapshot const& s, std::uint32_t memberId, std::uint32_t nowMs)
 {
-    if (s.stopDamageAll && (s.stopDamageUntilMs == 0 || s.stopDamageUntilMs > nowMs))
+    if (s.stopDamageAll && (s.stopDamageUntilMs == 0 || detail::After(s.stopDamageUntilMs, nowMs)))   // D9 wrap-safe
         return true;
     for (std::size_t i = 0; i < s.threatAlertCount; ++i)
         if (s.threatAlerts[i].holderId == memberId && (s.threatAlerts[i].action & ALERT_STOP_DAMAGE))
