@@ -8,19 +8,40 @@
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
 #include "CompanionBotMgr.h"
+#include "CompanionCoopCorpseLogic.h"
 #include "CompanionLease.h"
 #include "Corpse.h"
+#include "DBCStores.h"
 #include "Event.h"
 #include "FleeManager.h"
 #include "GameGraveyard.h"
+#include "Group.h"
+#include "LFGMgr.h"
 #include "MapMgr.h"
 #include "PlayerbotTextMgr.h"
 #include "Playerbots.h"
 #include "RandomPlayerbotMgr.h"
 #include "ServerFacade.h"
 
+#include <mutex>
+#include <unordered_map>
+
 namespace
 {
+    std::mutex gCoopGhostWaitMutex;
+    std::unordered_map<uint32, CompanionCoopCorpse::BoundedWaitSample> gCoopGhostWait;
+
+    void ClearCoopGhostWait(uint32 lowGuid)
+    {
+        std::lock_guard<std::mutex> lock(gCoopGhostWaitMutex);
+        gCoopGhostWait.erase(lowGuid);
+    }
+
+    int64 TrackCoopGhostSeconds(uint32 lowGuid, time_t now)
+    {
+        std::lock_guard<std::mutex> lock(gCoopGhostWaitMutex);
+        return CompanionCoopCorpse::AdvanceWaitSample(gCoopGhostWait[lowGuid], static_cast<int64>(now));
+    }
     // WG and other outdoor Battlefields are not Battlegrounds (Player::InBattleground() is false),
     // but deaths there should resolve via the battlefield spirit-healer mass-res, not a corpse-run.
     bool InActiveBattlefield(Player* bot)
@@ -46,6 +67,90 @@ namespace
         if (context)
             context->GetValue<Unit*>("current target")->Set(nullptr);
         bot->SetSelection(ObjectGuid::Empty);
+    }
+
+    // Cooperative LFG dungeon ghost recovery (Issue #17 live pilot fix):
+    // When a companion releases spirit from an active LFG dungeon to an outdoor graveyard, Player::GetCorpse()
+    // returns nullptr (map-local) while Player::HasCorpse() / GetCorpseLocation() holds the dungeon map ID.
+    // After a realistic corpse-run delay, verify LFG teleport preconditions, revive cleanly, and use
+    // AzerothCore's native LFG TeleportPlayer(bot, false) to re-enter the active dungeon instance.
+    bool TryCompanionCoopLfgCorpseReturn(Player* bot, PlayerbotAI* botAI, AiObjectContext* context)
+    {
+        if (!bot || !botAI || !bot->IsInWorld() || bot->IsBeingTeleported() || !botAI->IsCompanion())
+            return false;
+        Group* group = bot->GetGroup();
+        if (!group || !group->isLFGGroup() || !bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+            return false;
+
+        uint32 const low = bot->GetGUID().GetCounter();
+        uint32 lfgDungeonMapId = 0;
+        if (lfg::LFGDungeonData const* dungeon = sLFGMgr->GetLFGDungeon(sLFGMgr->GetDungeon(group->GetGUID())))
+            lfgDungeonMapId = static_cast<uint32>(dungeon->map);
+        bool const lfgFinished = (sLFGMgr->GetState(group->GetGUID()) == lfg::LFG_STATE_FINISHED_DUNGEON);
+
+        bool const hasCorpse = bot->HasCorpse();
+        uint32 const corpseMapId = hasCorpse ? bot->GetCorpseLocation().GetMapId() : 0;
+        MapEntry const* corpseMap = hasCorpse ? sMapStore.LookupEntry(corpseMapId) : nullptr;
+
+        CompanionCoopCorpse::GhostReturnInput in;
+        in.isCompanion = true;
+        in.inLfgGroup = true;
+        in.isGhost = true;
+        in.hasCorpse = hasCorpse;
+        in.corpseInDungeon = (corpseMap && corpseMap->IsDungeon());
+        in.lfgDungeonFinished = lfgFinished;
+        in.botMapId = bot->GetMapId();
+        in.corpseMapId = corpseMapId;
+        in.lfgDungeonMapId = lfgDungeonMapId;
+        in.ghostSeconds = TrackCoopGhostSeconds(low, time(nullptr));
+
+        auto const decision = CompanionCoopCorpse::DecideCoopLfgGhostReturn(in);
+        if (decision == CompanionCoopCorpse::GhostReturnDecision::NOT_APPLICABLE)
+            return false;
+        if (decision == CompanionCoopCorpse::GhostReturnDecision::WAIT_CORPSE_RUN)
+        {
+            botAI->SetNextCheckDelay(2000);
+            return true;
+        }
+
+        // Verify LFGMgr::TeleportPlayer preconditions before reviving so we never grant a free outdoor revive
+        // when teleport is blocked.
+        if (bot->IsFalling() || bot->HasUnitState(UNIT_STATE_JUMPING) || bot->GetVehicle() || bot->GetCharm() ||
+            bot->IsInCombat())
+        {
+            botAI->SetNextCheckDelay(2000);
+            return true;
+        }
+
+        bot->GetMotionMaster()->Clear();
+        bot->StopMoving();
+        botAI->rpgInfo.ChangeToIdle();
+        ReviveProtectedBotCleanly(bot, context);
+        if (!bot->IsAlive())
+        {
+            botAI->SetNextCheckDelay(5000);
+            LOG_WARN("playerbots", "[CompanionCoop] {} failed to revive at graveyard (map={}); backing off",
+                     bot->GetName(), in.botMapId);
+            return false;
+        }
+
+        bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
+        sLFGMgr->TeleportPlayer(bot, false);
+        ClearCoopGhostWait(low);
+        if (bot->IsBeingTeleported() || bot->GetMapId() == lfgDungeonMapId)
+        {
+            LOG_INFO("playerbots",
+                     "[CompanionCoop] {} revived from graveyard (map={}) and returned to LFG dungeon (map={}, wait={}s)",
+                     bot->GetName(), in.botMapId, lfgDungeonMapId, in.ghostSeconds);
+        }
+        else
+        {
+            botAI->SetNextCheckDelay(5000);
+            LOG_WARN("playerbots",
+                     "[CompanionCoop] {} revived at graveyard (map={}) but LFG TeleportPlayer to map={} did not start",
+                     bot->GetName(), in.botMapId, lfgDungeonMapId);
+        }
+        return true;
     }
 
     // Companion danger-death escape: when a companion died in a danger fight or a zone far above its level
@@ -211,6 +316,8 @@ bool FindCorpseAction::Execute(Event /*event*/)
         return false;
 
     Player* groupLeader = botAI->GetGroupLeader();
+    if (TryCompanionCoopLfgCorpseReturn(bot, botAI, context))
+        return true;
     Corpse* corpse = bot->GetCorpse();
     if (!corpse)
         return false;
@@ -370,7 +477,20 @@ bool FindCorpseAction::isUseful()
     if (bot->InBattleground() || InActiveBattlefield(bot))
         return false;
 
-    return bot->GetCorpse();
+    if (bot->GetCorpse())
+        return true;
+
+    if (botAI->IsCompanion() && bot->HasPlayerFlag(PLAYER_FLAGS_GHOST) && bot->GetGroup() &&
+        bot->GetGroup()->isLFGGroup())
+    {
+        if (lfg::LFGDungeonData const* dungeon =
+                sLFGMgr->GetLFGDungeon(sLFGMgr->GetDungeon(bot->GetGroup()->GetGUID())))
+        {
+            return sLFGMgr->GetState(bot->GetGroup()->GetGUID()) != lfg::LFG_STATE_FINISHED_DUNGEON &&
+                   bot->GetMapId() != static_cast<uint32>(dungeon->map);
+        }
+    }
+    return false;
 }
 
 GraveyardStruct const* SpiritHealerAction::GetGrave(bool startZone)

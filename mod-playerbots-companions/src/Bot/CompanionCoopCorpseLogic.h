@@ -1,0 +1,128 @@
+/*
+ * This file is part of the mod-playerbots module for AzerothCore. See AUTHORS file for Copyright
+ * information; released under GNU GPL v2 license, redistribute/modify under version 2 of the License,
+ * or (at your option) any later version.
+ */
+
+#ifndef PLAYERBOTS_COMPANION_COOP_CORPSE_LOGIC_H
+#define PLAYERBOTS_COMPANION_COOP_CORPSE_LOGIC_H
+
+#include <cstdint>
+
+// Pure C++17 decision rules for cooperative LFG dungeon death recovery (Issue #17 live pilot fix).
+// Prevents companion party members from:
+//  1. Auto-releasing immediately while an alive party healer/member is still in the same dungeon instance.
+//  2. Being permanently stranded as ghosts at the outdoor graveyard when their corpse is inside
+//     an active LFG dungeon on another map (where Player::GetCorpse() returns nullptr and cross-map MoveTo fails).
+namespace CompanionCoopCorpse
+{
+inline constexpr std::int64_t kWaitForHealerRezSec = 30;
+inline constexpr std::int64_t kCorpseRunDelaySec = 20;
+inline constexpr std::int64_t kTrackerStaleGapSec = 10;
+
+// Gap-aware elapsed-time tracker so a successful rez (which skips the dead-state cleanup path)
+// can never leave a stale start timestamp for a future death minutes later.
+struct BoundedWaitSample
+{
+    std::int64_t firstSeenSec = 0;
+    std::int64_t lastSeenSec = 0;
+};
+
+inline std::int64_t AdvanceWaitSample(BoundedWaitSample& sample, std::int64_t nowSec)
+{
+    if (sample.firstSeenSec == 0 || nowSec < sample.lastSeenSec || (nowSec - sample.lastSeenSec) > kTrackerStaleGapSec)
+    {
+        sample.firstSeenSec = nowSec;
+        sample.lastSeenSec = nowSec;
+        return 0;
+    }
+    sample.lastSeenSec = nowSec;
+    return nowSec - sample.firstSeenSec;
+}
+
+enum class ReleaseDecision : std::uint8_t
+{
+    NOT_APPLICABLE = 0,
+    WAIT_FOR_REZ = 1,
+    ALLOW_RELEASE = 2,
+};
+
+struct ReleaseInput
+{
+    bool isCompanion = false;
+    bool inLfgGroup = false;
+    bool inDungeonMap = false;
+    bool isGhost = false;
+    std::uint32_t aliveSameInstanceMembers = 0;   // excluding self
+    std::int64_t deadSeconds = 0;                 // >= 0
+};
+
+inline ReleaseDecision DecideCoopDungeonRelease(ReleaseInput const& in)
+{
+    if (!in.isCompanion || !in.inLfgGroup || !in.inDungeonMap || in.isGhost)
+        return ReleaseDecision::NOT_APPLICABLE;
+
+    // Full wipe (no alive party members left in this dungeon instance): release right away to corpse-run back in.
+    if (in.aliveSameInstanceMembers == 0)
+        return ReleaseDecision::ALLOW_RELEASE;
+
+    // Give alive party healer/members a bounded window to cast resurrection before releasing.
+    if (in.deadSeconds < kWaitForHealerRezSec)
+        return ReleaseDecision::WAIT_FOR_REZ;
+
+    return ReleaseDecision::ALLOW_RELEASE;
+}
+
+enum class GhostReturnDecision : std::uint8_t
+{
+    NOT_APPLICABLE = 0,
+    WAIT_CORPSE_RUN = 1,
+    REVIVE_AND_TELEPORT_LFG = 2,
+};
+
+struct GhostReturnInput
+{
+    bool isCompanion = false;
+    bool inLfgGroup = false;
+    bool isGhost = false;
+    bool hasCorpse = false;
+    bool corpseInDungeon = false;
+    bool lfgDungeonFinished = false;
+    std::uint32_t botMapId = 0;
+    std::uint32_t corpseMapId = 0;
+    std::uint32_t lfgDungeonMapId = 0;   // active LFG group's dungeon map id (must be non-zero to teleport)
+    std::int64_t ghostSeconds = 0;       // elapsed seconds waiting as ghost outside the dungeon
+};
+
+inline GhostReturnDecision DecideCoopLfgGhostReturn(GhostReturnInput const& in)
+{
+    if (!in.isCompanion || !in.inLfgGroup || !in.isGhost)
+        return GhostReturnDecision::NOT_APPLICABLE;
+
+    // Never revive/teleport into an unknown or already-completed LFG dungeon.
+    if (in.lfgDungeonMapId == 0 || in.lfgDungeonFinished)
+        return GhostReturnDecision::NOT_APPLICABLE;
+
+    // Only applies when the ghost is currently outside the active LFG dungeon map.
+    if (in.botMapId == in.lfgDungeonMapId)
+        return GhostReturnDecision::NOT_APPLICABLE;
+
+    // Cross-map dungeon corpse (e.g. Westfall GY map 0 while corpse is in Deadmines map 36).
+    bool const crossMapDungeonCorpse =
+        in.hasCorpse && in.corpseInDungeon && in.corpseMapId == in.lfgDungeonMapId;
+
+    // Defense-in-depth: ghost outside active LFG dungeon whose corpse already expired/despawned.
+    bool const strandedNoCorpse = !in.hasCorpse;
+
+    if (!crossMapDungeonCorpse && !strandedNoCorpse)
+        return GhostReturnDecision::NOT_APPLICABLE;
+
+    if (in.ghostSeconds < kCorpseRunDelaySec)
+        return GhostReturnDecision::WAIT_CORPSE_RUN;
+
+    return GhostReturnDecision::REVIVE_AND_TELEPORT_LFG;
+}
+
+}   // namespace CompanionCoopCorpse
+
+#endif
