@@ -132,6 +132,9 @@ class Engine:
             got = guard.sha256_bytes(guard.blob(self.repo, lock["evaluator_rev"], path))
             if got != want:
                 raise EvaluatorDrift(f"{path} at the locked evaluator revision no longer hashes to the locked value")
+            wt = self.repo / path
+            if not wt.is_file() or guard.sha256_file(wt) != want:
+                raise EvaluatorDrift(f"{path} in the working tree differs from the locked evaluator")
         now = code_hashes(self.repo, program.raw["evaluator_code_glob"])
         if now != lock["evaluator_code_hashes"]:
             changed = sorted(set(now) ^ set(lock["evaluator_code_hashes"]) |

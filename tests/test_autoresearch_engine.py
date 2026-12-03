@@ -205,6 +205,13 @@ class Locking(EngineCase):
         self.assertEqual(len(self.eng._entries()), n)
         self.assertEqual(self.calls("build"), [])
 
+    def test_edited_evaluator_data_file_in_the_working_tree_is_drift(self):
+        self.locked()
+        (self.repo / "bench/oracle.txt").write_text("oracle v1 (weakened locally)\n")
+        rev = self.cand(self.base, "// x\n")
+        with self.assertRaises(EvaluatorDrift):
+            self.eng.run_one(rev, "H1", "h")
+
     def test_baseline_with_a_noisy_environment_is_refused(self):
         self.eng.lock(self.base, self.base, backend_info={}, commitment=self.commitment)
         FakeBackend.measure_orig = FakeBackend.measure
