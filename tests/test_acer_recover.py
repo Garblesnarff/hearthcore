@@ -61,6 +61,7 @@ class AcerRecover(unittest.TestCase):
         conf.mkdir(parents=True)
         (conf / "playerbots.conf").write_text("AiPlayerbot.Companion.Lead.Default = 1\nAiPlayerbot.ApiToken = s3cr3tTokenValue99\n"
                                               "LoginDatabaseInfo = \"127.0.0.1;3306;acore;hunter2-DB-PASSWORD;acore_auth\"\n")
+        cls.core_pin = subprocess.run(["git", "-C", str(cls.core), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         cls.before = tree_hash(cls.core)
 
     @classmethod
@@ -76,7 +77,8 @@ class AcerRecover(unittest.TestCase):
 
     def test_recovery_inventory_readonly_and_secret_free(self):
         out = self.tmp / "out1"
-        r = self.run_script(out)
+        # contract v2: an unresolved pin is an INCOMPLETE capture (exit 4), so a complete run must supply both pins
+        r = self.run_script(out, extra=["--core-pin", self.core_pin])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         inv = (out / "module/INVENTORY.txt").read_text().splitlines()
         # dirty tracked, committed-since-pin, deleted-vs-pin, untracked are all inventoried

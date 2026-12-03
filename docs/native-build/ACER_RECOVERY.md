@@ -14,7 +14,7 @@ synthetic fake tree (`tests/test_acer_recover.py`, offline).
 - It never runs `sudo` and refuses to start under it. It never runs `git add/commit/checkout/reset/clean/stash push`, `docker start/stop/run/rm`.
   `git` runs with `GIT_OPTIONAL_LOCKS=0`, so even `git status` does not refresh the index.
 - It never copies secrets: `.env` files are recorded as **key names only**; passwords, tokens, `*DatabaseInfo` strings and
-  URL credentials in config/compose files are redacted; Docker environment values are never read.
+  URL credentials in config/compose files are redacted; Docker environment VALUES are never read (names only); container command lines and entrypoints ARE read and are redacted by the same Python redactor (`acer_redact.py`), then the whole output is scanned again.
   The whole output is scanned for secret patterns. If one remains, the run **fails with exit 3** and writes
   `SECRET-SCAN-FAILED.txt`; do not share that directory.
 - Docker steps are best effort. If your user cannot talk to Docker, the step is recorded as `unavailable`. It does not escalate.
@@ -25,7 +25,8 @@ The script needs only `bash`, `git`, `python3`, `sed`, `grep`, `sha256sum`. Use 
 repository, or copy the single file from your Mac:
 
 ```bash
-scp ops/native-build/acer-recover.sh acer:~/acer-recover.sh
+# copy all THREE files into one folder; the script needs its two helpers beside it
+scp ops/native-build/acer-recover.sh ops/native-build/acer_redact.py ops/native-build/acer_inventory.py acer:~/
 ```
 
 Then, on the Acer, as your normal user (**not** with sudo):
@@ -115,3 +116,13 @@ git ls-files -o --exclude-standard
 git stash list
 docker exec ac-worldserver worldserver --version
 ```
+
+
+## Contract v2 (exit codes and what "complete" means)
+
+- Exit 0: complete capture. Exit 3: a secret-looking value was left in the output; do not share it. Exit 4: INCOMPLETE capture (a git command failed, a pin could not be resolved, a docker read failed, or an inventory error). `MANIFEST.json` lists every problem; `"complete": false` must not be treated as a recovery.
+- An explicit `--core-pin`/`--module-pin` that is not a commit in the checkout is a problem. It is never replaced by a guess. Without a pin, the merge-base with origin is used and a warning says it can hide fork commits already pushed to origin.
+- Inventory is NUL-safe (spaces, non-ASCII names), uses `--no-renames` (renamed-away files appear in `INVENTORY-DELETED.txt`), lists files hidden by `assume-unchanged` or `skip-worktree` (`hidden-flags.txt`), and never follows symlinks (`symlinks.tsv`; targets outside the tree are marked). Every file not copied is in `SKIPPED.tsv` with a reason.
+- Other modules under `modules/` are listed in `module/module-list.tsv`; dirty ones get a status file. They are NOT part of the INVENTORY.
+- `host/binary-link.txt` says whether the running binary's embedded revision matches the checkout HEADs (`yes`/`no`/`unknown`).
+- Patches are capped (`--max-patch-kib`, default 4096). A cut patch ends with a `[TRUNCATED ...]` line.
