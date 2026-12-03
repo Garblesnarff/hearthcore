@@ -1,0 +1,118 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "quest",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A destination that failed once must be retried after cooldown, after success, and after relog. Issue #29. Needs the lease-outcome counters (no emitter yet).",
+  "expected_outcomes": [
+    {
+      "event": "quest_turned_in",
+      "id": "retry_after_success",
+      "window": {
+        "start_mark": "retry_check"
+      }
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "paladin",
+        "level": 12,
+        "name": "Stage-Quester",
+        "role": "quester",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "stuck_detected",
+      "id": "stuck_bounded",
+      "max": 5,
+      "type": "event_max_count"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-regress-29-lease-lifecycle 1",
+      "Make one trainer unreachable, let the lease fail, then restore it",
+      ".companion telemetry mark retry_check",
+      "Relog the bot",
+      "Wait for the trainer visit",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "quest_turned_in",
+      "stuck_detected",
+      "counter:lease_outcomes"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Quester",
+      "role": "quester"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-regress-29-lease-lifecycle <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 1,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-regress-29-lease-lifecycle",
+  "seed": 4563,
+  "spec_version": 1,
+  "title": "Regression #29: lease retry and danger history reset"
+}

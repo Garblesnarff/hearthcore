@@ -47,4 +47,4 @@ cd "$root"
 PATH="$work/bin:$PATH" HEARTHCORE_RUNTIME_DIR="$work/runtime" HEARTHCORE_TEST_DB=1 \
     HEARTHCORE_DB_HOST=127.0.0.1 HEARTHCORE_DB_PORT=3306 HEARTHCORE_DB_NAME=acore_characters_test \
     HEARTHCORE_DB_USER=root HEARTHCORE_DB_PASSWORD="$password" \
-    python3 -m unittest tests/test_mysql_integration.py "$@"
+    python3 -m unittest tests/test_mysql_integration.py tests/test_crucible_telemetry_mysql.py "$@"

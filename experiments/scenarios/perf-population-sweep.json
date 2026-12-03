@@ -1,0 +1,127 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "performance",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Sweep 50..400 bots; thresholds from docs/PHASE_II_STAGING_THRESHOLDS.md. Synthetic constants are not measurements.",
+  "expected_outcomes": [
+    {
+      "event": "sweep_point_complete",
+      "id": "sweep_done"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Synth-Load",
+        "role": "load",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "oom_kill",
+      "id": "no_oom",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 3600,
+  "metrics": [
+    {
+      "name": "tick_p50_ms",
+      "report_only": true,
+      "required": true
+    },
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    },
+    {
+      "name": "worldserver_rss_mib_mean",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Load",
+      "role": "load"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm, never production",
+      "id": "isolated_realm"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "synthetic",
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 400,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "perf-population-sweep",
+  "seed": 1708,
+  "spec_version": 1,
+  "sweep": {
+    "param": "bot_count",
+    "values": [
+      50,
+      100,
+      200,
+      400
+    ]
+  },
+  "synthetic": {
+    "duration_sec": 900,
+    "events": [
+      {
+        "t": 890,
+        "type": "sweep_point_complete"
+      }
+    ],
+    "perf": {
+      "bots": 50,
+      "cpu_pct": 20,
+      "cpu_per_bot": 0.1,
+      "mem_avail_mib": 2000,
+      "per_bot_ms": 0.06,
+      "rss_mib": 1500,
+      "rss_per_bot_mib": 1.0,
+      "tick_mean_ms": 10,
+      "tick_sd_ms": 1.5
+    }
+  },
+  "title": "Tick cost under increasing bot population"
+}
