@@ -7,6 +7,8 @@
 #ifndef PLAYERBOTS_COMPANION_PULL_READINESS_LOGIC_H
 #define PLAYERBOTS_COMPANION_PULL_READINESS_LOGIC_H
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -42,8 +44,32 @@ struct RosterMember
     std::uint32_t maxMana = 0;
     std::uint32_t manaPct = 100;
     float distance = 0.0f;
+    float deltaZ = 0.0f;
     bool inLos = false;
 };
+
+static constexpr float MAX_GATHER_LEVEL_DELTA_Z = 8.0f;
+
+inline float GatherWaiverRange(float groupRangeYards)
+{
+    return std::max<float>(groupRangeYards * 1.5f, 50.0f);
+}
+
+// Single source of truth for bounded gatherer range waivers (Issue #38):
+// - NEVER waives an actual healer or owner even while gathering.
+// - Bounds non-healer gatherers by horizontal/3D distance, vertical deltaZ (prevents multi-level
+//   dungeon stranding such as Gnomeregan ledges), and line-of-sight.
+// - Note: CompanionGatherStrategy enforces a 25s per-node timeout + 8s IsGathering expiry so a
+//   waiting tank can never stall indefinitely.
+inline bool IsGatherRangeWaived(bool isGathering, bool isHealer, bool isOwner, float distance, float deltaZ,
+                                bool inLos, float groupRangeYards)
+{
+    if (!isGathering || isHealer || isOwner)
+        return false;
+    if (!inLos || std::fabs(deltaZ) > MAX_GATHER_LEVEL_DELTA_Z)
+        return false;
+    return distance <= GatherWaiverRange(groupRangeYards);
+}
 
 struct RosterReadinessPolicy
 {
@@ -184,11 +210,15 @@ inline RosterReadinessResult EvaluateRosterReadiness(std::vector<RosterMember> c
         bool const isTetherHealer =
             pol.tetherHealerGuid != 0 ? (m.lowGuid == pol.tetherHealerGuid)
                                       : (bestHealerIdx >= 0 && static_cast<int>(i) == bestHealerIdx);
-        if (pol.requireInRange && !m.isSelf && !m.isGathering && !(pol.skipHealerInRange && isTetherHealer) &&
+        bool const gatherRangeWaived = IsGatherRangeWaived(
+            m.isGathering, m.isHealer, m.isOwner, m.distance, m.deltaZ, m.inLos, pol.groupRangeYards);
+        // Never allow skipHealerInRange to bypass a gathering healer who wandered past groupRange.
+        bool const skipForTether = pol.skipHealerInRange && isTetherHealer && !m.isGathering;
+        if (pol.requireInRange && !m.isSelf && !gatherRangeWaived && !skipForTether &&
             m.distance > pol.groupRangeYards)
         {
             if (firstFailure.empty())
-                firstFailure = "member_out_of_range";
+                firstFailure = m.isGathering ? "gatherer_stranded" : "member_out_of_range";
         }
 
         if (m.isHealer)
@@ -422,6 +452,95 @@ inline TetherDecision EvaluateHealerTether(TetherInput const& in)
     dec.action = TetherAction::Wait;
     dec.reason = "tether_wait";
     return dec;
+}
+
+// ---------------------------------------------------------------------------
+// Bounded dungeon gathering-node detour pull policy (Issue #38)
+// ---------------------------------------------------------------------------
+
+struct GatherDetourInput
+{
+    bool guardPullable = false;
+    bool guardBlocked = false;
+    bool skipUnmarked = false;            // owner-led boss/high-level mob guard
+    bool guardInLos = false;              // must be in line of sight (on-route)
+    bool guardInArc = false;              // must be in front of tank (prevents backtracking into cleared areas)
+    bool hasValidPath = false;            // strict navmesh path (no NOPATH/SHORTCUT/INCOMPLETE/NOT_USING_PATH)
+    float guardDeltaZ = 0.0f;             // vertical separation from tank (rejects other dungeon floors/ledges)
+    float guardDirectDist = 0.0f;
+    float guardPathDist = 0.0f;
+    float maxDetourPathYards = 35.0f;     // tight on-route detour cap (not SkullRange!)
+    bool hasNormalPull = false;
+    float normalPullDist = 0.0f;
+    float normalAdvantageMarginYards = 10.0f; // prefer closer normal progression pull over side-branch node guard
+    bool ownerLed = false;
+    bool ownerNearGuard = false;          // fail-closed: caller sets true when !ownerLed or owner within groupRange
+    bool healerReadyForDetour = false;    // fail-closed: caller sets true when no healer slot or healer alive/ready/not gathering
+};
+
+struct GatherDetourDecision
+{
+    bool allowGuardPull = false;
+    char const* reason = "none";
+};
+
+inline GatherDetourDecision EvaluateGatherDetourPull(GatherDetourInput const& in)
+{
+    GatherDetourDecision out;
+    if (!in.guardPullable || in.guardBlocked)
+    {
+        out.reason = "guard_not_pullable";
+        return out;
+    }
+    if (in.skipUnmarked)
+    {
+        out.reason = "skip_unmarked";
+        return out;
+    }
+    if (!in.healerReadyForDetour)
+    {
+        out.reason = "healer_not_ready";
+        return out;
+    }
+    if (in.ownerLed && !in.ownerNearGuard)
+    {
+        out.reason = "owner_off_route";
+        return out;
+    }
+    if (!in.guardInLos)
+    {
+        out.reason = "no_los";
+        return out;
+    }
+    if (!in.guardInArc)
+    {
+        out.reason = "behind_route";
+        return out;
+    }
+    if (std::fabs(in.guardDeltaZ) > MAX_GATHER_LEVEL_DELTA_Z)
+    {
+        out.reason = "different_level";
+        return out;
+    }
+    if (!in.hasValidPath)
+    {
+        out.reason = "no_path";
+        return out;
+    }
+    if (in.guardPathDist > in.maxDetourPathYards || in.guardDirectDist > in.maxDetourPathYards)
+    {
+        out.reason = "off_route_too_far";
+        return out;
+    }
+    // Intentionally compare normal direct distance against guard path distance (favors on-route progression).
+    if (in.hasNormalPull && (in.normalPullDist + in.normalAdvantageMarginYards) < in.guardPathDist)
+    {
+        out.reason = "closer_progression_target";
+        return out;
+    }
+    out.allowGuardPull = true;
+    out.reason = "on_route_node_guard";
+    return out;
 }
 }  // namespace CompanionPullReadinessLogic
 

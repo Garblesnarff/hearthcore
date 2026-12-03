@@ -327,6 +327,8 @@ std::vector<CompanionPullReadinessLogic::RosterMember> BuildRosterSnapshot(Playe
         rm.maxMana = member->GetMaxPower(POWER_MANA);
         rm.manaPct = rm.maxMana > 0 ? (member->GetPower(POWER_MANA) * 100 / rm.maxMana) : 100u;
         rm.distance = rm.isSelf ? 0.0f : bot->GetDistance(member);
+        rm.deltaZ = rm.isSelf ? 0.0f : std::fabs(bot->GetPositionZ() - member->GetPositionZ());
+        rm.inLos = rm.isSelf ? true : bot->IsWithinLOSInMap(member);
 
         if (outEngaged && !rm.transferring)
         {
@@ -824,6 +826,7 @@ bool GroupMemberBehind(Player* bot)
     Group* group = bot ? bot->GetGroup() : nullptr;
     if (!group || !bot->IsInWorld())
         return false;
+    float const groupRange = sPlayerbotAIConfig.companionLeadGroupRange;
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         if (slot.guid == bot->GetGUID())
@@ -831,9 +834,15 @@ bool GroupMemberBehind(Player* bot)
         Player* member = ObjectAccessor::GetPlayer(*bot, slot.guid);
         if (!member || !SameExactInstance(bot, member) || member->IsBeingTeleported())
             return true;
-        if (CompanionGather::IsGathering(slot.guid.GetCounter()))
-            continue;   // phase 2: a gatherer catches up by itself
-        if (bot->GetDistance(member) > sPlayerbotAIConfig.companionLeadGroupRange)
+        float const dist = bot->GetDistance(member);
+        float const dz = std::fabs(bot->GetPositionZ() - member->GetPositionZ());
+        bool const inLos = bot->IsWithinLOSInMap(member);
+        bool const isHealer = PlayerbotAI::IsHeal(member);
+        bool const isOwner = sCompanionBotMgr.IsOwner(member);
+        if (CompanionPullReadinessLogic::IsGatherRangeWaived(
+                CompanionGather::IsGathering(slot.guid.GetCounter()), isHealer, isOwner, dist, dz, inLos, groupRange))
+            continue;
+        if (dist > groupRange)
             return true;
     }
     return false;
@@ -1181,19 +1190,11 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
             if (!PullBlocked(bot, skull) && SkullHasPath(bot, skull))
                 chosen = skull;
 
-        // 1b. Phase 2: a unit guarding a node a companion wants to gather (CompanionGather), within SkullRange.
-        if (!chosen)
-            if (Unit* guard = CompanionGather::PriorityPull(botAI))
-                if (IsPullable(bot, guard) && !PullBlocked(bot, guard) &&
-                    bot->GetDistance(guard) <= sPlayerbotAIConfig.companionLeadSkullRange)
-                    chosen = guard;
-
         // 2. Nearest pullable unit in line of sight within PullRange, in front of the tank.
+        Unit* normalBest = nullptr;
+        float normalBestDist = sPlayerbotAIConfig.companionLeadPullRange;
         if (!chosen)
         {
-            float pullRange = sPlayerbotAIConfig.companionLeadPullRange;
-            Unit* best = nullptr;
-            float bestDist = pullRange;
             GuidVector possible = botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get();
             for (ObjectGuid guid : possible)
             {
@@ -1201,14 +1202,93 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 if (!IsPullable(bot, unit) || PullBlocked(bot, unit))
                     continue;
                 float dist = bot->GetDistance(unit);
-                if (dist > bestDist || !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
+                if (dist > normalBestDist || !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
                     !bot->IsWithinLOSInMap(unit) || SkipUnmarked(bot, unit))
                     continue;
-                best = unit;
-                bestDist = dist;
+                normalBest = unit;
+                normalBestDist = dist;
             }
-            chosen = best;
         }
+
+        // 2b. Bounded gathering-node guard detour (Issue #38):
+        // Only pull a gathering-node guard when it is genuinely on-route (in LOS, in front arc, same dungeon level,
+        // strict non-shortcut navmesh path within cap, passes SkipUnmarked, respects owner proximity & healer cohesion,
+        // and does not sidetrack past a significantly closer normal progression target).
+        if (!chosen)
+        {
+            if (Unit* guard = CompanionGather::PriorityPull(botAI))
+            {
+                CompanionPullReadinessLogic::GatherDetourInput gin;
+                gin.guardPullable = IsPullable(bot, guard);
+                gin.guardBlocked = PullBlocked(bot, guard);
+                gin.skipUnmarked = SkipUnmarked(bot, guard);
+                gin.guardDirectDist = bot->GetDistance(guard);
+                gin.guardDeltaZ = std::fabs(bot->GetPositionZ() - guard->GetPositionZ());
+                gin.guardInLos = bot->IsWithinLOSInMap(guard);
+                gin.guardInArc = bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, guard);
+                gin.maxDetourPathYards = std::min<float>(sPlayerbotAIConfig.companionLeadPullRange, 35.0f);
+                gin.hasNormalPull = (normalBest != nullptr);
+                gin.normalPullDist = normalBestDist;
+                gin.ownerLed = sCompanionBotMgr.IsGroupedWithOwner(bot);
+                if (!gin.ownerLed)
+                {
+                    gin.ownerNearGuard = true;
+                }
+                else
+                {
+                    Player* owner = sCompanionBotMgr.FindOwnerOnlineFor(bot);
+                    gin.ownerNearGuard = owner && SameExactInstance(bot, owner) &&
+                                         owner->GetDistance(guard) <= sPlayerbotAIConfig.companionLeadGroupRange;
+                }
+                bool hasAnyHealerSlot = false;
+                Player* healer = FindGroupHealer(bot, bot->GetGroup(), &hasAnyHealerSlot);
+                if (!hasAnyHealerSlot)
+                {
+                    gin.healerReadyForDetour = true;
+                }
+                else
+                {
+                    float const tetherRange = sPlayerbotAIConfig.companionLeadHealerTetherRange > 0.0f
+                                                  ? sPlayerbotAIConfig.companionLeadHealerTetherRange
+                                                  : 40.0f;
+                    gin.healerReadyForDetour =
+                        (healer != nullptr) && healer->IsAlive() && SameExactInstance(bot, healer) &&
+                        !CompanionGather::IsGathering(healer->GetGUID().GetCounter()) &&
+                        bot->GetDistance(healer) <= tetherRange && bot->IsWithinLOSInMap(healer);
+                }
+                if (gin.guardPullable && !gin.guardBlocked && !gin.skipUnmarked &&
+                    gin.guardInLos && gin.guardInArc &&
+                    gin.guardDeltaZ <= CompanionPullReadinessLogic::MAX_GATHER_LEVEL_DELTA_Z &&
+                    gin.guardDirectDist <= gin.maxDetourPathYards && gin.healerReadyForDetour &&
+                    (!gin.ownerLed || gin.ownerNearGuard))
+                {
+                    PathGenerator path(bot);
+                    path.CalculatePath(guard->GetPositionX(), guard->GetPositionY(), guard->GetPositionZ());
+                    auto const pt = path.GetPathType();
+                    auto const& pts = path.GetPath();
+                    constexpr uint32 INVALID_PATH_MASK =
+                        PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_INCOMPLETE | PATHFIND_NOT_USING_PATH;
+                    if (!(pt & INVALID_PATH_MASK) && pts.size() >= 2 &&
+                        guard->GetExactDist(pts.back().x, pts.back().y, pts.back().z) <= 3.0f)
+                    {
+                        gin.hasValidPath = true;
+                        gin.guardPathDist = PathLength(bot, pts);
+                    }
+                }
+                auto const gdec = CompanionPullReadinessLogic::EvaluateGatherDetourPull(gin);
+                if (gdec.allowGuardPull)
+                {
+                    chosen = guard;
+                    LOG_DEBUG("playerbots",
+                              "Companion {}: gather-detour pull guard={} dist={:.1f} path={:.1f} normalDist={:.1f} reason={}",
+                              bot->GetName(), guard->GetEntry(), gin.guardDirectDist, gin.guardPathDist,
+                              gin.hasNormalPull ? gin.normalPullDist : -1.0f, gdec.reason);
+                }
+            }
+        }
+
+        if (!chosen)
+            chosen = normalBest;
     }
 
     // 3. Far pull by path distance. The caller waits for the group and walks to it before pulling.
