@@ -1,0 +1,9 @@
+{
+  "extra_events": [
+    {
+      "t": 1000,
+      "type": "unsafe_disband"
+    }
+  ],
+  "label": "fault-unsafe-disband"
+}
