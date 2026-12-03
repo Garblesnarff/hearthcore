@@ -1,0 +1,453 @@
+{
+  "experiment_id": "deadmines-autonomous",
+  "spec_version": 1,
+  "purpose": "Repeatable autonomous Deadmines (map 36, normal) run measured with telemetry that already exists on master plus the minimal default-off hooks of this PR.",
+  "route": {
+    "map_id": 36,
+    "source": "mod-playerbots-companions/src/Bot/CompanionCoopLifecycleLogic.h kDeadmines (master: verified stock boss waypoints)",
+    "bosses": [
+      {
+        "entry": 644,
+        "name": "Rhahk'Zor"
+      },
+      {
+        "entry": 643,
+        "name": "Sneed"
+      },
+      {
+        "entry": 1763,
+        "name": "Gilnid"
+      },
+      {
+        "entry": 646,
+        "name": "Mr. Smite"
+      },
+      {
+        "entry": 647,
+        "name": "Captain Greenskin"
+      },
+      {
+        "entry": 639,
+        "name": "Edwin VanCleef",
+        "final": true
+      }
+    ],
+    "unverified": "Cookie and Foe Reaper 5000 are not on the master route; their entries are not used here."
+  },
+  "party": {
+    "size": 5,
+    "roles": {
+      "tank": 1,
+      "healer": 1,
+      "damage": 3
+    },
+    "level_hint": "17-24 recommended (hearthcore/dungeons.py deadmines_n: LFG queue 15-28)"
+  },
+  "preconditions": [
+    "Staging realm only (HEARTHCORE_CRUCIBLE_ISOLATED=1). Never the live Acer realm.",
+    "AiPlayerbot.Companion.Telemetry.Enable=1 and a worldserver built from a tree that includes this PR.",
+    "AiPlayerbot.Companion.Coop.Enabled=1 and AiPlayerbot.Companion.Coop.EnabledDungeonMaps includes 36.",
+    "Five companion characters (1 tank, 1 healer, 3 damage) already exist on the staging realm. The run does no provisioning.",
+    "Bots start outside the dungeon, alive, with no LFG cooldown or deserter aura.",
+    "Playerbots.log, Server.log and live_positions.json are readable by the capture script."
+  ],
+  "expected_outcome_classes": {
+    "success": "completed: VanCleef killed and the party left the instance",
+    "legitimate_gameplay_failure": "partial (some bosses killed), wiped (party_wipe) or stalled (no progress for the stall window)",
+    "missing_telemetry": "no telemetry.jsonl, or no run_end, or evidence channels absent",
+    "unsupported_environment": "build cannot emit required events",
+    "infrastructure_failure": "capture or export step failed"
+  },
+  "stall_window_sec": 600,
+  "thresholds": {
+    "status": "PROVISIONAL",
+    "note": "No Deadmines baseline exists yet. Numeric thresholds stay null. The first 3+ runs of the baseline build set them. Only structural checks gate a verdict."
+  },
+  "stages": [
+    {
+      "id": "formation_entry",
+      "title": "Group formation and entry",
+      "metrics": [
+        {
+          "name": "lfg_accepts",
+          "source": "existing",
+          "channel": "Playerbots.log '[CompanionCoop] <bot> accepted native LFG proposal' (master)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "party_formed_events",
+          "source": "new",
+          "channel": "telemetry party_formed (#182 hook, CompanionBotMgr)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "members_entered",
+          "source": "new",
+          "channel": "telemetry dungeon_entered, distinct guids",
+          "kind": "gameplay"
+        },
+        {
+          "name": "time_to_entry_sec",
+          "source": "new",
+          "channel": "telemetry run_start -> first dungeon_entered",
+          "kind": "gameplay"
+        }
+      ],
+      "checks": [
+        {
+          "id": "party_entered",
+          "metric": "members_entered",
+          "op": "ge",
+          "value": 5,
+          "basis": "5-player dungeon; structural"
+        }
+      ]
+    },
+    {
+      "id": "pull_readiness",
+      "title": "Pull readiness",
+      "metrics": [
+        {
+          "name": "pulls",
+          "source": "new",
+          "channel": "telemetry tank_pull",
+          "kind": "gameplay"
+        },
+        {
+          "name": "pulls_without_healer",
+          "source": "new",
+          "channel": "telemetry tank_pull with readiness 0 (derived)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "healer_tether_waits",
+          "source": "existing",
+          "channel": "Playerbots.log '[Companion] <bot> healer tether wait' (master)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "healer_not_ready_events",
+          "source": "new",
+          "channel": "telemetry healer_not_ready",
+          "kind": "gameplay"
+        }
+      ],
+      "checks": [
+        {
+          "id": "no_blind_pull",
+          "metric": "pulls_without_healer",
+          "op": "le",
+          "value": 0,
+          "basis": "Crucible invariant no_blind_pull"
+        }
+      ]
+    },
+    {
+      "id": "tank_threat",
+      "title": "Tank threat and target selection",
+      "metrics": [
+        {
+          "name": "tank_damage_taken_share",
+          "source": "new",
+          "channel": "telemetry counter damage_taken by guid; needs capture.json roles",
+          "kind": "gameplay",
+          "note": "PROXY for threat: share of party damage taken that landed on the tank"
+        },
+        {
+          "name": "killorder_decisions",
+          "source": "existing",
+          "channel": "Playerbots.log '[Companion] <bot> killorder' (master)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "chain_pulls",
+          "source": "existing",
+          "channel": "Playerbots.log '[Companion] <bot> chain pull' (master)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "threat_table_samples",
+          "source": "missing",
+          "channel": "none: needs a map-thread ThreatMgr hook",
+          "kind": "gameplay",
+          "note": "MISSING evidence. Not measurable on this build."
+        }
+      ],
+      "checks": []
+    },
+    {
+      "id": "dps_effectiveness",
+      "title": "DPS effectiveness",
+      "metrics": [
+        {
+          "name": "damage_done",
+          "source": "new",
+          "channel": "telemetry counter damage_done (OnDamage hook)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "damage_per_member_sec",
+          "source": "new",
+          "channel": "damage_done / dps members / run seconds; needs roles",
+          "kind": "gameplay"
+        },
+        {
+          "name": "pet_damage_done",
+          "source": "new",
+          "channel": "telemetry counter pet_damage_done",
+          "kind": "gameplay"
+        },
+        {
+          "name": "spell_casts",
+          "source": "new",
+          "channel": "telemetry counter spell_casts (OnPlayerSpellCast, cast START only)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "ability_success_rate",
+          "source": "missing",
+          "channel": "none: success/fail with reasons needs an engine hook",
+          "kind": "gameplay",
+          "note": "MISSING evidence."
+        }
+      ],
+      "checks": [
+        {
+          "id": "damage_recorded",
+          "metric": "damage_done",
+          "op": "gt",
+          "value": 0,
+          "basis": "structural: a fight must deal damage"
+        }
+      ]
+    },
+    {
+      "id": "healer_triage_mana",
+      "title": "Healer triage and mana",
+      "metrics": [
+        {
+          "name": "healing_done",
+          "source": "new",
+          "channel": "telemetry counter heal_done (OnHeal gain = effective healing)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "low_health_sample_share",
+          "source": "new",
+          "channel": "telemetry hp_low_samples / hp_samples (in combat)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "low_mana_sample_share",
+          "source": "new",
+          "channel": "telemetry mana_low_samples / mana_samples (in combat)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "healer_mean_mana_pct",
+          "source": "new",
+          "channel": "telemetry mana_pct_sum / mana_samples for the healer; needs roles",
+          "kind": "gameplay"
+        },
+        {
+          "name": "overheal_share",
+          "source": "missing",
+          "channel": "none: OnHeal reports effective gain only",
+          "kind": "gameplay",
+          "note": "MISSING evidence."
+        }
+      ],
+      "checks": [
+        {
+          "id": "healing_recorded",
+          "metric": "healing_done",
+          "op": "gt",
+          "value": 0,
+          "basis": "structural"
+        }
+      ]
+    },
+    {
+      "id": "party_cohesion",
+      "title": "Party cohesion",
+      "metrics": [
+        {
+          "name": "spread_p95_yd",
+          "source": "existing",
+          "channel": "live_positions.json sampled every 3 s (ops/crucible/sample-live-positions.sh)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "straggler_sample_share",
+          "source": "existing",
+          "channel": "live_positions.json: alive member >60 yd from median",
+          "kind": "gameplay"
+        },
+        {
+          "name": "stuck_events",
+          "source": "new",
+          "channel": "telemetry stuck_detected",
+          "kind": "gameplay"
+        },
+        {
+          "name": "nav_failures",
+          "source": "new",
+          "channel": "telemetry nav_failure",
+          "kind": "gameplay"
+        },
+        {
+          "name": "combat_stuck_lines",
+          "source": "existing",
+          "channel": "Playerbots.log 'combat stuck unstuck' (master)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "lease_stalls",
+          "source": "existing",
+          "channel": "Playerbots.log 'lease stall' (master)",
+          "kind": "gameplay"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "id": "deaths_recovery",
+      "title": "Deaths and recovery",
+      "metrics": [
+        {
+          "name": "deaths",
+          "source": "new",
+          "channel": "telemetry bot_death",
+          "kind": "gameplay"
+        },
+        {
+          "name": "party_wipes",
+          "source": "new",
+          "channel": "telemetry party_wipe (#199 EvaluateInstanceDeathForWipe)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "wipe_log_lines",
+          "source": "existing",
+          "channel": "Playerbots.log '[Companion] wipe in instance' (master)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "max_dead_sec",
+          "source": "existing",
+          "channel": "live_positions.json: longest continuous d=true per guid",
+          "kind": "gameplay"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "id": "boss_encounters",
+      "title": "Boss encounters",
+      "metrics": [
+        {
+          "name": "boss_engagements",
+          "source": "new",
+          "channel": "telemetry boss_engaged (OnPlayerEnterCombat, 30 s dedup per boss)",
+          "kind": "gameplay"
+        },
+        {
+          "name": "bosses_killed",
+          "source": "new",
+          "channel": "telemetry boss_killed",
+          "kind": "gameplay"
+        },
+        {
+          "name": "distinct_route_bosses_killed",
+          "source": "new",
+          "channel": "telemetry boss_killed entries intersected with the master route",
+          "kind": "gameplay"
+        },
+        {
+          "name": "final_boss_kill_logged",
+          "source": "existing",
+          "channel": "Playerbots.log '[CompanionCoop] Group <n> defeated final boss' (master)",
+          "kind": "gameplay"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "id": "completion",
+      "title": "Full completion",
+      "metrics": [
+        {
+          "name": "completion_state",
+          "source": "existing",
+          "channel": "derived: completed | partial | wiped | stalled | no_evidence",
+          "kind": "gameplay"
+        },
+        {
+          "name": "completion_time_sec",
+          "source": "new",
+          "channel": "telemetry run_end t",
+          "kind": "gameplay"
+        }
+      ],
+      "checks": [
+        {
+          "id": "final_boss_killed",
+          "metric": "final_boss_killed",
+          "op": "ge",
+          "value": 1,
+          "basis": "VanCleef (entry 639) killed"
+        }
+      ]
+    },
+    {
+      "id": "worldserver_cost",
+      "title": "Worldserver cost",
+      "metrics": [
+        {
+          "name": "tick_diff_p50_ms",
+          "source": "existing",
+          "channel": "Server.log 'Update time diff'",
+          "kind": "cost"
+        },
+        {
+          "name": "tick_diff_p95_ms",
+          "source": "existing",
+          "channel": "Server.log 'Update time diff'",
+          "kind": "cost"
+        },
+        {
+          "name": "tick_diff_p99_ms",
+          "source": "existing",
+          "channel": "Server.log 'Update time diff'",
+          "kind": "cost"
+        },
+        {
+          "name": "tick_diff_max_ms",
+          "source": "existing",
+          "channel": "Server.log 'Update time diff'",
+          "kind": "cost"
+        },
+        {
+          "name": "slow_tick_count",
+          "source": "existing",
+          "channel": "Playerbots.log [SlowTickBot]/[SlowDuty] (master stall_report)",
+          "kind": "cost"
+        },
+        {
+          "name": "slow_tick_p95_ms",
+          "source": "existing",
+          "channel": "Playerbots.log [SlowTickBot] total=",
+          "kind": "cost"
+        },
+        {
+          "name": "decision_cost_us",
+          "source": "missing",
+          "channel": "none: Atlas lane (per-decision timing)",
+          "kind": "cost",
+          "note": "MISSING evidence."
+        }
+      ],
+      "checks": []
+    }
+  ]
+}
