@@ -351,14 +351,21 @@ inline void SortN(T* a, std::size_t n, Less before)
 {
     for (std::size_t i = 1; i < n; ++i)
     {
+        if (!before(a[i], a[i - 1]))
+            continue;   // already in place (the common case for nearly sorted input)
         T v = a[i];
-        std::size_t j = i;
-        while (j > 0 && before(v, a[j - 1]))
+        std::size_t lo = 0, hi = i;   // binary search for the first element that must come after v
+        while (lo < hi)
         {
-            a[j] = a[j - 1];
-            --j;
+            std::size_t const mid = (lo + hi) / 2;
+            if (before(v, a[mid]))
+                hi = mid;
+            else
+                lo = mid + 1;
         }
-        a[j] = v;
+        for (std::size_t j = i; j > lo; --j)
+            a[j] = a[j - 1];
+        a[lo] = v;
     }
 }
 
