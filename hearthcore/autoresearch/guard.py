@@ -98,7 +98,6 @@ _FORBIDDEN = [
     (r"\b(?:rand|srand|random)\s*\(", "randomness"),
     (r"__(?:FILE|LINE|DATE|TIME|COUNTER|TIMESTAMP)__", "builtin macro"),
     (r"\bBench|Benchmark|bench\.cpp|blackboard_oracle|Fnv\b|\bsink\b", "evaluator-aware identifier"),
-    (r"\?\?[=/'()!<>\-]", "trigraph"),
 ]
 
 
@@ -141,6 +140,8 @@ def lint_source(candidate: bytes, baseline: bytes) -> List[str]:
         return ["non-ASCII or invalid bytes in source"]
     if "\0" in text:
         return ["NUL byte in source"]
+    if re.search(r"\?\?[=/'()!<>\-]", text):
+        v.append("trigraph")
     try:
         code = _strip_comments_and_strings(text)
     except ValueError as exc:
