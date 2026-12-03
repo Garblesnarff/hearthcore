@@ -349,6 +349,11 @@ inline bool IsDamageDealer(Role r) { return r == Role::Melee || r == Role::Range
 template <typename T, typename Less>
 inline void SortN(T* a, std::size_t n, Less before)
 {
+    if (n > 16)
+    {
+        std::sort(a, a + n, before);   // O(n log n) for the larger groups
+        return;
+    }
     for (std::size_t i = 1; i < n; ++i)
     {
         T v = a[i];
