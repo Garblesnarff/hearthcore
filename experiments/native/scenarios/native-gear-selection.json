@@ -1,0 +1,118 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "economy",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A companion given a clear upgrade must equip it. The equip event comes from polling the equipment hash.",
+  "expected_outcomes": [
+    {
+      "event": "item_equipped",
+      "id": "upgraded",
+      "window": {
+        "end_mark": "done",
+        "start_mark": "give_upgrade"
+      }
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 25,
+        "name": "Stage-Geared",
+        "role": "melee",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "bot_death",
+      "id": "no_death",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 900,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-gear-selection 1",
+      "Log in Stage-Geared with starter gear",
+      ".companion telemetry mark give_upgrade",
+      "GM mails one clearly better staging item from the test item list",
+      "Wait up to five minutes",
+      ".companion telemetry mark done",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "item_equipped",
+      "scenario_mark"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Geared",
+      "role": "melee"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-gear-selection <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 1,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-gear-selection",
+  "seed": 4518,
+  "spec_version": 1,
+  "title": "Gear selection and upgrade"
+}
