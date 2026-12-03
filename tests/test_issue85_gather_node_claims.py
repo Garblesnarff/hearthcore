@@ -72,8 +72,8 @@ class NodeClaimTests(unittest.TestCase):
         self.assertIn('#include "CompanionNodeClaimLogic.h"', craft)
         scan = craft[craft.index("CompanionCraft::Place CompanionCraft::NextGatherSpot"):
                      craft.index("CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm")]
-        # the score is computed and compared before any costly check
-        score = scan.index("if (effScore >= bestScore)")
+        # the score is computed and sorted before any costly check (Issue #49 sort-by-score-first + early-exit)
+        score = scan.index("SelectFirstPassingByScore")
         for costly in ("gNodeClaims.ClaimedByOther(", "CompanionLease::MayTry(", "IsZoneTooDangerous(",
                        "NeedsLegs(", "IsPathTooDangerous("):
             self.assertLess(score, scan.index(costly), costly)
@@ -81,8 +81,8 @@ class NodeClaimTests(unittest.TestCase):
         self.assertIn("gNodeClaims.Claim(best.spawnId, low, nowSec)", scan)
         self.assertEqual(scan.count("std::lock_guard<std::mutex> lock(gClaimMutex);"), 2)
         # all three guards still apply to every candidate that reaches selection
-        for guard in ("IsZoneTooDangerous(bot, zone)", "NeedsLegs(bot, mapId, sp.x, sp.y, sp.z, zone)",
-                      "IsPathTooDangerous(bot, mapId, sp.x, sp.y, sp.z)"):
+        for guard in ("IsZoneTooDangerous(bot, cand.zone)", "NeedsLegs(bot, mapId, sp->x, sp->y, sp->z, cand.zone)",
+                      "IsPathTooDangerous(bot, mapId, sp->x, sp->y, sp->z)"):
             self.assertIn(guard, scan)
 
     def test_fishing_guards_apply_to_every_spot(self):
@@ -91,7 +91,7 @@ class NodeClaimTests(unittest.TestCase):
         fish = craft[craft.index("CompanionCraft::Offer CompanionCraft::EvaluateFish"):
                      craft.index("CompanionCraft::Place CompanionCraft::NextGatherSpot")]
         guard = fish.index("IsZoneTooDangerous(bot, hz)")
-        self.assertLess(fish.index("if (score >= bestScore)"), guard)
+        self.assertLess(fish.index("SelectFirstPassingByScore"), guard)
         before = fish[:guard]
         self.assertNotIn("if (isSagePool)\n        {\n            uint32 const hz", before)
         for g in ("NeedsLegs(", "IsPathTooDangerous("):

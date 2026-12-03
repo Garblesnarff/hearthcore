@@ -14,7 +14,7 @@ class StorageWiringTests(unittest.TestCase):
         duty = (SRC / "Bot/CompanionDuty.cpp").read_text()
         self.assertIn("GuildBankAction::OrganizeDue(bot->GetGuildId())", duty)
         self.assertIn("HasEmptyBankSlot(bot)", duty)
-        self.assertIn("bool const bankSeen = bankOk || BankViewable(bot);", duty)
+        self.assertIn("bool const bankSeen = bankOk || BankViewable(bot, &evalBankSnap);", duty)
 
     def test_mail_collection_needs_no_spare_slot_margin(self):
         self.assertNotIn("MIN_FREE_SLOTS", (SRC / "Bot/CompanionMail.cpp").read_text())
