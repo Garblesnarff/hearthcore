@@ -39,6 +39,18 @@ from data_maps import (
 
 _HOME = os.path.expanduser("~")
 _HC_ROOT = os.getenv("HEARTHCORE_ROOT", os.path.join(_HOME, "hearthcore"))
+
+
+def _load_order_classifier():
+    """hearthcore.nexus_provenance.classify_order as a label function, or None when hearthcore is not importable
+    (the dashboard must keep working stand-alone)."""
+    try:
+        if _HC_ROOT not in sys.path:
+            sys.path.insert(0, _HC_ROOT)
+        from hearthcore.nexus_provenance import classify_order  # type: ignore
+    except Exception:
+        return None
+    return lambda order, events: classify_order(order, events).label
 LOG_DIR = os.getenv("AZEROTH_LOG_DIR", os.path.join(_HOME, "AzerothCore/azerothcore-wotlk/env/dist/logs"))
 SERVER_LOG = os.path.join(LOG_DIR, "Server.log")
 ERRORS_LOG = os.path.join(LOG_DIR, "Errors.log")
@@ -1538,22 +1550,45 @@ class AzerothCollector:
             self._version += 1
 
     def _order_board(self) -> List[Dict[str, Any]]:
-        """Every live work order plus the ones finished in the last two days, for the Work Orders tab."""
+        """Every live work order plus the ones finished in the last two days, for the Work Orders tab.
+
+        Each row carries ``provenance``: only ``verified_delivery`` is proof that gameplay happened. An
+        operator close shows as ``admin_closed`` and an unproven ``delivered`` row as ``unverified_delivered``.
+        """
         rows = self.db.query("""
             SELECT id, requester_name, crafter_name, item_name, quantity, produced_qty, received_qty, story, status,
-                   created_at, updated_at
+                   created_at, updated_at, requester_guid, crafter_guid, attempt_id
             FROM acore_characters.companion_work_orders
             WHERE status IN ('open', 'claimed') OR updated_at > UNIX_TIMESTAMP() - 172800
-            ORDER BY FIELD(status, 'claimed', 'open', 'delivered', 'expired'), updated_at DESC LIMIT 80
+            ORDER BY FIELD(status, 'claimed', 'open', 'delivered', 'admin_closed', 'expired'), updated_at DESC LIMIT 80
         """)
-        return [
-            {
+        board: List[Dict[str, Any]] = []
+        for r in rows:
+            board.append({
                 "id": int(r[0]), "requester": r[1], "crafter": r[2], "item": r[3], "qty": int(r[4]),
                 "made": int(r[5]), "received": int(r[6]), "story": r[7], "status": r[8],
                 "created_at": int(r[9]), "updated_at": int(r[10]),
+                "_requester_guid": int(r[11]), "_crafter_guid": int(r[12]), "_attempt_id": int(r[13]),
+            })
+        events: List[Dict[str, Any]] = []
+        if any(w["status"] == "delivered" for w in board):
+            oldest = min(w["created_at"] for w in board if w["status"] == "delivered")
+            for e in self.db.query(
+                "SELECT guid, partner_guid, event_type, summary, created_at "
+                "FROM acore_characters.companion_events "
+                "WHERE event_type = 'work_order' AND created_at >= %d ORDER BY id DESC LIMIT 400" % oldest
+            ):
+                events.append({"guid": int(e[0]), "partner_guid": int(e[1]), "event_type": e[2],
+                               "summary": e[3], "created_at": int(e[4])})
+        classify = _load_order_classifier()
+        for w in board:
+            order = {
+                "status": w["status"], "quantity": w["qty"], "produced_qty": w["made"], "received_qty": w["received"],
+                "requester_guid": w.pop("_requester_guid"), "crafter_guid": w.pop("_crafter_guid"),
+                "attempt_id": w.pop("_attempt_id"), "created_at": w["created_at"], "updated_at": w["updated_at"],
             }
-            for r in rows
-        ]
+            w["provenance"] = classify(order, events) if classify else "unknown"
+        return board
 
     def _project(self, box: Dict[str, Any], x: float, y: float) -> Optional[Tuple[float, float]]:
         dx = box["left"] - box["right"]

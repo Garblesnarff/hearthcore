@@ -41,23 +41,55 @@ class _DummyCollector:
 
 
 class TestCompleteWorkOrderCtl(unittest.TestCase):
-    def test_complete_open_order_updates_to_delivered(self) -> None:
+    def test_complete_open_order_is_administrative_close_not_delivery(self) -> None:
+        """Audit (Nexus): an operator click must never look like a verified craft or delivery."""
         calls: list[str] = []
 
         def fake_sql(sql: str) -> str:
             calls.append(sql)
             if sql.lstrip().upper().startswith("SELECT"):
-                return "139\tWonky\tBrannoc\tSilk Cloth\t40\topen\n"
+                return "139\tWonky\tBrannoc\tSilk Cloth\t40\topen\t7\t0\n"
             return ""
 
         res = character_ctl.complete_work_order(139, sql_exec=fake_sql, now_ts=1796200000)
         self.assertTrue(res["ok"])
         self.assertEqual(res["order_id"], 139)
-        self.assertEqual(res["status"], "delivered")
+        self.assertEqual(res["status"], "admin_closed")
+        self.assertEqual(res["provenance"], "administrative")
         self.assertEqual(res["item_name"], "Silk Cloth")
         self.assertEqual(len(calls), 2)
-        self.assertIn("SET status = 'delivered'", calls[1])
-        self.assertIn("WHERE id = 139 AND status IN ('open', 'claimed')", calls[1])
+        write = calls[1]
+        self.assertIn("SET status = 'admin_closed'", write)
+        self.assertIn("WHERE id = 139 AND status IN ('open', 'claimed')", write)
+        # no fabricated gameplay counters, no delivered status
+        self.assertNotIn("'delivered'", write)
+        self.assertNotIn("produced_qty", write)
+        self.assertNotIn("received_qty", write)
+        # a factual, non-milestone history row says what really happened
+        self.assertIn("INSERT INTO companion_events", write)
+        self.assertIn("'order_admin_close'", write)
+        self.assertIn("not a delivery", write)
+        self.assertNotIn("'work_order'", write)
+
+    def test_close_without_known_requester_skips_history_row(self) -> None:
+        calls: list[str] = []
+
+        def fake_sql(sql: str) -> str:
+            calls.append(sql)
+            return "139\tWonky\tBrannoc\tSilk Cloth\t40\topen\n" if sql.lstrip().upper().startswith("SELECT") else ""
+
+        character_ctl.complete_work_order(139, sql_exec=fake_sql, now_ts=1796200000)
+        self.assertNotIn("INSERT INTO companion_events", calls[1])
+
+    def test_item_name_with_quote_is_escaped_in_history_row(self) -> None:
+        calls: list[str] = []
+
+        def fake_sql(sql: str) -> str:
+            calls.append(sql)
+            return "9\tA\tB\tDruid's Hide\t1\tclaimed\t7\t8\n" if sql.lstrip().upper().startswith("SELECT") else ""
+
+        character_ctl.complete_work_order(9, sql_exec=fake_sql, now_ts=1796200000)
+        self.assertIn("Druid\\'s Hide", calls[1])
 
     def test_rejects_already_delivered_order(self) -> None:
         def fake_sql(sql: str) -> str:
@@ -96,7 +128,7 @@ class TestWorkOrderCompleteHTTP(unittest.TestCase):
                 if oid <= 0:
                     raise character_ctl.Invalid("Invalid order_id")
                 self.completed.append(oid)
-                return {"ok": True, "order_id": oid, "item_name": "Small Silk Pack", "status": "delivered"}
+                return {"ok": True, "order_id": oid, "item_name": "Small Silk Pack", "status": "admin_closed"}
 
         handler = self.aw.make_handler(
             _DummyCollector(),
