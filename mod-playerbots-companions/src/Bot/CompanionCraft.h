@@ -57,6 +57,7 @@ public:
         uint32 skill = 0;
         uint32 blocked = 0;
         uint32 source = 0;
+        uint32 minCount = 0;   // guild bank reserve target for skill == 0 requests (Issue #51)
     };
 
     enum class Force : uint8
@@ -206,6 +207,8 @@ public:
         uint32 gatherItem = 0;
         uint32 gatherTargetCount = 20;
         uint32 gatherStartCount = 0;
+        bool gatherForGuild = false;       // true only for guild bank request runs (Issue #51)
+        uint32 gatherGuildId = 0;          // guild id for guild-scoped in-flight reconciliation
         uint32 gatheredNodes = 0;
         Place gatherSpot;
         std::vector<uint32> gatherNodeEntries;
@@ -295,6 +298,10 @@ public:
     // A fishing pole a vendor sells (cheapest the bot can use), 0 when none on this map.
     static uint32 FishingPoleItem(Player* bot);
     static bool HasFishingPole(Player* bot);
+
+    // World thread or own map thread. True iff bot has an active learned recipe spell (optionally under
+    // requiredSkill) that creates itemEntry (Issue #51).
+    static bool KnowsRecipeForItem(Player* bot, uint32 itemEntry, uint32 requiredSkill = 0);
 
     // --- hooks -----------------------------------------------------------------------------------------------------
     // CompanionBrain::ClassifyItem: a material of the bot's pending or running plan stays in the bags. During a craft
