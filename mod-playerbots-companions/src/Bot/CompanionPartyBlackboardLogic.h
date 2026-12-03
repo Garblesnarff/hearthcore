@@ -362,6 +362,14 @@ inline void SortN(T* a, std::size_t n, Less before)
     }
 }
 
+template <typename A>
+inline void ZeroPrefix(A& arr, std::size_t used)
+{
+    std::size_t const n = used < arr.size() ? used : arr.size();
+    for (std::size_t i = 0; i < n; ++i)
+        arr[i] = typename A::value_type{};
+}
+
 inline void AddDirective(Snapshot& s, Directive const& d)
 {
     if (s.directiveCount < MAX_DIRECTIVES)
@@ -394,7 +402,19 @@ inline bool PointInHazard(Snapshot const&, Observation const& obs, HazardObs con
 inline void Build(Observation const& in, Snapshot& out)
 {
     std::uint32_t const keepEpoch = out.epoch;
-    out = Snapshot{};
+    // Reset only what the previous Build wrote: the arrays beyond the counts are never read.
+    detail::ZeroPrefix(out.killOrder, out.killCount); out.killCount = 0; out.primaryTarget = NO_ID;
+    detail::ZeroPrefix(out.noDamage, out.noDamageCount); out.noDamageCount = 0;
+    detail::ZeroPrefix(out.interrupts, out.interruptCount); out.interruptCount = 0;
+    detail::ZeroPrefix(out.threatAlerts, out.threatAlertCount); out.threatAlertCount = 0;
+    detail::ZeroPrefix(out.triage, out.triageCount); out.triageCount = 0;
+    detail::ZeroPrefix(out.heals, out.healCount); out.healCount = 0;
+    detail::ZeroPrefix(out.cc, out.ccCount); out.ccCount = 0;
+    detail::ZeroPrefix(out.hazardState, out.hazardStateCount); out.hazardStateCount = 0;
+    detail::ZeroPrefix(out.directives, out.directiveCount); out.directiveCount = 0;
+    out.contractVersion = CONTRACT_VERSION; out.valid = false; out.truncated = false;
+    out.tankHealerId = NO_ID; out.healersLowMana = 0; out.activeHazards = 0;
+    out.stopDamageAll = false; out.stopDamageUntilMs = 0; out.stats = BuildStats{};
     out.epoch = keepEpoch;
     out.valid = true;
     out.builtMs = in.nowMs;
