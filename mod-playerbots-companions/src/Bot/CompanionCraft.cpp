@@ -25,6 +25,7 @@
 #include "CompanionDemandReconcileLogic.h"
 #include "CompanionDuty.h"
 #include "CompanionEvalContextLogic.h"
+#include "CompanionHotspotOptLogic.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
 #include "CompanionNodeClaimLogic.h"
@@ -264,7 +265,11 @@ void BuildGos(MapIndex& index, uint32 mapId)
                 index.focuses.push_back(spawn);
             }
             else
+            {
+                // Issue #49: Pre-cache fishing pool zoneId once at index build (avoids per-tick CachedZoneAt lookups).
+                spawn.zoneId = sCompanionBotMgr.CachedZoneAt(mapId, data.posX, data.posY);
                 index.fishingHoles.push_back(spawn);
+            }
             continue;
         }
         if (info->type == GAMEOBJECT_TYPE_CHEST && info->GetLockId() > 0)
@@ -2225,10 +2230,12 @@ CompanionCraft::Offer CompanionCraft::EvaluateFish(Player* bot, bool active)
 
     // Water: prefer Sagefish Schools when Quartermaster requested Raw Sagefish, else nearest fishing pool
     // within Fish.SearchYards (catches 100%), else water next to the bot.
+    // Issue #49: Sort in-range candidates by cheap score first and stop at the first passing safety/path check
+    // (100% identical winner with dramatically fewer IsPathTooDangerous/NeedsLegs evaluations).
     MapIndex const* index = IndexFor(bot->GetMapId());
     float const searchYards = Option("AiPlayerbot.Companion.Fish.SearchYards", 600.0f);
     float const sageSearchYards = std::max(searchYards, 1800.0f);
-    float bestScore = searchYards;
+    std::vector<CompanionHotspotOpt::ScoredCandidate<GoSpawn const*>> fishCandidates;
     for (GoSpawn const& hole : index->fishingHoles)
     {
         bool const isSagePool = (hole.entry == 180656 && wantSagefish) ||
@@ -2236,29 +2243,36 @@ CompanionCraft::Offer CompanionCraft::EvaluateFish(Player* bot, bool active)
                                 (hole.entry == 180684 && wantGreaterSagefish);
         float const dist = bot->GetDistance(hole.x, hole.y, hole.z);
         float const maxD = isSagePool ? sageSearchYards : searchYards;
-        if (dist >= maxD || !CompanionLease::MayTry(low, CompanionLease::SpawnKey(true, hole.spawnId)))
+        if (dist >= maxD)
             continue;
         float const score = isSagePool ? (dist - 900.0f) : dist;
-        if (score >= bestScore)
+        if (!(score < searchYards))
             continue;
-        // The three danger guards apply to every fishing spot, not only sage pools. They only skip a spot, so
-        // running them after the cheap score check selects the same spot and skips the costly checks for losers.
-        {
-            uint32 const hz = hole.zoneId ? hole.zoneId : sCompanionBotMgr.CachedZoneAt(bot->GetMapId(), hole.x, hole.y);
-            if (sCompanionBotMgr.IsZoneTooDangerous(bot, hz) ||
-                CompanionTransport::NeedsLegs(bot, bot->GetMapId(), hole.x, hole.y, hole.z, hz) ||
-                sCompanionBotMgr.IsPathTooDangerous(bot, bot->GetMapId(), hole.x, hole.y, hole.z))
-                continue;
-        }
-        bestScore = score;
+        fishCandidates.push_back(
+            CompanionHotspotOpt::ScoredCandidate<GoSpawn const*>{score, fishCandidates.size(), &hole});
+    }
+    if (GoSpawn const* const* winner = CompanionHotspotOpt::SelectFirstPassingByScore(
+            fishCandidates,
+            [&](GoSpawn const* hole) -> bool
+            {
+                if (!CompanionLease::MayTry(low, CompanionLease::SpawnKey(true, hole->spawnId)))
+                    return false;
+                uint32 const hz =
+                    hole->zoneId ? hole->zoneId : sCompanionBotMgr.CachedZoneAt(bot->GetMapId(), hole->x, hole->y);
+                return !sCompanionBotMgr.IsZoneTooDangerous(bot, hz) &&
+                       !CompanionTransport::NeedsLegs(bot, bot->GetMapId(), hole->x, hole->y, hole->z, hz) &&
+                       !sCompanionBotMgr.IsPathTooDangerous(bot, bot->GetMapId(), hole->x, hole->y, hole->z);
+            }))
+    {
+        GoSpawn const* hole = *winner;
         run.water.valid = true;
         run.water.isGo = true;
         run.water.mapId = bot->GetMapId();
-        run.water.x = hole.x;
-        run.water.y = hole.y;
-        run.water.z = hole.z;
-        run.water.spawnId = hole.spawnId;
-        run.water.entry = hole.entry;
+        run.water.x = hole->x;
+        run.water.y = hole->y;
+        run.water.z = hole->z;
+        run.water.spawnId = hole->spawnId;
+        run.water.entry = hole->entry;
         run.pool = true;
         run.chancePct = 100;
     }
@@ -2479,7 +2493,14 @@ CompanionCraft::Place CompanionCraft::NextGatherSpot(Player* bot, uint32 gatherI
     }
 
     uint32 const nowSec = NowSec();
-    float bestScore = std::numeric_limits<float>::max();
+    // Issue #49: Sort in-range gather spawns by cheap score first and stop at the first passing safety/claim check
+    // (100% identical winner with dramatically fewer IsPathTooDangerous/NeedsLegs/claim-mutex evaluations).
+    struct GatherCandidatePayload
+    {
+        GoSpawn const* spawn = nullptr;
+        uint32 zone = 0;
+    };
+    std::vector<CompanionHotspotOpt::ScoredCandidate<GatherCandidatePayload>> gatherCandidates;
     for (uint32 goEntry : entries)
     {
         auto sit = index->gatherSpawns.find(goEntry);
@@ -2493,35 +2514,47 @@ CompanionCraft::Place CompanionCraft::NextGatherSpot(Player* bot, uint32 gatherI
             if (skipSpawns.count(sp.spawnId))
                 continue;
             uint32 const zone = sp.zoneId ? sp.zoneId : sCompanionBotMgr.CachedZoneAt(mapId, sp.x, sp.y);
-            uint32 const zNodes = zoneDensity.count(zone) ? zoneDensity[zone] : 0u;
+            auto zit = zoneDensity.find(zone);
+            uint32 const zNodes = zit != zoneDensity.end() ? zit->second : 0u;
             float const effScore = d - std::min(static_cast<float>(zNodes) * 6.0f, 600.0f) -
                                    PrimeFarmZoneBonus(gatherItem, zone);
-            // Score first: the costly checks below run only for a node that would beat the best so far.
-            if (effScore >= bestScore)
+            if (!(effScore < std::numeric_limits<float>::max()))
                 continue;
-            {
-                std::lock_guard<std::mutex> lock(gClaimMutex);
-                if (gNodeClaims.ClaimedByOther(sp.spawnId, low, nowSec))
-                    continue;
-            }
-            if (!CompanionLease::MayTry(low, "gather:" + std::to_string(sp.spawnId)))
-                continue;
-            if (sCompanionBotMgr.IsZoneTooDangerous(bot, zone))
-                continue;
-            if (CompanionTransport::NeedsLegs(bot, mapId, sp.x, sp.y, sp.z, zone))
-                continue;
-            if (sCompanionBotMgr.IsPathTooDangerous(bot, mapId, sp.x, sp.y, sp.z))
-                continue;
-            bestScore = effScore;
-            best.valid = true;
-            best.isGo = true;
-            best.mapId = mapId;
-            best.x = sp.x;
-            best.y = sp.y;
-            best.z = sp.z;
-            best.spawnId = sp.spawnId;
-            best.entry = sp.entry;
+            gatherCandidates.push_back(CompanionHotspotOpt::ScoredCandidate<GatherCandidatePayload>{
+                effScore, gatherCandidates.size(), GatherCandidatePayload{&sp, zone}});
         }
+    }
+
+    if (GatherCandidatePayload const* winner = CompanionHotspotOpt::SelectFirstPassingByScore(
+            gatherCandidates,
+            [&](GatherCandidatePayload const& cand) -> bool
+            {
+                GoSpawn const* sp = cand.spawn;
+                {
+                    std::lock_guard<std::mutex> lock(gClaimMutex);
+                    if (gNodeClaims.ClaimedByOther(sp->spawnId, low, nowSec))
+                        return false;
+                }
+                if (!CompanionLease::MayTry(low, "gather:" + std::to_string(sp->spawnId)))
+                    return false;
+                if (sCompanionBotMgr.IsZoneTooDangerous(bot, cand.zone))
+                    return false;
+                if (CompanionTransport::NeedsLegs(bot, mapId, sp->x, sp->y, sp->z, cand.zone))
+                    return false;
+                if (sCompanionBotMgr.IsPathTooDangerous(bot, mapId, sp->x, sp->y, sp->z))
+                    return false;
+                return true;
+            }))
+    {
+        GoSpawn const* sp = winner->spawn;
+        best.valid = true;
+        best.isGo = true;
+        best.mapId = mapId;
+        best.x = sp->x;
+        best.y = sp->y;
+        best.z = sp->z;
+        best.spawnId = sp->spawnId;
+        best.entry = sp->entry;
     }
     if (best.valid)
     {
