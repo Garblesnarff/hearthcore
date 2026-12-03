@@ -1915,7 +1915,8 @@ function C.command(rest)
 				local ok, err = KEYS.unlock(kbd, key, PLAYER_CLASS)
 				if not ok then msg(err) return end
 			else
-				KEYS.lock(kbd, key)
+				local okLock, errLock = KEYS.lock(kbd, key)
+				if not okLock then msg(errLock) return end
 			end
 			applyKeys()
 			msg("key " .. key .. (a == "unlock" and " unlocked" or " locked") .. (InCombatLockdown() and " (changes after combat)" or "."))

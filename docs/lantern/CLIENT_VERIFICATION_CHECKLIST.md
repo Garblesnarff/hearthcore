@@ -64,3 +64,7 @@ Setup: install the branch's `addons/LoganReads` folder, `/reload`, then `/lr on`
 
 ## Report back
 Exact addon commit, client build, class/level of the test character, and PASS/FAIL per line. Attach Lua error text (BugSack or the in-game error frame) for any FAIL.
+
+## I. Added in integration review (lane F)
+- [ ] In `/lr coach keys practice`, hold Shift, Ctrl or Alt and press F1 or an arrow: the miss count must not change (the code ignores any key that is not a single letter or number; the exact key names the client sends are unverified).
+- [ ] `/lr coach keys lock 3` prints "keys 1-6 are always available and cannot be locked" and changes nothing.

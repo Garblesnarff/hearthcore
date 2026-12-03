@@ -246,6 +246,8 @@ end
 
 function K.lock(s, key)
 	key = string.upper(key or "")
+	-- Number keys 1-6 are always part of the compact layout. Say so instead of pretending to lock them.
+	if K.isStageOne(key) then return false, "keys 1-6 are always available and cannot be locked" end
 	s.unlocked[key] = nil
 	for name, k in pairs(s.assigned) do
 		if k == key then s.assigned[name] = nil end   -- a parent lock also frees the remembered assignment
@@ -362,6 +364,8 @@ function K.practiceInput(s, p, key)
 	if p.done or not p.target then return "ignored" end
 	key = string.upper(key or "")
 	if K.ESSENTIAL[key] then return "ignored" end
+	-- Shift, Ctrl, Alt, F-keys, arrows and other non-letter/number keys are not attempts, so never a "miss".
+	if not string.find(key, "^[%w]$") then return "ignored" end
 	if key == p.target then
 		p.hits = p.hits + 1
 		fam(s, key).practiced = fam(s, key).practiced + 1

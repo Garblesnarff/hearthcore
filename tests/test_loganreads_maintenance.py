@@ -303,6 +303,37 @@ assert(rec and rec.name == "Light Armor Kit")
 print("OK")""")
         self.assertEqual(out, "OK")
 
+@NEEDS_LUA
+class IntegrationReviewFixes(unittest.TestCase):
+    """Defects found in the combined-diff review on current master (lane F)."""
+
+    def test_modifier_and_function_keys_are_not_practice_misses(self) -> None:
+        out = _run_pure(r"""
+local s = K.ensure({}); s.layout = "compact"
+local p = K.practiceNew(s, 7)
+K.practiceNext(p)
+for _, k in ipairs({ "LSHIFT", "RCTRL", "LALT", "F1", "UP", "CAPSLOCK", "" }) do
+	assert(K.practiceInput(s, p, k) == "ignored", k .. " must not count as an attempt")
+end
+assert(p.misses == 0, "no miss was recorded for non-letter keys")
+local wrong = p.target == "1" and "2" or "1"
+assert(K.practiceInput(s, p, wrong) == "miss", "a real wrong letter or number is still a miss")
+assert(K.practiceInput(s, p, p.target) == "hit")
+print("OK")""")
+        self.assertEqual(out, "OK")
+
+    def test_number_keys_cannot_be_locked(self) -> None:
+        out = _run_pure(r"""
+local s = K.ensure({}); s.layout = "compact"
+local ok, err = K.lock(s, "3")
+assert(ok == false and err, "locking a number key must say it cannot be done")
+assert(K.isUnlocked(s, "3", "compact"))
+s.unlocked.R = true
+assert(K.lock(s, "R") == true)
+assert(not s.unlocked.R)
+print("OK")""")
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()
