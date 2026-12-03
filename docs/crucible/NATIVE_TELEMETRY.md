@@ -55,14 +55,15 @@ Text is sanitised before it reaches SQL: quotes, backslash, braces, backtick, `;
 | `party_formed` / `party_disbanded` | poll | group size | — | — |
 | `dungeon_entered` | poll | map id | instance id | — |
 | `dungeon_exited` | poll | map id | instance id | — |
+| `boss_engaged` | `OnPlayerEnterCombat` (a member enters combat with a boss creature; 30 s dedup per boss) | boss creature entry | — | — |
 | `boss_killed` | `CompanionLead::NoteBossKill` | boss creature entry | — | — |
-| `party_wipe` | the existing `gWipes` detector (all other members dead inside an instance) | group size | — | `all_members_dead` |
+| `party_wipe` | master's #199 `EvaluateInstanceDeathForWipe` via `CompanionLife::OnPlayerDeath` | group size | — | `evidence_wipe` |
 | `stuck_detected` | combat watchdog or idle unstick | — | — | `combat` or `idle` |
 | `nav_failure` | tank cannot reach a pull target | target entry | — | `pull_unreachable` |
 | `quest_turned_in` / `craft_completed` / `order_delivered` | `CompanionLife::RecordEventInternal` | zone id | — | — |
 | `item_equipped` | poll: equipment hash changed | hash (31 bit) | — | `equip_hash_changed` |
 | `scenario_mark` | `telemetry mark` | — | — | label |
-| `boss_engaged`, `craft_failed`, `lfg_admitted` | **no emitter yet** | | | |
+| `craft_failed`, `lfg_admitted` | **no emitter yet** (`lfg_admitted` is a master log line; see `logchannel.py`) | | | |
 
 `group_id`, `instance_id` and `map_id` are filled from the player when the event has one. A wipe row without both a group id and an instance id is flagged as ambiguous (issue #44).
 
@@ -77,13 +78,17 @@ Text is sanitised before it reaches SQL: quotes, backslash, braces, backtick, `;
 | `nav_yards` | yards walked between 2 s polls (a jump over 100 yd is not walking) | yes |
 | `act:<duty>:sel` / `:done` / `:fail` / `:int` | activity outcomes per duty | yes |
 | `spell:<id>:attempt` / `:ok` / `:fail` | ability use | **hook missing** |
-| `damage_done`, `heal_done`, `copper_spent` | totals | **hook missing** |
+| `damage_done`, `pet_damage_done`, `damage_taken`, `damage_taken_creature`, `heal_done` | totals per member (UnitScript `OnDamage`/`OnHeal`; `heal_done` is effective healing) | yes (bit 35) |
+| `spell_casts` | cast starts (PlayerScript `OnPlayerSpellCast`) | yes (bit 39) |
+| `hp_samples`, `hp_low_samples`, `mana_samples`, `mana_low_samples`, `mana_pct_sum` | in-combat resource samples each poll | yes (bit 40) |
+| `_accum_dropped` (guid 0) | accumulator slots lost to a full 128-slot table; non-zero means damage totals are incomplete | integrity |
+| `copper_spent` | totals | **hook missing** |
 | `decision_us` | time spent deciding | **hook missing** (owned by the Atlas perf lane) |
 | threat counters, lease outcome counters | | **hook missing** |
 
 ## Capability mask
 
-`run_start.val_b` is a bitmask of what this build can emit: bits 0–29 are event types in the order of the table in `hearthcore/crucible/telemetry.py` (a test compares it with the C++ enum), bits 32+ are counter capabilities (`counter:activity`, `counter:nav_yards`, `counter:abilities`, `counter:damage_healing`, `counter:decision_cost`, `counter:threat`, `counter:lease_outcomes`). A scenario that requires something outside the mask is classified `unsupported_environment`, not failed and not passed.
+`run_start.val_b` is a bitmask of what this build can emit: bits 0–29 are event types in the order of the table in `hearthcore/crucible/telemetry.py` (a test compares it with the C++ enum), bits 32+ are counter capabilities (`counter:activity`, `counter:nav_yards`, `counter:abilities`, `counter:damage_healing`, `counter:decision_cost`, `counter:threat`, `counter:lease_outcomes`, `counter:spell_casts`, `counter:resource_samples`). A scenario that requires something outside the mask is classified `unsupported_environment`, not failed and not passed.
 
 ## Integrity checks (Python, no trust in the producer)
 
@@ -91,7 +96,7 @@ Text is sanitised before it reaches SQL: quotes, backslash, braces, backtick, `;
 
 ## Gameplay metrics derived from telemetry
 
-`None` means "no basis", never zero. `activity_success_rate` (completed / (completed + failed)), `completion_time_sec`, `deaths`, `party_wipes`, `avoidable_failures` (blind pulls + failed activities + nav failures), `stuck_events`, `nav_failures`, `nav_distance_yd`, `pulls`, `pulls_without_healer`, `bosses_killed`, `quests_completed`, `items_crafted`, `orders_delivered`, `items_equipped`; and, once their hooks exist, `ability_success_rate`, `damage_done`, `healing_done`, `resources_spent`, `decision_cost_us`. Cost metrics (`tick_*`, memory, CPU) come only from `hearthcore.benchmark`.
+`None` means "no basis", never zero. `activity_success_rate` (completed / (completed + failed)), `completion_time_sec`, `deaths`, `party_wipes`, `avoidable_failures` (blind pulls + failed activities + nav failures), `stuck_events`, `nav_failures`, `nav_distance_yd`, `pulls`, `pulls_without_healer`, `bosses_killed`, `quests_completed`, `items_crafted`, `orders_delivered`, `items_equipped`; `damage_done`, `pet_damage_done`, `damage_taken`, `damage_taken_creature`, `healing_done`, `spell_casts`, `boss_engagements`, `low_health_sample_share`, `low_mana_sample_share`, `mean_mana_pct`; and, once their hooks exist, `ability_success_rate`, `resources_spent`, `decision_cost_us`. Cost metrics (`tick_*`, memory, CPU) come only from `hearthcore.benchmark`.
 
 ## Cost guard
 
