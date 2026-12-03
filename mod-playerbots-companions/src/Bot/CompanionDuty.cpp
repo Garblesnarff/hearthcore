@@ -399,15 +399,37 @@ bool IsBankClearer(Player* bot)
         sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Bank.Clearer", "", false), bot->GetName());
 }
 
-// May look into the guild bank at all. A full bank takes no deposits, but companions still visit to take things.
-bool BankViewable(Player* bot)
+// Issue #49: Shared read-only guild bank snapshot for a single CompanionDuty::Evaluate pass
+// (eliminates up to 4 redundant gBankMutex locks and full-bank vector copies per 30s evaluation).
+struct EvalBankSnapshot
 {
+    bool valid = false;
     std::vector<CompanionDuty::BankTabUsage> tabs;
     std::vector<CompanionDuty::BankSlot> slots;
+};
+
+// May look into the guild bank at all. A full bank takes no deposits, but companions still visit to take things.
+bool BankViewable(Player* bot, EvalBankSnapshot const* sharedSnap = nullptr)
+{
     Guild* guild = bot->GetGuildId() ? sGuildMgr->GetGuildById(bot->GetGuildId()) : nullptr;
-    if (!guild || !CompanionDuty::BankSnapshot(bot->GetGuildId(), tabs, slots))
+    if (!guild)
         return false;
-    for (CompanionDuty::BankTabUsage const& tab : tabs)
+    std::vector<CompanionDuty::BankTabUsage> localTabs;
+    std::vector<CompanionDuty::BankSlot> localSlots;
+    std::vector<CompanionDuty::BankTabUsage> const* tabsPtr = nullptr;
+    if (sharedSnap)
+    {
+        if (!sharedSnap->valid)
+            return false;
+        tabsPtr = &sharedSnap->tabs;
+    }
+    else
+    {
+        if (!CompanionDuty::BankSnapshot(bot->GetGuildId(), localTabs, localSlots))
+            return false;
+        tabsPtr = &localTabs;
+    }
+    for (CompanionDuty::BankTabUsage const& tab : *tabsPtr)
         if (guild->MemberHasTabRights(bot->GetGUID(), tab.tab, GUILD_BANK_RIGHT_VIEW_TAB))
             return true;
     return false;
@@ -428,22 +450,37 @@ bool HasEmptyBankSlot(Player* bot)
 }
 
 // For the clearer: the bank is nearly full and holds a supply above its stack limit that could be stored away.
-bool BankNeedsClearing(Player* bot)
+bool BankNeedsClearing(Player* bot, EvalBankSnapshot const* sharedSnap = nullptr)
 {
-    std::vector<CompanionDuty::BankTabUsage> tabs;
-    std::vector<CompanionDuty::BankSlot> slots;
     // Only when the organizer would actually run now and the clearer's own bank can take something.
-    if (!bot->GetGuildId() || !GuildBankAction::OrganizeDue(bot->GetGuildId()) || !HasEmptyBankSlot(bot) ||
-        !CompanionDuty::BankSnapshot(bot->GetGuildId(), tabs, slots) || tabs.empty())
+    if (!bot->GetGuildId() || !GuildBankAction::OrganizeDue(bot->GetGuildId()) || !HasEmptyBankSlot(bot))
         return false;
+    std::vector<CompanionDuty::BankTabUsage> localTabs;
+    std::vector<CompanionDuty::BankSlot> localSlots;
+    std::vector<CompanionDuty::BankTabUsage> const* tabsPtr = nullptr;
+    std::vector<CompanionDuty::BankSlot> const* slotsPtr = nullptr;
+    if (sharedSnap)
+    {
+        if (!sharedSnap->valid || sharedSnap->tabs.empty())
+            return false;
+        tabsPtr = &sharedSnap->tabs;
+        slotsPtr = &sharedSnap->slots;
+    }
+    else
+    {
+        if (!CompanionDuty::BankSnapshot(bot->GetGuildId(), localTabs, localSlots) || localTabs.empty())
+            return false;
+        tabsPtr = &localTabs;
+        slotsPtr = &localSlots;
+    }
     uint32 used = 0;
-    for (CompanionDuty::BankTabUsage const& tab : tabs)
+    for (CompanionDuty::BankTabUsage const& tab : *tabsPtr)
         used += tab.used;
-    if (used * 100 < tabs.size() * GUILD_BANK_MAX_SLOTS * 95)
+    if (used * 100 < tabsPtr->size() * GUILD_BANK_MAX_SLOTS * 95)
         return false;
     std::unordered_map<uint32, uint64> stock;
     Guild* const guild = sGuildMgr->GetGuildById(bot->GetGuildId());
-    for (CompanionDuty::BankSlot const& slot : slots)
+    for (CompanionDuty::BankSlot const& slot : *slotsPtr)
         if (guild && guild->MemberHasTabRights(bot->GetGUID(), slot.tab, GUILD_BANK_RIGHT_VIEW_TAB))
             stock[slot.entry] += slot.count;
     for (auto const& [entry, count] : stock)
@@ -463,17 +500,31 @@ bool BankNeedsClearing(Player* bot)
 }
 
 // The guild bank duty needs a snapshot and a tab with deposit rights that has a free slot.
-bool BankReady(Player* bot, uint32 low)
+bool BankReady(Player* bot, uint32 low, EvalBankSnapshot const* sharedSnap = nullptr)
 {
     uint32 guildId = bot->GetGuildId();
     if (!guildId)
         return false;
 
-    std::vector<CompanionDuty::BankTabUsage> tabs;
-    std::vector<CompanionDuty::BankSlot> slots;
-    if (!CompanionDuty::BankSnapshot(guildId, tabs, slots))
-        return false;   // snapshot pending, or invalidated after a move
-    if (tabs.empty())
+    std::vector<CompanionDuty::BankTabUsage> localTabs;
+    std::vector<CompanionDuty::BankSlot> localSlots;
+    std::vector<CompanionDuty::BankTabUsage> const* tabsPtr = nullptr;
+    std::vector<CompanionDuty::BankSlot> const* slotsPtr = nullptr;
+    if (sharedSnap)
+    {
+        if (!sharedSnap->valid)
+            return false;
+        tabsPtr = &sharedSnap->tabs;
+        slotsPtr = &sharedSnap->slots;
+    }
+    else
+    {
+        if (!CompanionDuty::BankSnapshot(guildId, localTabs, localSlots))
+            return false;   // snapshot pending, or invalidated after a move
+        tabsPtr = &localTabs;
+        slotsPtr = &localSlots;
+    }
+    if (tabsPtr->empty())
     {
         if (FirstLog(low, &DutyState::noTabLogged))
             LOG_WARN("playerbots", "[Companion] {} has no guild bank tab, BANK duty off", bot->GetName());
@@ -483,7 +534,7 @@ bool BankReady(Player* bot, uint32 low)
     Guild* guild = sGuildMgr->GetGuildById(guildId);
     bool hasRights = false;
     bool hasViewRights = false;
-    for (CompanionDuty::BankTabUsage const& tab : tabs)
+    for (CompanionDuty::BankTabUsage const& tab : *tabsPtr)
     {
         if (guild && guild->MemberHasTabRights(bot->GetGUID(), tab.tab, GUILD_BANK_RIGHT_VIEW_TAB))
             hasViewRights = true;
@@ -504,7 +555,7 @@ bool BankReady(Player* bot, uint32 low)
     if (sPlayerbotAIConfig.companionBankAutoOrganize && IsBankClearer(bot) && hasViewRights &&
         bot->GetFreeInventorySpace() >= 3)
     {
-        for (CompanionDuty::BankSlot const& s : slots)
+        for (CompanionDuty::BankSlot const& s : *slotsPtr)
         {
             if (!guild->MemberHasTabRights(bot->GetGUID(), s.tab, GUILD_BANK_RIGHT_VIEW_TAB))
                 continue;
@@ -1383,7 +1434,13 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         if (CountHunterAmmo(bot, ammoSub) < 100 && ammoSub != 0)
             sellNeed = std::max(sellNeed, 75.0f);
     }
-    bool bankOk = BankReady(bot, low);
+    // Issue #49: Take ONE guild bank snapshot for this evaluation pass and share it across
+    // BankReady, AutoOrganize, BankViewable, and BankNeedsClearing (eliminates 3-4 redundant copies).
+    EvalBankSnapshot evalBankSnap;
+    if (bot->GetGuildId())
+        evalBankSnap.valid = CompanionDuty::BankSnapshot(bot->GetGuildId(), evalBankSnap.tabs, evalBankSnap.slots);
+
+    bool bankOk = BankReady(bot, low, &evalBankSnap);
     float bankNeed = bankOk && bankCount ? std::min(100.0f, bankCount * 5.0f + fullNeed) : 0.0f;
     // If AutoOrganize is on and the guild bank is >= 85% full with purgeable clutter, boost bankNeed so a companion
     // visits the bank to pull junk and vendor it.
@@ -1391,18 +1448,16 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         bot->GetFreeInventorySpace() >= 3 && HasEmptyBankSlot(bot) &&
         GuildBankAction::OrganizeDue(bot->GetGuildId()))
     {
-        std::vector<CompanionDuty::BankTabUsage> bTabs;
-        std::vector<CompanionDuty::BankSlot> bSlots;
-        if (bot->GetGuildId() && CompanionDuty::BankSnapshot(bot->GetGuildId(), bTabs, bSlots) && !bTabs.empty())
+        if (evalBankSnap.valid && !evalBankSnap.tabs.empty())
         {
             uint32 bUsed = 0;
-            uint32 bCap = static_cast<uint32>(bTabs.size()) * GUILD_BANK_MAX_SLOTS;
-            for (CompanionDuty::BankTabUsage const& t : bTabs)
+            uint32 bCap = static_cast<uint32>(evalBankSnap.tabs.size()) * GUILD_BANK_MAX_SLOTS;
+            for (CompanionDuty::BankTabUsage const& t : evalBankSnap.tabs)
                 bUsed += t.used;
             if (bCap > 0 && bUsed * 100 / bCap >= 85)
             {
                 Guild* g = sGuildMgr->GetGuildById(bot->GetGuildId());
-                for (CompanionDuty::BankSlot const& s : bSlots)
+                for (CompanionDuty::BankSlot const& s : evalBankSnap.slots)
                 {
                     if (!g || !g->MemberHasTabRights(bot->GetGUID(), s.tab, GUILD_BANK_RIGHT_VIEW_TAB))
                         continue;
@@ -1418,9 +1473,9 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         }
     }
 
-    bool const bankSeen = bankOk || BankViewable(bot);   // withdrawals, tax and clearing work on a full bank too
+    bool const bankSeen = bankOk || BankViewable(bot, &evalBankSnap);   // withdrawals, tax and clearing work on a full bank too
     if (sPlayerbotAIConfig.companionBankAutoOrganize && bankSeen && IsBankClearer(bot) &&
-        bot->GetFreeInventorySpace() >= 3 && BankNeedsClearing(bot))
+        bot->GetFreeInventorySpace() >= 3 && BankNeedsClearing(bot, &evalBankSnap))
         bankNeed = std::max(bankNeed, FULL_BANK_CLEAR_NEED);
 
     bool orderReady = false;
