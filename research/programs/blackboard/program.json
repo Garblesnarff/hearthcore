@@ -1,0 +1,40 @@
+{
+  "program": "blackboard",
+  "schema": 1,
+  "component": "mod-playerbots-companions/src/Bot/CompanionPartyBlackboardLogic.h",
+  "include_dir": "mod-playerbots-companions/src/Bot",
+  "editable": ["mod-playerbots-companions/src/Bot/CompanionPartyBlackboardLogic.h"],
+  "protected": [
+    "research/programs/blackboard/*",
+    "research/ledger/*",
+    "hearthcore/autoresearch/*",
+    "hearthcore/atlas/*",
+    "tests/native/*",
+    "tests/blackboard_oracle.py",
+    "tests/test_blackboard_oracle.py",
+    "tests/test_blackboard_mutants.py",
+    "tests/test_autoresearch_*.py",
+    "ops/*"
+  ],
+  "evaluator_files": [
+    "research/programs/blackboard/bench.cpp",
+    "research/programs/blackboard/program.json",
+    "research/programs/blackboard/program.md",
+    "tests/native/blackboard_oracle_driver.cpp",
+    "tests/blackboard_oracle.py",
+    "tests/test_blackboard_oracle.py",
+    "tests/test_blackboard_mutants.py",
+    "hearthcore/atlas/stats.py"
+  ],
+  "evaluator_code_glob": "hearthcore/autoresearch/*.py",
+  "dev_workloads": [
+    {"id": "dev-5p-mixed",    "seed": 11, "members": 5,  "enemies": 6,  "flavor": 0, "iters": 20000},
+    {"id": "dev-10p-hazard",  "seed": 12, "members": 10, "enemies": 12, "flavor": 1, "iters": 5000},
+    {"id": "dev-25p-heal",    "seed": 13, "members": 25, "enemies": 24, "flavor": 2, "iters": 3000},
+    {"id": "dev-40p-cc-int",  "seed": 14, "members": 40, "enemies": 32, "flavor": 3, "iters": 1500}
+  ],
+  "holdout": {"count": 4, "iters_numerator": 200000, "equivalence_cases_per_size": 400},
+  "equivalence": {"seed": 20260101, "sizes": [5, 10, 25, 40], "cases_per_size": 400, "meta_seed": 1, "nonfinite_seed": 5},
+  "gate": {"min_gain": 0.03, "blocks": 10, "alpha": 0.05, "regress_tol": 0.03, "noise_cap": 0.10, "bootstrap_iters": 4000, "min_mutants_applied": 10},
+  "budgets": {"max_experiments": 30, "wall_clock_s": 7200, "per_experiment_timeout_s": 600, "cpu_core": 3, "nice": 10, "bench_timeout_s": 30, "compile_timeout_s": 90}
+}
