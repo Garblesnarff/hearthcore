@@ -12,7 +12,7 @@ class Guard(unittest.TestCase):
         self.assertEqual(lab_guard.check("hc-lab-db", 33301, "lab_x"), [])
 
     def test_refuses_production_shapes(self):
-        for h, p, d in [("192.168.1.3", 33306, "lab_x"), ("127.0.0.1", 3306, "lab_x"), ("127.0.0.1", 33306, "acore_characters"),
+        for h, p, d in [("10.1.2.3", 33306, "lab_x"), ("127.0.0.1", 3306, "lab_x"), ("127.0.0.1", 33306, "acore_characters"),
                         ("ac-database", 33306, "lab_x"), ("127.0.0.1", 8787, "lab_x"), ("127.0.0.1", 33306, "characters"),
                         ("acer-host", 33306, "lab_x"), ("10.0.0.5", 33306, "lab_x")]:
             self.assertTrue(lab_guard.check(h, p, d), (h, p, d))
@@ -25,7 +25,7 @@ class Guard(unittest.TestCase):
 
     def test_scripts_refuse_before_any_mysql_call(self):
         for s in ("extract.sh", "reset.sh"):
-            r = subprocess.run(["bash", str(LAB / s), "192.168.1.3", "3306", "acore_characters", "/nonexistent"], capture_output=True, text=True)
+            r = subprocess.run(["bash", str(LAB / s), "10.1.2.3", "3306", "acore_characters", "/nonexistent"], capture_output=True, text=True)
             self.assertEqual(r.returncode, 2, s)
             self.assertIn("REFUSED", r.stderr)
 
