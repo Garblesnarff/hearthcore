@@ -5,6 +5,7 @@
  */
 
 #include "CompanionLife.h"
+#include "CompanionRelationshipEvidenceLogic.h"
 
 #include "CharacterCache.h"
 #include "Chat.h"
@@ -72,6 +73,7 @@ std::unordered_map<uint32, std::deque<CompanionStateMergeLogic::EventEntry>> gEv
 uint64 gEventSeq = 0;
 std::unordered_map<uint32, uint64> gEventSeqByGuid;                                        // low guid -> last local event seq
 CompanionStateMergeLogic::RelationStore gRelationStore;                                    // pair key -> relation + reload merge
+CompanionRelationshipEvidenceLogic::EvidenceTracker gEvidenceTracker;                      // dedup & instance attribution (under gLifeMutex)
 CompanionWorkOrderLogic::Tracker gOrderTracker;                                            // verified work-order state machine
 uint64 gOrderSeq = 0;
 std::unordered_map<uint64, uint64> gOrderSeqById;                                          // order id -> last local mutation seq
@@ -506,17 +508,31 @@ void MaybeBumpNearbyGuildBonds(Player* actor, std::string const& reason)
 {
     if (!actor || !actor->IsInWorld() || !sCompanionBotMgr.IsCompanion(actor))
         return;
+    Map* actorMap = actor->FindMap();
+    if (!actorMap)
+        return;
     uint32 const low = actor->GetGUID().GetCounter();
     uint32 const now = NowSec();
+    uint32 const mapId = actor->GetMapId();
+    uint32 const instId = actor->GetInstanceId();
+    CompanionRelationshipEvidenceLogic::ParticipantSnapshot actorSnap{
+        low, true, true, actor->IsAlive(), false, mapId, instId};
     for (std::string const& name : sCompanionBotMgr.CompanionNames())
     {
         ObjectGuid const og = sCharacterCache->GetCharacterGuidByName(name);
         if (!og || og == actor->GetGUID())
             continue;
         Player* other = ObjectAccessor::FindConnectedPlayer(og);
-        if (!other || !other->IsInWorld() || !other->IsAlive())
+        if (!other || other->GetMapId() != mapId || other->GetInstanceId() != instId)
             continue;
-        if (other->GetMapId() != actor->GetMapId() || other->GetDistance(actor) > 100.0f)
+        if (!other->IsInWorld() || other->FindMap() != actorMap || !other->IsAlive())
+            continue;
+        float const dist = other->GetDistance(actor);
+        CompanionRelationshipEvidenceLogic::ParticipantSnapshot otherSnap{
+            og.GetCounter(), true, true, other->IsAlive(), false, other->GetMapId(), other->GetInstanceId()};
+        CompanionRelationshipEvidenceLogic::RelationEvidenceBump bump;
+        if (!CompanionRelationshipEvidenceLogic::EvidenceTracker::EvaluateProximityBond(
+                actorSnap, otherSnap, dist, 100.0f, reason, bump))
             continue;
 
         uint64 const key = PairKey(low, og.GetCounter());
@@ -531,7 +547,8 @@ void MaybeBumpNearbyGuildBonds(Player* actor, std::string const& reason)
             }
         }
         if (due)
-            BumpRelationInternal(low, og.GetCounter(), 1, 0, 0, 0, 2, reason);
+            BumpRelationInternal(bump.guidA, bump.guidB, bump.addRuns, bump.addWipes, bump.addHelp, bump.addLoot,
+                                 bump.addAffinity, bump.label);
     }
 }
 }  // namespace
@@ -1419,54 +1436,90 @@ void CompanionLife::OnCreatureKill(Player* killer, Creature* killed)
         return;
     if (!killed->IsDungeonBoss() && !killed->isWorldBoss())
         return;
+    Map* killedMap = killed->FindMap();
+    if (!killedMap)
+        return;
+    uint32 const mapId = killed->GetMapId();
+    uint32 const instId = killed->GetInstanceId();
+    bool const isDungeon = killedMap->IsDungeon();
 
-    Group* group = killer->GetGroup();
-    std::vector<Player*> comps;
-    if (group)
+    std::vector<CompanionRelationshipEvidenceLogic::ParticipantSnapshot> members;
+    if (Group* group = killer->GetGroup())
     {
         for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
         {
             Player* m = itr->GetSource();
-            if (m && m->IsInWorld() && sCompanionBotMgr.IsCompanion(m) && m->GetMapId() == killed->GetMapId())
-                comps.push_back(m);
+            if (!m || m->GetMapId() != mapId || m->GetInstanceId() != instId)
+                continue;
+            if (!m->IsInWorld() || m->FindMap() != killedMap)
+                continue;
+            members.push_back({m->GetGUID().GetCounter(), sCompanionBotMgr.IsCompanion(m), true, m->IsAlive(), false,
+                               mapId, instId});
         }
     }
-    else if (sCompanionBotMgr.IsCompanion(killer))
-        comps.push_back(killer);
-
-    if (comps.empty())
-        return;
+    else if (sCompanionBotMgr.IsCompanion(killer) && killer->GetMapId() == mapId && killer->GetInstanceId() == instId &&
+             killer->IsInWorld() && killer->FindMap() == killedMap)
+    {
+        members.push_back({killer->GetGUID().GetCounter(), true, true, killer->IsAlive(), false, mapId, instId});
+    }
 
     std::string const bossName = killed->GetName();
-    for (Player* c : comps)
-        RecordEventInternal(c->GetGUID().GetCounter(), "boss_kill", "Defeated " + bossName, 0, c->GetZoneId());
+    std::vector<uint32> eventGuids;
+    std::vector<CompanionRelationshipEvidenceLogic::RelationEvidenceBump> bumps;
+    {
+        std::lock_guard<std::mutex> lock(gLifeMutex);
+        bumps = gEvidenceTracker.EvaluateBossKill(mapId, instId, isDungeon, killed->GetGUID().GetRawValue(), bossName,
+                                                  members, NowSec(), &eventGuids);
+    }
 
-    for (size_t i = 0; i < comps.size(); ++i)
-        for (size_t j = i + 1; j < comps.size(); ++j)
-            BumpRelationInternal(comps[i]->GetGUID().GetCounter(), comps[j]->GetGUID().GetCounter(), 1, 0, 0, 0, 4,
-                                 "Defeated " + bossName + " together");
+    for (uint32 g : eventGuids)
+        RecordEventInternal(g, "boss_kill", "Defeated " + bossName, 0, killed->GetZoneId());
+
+    for (auto const& b : bumps)
+        BumpRelationInternal(b.guidA, b.guidB, b.addRuns, b.addWipes, b.addHelp, b.addLoot, b.addAffinity, b.label);
 }
 
 void CompanionLife::OnPlayerDeath(Player* victim, Creature* killer)
 {
-    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !victim || !sCompanionBotMgr.IsCompanion(victim))
+    if (!sPlayerbotAIConfig.companionGuildLifeEnabled || !victim)
         return;
+    bool const victimIsCompanion = sCompanionBotMgr.IsCompanion(victim);
     uint32 const low = victim->GetGUID().GetCounter();
     std::string const killerName = killer ? killer->GetName() : "a monster";
-    RecordEventInternal(low, "death", "Fell to " + killerName + " in " + ZoneNameOf(victim->GetZoneId()), 0,
-                        victim->GetZoneId());
+    if (victimIsCompanion)
+        RecordEventInternal(low, "death", "Fell to " + killerName + " in " + ZoneNameOf(victim->GetZoneId()), 0,
+                            victim->GetZoneId());
 
-    // If in an instance and another guild companion is also dead, record shared wipe hardship.
+    // Issue #44: Only record an actual wipe in a dungeon (never BG/arena) when ALL in-instance party
+    // members (companions + humans) in the exact same Map* are dead (0 living or zoning-in left),
+    // including when a human owner is the last party member to fall.
     Group* group = victim->GetGroup();
-    if (group && victim->GetMap() && victim->GetMap()->Instanceable())
+    Map* victimMap = victim->FindMap();
+    if (group && victimMap && victimMap->IsDungeon())
     {
+        uint32 const mapId = victim->GetMapId();
+        uint32 const instId = victim->GetInstanceId();
+        std::vector<CompanionRelationshipEvidenceLogic::ParticipantSnapshot> members;
         for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
         {
             Player* m = itr->GetSource();
-            if (m && m != victim && !m->IsAlive() && sCompanionBotMgr.IsCompanion(m))
-                BumpRelationInternal(low, m->GetGUID().GetCounter(), 0, 1, 0, 0, 1,
-                                     "Survived a tough wipe against " + killerName);
+            if (!m || m->GetMapId() != mapId || m->GetInstanceId() != instId)
+                continue;
+            bool const transferring = m->IsBeingTeleported();
+            bool const inWorld = m->IsInWorld() && (m->FindMap() == victimMap);
+            if (!inWorld && !transferring)
+                continue;
+            bool const alive = (m == victim) ? false : m->IsAlive();
+            members.push_back({m->GetGUID().GetCounter(), sCompanionBotMgr.IsCompanion(m), inWorld, alive,
+                               transferring, mapId, instId});
         }
+        std::vector<CompanionRelationshipEvidenceLogic::RelationEvidenceBump> bumps;
+        {
+            std::lock_guard<std::mutex> lock(gLifeMutex);
+            bumps = gEvidenceTracker.EvaluateInstanceDeathForWipe(mapId, instId, true, killerName, members, NowSec());
+        }
+        for (auto const& b : bumps)
+            BumpRelationInternal(b.guidA, b.guidB, b.addRuns, b.addWipes, b.addHelp, b.addLoot, b.addAffinity, b.label);
     }
 }
 
