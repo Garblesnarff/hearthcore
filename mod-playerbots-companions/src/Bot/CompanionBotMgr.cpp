@@ -904,13 +904,39 @@ void CompanionBotMgr::Update(uint32 elapsed)
                     if (IsCompanion(p))
                     {
                         CompanionOwnerXpCap::BotXpCapResolution const capRes = ResolveXpCapFor(p);
+                        bool const isDead = !p->IsAlive();
+                        bool const inCombat = p->IsInCombat();
+                        uint32 const grpId = p->GetGroup() ? p->GetGroup()->GetGUID().GetCounter() : 0u;
+                        bool const inLfg = (sLFGMgr->GetState(p->GetGUID()) != lfg::LFG_STATE_NONE);
+                        uint32 const specTab = static_cast<uint32>(AiFactory::GetPlayerSpecTab(p));
+                        uint32 roleMask = 0;
+                        if (PlayerbotAI::IsTank(p))
+                            roleMask |= lfg::PLAYER_ROLE_TANK;
+                        if (PlayerbotAI::IsHeal(p))
+                            roleMask |= lfg::PLAYER_ROLE_HEALER;
+                        if (roleMask == 0)
+                            roleMask = lfg::PLAYER_ROLE_DAMAGE;
+                        bool const hasDeserter = p->HasAura(lfg::LFG_SPELL_DUNGEON_DESERTER);
+                        bool const hasLfgCd = p->HasAura(lfg::LFG_SPELL_DUNGEON_COOLDOWN);
+                        bool const lfgEligible = !hasDeserter && !hasLfgCd;
+                        char const* lockReason = hasDeserter ? "deserter" : (hasLfgCd ? "cooldown" : "");
                         std::fprintf(
                             fp,
                             "{\"g\":%u,\"m\":%u,\"z\":%u,\"x\":%.1f,\"y\":%.1f,\"hp\":%u,"
+                            "\"d\":%s,\"combat\":%s,\"grp\":%u,\"lfg\":%s,\"spec_tab\":%u,\"roles\":%u,"
+                            "\"lfg_eligible\":%s,\"lfg_lock_reason\":\"%s\","
                             "\"xp_eligible\":%s,\"xp_cap_level\":%u,\"xp_cap_state\":\"%s\","
                             "\"xp_fail_closed\":%s,\"xp_owner_override\":%s",
                             p->GetGUID().GetCounter(), p->GetMapId(), p->GetZoneId(),
-                            p->GetPositionX(), p->GetPositionY(), p->IsAlive() ? p->GetHealth() : 0u,
+                            p->GetPositionX(), p->GetPositionY(), isDead ? 0u : p->GetHealth(),
+                            isDead ? "true" : "false",
+                            inCombat ? "true" : "false",
+                            grpId,
+                            inLfg ? "true" : "false",
+                            specTab,
+                            roleMask,
+                            lfgEligible ? "true" : "false",
+                            lockReason,
                             capRes.xpCapped ? "false" : "true",
                             capRes.capLevel,
                             CompanionOwnerXpCap::ResolutionStateName(capRes.state),
