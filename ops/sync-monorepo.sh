@@ -121,6 +121,7 @@ if [[ "$MODE" == "mirror-cpp" ]]; then
     while IFS= read -r rel; do
       [[ -n "$rel" ]] || continue
       case "$rel" in
+        src/*..*|*/../*|/*) echo "ERROR: inventory path escapes the tree: $rel" >&2; exit 1 ;;
         src/*) CPP_FILES+=("$rel") ;;
         *) echo "ERROR: inventory file outside src/ cannot be mirrored: $rel" >&2; exit 1 ;;
       esac
@@ -138,6 +139,7 @@ if [[ "$MODE" == "mirror-cpp" ]]; then
   for rel in "${CPP_FILES[@]}"; do
     src="$MPB_SRC/$rel"
     [[ -f "$src" ]] || { echo "ERROR: Missing required source file: $src" >&2; exit 1; }
+    [[ ! -L "$src" ]] || { echo "ERROR: refusing to mirror a symlink (would copy its target): $src" >&2; exit 1; }
     mkdir -p "$STAGE/mod-playerbots-companions/$(dirname "$rel")"
     cp "$src" "$STAGE/mod-playerbots-companions/$rel"
   done

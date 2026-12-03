@@ -92,7 +92,17 @@ Text is sanitised before it reaches SQL: quotes, backslash, braces, backtick, `;
 
 ## Integrity checks (Python, no trust in the producer)
 
-`validate_stream` blocks a verdict (`missing_telemetry`) when: no `run_start` or no `run_end`; unknown schema; unknown event type; duplicate or missing `seq`; rows from another scenario or attempt; any `_dropped_*` counter above zero; counter key cap reached; `_emitted` missing or different from the number of rows. It warns on a wipe with no group or instance id.
+`validate_stream` blocks a verdict (`missing_telemetry`) when: no `run_start` or no `run_end`; unknown schema; unknown event type; duplicate or missing `seq`; rows from another scenario or attempt; any `_dropped_*` counter above zero; `_accum_dropped` above zero (damage, healing and spell totals incomplete); counter key cap reached; `_emitted` missing or different from the number of rows; `_flushed_rows` different from `_emitted`; rows before `run_start` or after `run_end` (the attempt boundary is ambiguous). It warns on a wipe with no group or instance id, and when `_rate_limited` or `_deduped` is above zero (counts of non-milestone events such as pulls, deaths, stuck and navigation events are then lower bounds).
+
+`load_telemetry_lenient` reads an export without raising: unparseable lines and a cut-off last line are reported (`bad_lines`, `torn_tail`) so a truncated file is "incomplete", never a crash and never a smaller-but-complete run.
+
+## Lifecycle notes (adversarial audit)
+
+- `begin` writes `run_start` under the lock BEFORE the gate (`gActive`) opens, so it is always row 1. Before this fix a hook on a map thread could add a row ahead of it.
+- `end` pushes `run_end`, then closes the gate, then drains the combat accumulator once more, then writes the integrity counters and flushes. Before this fix the gate closed after the flush, so late rows could land after `run_end` and damage/healing deltas added between the final poll and the flush were lost silently. A hook that passed the gate check just before it closed can still push once after the final flush; that row is never written, `_emitted` stays consistent with the database, and the exporter flags any row it does find after `run_end`.
+- The flush is asynchronous (`CharacterDatabase.Execute`). An export made right after `end` can be short; `_emitted` then differs from the exported row count and the run is reported incomplete. Export again after the flush (`ops/crucible/run-deadmines.sh --collect` does this).
+- Disabled path: `UNITHOOK_ON_HEAL`, `PLAYERHOOK_ON_SPELL_CAST` and `PLAYERHOOK_ON_PLAYER_ENTER_COMBAT` are registered whether or not telemetry is on. Each call is a script dispatch plus one relaxed atomic load; `IsCompanion` (string lowercase + set lookup) runs only after the gate. A microbenchmark of that pattern measured about 2 ns per hook call on the audit sandbox (`g++ -O2`, not the worldserver). The real dispatch cost on the worldserver is NOT measured.
+- `IsCompanion` reads `_names`, which `CompanionBotMgr::LoadConfig` fills once before `_configLoaded` is set; no later writer exists in this tree, so the read from map threads is not a data race today.
 
 ## Gameplay metrics derived from telemetry
 
@@ -100,4 +110,4 @@ Text is sanitised before it reaches SQL: quotes, backslash, braces, backtick, `;
 
 ## Cost guard
 
-`compare` and `compare-captures` add a `guard` block. `block` = a cost metric got better while a gameplay metric got worse or the success rate fell. `inconclusive` = a cost metric got better but no gameplay metric had enough data (fewer than 3 runs per side counts as not enough). A cheaper bot that plays worse is not an optimisation. `compare-captures` exits `3` for inconclusive and `4` for block.
+`compare` and `compare-captures` add a `guard` block. `block` = a cost metric got better while a gameplay metric got worse, an underpowered gameplay metric already points past its predeclared margin, or the success rate fell. `inconclusive` = a cost metric got better but gameplay quality is not SHOWN non-inferior. "No detectable difference" is never read as "not worse": it is also what a small, noisy experiment shows for a candidate that is much worse. A gameplay metric is `non_inferior` only when the one-sided (1 - alpha) confidence bound of its degradation stays inside a margin declared BEFORE the runs (`compare_runs(..., margins={metric: {"abs": x} | {"rel": x}})`, equivalence-style one-sided test, needs 6 runs per side, `compare.noninferiority`). Without a margin the metric stays unproven. A cheaper bot that plays worse is not an optimisation. `compare-captures` exits `3` for inconclusive and `4` for block.

@@ -41,49 +41,54 @@
       "order": 6,
       "pr": 212,
       "ref": "claude/lucid-planck-kf860k-int-e-blackboard",
-      "head": "18527d0de922f5a86919f48a22e0f2a53ef09026"
+      "head": "90b008fb0bb82c9c594d9153ca3316a498db6321"
     },
     {
       "order": 7,
       "pr": 213,
       "ref": "claude/lucid-planck-kf860k-int-c-salvage",
-      "head": "0a4d50b4c4c1fa67e779ed5e330ca52dd5c02304"
+      "head": "381ec19bc9d3d99b2f50f004043db7362d94311d"
     },
     {
       "order": 8,
       "pr": 214,
       "ref": "claude/lucid-planck-kf860k-int-c-crucible",
-      "head": "e7f906e0b2b5e0ce6ba6f903a3f8e2be40cd3d59"
+      "head": "49df88c2d6c852a1e956769c3f52d6095b072412"
     },
     {
       "order": 9,
       "pr": 215,
       "ref": "claude/lucid-planck-kf860k-int-d-atlas",
-      "head": "ba8182ad8e1c609580e65062992fea8343fd856a"
+      "head": "a4563f97aa5e78c2fcb26b6304615c72288c5273"
     },
     {
       "order": 10,
       "pr": 216,
       "ref": "claude/lucid-planck-kf860k-int-a-native",
-      "head": "d5fc2ac5abe26f082d8092f5dc07d4bb486680e9"
+      "head": "2376f9ded09eeea4c2dac5b58fcb883f0ab68c5b"
     }
   ],
-  "integration_fixes": [],
+  "integration_fixes": [
+    {
+      "patch": "ops/integration/fixes/0001-atlas-slowlog-require-timestamp.patch",
+      "why": "Atlas parse_slowlog accepted un-timestamped Slow lines that stall_report.parse drops; new require_timestamp=True mode (used by Atlas steps) plus tests/test_integration_parser_parity.py"
+    }
+  ],
   "readiness": [
     {
       "pr": 207,
       "status": "Ready",
-      "note": "provenance/stand-in separation; python tests only"
+      "note": "python/provenance only; tests pass"
     },
     {
       "pr": 208,
       "status": "Ready",
-      "note": "header-only logic; inert in worldserver build"
+      "note": "header-only logic, not included by any server TU; g++ tests pass"
     },
     {
       "pr": 209,
       "status": "Ready",
-      "note": "python only"
+      "note": "python only; tests pass"
     },
     {
       "pr": 210,
@@ -93,52 +98,53 @@
     {
       "pr": 211,
       "status": "Needs-fix",
-      "note": "Acer recovery tooling: VAL-D review pending (pins.json says 72 overlay files, tree has 78)"
+      "note": "Acer recovery tooling: pins.json says 72 overlay files, tree has 79; MIRROR_STATE.json absent; completeness vs installed server unproven"
     },
     {
       "pr": 212,
       "status": "Blocked-on-Acer",
-      "note": "no native call site; shadow mode needs verified interfaces"
+      "note": "diff vs #208 is 24 intended blackboard files; shadow header not included by any TU; native call site needs verified interfaces"
     },
     {
       "pr": 213,
-      "status": "Needs-fix",
-      "note": "Crucible: VAL-A adversarial findings pending"
+      "status": "Blocked-on-Acer",
+      "note": "VAL-A fixes in; needs real Deadmines run on a staging realm; new .cpp needs cmake re-run on Acer"
     },
     {
       "pr": 214,
       "status": "Blocked-on-Acer",
-      "note": "native telemetry hooks need core hook availability check and a fresh cmake configure"
+      "note": "native telemetry hooks compile on the stand-in tree only; core hook availability on the real core unverified"
     },
     {
       "pr": 215,
-      "status": "Needs-fix",
-      "note": "Atlas: VAL-B fixes pushed after this merge (tip 2e5913b); rebuild with --tips"
+      "status": "Ready",
+      "note": "tip a4563f9 (CI green, fixes harness failure of 2e5913b); Atlas strict timestamp mode added by integration-fix 0001 (applies cleanly); exploratory evidence only until a native baseline exists"
     },
     {
       "pr": 216,
       "status": "Blocked-on-Acer",
-      "note": "pins are inferred; installed-server source unproven"
+      "note": "pins inferred; installed-server source unproven; stand-in build only"
     }
   ],
   "evidence": {
-    "python3.13_real_lua5.1": "605 tests OK, 12 skipped (all MySQL-gated)",
-    "python3.11": "605 tests OK, 12 skipped; CI CLI commands rc=0",
-    "mysql8.4": "12 tests OK (bash ops/test-mysql.sh)",
-    "native_logic_g++": "45 modules, 154 tests, 152 pass, 0 fail, 2 skipped (DB-gated); no worldserver started",
-    "native_build": "stand-in tree, NOT the installed server: 611/611 steps, 0 errors, 0 warnings, worldserver sha256 8c2709beb151e2b5...",
-    "gameplay": "NONE. No isolated or live gameplay evidence exists for any change."
+    "python3.13_real_lua5.1": "757 tests OK, 12 skipped (MySQL-gated), incl. parity fix",
+    "python3.11": "757 tests OK, 12 skipped; validate-roster and plan rc=0",
+    "mysql8.4": "12 tests OK",
+    "native_logic_g++": "182 tests, 180 passed, 0 failures, 2 skipped (DB-gated); no worldserver started",
+    "native_syntax": "stand-in tree, NOT the installed server: -fsyntax-only rc=0 for the 4 key overlay TUs at #215 a4563f9; no ninja run this round",
+    "native_full_build": "last full build was the earlier candidate (611/611, 0 errors); not repeated for these tips",
+    "gameplay": "NONE"
   },
   "known_incompatibilities": [
-    "new .cpp (CompanionTelemetry.cpp): Acer needs cmake re-run; C++ mirror direction is Acer->repo, copy by hand",
-    "Atlas slowlog.parse accepts un-timestamped [SlowTickBot] lines; stall_report.parse (used by Crucible) rejects them",
-    "ci.yml MySQL job omits test_character_sheet_and_controls.py and test_review_risks.py (pre-existing on master)",
-    "pins.json verified_overlay_files=72 but overlay has 78 files",
-    "MIRROR_STATE.json absent: mirror hash drift unverifiable",
-    "CompanionEquivalence.h, CompanionSchedPolicy.h, CompanionPartyBlackboardLogic.h are included by no server TU",
-    "core hooks PLAYERHOOK_ON_SPELL_CAST, PLAYERHOOK_ON_PLAYER_ENTER_COMBAT, UNITHOOK_ON_HEAL exist in the inferred core pin only"
+    "new .cpp CompanionTelemetry.cpp: Acer needs cmake re-run; mirror direction is Acer->repo, copy by hand",
+    "CI MySQL job omits test_character_sheet_and_controls.py and test_review_risks.py (pre-existing on master)",
+    "pins.json verified_overlay_files=72 but overlay has 79 files",
+    "MIRROR_STATE.json absent; mirror completeness vs installed server unproven",
+    "CompanionEquivalence.h, CompanionSchedPolicy.h, CompanionPartyBlackboardLogic.h, CompanionPartyBlackboardShadowLogic.h are included by no server TU",
+    "core hooks PLAYERHOOK_ON_SPELL_CAST, PLAYERHOOK_ON_PLAYER_ENTER_COMBAT, UNITHOOK_ON_HEAL verified only in the inferred core pin",
+    "Atlas/stall_report parser divergence still present in upstream #215 tips; fixed on candidate by integration-fix 0001 (default mode unchanged)"
   ],
   "result": {
-    "content_tree": "ee984798577679d99d5ba18b034bee77107516ca"
+    "content_tree": "e0b3e3b770a4a5d551a84ac130965f9e4854349b"
   }
 }

@@ -504,12 +504,19 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
             gScenario = a[1];
             gAttempt = attempt;
             gLastFlushMs = NowMs();
+            // run_start is pushed under the lock BEFORE the gate opens, so it is always row 1: a hook on a map thread
+            // cannot add a row ahead of it (the exporter treats rows before run_start as an ambiguous boundary).
+            CT::Event start;
+            start.type = CT::EventType::RunStart;
+            start.a = CT::SCHEMA_VERSION;
+            start.b = static_cast<int64>(CT::ImplementedMask());
+            start.detail = "schema1";
+            gBuffer.Push(std::move(start), NowMs());
         }
         gSnap.clear();
         gPos.clear();
         gPollAccumMs = 0;
         gActive.store(true, std::memory_order_relaxed);
-        Push(CT::EventType::RunStart, 0, 0, 0, 0, CT::SCHEMA_VERSION, static_cast<int64>(CT::ImplementedMask()), "schema1");
         handler->PSendSysMessage("Telemetry run started: {} attempt {}", a[1], attempt);
         LOG_INFO("playerbots", "[Companion] telemetry begin scenario={} attempt={}", a[1], attempt);
         return true;
@@ -529,6 +536,10 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
         }
         Push(CT::EventType::RunEnd, 0, 0, 0, 0, static_cast<int64>(st.emitted), static_cast<int64>(st.droppedRing + st.droppedRowCap),
              "end");
+        // Close the gate right after run_end: no hook adds rows or counter deltas from here on. Then drain the combat
+        // accumulator once more: deltas added between the final Poll() and now would otherwise be lost silently.
+        gActive.store(false, std::memory_order_relaxed);
+        DrainAccumulator();
         std::lock_guard<std::mutex> lock(gMutex);
         st = gBuffer.GetStats();
         // Integrity counters let the exporter prove that nothing was silently lost.
@@ -541,7 +552,6 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
         gCounters.Add(0, "_counter_overflow", static_cast<int64>(gCounters.Overflow()));
         gCounters.Add(0, "_flushed_rows", static_cast<int64>(st.flushed + gBuffer.Pending()));
         FlushLocked(true);
-        gActive.store(false, std::memory_order_relaxed);
         handler->PSendSysMessage("Telemetry run ended: emitted={} deduped={} rate_limited={} dropped={}", st.emitted,
                                  st.deduped, st.rateLimited, st.droppedRing + st.droppedRowCap);
         return true;

@@ -10,7 +10,7 @@
 | `hearthcore/crucible/logchannel.py` | Parses channels that already exist on master (Playerbots.log, Server.log, live_positions) |
 | `hearthcore/crucible/deadmines.py` | Ingest one capture folder, score stages, compare builds |
 | `hearthcore/crucible/deadmines_fixture.py` | SYNTHETIC capture writer (five variants) |
-| `ops/crucible/run-deadmines.sh` | `--procedure`, `--collect`, `--analyze`, `--compare`, `--synthetic` |
+| `ops/crucible/run-deadmines.sh` | `--procedure`, `--begin`, `--collect`, `--analyze`, `--compare`, `--synthetic` |
 | `ops/crucible/sample-live-positions.sh` | One `live_positions.json` snapshot per 3 s into a JSONL file |
 | `tests/test_crucible_deadmines.py` | 14 tests (logic only) |
 
@@ -21,11 +21,11 @@
 3. Five companions exist already: 1 tank, 1 healer, 3 damage, level 17–24 (`hearthcore/dungeons.py` `deadmines_n`). The script creates nothing.
 4. All five start alive outside the dungeon with no deserter or LFG cooldown aura.
 
-Run `ops/crucible/run-deadmines.sh --procedure` for the eight manual steps.
+Run `ops/crucible/run-deadmines.sh --procedure` for the manual steps. Every capture is evidence only under the identity contract: see `EXPERIMENT_IDENTITY.md`.
 
 ## Capture folder
 
-`telemetry.jsonl` and `capture.json` (from `--collect`), `Playerbots.log`, `Server.log`, `live_positions.jsonl`. `capture.json` may hold `roles` (`{"<guid>": "tank|healer|damage"}`) and `start_wall` / `end_wall` to cut the logs to the run. A missing file gives `None` for its metrics and a `no_evidence` verdict. It never gives zero.
+`telemetry.jsonl` and `capture.json` (from `--collect`), `Playerbots.log`, `Server.log`, `live_positions.jsonl`. `capture.json` carries the `identity` block (build, config hash, attempt, five participants, group, map, instance, UTC window, per-channel collection record with sha256). The logs are never copied whole: `--begin` records the byte offset, `--collect` reads only the bytes written since, keeps only the lines of the five declared characters / their group, map and instance inside the window, and records the source byte range and hashes. A missing channel gives `None` for its metrics and a `no_evidence` verdict. It never gives zero.
 
 ## Ten stages and evidence source
 
@@ -46,25 +46,30 @@ Run `ops/crucible/run-deadmines.sh --procedure` for the eight manual steps.
 
 Boss entries come from master's route (`CompanionCoopLifecycleLogic.h` `kDeadmines`): 644 Rhahk'Zor, 643 Sneed, 1763 Gilnid, 646 Mr. Smite, 647 Captain Greenskin, 639 Edwin VanCleef. Cookie and the Foe Reaper 5000 are not on that route. Their entries are **unverified** and unused.
 
-**Numeric thresholds stay `null`.** No Deadmines baseline exists. Run the baseline build at least 4 times and set thresholds from that data. Until then only the structural gates above decide a stage verdict. A stage with no gate reads `observed`.
+**Numeric thresholds stay `null`.** No Deadmines baseline exists. Run the baseline build at least 6 valid times and set thresholds from that data. Until then only the structural gates above decide a stage verdict. A stage with no gate reads `observed`.
 
 ## Outcome classes
 
 | `completion_state` | Crucible class | Meaning |
 |---|---|---|
-| `completed` | `success` | VanCleef killed (telemetry or the master log line) |
+| `completed` | `success` | FULL autonomous success: identity valid, VanCleef confirmed dead by the declared party in the declared instance, all six route bosses, group formed, all five entered and exited, loot grace logged, every participant selected an individual activity after leaving, no disband before the final boss, no GM or human help |
+| `final_boss_only` | `legitimate_gameplay_failure` (`aborted` if a GM or human helped) | VanCleef confirmed dead but the lifecycle is incomplete. Never success |
 | `partial` | `legitimate_gameplay_failure` | some bosses killed, no final kill |
 | `wiped` | `legitimate_gameplay_failure` | `party_wipe` or the wipe log line |
 | `stalled` | `legitimate_gameplay_failure` | telemetry present, no kill, no wipe |
-| `no_evidence` | `missing_telemetry` | no telemetry and no log |
+| `inconclusive` | `missing_telemetry`, `infrastructure_failure` (a channel failed) or `unsupported_environment` | incomplete, truncated or failed evidence |
+| `invalid_evidence` | `invalid_evidence` | identity missing or malformed, a file does not match its hash, clocks disagree, rows of another party / attempt / instance |
+| `no_evidence` | `missing_telemetry` | nothing in the folder |
+
+`final_boss_completion` and `full_autonomous_success` are separate fields of the analysis. A log line alone never confirms a completion.
 
 ## Baseline versus candidate
 
 ```bash
-bash ops/crucible/run-deadmines.sh --compare runs/base1 runs/base2 runs/base3 runs/base4 -- runs/cand1 runs/cand2 runs/cand3 runs/cand4
+bash ops/crucible/run-deadmines.sh --compare runs/base1 runs/base2 runs/base3 runs/base4 runs/base5 runs/base6 -- runs/cand1 runs/cand2 runs/cand3 runs/cand4 runs/cand5 runs/cand6
 ```
 
-Exit `0` ok or warn, `3` inconclusive, `4` block. The guard is `hearthcore.crucible.compare.tradeoff_guard` from #182. A cost metric that improves while a gameplay metric gets worse blocks. A cost gain with no measurable gameplay metric is inconclusive. **Fewer than 4 runs per side is always inconclusive**: an exact permutation test cannot reach p < 0.05 with 3 runs per side (smallest p = 0.1). Cost metrics never prove quality.
+Exit `0` ok or warn, `3` inconclusive, `4` block, `5` invalid input (duplicate attempt ids, the same telemetry file twice, mixed builds or configurations, an invalid run). The guard is `hearthcore.crucible.compare.tradeoff_guard`. Gameplay metrics need a PREDECLARED margin (`comparison.margins` in `stages.json`, fixed before any run) and an equivalence-style one-sided non-inferiority test: `non_inferior` only when the (1 - alpha) confidence bound of the degradation stays inside the margin. **"Not significantly different" is never read as "not worse."** Fewer than 6 valid runs per side is inconclusive: with 4 runs a candidate much worse than the baseline still shows no significant difference. A metric with missing evidence in some runs is inconclusive (dropping those runs would bias the result). `completion_time_sec` counts only runs with full autonomous success: skipping required activities makes a run faster, not better. A cost gain that is not shown non-inferior on every gameplay metric is inconclusive; an underpowered gameplay metric that already points past its margin blocks a cost gain. Any synthetic input makes the whole comparison synthetic and it never counts as evidence. Cost metrics never prove quality. The margins are PROVISIONAL, predeclared by the audit, and still need the owner's review.
 
 ## Prove the pipeline (SYNTHETIC)
 
@@ -80,5 +85,8 @@ Variants: `completed`, `wiped`, `partial`, `cheap` (cheaper ticks, same play), `
 - `damage_taken` on the tank is a proxy for threat, not a threat table.
 - `spell_casts` counts cast starts. It cannot show failure.
 - `healing_done` is effective healing. Overheal is not visible.
-- Logs are windowed only if `capture.json` has `start_wall` / `end_wall`; otherwise the whole file counts.
+- `Server.log` "Update time diff" lines are not per-bot: other load on the realm during the window is in them. Keep the realm otherwise idle.
+- Loot handling is evidenced by the "starting loot grace" log line (it shows loot handling STARTED, not that items were looted).
+- A run that never enters the dungeon cannot be a valid capture (no group or instance to scope to). Count all attempts yourself; survivorship is on the operator.
+- The sandbox has no staging realm: the capture tooling is tested on synthetic files only.
 - The native hooks are syntax-checked against a gap-filled tree. No native build, link or run happened.

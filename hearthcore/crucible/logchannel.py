@@ -55,7 +55,8 @@ def parse_playerbots_log(lines: Iterable[str]) -> list[dict[str, Any]]:
             fields = {k: v for k, v in _KV.findall(rest)}
             bot = hit.group(1) if hit.lastindex and kind not in {"boss_kill", "opp_final", "wipe"} else None
             if kind == "boss_kill":
-                fields.update(group=hit.group(1), boss=hit.group(2), entry=hit.group(3), map=hit.group(4))
+                fields.update(group=hit.group(1), boss=hit.group(2), entry=hit.group(3), map=hit.group(4),
+                              loot_grace="1" if "starting loot grace" in rest else "0")
             elif kind == "wipe":
                 fields.update(instance=hit.group(1), last_death=hit.group(2))
             elif kind == "opp_final":
@@ -81,6 +82,31 @@ def parse_tick_diffs(lines: Iterable[str]) -> list[int]:
     return [int(m[1]) for m in (_DIFF.search(x) for x in lines) if m]
 
 
+def parse_tick_diffs_timed(lines: Iterable[str]) -> tuple[list[tuple[dt.datetime, int]], int]:
+    """Server.log ``Update time diff`` samples WITH their (naive, log-clock) time, plus the count of samples that carry no
+    parseable time. A sample without a time cannot be placed in a run window and is never used."""
+    out: list[tuple[dt.datetime, int]] = []
+    untimed = 0
+    for line in lines:
+        d = _DIFF.search(line)
+        if not d:
+            continue
+        m = _LINE.match(line.rstrip("\n"))
+        if not m:
+            untimed += 1
+            continue
+        try:
+            out.append((dt.datetime.fromisoformat(m[1]), int(d[1])))
+        except ValueError:
+            untimed += 1
+    return out, untimed
+
+
+def log_time_to_utc(naive: dt.datetime, utc_offset_minutes: int) -> dt.datetime:
+    """A log line's naive local time -> an aware time, using the capture's declared log clock offset."""
+    return naive.replace(tzinfo=dt.timezone(dt.timedelta(minutes=utc_offset_minutes)))
+
+
 def percentile(values: list[float], share: float) -> float | None:
     if not values:
         return None
@@ -103,6 +129,26 @@ def parse_live_positions(path: Path) -> list[dict[str, Any]]:
         if isinstance(obj, dict) and isinstance(obj.get("units"), list):
             snaps.append(obj)
     return snaps
+
+
+def parse_live_positions_ex(path: Path) -> tuple[list[dict[str, Any]], int]:
+    """(snapshots, bad_lines). A line that is not a JSON snapshot counts as bad: a truncated file must be visible."""
+    if not path.is_file():
+        return [], 0
+    snaps, bad = [], 0
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("units"), list):
+            snaps.append(obj)
+        else:
+            bad += 1
+    return snaps, bad
 
 
 def read_lines(path: Path) -> list[str]:

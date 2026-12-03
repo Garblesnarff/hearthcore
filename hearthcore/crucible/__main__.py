@@ -84,6 +84,20 @@ def main(argv: list[str] | None = None) -> int:
     dc = sub.add_parser("deadmines-compare", help="baseline vs candidate Deadmines captures with the cost-versus-gameplay guard")
     dc.add_argument("--baseline", nargs="+", required=True)
     dc.add_argument("--candidate", nargs="+", required=True)
+    db = sub.add_parser("deadmines-begin", help="record the run start boundary and log offsets (before `.companion telemetry begin`)")
+    db.add_argument("--out", required=True)
+    db.add_argument("--playerbots-log", required=True)
+    db.add_argument("--server-log", required=True)
+    df = sub.add_parser("deadmines-finalize", help="write the bounded, filtered channels and the identity block")
+    df.add_argument("--out", required=True)
+    df.add_argument("--participants", required=True, help="JSON file: [{guid, role, name}] for the five declared characters")
+    df.add_argument("--build-revision", required=True)
+    df.add_argument("--config-file", action="append", default=[], help="config files whose sha256 forms the configuration hash")
+    df.add_argument("--log-utc-offset-minutes", type=int, required=True)
+    df.add_argument("--positions", help="sampler output (live_positions.jsonl)")
+    df.add_argument("--max-log-bytes", type=int, default=64 * 1024 * 1024)
+    dk = sub.add_parser("deadmines-flush-check", help="exit 0 only if the exported telemetry matches the producer's own row count")
+    dk.add_argument("capture")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
     a = ap.parse_args(argv)
@@ -172,11 +186,36 @@ def main(argv: list[str] | None = None) -> int:
             out = compare_analyses([analyze_capture(x) for x in a.baseline], [analyze_capture(x) for x in a.candidate])
             _print(out)
             return out["guard_exit"]
+        if a.cmd == "deadmines-begin":
+            from .capture import begin
+            _print(begin(a.out, playerbots_log=a.playerbots_log, server_log=a.server_log))
+            return 0
+        if a.cmd == "deadmines-finalize":
+            import hashlib
+            from .capture import CaptureError, env_flag, finalize
+            if not a.config_file:
+                raise CaptureError("pass at least one --config-file: the configuration hash must cover the config that ran")
+            h = hashlib.sha256()
+            for f in sorted(a.config_file):
+                h.update(hashlib.sha256(Path(f).read_bytes()).hexdigest().encode())
+            ident = finalize(a.out, participants=json.loads(Path(a.participants).read_text()), build_revision=a.build_revision,
+                             config_hash=h.hexdigest(), gm_intervention=env_flag("HEARTHCORE_GM_INTERVENTION"),
+                             human_intervention=env_flag("HEARTHCORE_HUMAN_INTERVENTION"),
+                             log_utc_offset_minutes=a.log_utc_offset_minutes, positions_src=a.positions,
+                             max_log_bytes=a.max_log_bytes)
+            _print({"identity": {k: v for k, v in ident.items() if k != "participants"},
+                    "channels": {k: v["status"] for k, v in ident["channels"].items()}})
+            return 0
+        if a.cmd == "deadmines-flush-check":
+            from .capture import flush_complete
+            ok, why = flush_complete(a.capture)
+            _print({"complete": ok, "reason": why})
+            return 0 if ok else 7
         if a.cmd == "bundle-validate":
             errs = validate_bundle(a.path)
             _print({"ok": not errs, "errors": errs})
             return 1 if errs else 0
-    except (SpecError, ValueError, OSError) as exc:
+    except (SpecError, ValueError, OSError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 1
