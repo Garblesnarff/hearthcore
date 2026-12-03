@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Callable, List, Optional
 
-from .quality import EVENT_TYPES
+from .quality import EVENT_TYPES, EVENTS_HEADER
 
 
 def events_sql(since_epoch: int, until_epoch: int) -> str:
@@ -23,4 +23,6 @@ def events_tsv(since_epoch: int, until_epoch: int, run_sql: Optional[Callable[..
         from hearthcore.bridge import run_sql as _run   # lazy: keep the pure tools importable without the bridge
         run_sql = _run
     rows = run_sql(events_sql(since_epoch, until_epoch), expected_cols=2)
-    return "event_type\tcount\n" + "".join(f"{r[0]}\t{int(r[1])}\n" for r in rows)
+    body = "".join(f"{r[0]}\t{int(r[1])}\n" for r in rows)
+    # The end marker lets the analysis tell "no events in the window" from a truncated or failed collection.
+    return f"{EVENTS_HEADER}\n{body}# atlas-events-end rows={len(rows)}\n"

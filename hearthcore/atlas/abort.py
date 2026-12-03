@@ -6,7 +6,8 @@ for a 7.2 GiB, 4-core host that also runs the WoW client (docs/SERVER_STATE.md).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, List
+import os
+from typing import Iterable, List, Optional
 
 from .hostsample import parse_host_csv
 from .ticklog import parse_ticklog
@@ -45,3 +46,22 @@ def check_abort(host_lines: Iterable[str], tick_lines: Iterable[str], t: AbortTh
         if last.last_ms > t.max_last_tick_ms:
             reasons.append(f"latest tick diff {last.last_ms} ms > {t.max_last_tick_ms:.0f} ms")
     return reasons
+
+
+def read_log_window(path: str, offset: int = 0, inode: Optional[int] = None) -> List[str]:
+    """Server-log lines written SINCE the window started (byte offset). Older history is never returned.
+
+    Raises ValueError (fail closed) when the log was rotated (different inode) or truncated (smaller than the
+    start offset): the measurement window is no longer valid.
+    """
+    if offset < 0:
+        raise ValueError("log offset must be >= 0")
+    st = os.stat(path)
+    if inode is not None and st.st_ino != inode:
+        raise ValueError("server log was rotated during the window (inode changed)")
+    if st.st_size < offset:
+        raise ValueError("server log was truncated during the window (smaller than the start offset)")
+    with open(path, "rb") as fh:
+        fh.seek(offset)
+        data = fh.read(st.st_size - offset)
+    return data.decode("utf-8", errors="replace").splitlines(keepends=True)

@@ -6,7 +6,7 @@
   runs     --experiment exp.json [--json]   per-run metrics and marginal cost per additional bot
   compare  --experiment exp.json [--margin 0.10] [--json]   baseline vs candidate with the quality guard
   quality  --events events.tsv --log Server.log --bots N --wall-s S   gameplay counters per bot-hour
-  abort-check --host host.csv --log Server.log   exit 3 when an Acer abort threshold is crossed (read-only)
+  abort-check --host host.csv --log Server.log [--log-offset N --log-inode I]   exit 3 when an Acer abort threshold is crossed (read-only)
   events-tsv --since EPOCH --until EPOCH   read-only SELECT of companion_events counts (uses HEARTHCORE_DB_* like bridge)
 """
 from __future__ import annotations
@@ -17,11 +17,11 @@ import sys
 from dataclasses import asdict
 
 from . import quality as Q
-from .abort import check_abort
-from .compare import compare_all, markdown
+from .abort import check_abort, read_log_window
+from .compare import Plan, compare_all, markdown
 from .pmon import parse_pmon
 from .slowlog import parse_slowlog, summarize
-from .steps import load_experiment, to_json
+from .steps import load_experiment_full, to_json
 from .ticklog import parse_ticklog
 
 
@@ -53,6 +53,13 @@ def main(argv=None) -> int:
     ab = sub.add_parser("abort-check")
     ab.add_argument("--host", required=True)
     ab.add_argument("--log", required=True)
+    ab.add_argument("--log-offset", type=int, default=0, help="read only log bytes written after this offset")
+    ab.add_argument("--log-inode", type=int, default=None, help="fail closed if the log inode changed")
+    ps = sub.add_parser("presence-sample")
+    ps.add_argument("--json", required=True)
+    ps.add_argument("--out", required=True)
+    ps.add_argument("--interval", type=float, default=3.0)
+    ps.add_argument("--duration", type=float, required=True)
     ev = sub.add_parser("events-tsv")
     ev.add_argument("--since", type=int, required=True)
     ev.add_argument("--until", type=int, required=True)
@@ -76,19 +83,24 @@ def main(argv=None) -> int:
             if not rows:
                 print("No PerfMonitor rows found. Enable AiPlayerbot.PerfMonEnabled = 1 and run `.playerbots pmon`.")
         elif a.cmd == "runs":
-            runs = load_experiment(a.experiment)
+            runs, _plan, _sha = load_experiment_full(a.experiment)
             print(to_json(runs))
         elif a.cmd == "compare":
-            res = compare_all(load_experiment(a.experiment), a.margin)
+            runs, plan_d, declared = load_experiment_full(a.experiment)
+            plan = Plan.from_dict(plan_d) if plan_d is not None else None
+            res = compare_all(runs, a.margin, plan, declared)
             print(json.dumps(res, indent=2, sort_keys=True) if a.json else markdown(res))
         elif a.cmd == "quality":
-            ev = Q.parse_events_tsv(_read(a.events))
+            ev = Q.parse_events_tsv(_read(a.events), strict=True)
             print(json.dumps(Q.quality_metrics(ev, Q.count_stuck(_read(a.log)), a.bots, a.wall_s), indent=2))
         elif a.cmd == "events-tsv":
             from .events_sql import events_tsv
             print(events_tsv(a.since, a.until), end="")
+        elif a.cmd == "presence-sample":
+            from .presence import sample_to_file
+            sample_to_file(a.json, a.out, a.interval, a.duration)
         else:
-            reasons = check_abort(_read(a.host), _read(a.log))
+            reasons = check_abort(_read(a.host), read_log_window(a.log, a.log_offset, a.log_inode))
             if reasons:
                 print("ABORT: " + "; ".join(reasons))
                 return 3

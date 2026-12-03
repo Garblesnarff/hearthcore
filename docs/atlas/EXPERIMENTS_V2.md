@@ -49,3 +49,11 @@ Order is fixed: (1) this instrumentation, (2) equivalence proof (`EQUIVALENCE.md
 
 ## Evidence labels for results
 Output of these steps is **NATIVE-MEASUREMENT** of the Acer or staging only. Capacity claims need quality data from the same arm. Fixtures and unit tests are not substitutes.
+
+## Hardening after adversarial review (#215)
+
+- Run each repeat with `ops/atlas/run-window.sh`. It refuses to reuse a label, checks the process name, and writes `atlas-window/2` metadata.
+- Set `ATLAS_LIVE_POSITIONS=<path to live_positions.json>` to record presence. Bot-hours are then measured, not nominal.
+- Events files need the header `event_type<TAB>count` and the trailer `# atlas-events-end rows=N`. `events-tsv` writes both.
+- ADOPTION_GRADE needs: a predeclared plan, matching `plan_sha256`, at least 3 repeats per arm, measured bot-hours, matching workload/config/build ids, and conclusive non-inferiority on every guard.
+- See `docs/validation/ATLAS_FINDINGS.md`.
