@@ -186,13 +186,29 @@ def validate_stream(rows: list[dict[str, Any]], counters: dict[tuple[int, str], 
             break
     if attempt_id is not None and any(_i(r.get("attempt_id")) != attempt_id for r in ordered):
         rep.problems.append("rows from more than one attempt")
+    # Boundaries: run_start must be the first row and run_end the last. A row outside them belongs to no run (a producer
+    # race at begin/end) and the stream cannot say where the attempt starts or stops.
+    if len(starts) == 1 and ordered[0] is not starts[0]:
+        rep.problems.append("rows precede run_start: the attempt start boundary is ambiguous")
+    if ends and ordered[-1] is not ends[-1]:
+        rep.problems.append("rows follow run_end: the attempt end boundary is ambiguous")
     dropped = sum(v for (g, k), v in counters.items() if g == 0 and k in ("_dropped_ring", "_dropped_rowcap"))
     rep.dropped = dropped
     if dropped:
         rep.problems.append(f"{dropped} event(s) were dropped by the producer (ring full or row cap)")
     if counters.get((0, "_counter_overflow"), 0):
         rep.problems.append("counter key cap reached: aggregate counters are incomplete")
+    if counters.get((0, "_accum_dropped"), 0):
+        rep.problems.append(f"{counters[(0, '_accum_dropped')]} combat accumulator row(s) were dropped: "
+                            "damage/healing/spell totals are incomplete")
+    for key, what in (("_rate_limited", "rate-limited"), ("_deduped", "deduplicated")):
+        if counters.get((0, key), 0):
+            rep.warnings.append(f"{counters[(0, key)]} non-milestone event(s) were {what} by the producer: counts of pulls, "
+                                "deaths, stuck, navigation and activity events are lower bounds")
     emitted = counters.get((0, "_emitted"))
+    flushed = counters.get((0, "_flushed_rows"))
+    if emitted is not None and flushed is not None and flushed != emitted:
+        rep.problems.append(f"producer emitted {emitted} rows but only {flushed} were flushed to the database")
     if emitted is None:
         rep.problems.append("integrity counter _emitted missing (run was not closed with 'telemetry end')")
     elif emitted != len(ordered):
@@ -283,6 +299,31 @@ def load_capture(directory: str | Path) -> dict[str, Any]:
     meta = json.loads((d / "capture.json").read_text(encoding="utf-8")) if (d / "capture.json").is_file() else {}
     art = json.loads((d / "benchmark.json").read_text(encoding="utf-8")) if (d / "benchmark.json").is_file() else None
     return {"rows": rows, "counters": counters, "meta": meta, "benchmark": art}
+
+
+def load_telemetry_lenient(path: str | Path) -> dict[str, Any]:
+    """Read ``telemetry.jsonl`` without ever raising on bad content.
+
+    Returns rows, counters and ``bad_lines`` (lines that are not a JSON object). A file that does not end with a newline
+    has a cut-off last line: ``torn_tail`` is True. Both mean the capture is incomplete."""
+    rows: list[dict[str, Any]] = []
+    counters: list[dict[str, Any]] = []
+    bad = 0
+    raw = Path(path).read_bytes().decode("utf-8", errors="replace")
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        if not isinstance(obj, dict):
+            bad += 1
+            continue
+        kind = obj.pop("kind", "event")
+        (counters if kind == "counter" else rows).append(obj)
+    return {"rows": rows, "counters": counters, "bad_lines": bad, "torn_tail": bool(raw) and not raw.endswith("\n")}
 
 
 def fetch_telemetry(scenario_id: str, attempt_id: int, sql_exec: Callable[[str], list[list[str]]]) -> dict[str, Any]:

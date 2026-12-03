@@ -297,10 +297,26 @@ class GuardTests(unittest.TestCase):
                                      {"metric": "deaths", "point": None, "kind": "gameplay", "verdict": "insufficient_data"}]))
         self.assertEqual(g["status"], "inconclusive")
 
-    def test_ok_when_gameplay_measured_and_not_worse(self):
+    def test_ok_when_gameplay_shown_non_inferior(self):
+        # CHANGED (adversarial audit, defect "non-significance read as non-inferiority"): this test used to feed the verdict
+        # "no_detectable_difference" and expect "ok". Failing to detect a difference is also what a small noisy experiment
+        # shows for a candidate that is much worse, so it cannot clear a cost win. "ok" needs a non-inferiority proof
+        # against a predeclared margin (verdict "non_inferior", see compare.noninferiority).
+        g = tradeoff_guard(self.res([{"metric": "tick_p99_ms", "point": None, "kind": "cost", "verdict": "candidate_better"},
+                                     {"metric": "deaths", "point": None, "kind": "gameplay", "verdict": "non_inferior"}]))
+        self.assertEqual(g["status"], "ok")
+
+    def test_no_detectable_difference_never_clears_a_cost_win(self):
         g = tradeoff_guard(self.res([{"metric": "tick_p99_ms", "point": None, "kind": "cost", "verdict": "candidate_better"},
                                      {"metric": "deaths", "point": None, "kind": "gameplay", "verdict": "no_detectable_difference"}]))
-        self.assertEqual(g["status"], "ok")
+        self.assertEqual(g["status"], "inconclusive")
+        self.assertIn("NOT shown non-inferior", g["findings"][0])
+
+    def test_underpowered_degradation_beyond_margin_blocks_a_cost_win(self):
+        g = tradeoff_guard(self.res([{"metric": "tick_p99_ms", "point": None, "kind": "cost", "verdict": "candidate_better"},
+                                     {"metric": "deaths", "point": None, "kind": "gameplay", "verdict": "insufficient_data",
+                                      "observed_degradation_beyond_margin": True}]))
+        self.assertEqual(g["status"], "block")
 
     def test_warn_on_gameplay_loss_alone(self):
         g = tradeoff_guard(self.res([{"metric": "deaths", "point": None, "kind": "gameplay", "verdict": "candidate_worse"}]))
