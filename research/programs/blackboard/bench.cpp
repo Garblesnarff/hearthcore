@@ -121,31 +121,28 @@ struct Fnv
     void d(double v) { std::uint64_t b; std::memcpy(&b, &v, 8); u(b); }
 };
 
+// Hashes EVERY element of every output array (also entries beyond the count) and every scalar except the telemetry
+// counters (stats) and epoch. A candidate that leaves stale data in the unused tail therefore changes the checksum.
 void Hash(Fnv& f, Snapshot const& s)
 {
-    f.u(s.valid); f.u(s.truncated);
-    f.u(s.killCount); for (std::size_t i = 0; i < s.killCount; ++i) f.u(s.killOrder[i]);
+    f.u(s.contractVersion); f.u(s.valid); f.u(s.truncated); f.u(s.builtMs); f.u(s.maxAgeMs); f.u(s.groupId);
+    f.u(s.instanceId); f.u(s.rosterHash);
+    f.u(s.killCount); for (auto v : s.killOrder) f.u(v);
     f.u(s.primaryTarget);
-    f.u(s.noDamageCount); for (std::size_t i = 0; i < s.noDamageCount; ++i) f.u(s.noDamage[i]);
+    f.u(s.noDamageCount); for (auto v : s.noDamage) f.u(v);
     f.u(s.interruptCount);
-    for (std::size_t i = 0; i < s.interruptCount; ++i)
-    { f.u(s.interrupts[i].enemyId); f.u(s.interrupts[i].spellId); f.u(s.interrupts[i].primaryId); f.u(s.interrupts[i].backupId); f.u(s.interrupts[i].deadlineMs); }
+    for (auto const& x : s.interrupts) { f.u(x.enemyId); f.u(x.spellId); f.u(x.primaryId); f.u(x.backupId); f.u(x.deadlineMs); }
     f.u(s.threatAlertCount);
-    for (std::size_t i = 0; i < s.threatAlertCount; ++i)
-    { f.u(s.threatAlerts[i].enemyId); f.u(s.threatAlerts[i].holderId); f.u(s.threatAlerts[i].ratioPermille); f.u(s.threatAlerts[i].action); }
+    for (auto const& x : s.threatAlerts) { f.u(x.enemyId); f.u(x.holderId); f.u(x.ratioPermille); f.u(x.action); }
     f.u(s.triageCount);
-    for (std::size_t i = 0; i < s.triageCount; ++i)
-    { f.u(s.triage[i].memberId); f.u(static_cast<std::uint64_t>(s.triage[i].urgency)); f.u(s.triage[i].critical); }
-    f.u(s.healCount); for (std::size_t i = 0; i < s.healCount; ++i) { f.u(s.heals[i].healerId); f.u(s.heals[i].targetId); }
+    for (auto const& x : s.triage) { f.u(x.memberId); f.u(static_cast<std::uint64_t>(x.urgency)); f.u(x.critical); }
+    f.u(s.healCount); for (auto const& x : s.heals) { f.u(x.healerId); f.u(x.targetId); }
     f.u(s.tankHealerId); f.u(s.healersLowMana);
-    f.u(s.ccCount); for (std::size_t i = 0; i < s.ccCount; ++i) { f.u(s.cc[i].enemyId); f.u(s.cc[i].casterId); }
-    f.u(s.activeHazards);
-    f.u(s.hazardStateCount);
-    for (std::size_t i = 0; i < s.hazardStateCount; ++i)
-    { f.u(s.hazardState[i].memberId); f.u(s.hazardState[i].inHazard); f.u(s.hazardState[i].safeFound); f.d(s.hazardState[i].safeX); f.d(s.hazardState[i].safeY); }
+    f.u(s.ccCount); for (auto const& x : s.cc) { f.u(x.enemyId); f.u(x.casterId); }
+    f.u(s.hazardStateCount); f.u(s.activeHazards);
+    for (auto const& x : s.hazardState) { f.u(x.memberId); f.u(x.inHazard); f.u(x.safeFound); f.d(x.safeX); f.d(x.safeY); }
     f.u(s.directiveCount);
-    for (std::size_t i = 0; i < s.directiveCount; ++i)
-    { f.u(static_cast<unsigned>(s.directives[i].type)); f.u(s.directives[i].subjectId); f.u(s.directives[i].targetId); f.d(s.directives[i].x); f.d(s.directives[i].y); f.u(s.directives[i].untilMs); }
+    for (auto const& x : s.directives) { f.u(static_cast<unsigned>(x.type)); f.u(x.subjectId); f.u(x.targetId); f.d(x.x); f.d(x.y); f.u(x.untilMs); }
     f.u(s.stopDamageAll); f.u(s.stopDamageUntilMs);
 }
 }  // namespace
@@ -180,8 +177,16 @@ int main(int argc, char** argv)
         for (std::size_t i = 0; i < iters; ++i) one(i);
         auto t1 = std::chrono::steady_clock::now();
         ns.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count() / static_cast<double>(iters));
-        if (b == 0)   // checksum pass (untimed): hash every result of the first batch sequence
-            for (std::size_t i = 0; i < std::min<std::size_t>(iters, 4096); ++i) { *obs = *pool[i % P]; obs->nowMs += static_cast<std::uint32_t>((i / P) % 64); Build(*obs, *snap); Hash(f, *snap); }
+        if (b == 0)   // checksum pass (untimed): hash every result of the first batch sequence.
+            // The output object is filled with garbage before every call: Build() must fully define its output.
+            for (std::size_t i = 0; i < std::min<std::size_t>(iters, 4096); ++i)
+            {
+                std::memset(static_cast<void*>(snap.get()), 0xAB, sizeof(Snapshot));
+                *obs = *pool[i % P];
+                obs->nowMs += static_cast<std::uint32_t>((i / P) % 64);
+                Build(*obs, *snap);
+                Hash(f, *snap);
+            }
     }
     std::sort(ns.begin(), ns.end());
     std::printf("NS %.2f CHK %016llx SINK %llu\n", ns[4], static_cast<unsigned long long>(f.h), static_cast<unsigned long long>(sink));

@@ -35,6 +35,6 @@
   ],
   "holdout": {"count": 4, "iters_numerator": 200000, "equivalence_cases_per_size": 400},
   "equivalence": {"seed": 20260101, "sizes": [5, 10, 25, 40], "cases_per_size": 400, "meta_seed": 1, "nonfinite_seed": 5},
-  "gate": {"min_gain": 0.03, "blocks": 10, "alpha": 0.05, "regress_tol": 0.03, "noise_cap": 0.10, "bootstrap_iters": 4000, "min_mutants_applied": 10},
+  "gate": {"min_gain": 0.03, "blocks": 14, "alpha": 0.05, "regress_tol": 0.03, "noise_cap": 0.10, "bootstrap_iters": 4000, "min_mutants_applied": 10},
   "budgets": {"max_experiments": 30, "wall_clock_s": 7200, "per_experiment_timeout_s": 600, "cpu_core": 3, "nice": 10, "bench_timeout_s": 30, "compile_timeout_s": 90}
 }

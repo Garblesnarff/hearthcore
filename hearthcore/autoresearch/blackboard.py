@@ -192,8 +192,25 @@ class BlackboardBackend:
         if kind == "dev":
             eq = self.program.raw["equivalence"]
             res["meta_mismatch"] = int(O.meta_mismatches(cand.driver, sets["main"], random.Random(eq["meta_seed"])))
-        res["ok"] = res["mismatch"] == 0 and res["invariant_violations"] == 0 and res["meta_mismatch"] == 0
+        wl = self.program.dev_workloads if kind == "dev" else holdout_workloads(self.program, salt)
+        res["checksum_mismatch"] = self.checksum_gate(base, cand, wl)
+        if res["checksum_mismatch"] and res["first_failure"] is None:
+            res["first_failure"] = f"bench checksum (full output incl. unused tails, dirty output object) differs on {len(res['checksum_mismatch'])} workload(s)"
+        res["ok"] = (res["mismatch"] == 0 and res["invariant_violations"] == 0 and res["meta_mismatch"] == 0
+                     and not res["checksum_mismatch"])
         return res
+
+    def checksum_gate(self, base: Built, cand: Built, workloads: List[Dict[str, Any]]) -> List[str]:
+        """Quick bench run (300 Builds, dirty output object) per workload: checksums must equal the baseline's."""
+        bud, cwd = self.program.budgets, self.scratch / "run"
+        cwd.mkdir(parents=True, exist_ok=True)
+        bad = []
+        for w in workloads:
+            ww = dict(w, iters=300)
+            args = (int(bud["cpu_core"]), int(bud["nice"]), float(bud["bench_timeout_s"]), cwd)
+            if measure.run_bench(base.bench, ww, *args)[1] != measure.run_bench(cand.bench, ww, *args)[1]:
+                bad.append(w["id"])
+        return bad
 
     # ---- mutation guard ----------------------------------------------------------------------------------------
     def _detect(self, exe: Path) -> Optional[str]:

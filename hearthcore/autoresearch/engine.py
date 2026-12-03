@@ -319,7 +319,7 @@ class Engine:
                 return
             raise
         heq = be.equivalence(b0, cand, "holdout", salt)
-        rec["holdout_equivalence"] = {k: heq[k] for k in ("cases", "mismatch", "invariant_violations", "ok")}
+        rec["holdout_equivalence"] = {k: heq[k] for k in ("cases", "mismatch", "invariant_violations", "checksum_mismatch", "ok")}
         if not heq["ok"]:
             rec.update(outcome="INVALID_EQUIVALENCE", reason="holdout differential found a behaviour change")
             return
