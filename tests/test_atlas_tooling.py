@@ -65,7 +65,7 @@ def make_run(arm, repeat, bots, cores, quests, deaths=1.0, stuck=2.0, p99=120, s
     qual = {"quests_per_bot_hour": jitter(quests), "level_ups_per_bot_hour": jitter(0.5),
             "crafts_per_bot_hour": jitter(1.0), "work_order_events_per_bot_hour": jitter(0.3),
             "skill_ups_per_bot_hour": jitter(2.0), "deaths_per_bot_hour": jitter(deaths),
-            "stuck_per_bot_hour": jitter(stuck)}
+            "stuck_per_bot_hour": jitter(stuck), "boss_kills_per_bot_hour": jitter(0.2)}
     return ST.analyse_run(arm, bots, repeat, host, ticks, None, qual)
 
 
@@ -251,8 +251,9 @@ class CliEndToEnd(unittest.TestCase):
                     Path(d, f"{stem}.csv").write_text("\n".join(host_csv(cores=cores * (1 + rng.uniform(-.02, .02)))))
                     Path(d, f"{stem}.log").write_text("\n".join(tick_lines() + TICK_LINES.splitlines()))
                     q = int(quests * (1 + rng.uniform(-.02, .02)))
-                    Path(d, f"{stem}.tsv").write_text(f"quest_done\t{q}\nlevel_up\t10\ncraft_done\t20\nwork_order\t6\n"
-                                                      f"skill_up\t40\ndeath\t20\n")
+                    Path(d, f"{stem}.tsv").write_text(f"event_type\tcount\nquest_done\t{q}\nlevel_up\t10\ncraft_done\t20\nwork_order\t6\n"
+                                                      f"skill_up\t40\ndeath\t20\nboss_kill\t3\n"
+                                                      f"# atlas-events-end rows=7\n")
                     spec["runs"].append({"arm": arm, "bots": 50, "repeat": rep, "host_csv": f"{stem}.csv",
                                          "ticklog": f"{stem}.log", "slowlog": f"{stem}.log",
                                          "events_tsv": f"{stem}.tsv"})
