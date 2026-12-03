@@ -43,7 +43,8 @@ void OnLifeEvent(uint32 lowGuid, std::string const& type, std::string const& sum
 // Map-thread hooks for combat totals (lock-free accumulation, drained into counters at the poll interval).
 void OnDamage(Unit* attacker, Unit* victim, uint32 damage);   // UnitScript::OnDamage; already hooked by Playerbots.cpp
 void OnHeal(Unit* healer, Unit* receiver, uint32 gain);       // UnitScript::OnHeal; gain is effective healing
-void OnSpellCast(Player* caster, Spell* spell);               // PlayerScript::OnPlayerSpellCast: a cast START, not a result
+void OnSpellCast(Player* caster, Spell* spell);
+void OnBossEngaged(Player* player, Unit* enemy);             // PlayerScript::OnPlayerEnterCombat; boss only, 1 per 30 s               // PlayerScript::OnPlayerSpellCast: a cast START, not a result
 void OnAbility(uint32 lowGuid, uint32 spellId, uint8 outcome, char const* reason);  // 0 attempt, 1 ok, 2 fail
 
 // .companion telemetry <begin <scenario_id> <attempt> | mark <label> | end | status | flush>

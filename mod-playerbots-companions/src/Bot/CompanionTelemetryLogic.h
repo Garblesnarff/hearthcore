@@ -105,7 +105,7 @@ constexpr uint64_t ImplementedMask()
         EventType::CombatEngaged,  EventType::CombatEnded,      EventType::TankPull,
         EventType::HealerReady,    EventType::HealerNotReady,   EventType::PartyFormed,
         EventType::PartyDisbanded, EventType::DungeonEntered,   EventType::DungeonExited,
-        EventType::BossKilled,     EventType::PartyWipe,        EventType::StuckDetected,
+        EventType::BossEngaged,    EventType::BossKilled,       EventType::PartyWipe,        EventType::StuckDetected,
         EventType::NavFailure,     EventType::QuestTurnedIn,    EventType::CraftCompleted,
         EventType::OrderDelivered, EventType::ItemEquipped,  EventType::ScenarioMark};
     for (EventType t : implemented)
@@ -113,10 +113,12 @@ constexpr uint64_t ImplementedMask()
     // Counter capabilities start at bit 32; order matches hearthcore.crucible.telemetry.COUNTER_CAPS.
     // 32 counter:activity (act:<duty>:sel|done|fail|int), 33 counter:nav_yards, 35 counter:damage_healing
     // (CombatAccumulator: damage_done, pet_damage_done, damage_taken, damage_taken_creature, heal_done,
-    // heal_received) and 39 counter:spell_casts (cast starts only) are emitted. 34 abilities (attempt/ok/fail),
+    // heal_received), 39 counter:spell_casts (cast starts only) and 40 counter:resource_samples (hp/mana samples of
+    // companions in combat, one per poll) are emitted. 34 abilities (attempt/ok/fail),
     // 36 decision cost, 37 threat table and 38 lease outcomes have no native counter: lease outcomes already exist as
     // a log channel (hearthcore.crucible.logchannel); the others stay unsupported.
-    m |= (uint64_t(1) << 32) | (uint64_t(1) << 33) | (uint64_t(1) << 35) | (uint64_t(1) << 39);
+    m |= (uint64_t(1) << 32) | (uint64_t(1) << 33) | (uint64_t(1) << 35) | (uint64_t(1) << 39) |
+         (uint64_t(1) << 40);
     return m;
 }
 

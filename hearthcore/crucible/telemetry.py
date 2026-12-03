@@ -31,12 +31,13 @@ EVENT_TYPES = (
 COUNTER_CAPS = (
     "counter:activity", "counter:nav_yards", "counter:abilities", "counter:damage_healing",
     "counter:decision_cost", "counter:threat", "counter:lease_outcomes", "counter:spell_casts",
+    "counter:resource_samples",
 )
 IMPLEMENTED_COUNTER_CAPS = frozenset({"counter:activity", "counter:nav_yards", "counter:damage_healing",
-                                      "counter:spell_casts"})
+                                      "counter:spell_casts", "counter:resource_samples"})
 CAPABILITIES = frozenset(EVENT_TYPES) | frozenset(COUNTER_CAPS)
 # Event types with an emitter in the current worldserver hooks (docs/crucible/NATIVE_HOOKS.md).
-IMPLEMENTED_EVENTS = frozenset(EVENT_TYPES) - {"boss_engaged", "craft_failed", "lfg_admitted"}
+IMPLEMENTED_EVENTS = frozenset(EVENT_TYPES) - {"craft_failed", "lfg_admitted"}
 
 # Gameplay metrics derived from telemetry. name -> (direction, group). direction: "lower" or "higher" is better.
 GAMEPLAY_METRICS: dict[str, str] = {
@@ -61,6 +62,10 @@ GAMEPLAY_METRICS: dict[str, str] = {
     "damage_taken": "lower",
     "damage_taken_creature": "report",
     "spell_casts": "report",
+    "low_health_sample_share": "lower",
+    "low_mana_sample_share": "lower",
+    "mean_mana_pct": "report",
+    "boss_engagements": "report",
     "healing_done": "higher",
     "resources_spent": "lower",
     "decision_cost_us": "lower",
@@ -246,6 +251,12 @@ def derive_metrics(events: list[dict[str, Any]], counters: dict[tuple[int, str],
     out["damage_taken"] = csum("damage_taken")
     out["damage_taken_creature"] = csum("damage_taken_creature")
     out["spell_casts"] = csum("spell_casts")
+    out["boss_engagements"] = n("boss_engaged") or None
+    hp_s, hp_l = csum("hp_samples"), csum("hp_low_samples")
+    out["low_health_sample_share"] = round((hp_l or 0.0) / hp_s, 4) if hp_s else None
+    m_s, m_l, m_sum = csum("mana_samples"), csum("mana_low_samples"), csum("mana_pct_sum")
+    out["low_mana_sample_share"] = round((m_l or 0.0) / m_s, 4) if m_s else None
+    out["mean_mana_pct"] = round(m_sum / m_s, 2) if m_s and m_sum is not None else None
     out["resources_spent"] = csum("copper_spent")
     out["decision_cost_us"] = csum("decision_us")
     attempts = sum(v for (g, k), v in counters.items() if k.startswith("spell:") and k.endswith(":attempt"))

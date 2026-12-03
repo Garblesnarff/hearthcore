@@ -41,6 +41,7 @@ std::string gScenario;
 uint32 gAttempt = 0;
 uint64 gLastFlushMs = 0;
 std::unordered_map<uint32, uint64> gTankTarget;
+std::unordered_map<uint64, uint64> gBossEngagedMs;  // boss guid -> last emitted engagement (guarded by gMutex)
 
 // World thread only (Update / HandleCommand).
 std::unordered_map<uint32, CT::Snapshot> gSnap;
@@ -201,6 +202,25 @@ void Poll()
         {
             std::lock_guard<std::mutex> lock(gMutex);
             gTankTarget.erase(guid);
+        }
+
+        // Resource samples while in combat (one per poll): a time-weighted view of health and mana pressure.
+        if (cur.inCombat && cur.alive)
+        {
+            uint32 const maxHp = p->GetMaxHealth();
+            uint32 const maxMana = p->GetMaxPower(POWER_MANA);
+            std::lock_guard<std::mutex> lock(gMutex);
+            gCounters.Add(guid, "hp_samples", 1);
+            if (maxHp && p->GetHealth() * 100 < maxHp * 35)
+                gCounters.Add(guid, "hp_low_samples", 1);
+            if (maxMana)
+            {
+                uint32 const pct = static_cast<uint32>(static_cast<uint64>(p->GetPower(POWER_MANA)) * 100 / maxMana);
+                gCounters.Add(guid, "mana_samples", 1);
+                gCounters.Add(guid, "mana_pct_sum", static_cast<int64>(pct));
+                if (pct < 20)
+                    gCounters.Add(guid, "mana_low_samples", 1);
+            }
         }
 
         // Walked distance in yards between polls. Jumps over 100 yd (teleport, graveyard, summon) are not walking.
@@ -412,6 +432,28 @@ void OnSpellCast(Player* caster, Spell* spell)
     gCounters.Add(guid, CT::SpellKey(info->Id, "cast"));   // per-spell cast starts; bounded by the counter key cap
 }
 
+void OnBossEngaged(Player* player, Unit* enemy)
+{
+    if (!Active() || !player || !enemy || !sCompanionBotMgr.IsCompanion(player))
+        return;
+    Creature* boss = enemy->ToCreature();
+    if (!boss || !(boss->IsDungeonBoss() || boss->isWorldBoss()))
+        return;
+    uint64 const key = boss->GetGUID().GetRawValue();
+    uint64 const now = NowMs();
+    {
+        // One event per boss per 30 s: re-entering combat during the same fight is not a new engagement.
+        std::lock_guard<std::mutex> lock(gMutex);
+        auto it = gBossEngagedMs.find(key);
+        if (it != gBossEngagedMs.end() && now - it->second < 30000)
+            return;
+        gBossEngagedMs[key] = now;
+        if (gBossEngagedMs.size() > 256)
+            gBossEngagedMs.clear();
+    }
+    PushFor(CT::EventType::BossEngaged, player, boss->GetEntry(), 0, "");
+}
+
 void OnAbility(uint32 lowGuid, uint32 spellId, uint8 outcome, char const* reason)
 {
     if (!Active())
@@ -458,6 +500,7 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
             gReady.Clear();
             gTankTarget.clear();
             gAccum.Reset();
+            gBossEngagedMs.clear();
             gScenario = a[1];
             gAttempt = attempt;
             gLastFlushMs = NowMs();

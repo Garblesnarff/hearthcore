@@ -223,9 +223,10 @@ class NativeTelemetryLogicTests(unittest.TestCase):
         caps = decode_mask(mask)
         self.assertEqual({c for c in caps if c.startswith("counter:")}, set(IMPLEMENTED_COUNTER_CAPS))
         self.assertIn("party_wipe", caps)
+        self.assertIn("boss_engaged", caps)
         self.assertIn("scenario_mark", caps)
         # Event types with no hook yet must not be advertised.
-        for missing in ("boss_engaged", "craft_failed", "lfg_admitted"):
+        for missing in ("craft_failed", "lfg_admitted"):
             self.assertNotIn(missing, caps)
         self.assertTrue(set(COUNTER_CAPS) - caps)
 

@@ -180,8 +180,14 @@ public:
         PLAYERHOOK_ON_PLAYER_KILLED_BY_CREATURE,
         PLAYERHOOK_ON_LOOT_ITEM,
         PLAYERHOOK_ON_GROUP_ROLL_REWARD_ITEM,
-        PLAYERHOOK_ON_SPELL_CAST
+        PLAYERHOOK_ON_SPELL_CAST,
+        PLAYERHOOK_ON_PLAYER_ENTER_COMBAT
     }) {}
+
+    void OnPlayerEnterCombat(Player* player, Unit* enemy) override
+    {
+        CompanionTelemetry::OnBossEngaged(player, enemy);         // Crucible: no-op unless a telemetry run is active
+    }
 
     void OnPlayerSpellCast(Player* player, Spell* spell, bool /*skipCheck*/) override
     {
