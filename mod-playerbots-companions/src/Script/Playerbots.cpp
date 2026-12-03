@@ -738,7 +738,10 @@ public:
         if (player && CompanionBrain::IsCoopLfgTrackedBot(player->GetGUID().GetCounter()))
             CompanionBrain::OnCompanionLogout(player->GetGUID().GetCounter());
         if (player)
+        {
             CompanionLease::OnLogout(player->GetGUID().GetCounter());
+            sCompanionBotMgr.OnCompanionLogout(player->GetGUID().GetCounter());
+        }
 
         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
         {

@@ -17,6 +17,7 @@
 
 #include "CompanionHeirloomPolicy.h"
 #include "CompanionOwnerXpCapLogic.h"
+#include "CompanionUnstuckLogic.h"
 #include "ObjectGuid.h"
 #include "Position.h"
 
@@ -100,6 +101,8 @@ public:
 
     // Map thread, once per companion sync interval. Chooses follow or autonomy strategies and leaves stray groups.
     void TickBot(PlayerbotAI* botAI);
+    // Session logout cleanup for per-character unstuck timers (Issue #43).
+    void OnCompanionLogout(uint32 lowGuid);
 
     // Any thread, read-only after load. Used when no quest giver is in range, so the companion walks toward one.
     // Pass 0: a COMPLETE quest in the bot's log whose ender spawn is on the bot's map (walk).
@@ -321,6 +324,7 @@ private:
     std::atomic<uint32> _heirloomReevalLevel{60};   // AiPlayerbot.Companion.HeirloomReevalLevel (0 = never)
     std::atomic<bool> _heirloomAllowUpgrade{false}; // AiPlayerbot.Companion.HeirloomAllowUpgrade (default off)
     std::atomic<float> _heirloomUpgradeMarginPct{15.0f}; // AiPlayerbot.Companion.HeirloomUpgradeMarginPct
+    std::atomic<uint32> _idleUnstuckSeconds{900};   // AiPlayerbot.Companion.IdleUnstuck.Seconds (cached at load, >= 180)
     std::vector<ClassQuest> _classQuests;
     // Armour types per companion (lower-case name -> tokens: cloth, leather, mail, plate, best). Read at load.
     std::unordered_map<std::string, std::vector<std::string>> _armorTypes;
@@ -351,13 +355,8 @@ private:
     std::unordered_map<std::string, uint32> _lastMilestone;   // "type:low guid" -> seconds of last milestone
     std::unordered_map<uint32, QuestEvent> _lastAccept;       // low guid -> last accept
     std::unordered_map<uint32, QuestEvent> _lastTurnIn;       // low guid -> last turn-in
-    struct CombatStuckState
-    {
-        uint32 combatSince = 0;               // seconds (uptime) of the first sample of the current combat, 0 = none
-        uint32 lastUnstuck = 0;               // seconds of the last unstuck (rate limit: 10 minutes)
-        std::vector<uint32> unstuckTimes;     // seconds of unstucks in the last hour (warning at three)
-    };
-    std::unordered_map<uint32, CombatStuckState> _combatStuck;   // low guid -> combat clock (under _stateMutex)
+    std::unordered_map<uint32, CompanionUnstuckLogic::CombatProgressState> _combatStuck;    // low guid -> combat progress (under _stateMutex)
+    std::unordered_map<uint32, CompanionUnstuckLogic::StationaryWatchState> _motionWatch;   // low guid -> stationary watch (under _stateMutex)
     uint32 _loginTimer = 0;
     uint32 _levelTimer = 0;
     uint32 _spellTimer = 0;
