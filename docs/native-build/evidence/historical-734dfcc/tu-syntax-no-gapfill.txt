@@ -1,0 +1,24 @@
+# -fsyntax-only per overlay .cpp, pinned core 7f12e89 + module 7bae1b5, overlay applied, NO gap-fill (2026-12-02)
+# rc file
+0 Ai_Base_Actions_AcceptInvitationAction.cpp
+0 Ai_Base_Actions_EquipAction.cpp
+0 Ai_Base_Actions_LfgActions.cpp
+0 Bot_CompanionMail.cpp
+0 Bot_CompanionTransport.cpp
+0 Script_PlayerbotCommandScript.cpp
+1 Ai_Base_Actions_GuildBankAction.cpp
+1 Ai_Base_Actions_ReviveFromCorpseAction.cpp
+1 Ai_Base_Strategy_CompanionClassStrategy.cpp
+1 Ai_Base_Strategy_CompanionCraftStrategy.cpp
+1 Ai_Base_Strategy_CompanionLeadStrategy.cpp
+1 Ai_World_Rpg_Strategy_CompanionQuestStrategy.cpp
+1 Bot_CompanionBotMgr.cpp
+1 Bot_CompanionBrain.cpp
+1 Bot_CompanionCraft.cpp
+1 Bot_CompanionDuty.cpp
+1 Bot_CompanionLease.cpp
+1 Bot_CompanionLife.cpp
+1 Bot_CompanionQuest.cpp
+1 Bot_CompanionRoute.cpp
+1 Bot_CompanionTrip.cpp
+1 Script_Playerbots.cpp

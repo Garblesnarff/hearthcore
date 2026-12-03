@@ -1,0 +1,656 @@
+{
+  "schema": "hearthcore.native-build.manifest/1",
+  "created_at": "2026-12-02T19:38:59+00:00",
+  "profile": "gcc-release",
+  "pins": {
+    "core": {
+      "url": "https://github.com/mod-playerbots/azerothcore-wotlk",
+      "branch": "Playerbot",
+      "sha": "7f12e89ee5f467a50e62eba1d525eac7dc953d03",
+      "committed_at": "2026-09-20T08:10:47-07:00",
+      "subject": "Merge pull request #254 from mod-playerbots/test-staging",
+      "confidence": "inferred",
+      "evidence": "The repository never records the installed core revision. The module pin is merge #2804 at 2026-09-20T08:11:06-07:00; core merge #254 is the Playerbot-branch merge 19 seconds earlier. Owner must confirm (owner_confirm)."
+    },
+    "module": {
+      "url": "https://github.com/mod-playerbots/mod-playerbots",
+      "path": "modules/mod-playerbots",
+      "sha": "7bae1b5c58c76a0aa20381155edc08096d1485b2",
+      "committed_at": "2026-09-20T08:11:06-07:00",
+      "subject": "Merge pull request #2804 from mod-playerbots/test-staging",
+      "confidence": "inferred",
+      "evidence": "README.md and NOTICE.md say 405f8119 (2026-11-05), but the overlay does not compile there (169 errors; upstream renamed PlayerbotAIConfig members on 2026-10-06, PR #2854). Diff score over the 9 replaced files is lowest at this merge point and all upstream-drift errors vanish. See docs/native-build/MIRROR_GAPS.md.",
+      "documented_claim": "405f81196161017eebae3ee7a612d786a3ed2a9d"
+    },
+    "overlay": {
+      "dir": "mod-playerbots-companions",
+      "copy_root": "src",
+      "installed_branch": "companions",
+      "installed_commit_short": "862e9bb0",
+      "installed_commit_note": "The installed fork commit is documented in README.md and docs/SERVER_STATE.md but is not in this repository. The overlay is a mirror of its files, not a git history."
+    }
+  },
+  "revisions": {
+    "core": "7f12e89ee5f467a50e62eba1d525eac7dc953d03",
+    "module": "7bae1b5c58c76a0aa20381155edc08096d1485b2",
+    "hearthcore": "b4675e5b3e9a51797be04d67d3a8a96e92cf82f0"
+  },
+  "overlay": {
+    "summary": {
+      "NEW": 49,
+      "CHANGED": 9,
+      "SAME": 0,
+      "total": 58
+    },
+    "files": [
+      {
+        "path": "src/Ai/Base/Actions/AcceptInvitationAction.cpp",
+        "kind": "CHANGED",
+        "overlay_sha256": "9a6791903fc94e6d9077468e5f57b96bc07e163574de1e8b138b6b9ef1b6c781",
+        "upstream_sha256": "4f18b46fc22da4fb942fdc5fd2fbe30e1be204cb4b976179d234a7dfa413209a",
+        "bytes": 3052
+      },
+      {
+        "path": "src/Ai/Base/Actions/EquipAction.cpp",
+        "kind": "CHANGED",
+        "overlay_sha256": "d9423c836d3b79af12c593fe4bc8b2c499f18237805a92847121fc248417816f",
+        "upstream_sha256": "241140432e42afe75edb00def0a93b1000bc06b5fa867494a15474c0f3bd431f",
+        "bytes": 24365
+      },
+      {
+        "path": "src/Ai/Base/Actions/GuildBankAction.cpp",
+        "kind": "CHANGED",
+        "overlay_sha256": "8e2382484913f98fe76f214c5c21809d782577d9c1172882634b9ba1216f9843",
+        "upstream_sha256": "c206f15a1799a5eaa61905a5a3e0bf88a96d408349880016cc97d51d858f013a",
+        "bytes": 62853
+      },
+      {
+        "path": "src/Ai/Base/Actions/GuildBankAction.h",
+        "kind": "CHANGED",
+        "overlay_sha256": "a0e6417bd459a6c5d6e18ebd549bd00df1804e87cd8f54691f5aad7ab3657de1",
+        "upstream_sha256": "052e4b0d0cfdd560cf7094fc78cdcc359c76fcbae888c12b1c81f4816507fdef",
+        "bytes": 2876
+      },
+      {
+        "path": "src/Ai/Base/Actions/LfgActions.cpp",
+        "kind": "CHANGED",
+        "overlay_sha256": "77b731f13cd7248586f1b60e4fc7b2061761434929fc3b44b8bb2c6e358e969f",
+        "upstream_sha256": "d2e7d86cf7a1b58952a5a0e9b2c13c03dd355f50f3986731a8ae6a0a77c5865d",
+        "bytes": 17683
+      },
+      {
+        "path": "src/Ai/Base/Actions/ReviveFromCorpseAction.cpp",
+        "kind": "CHANGED",
+        "overlay_sha256": "9fc45c2632331b53439a5d039a95c30b889f6208c6c3f915031be3146a79a4ae",
+        "upstream_sha256": "e9aa262c8cae2dcb9983d8496633397d0da5362702501efd20e4ec58cfff24f1",
+        "bytes": 21664
+      },
+      {
+        "path": "src/Ai/Base/Strategy/CompanionClassStrategy.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "c114dea7deffe74f270530916fea8a2d6787d5dff1478b1cdf466472159c7b9c",
+        "upstream_sha256": null,
+        "bytes": 54977
+      },
+      {
+        "path": "src/Ai/Base/Strategy/CompanionCraftStrategy.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "4788a614e54291e282d142a24e0c4ac51c6af0921ea98b4f5529d72e458da8a6",
+        "upstream_sha256": null,
+        "bytes": 56935
+      },
+      {
+        "path": "src/Ai/Base/Strategy/CompanionLeadStrategy.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "8283aa2f912f368198a8dbdf05738c26c701840684c578334035b1c0917efded",
+        "upstream_sha256": null,
+        "bytes": 84788
+      },
+      {
+        "path": "src/Ai/Base/Strategy/CompanionLeadStrategy.h",
+        "kind": "NEW",
+        "overlay_sha256": "4e88309bfc3786836401dda1faffe04e7dd1c350ed17353820c399b547eb8b73",
+        "upstream_sha256": null,
+        "bytes": 6419
+      },
+      {
+        "path": "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "dc410df30017850ebfcb08ddd04c84241475f0751f84d96d905ffed3d5ed206d",
+        "upstream_sha256": null,
+        "bytes": 23364
+      },
+      {
+        "path": "src/Bot/CompanionBankPickupLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "8cc167db42851b75cd9a704a303359efdd09a01dfc35b16da137a71279bb0f20",
+        "upstream_sha256": null,
+        "bytes": 6743
+      },
+      {
+        "path": "src/Bot/CompanionBotMgr.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "779bd0c81a41a08122ec6511e6c49107b4a3fe40b2d7395a08cbc90d06be8392",
+        "upstream_sha256": null,
+        "bytes": 105785
+      },
+      {
+        "path": "src/Bot/CompanionBotMgr.h",
+        "kind": "NEW",
+        "overlay_sha256": "54f6d3c79dfc65fc136b3079dce0021439161fe2d697cd59bd5b39b4a86c9543",
+        "upstream_sha256": null,
+        "bytes": 23419
+      },
+      {
+        "path": "src/Bot/CompanionBrain.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "fa73c2b30fa021d3c5b7d9f412e189eae7f1e20197a5e582d13a1bef068416c1",
+        "upstream_sha256": null,
+        "bytes": 172157
+      },
+      {
+        "path": "src/Bot/CompanionBrain.h",
+        "kind": "NEW",
+        "overlay_sha256": "2e489a49f9995c8c1798cba6ece361b048b15bb1dee2af8a40c0c28aacd6ebcb",
+        "upstream_sha256": null,
+        "bytes": 12462
+      },
+      {
+        "path": "src/Bot/CompanionCoopAdmissionLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "0330435c0d46b602aeb9733025278c3af25dce4c416c680db9cda19673d941d4",
+        "upstream_sha256": null,
+        "bytes": 22330
+      },
+      {
+        "path": "src/Bot/CompanionCoopAuthLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "28ece8aca6b6a228e50178c1cbff6cbfc7bb451ae3774388b38f5037eb35e172",
+        "upstream_sha256": null,
+        "bytes": 35081
+      },
+      {
+        "path": "src/Bot/CompanionCoopDrainLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "2aaabe071ae0cf90a0096e920811b9f1333b1022122cd6e873b206e21d688b3e",
+        "upstream_sha256": null,
+        "bytes": 28829
+      },
+      {
+        "path": "src/Bot/CompanionCoopLifecycleLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "bd4100e3883e9d4e17435f524d865d60548d41679f8d1df3bba4e63bbf82cd6d",
+        "upstream_sha256": null,
+        "bytes": 36217
+      },
+      {
+        "path": "src/Bot/CompanionCraft.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "ec8ba24041e8bad1a77ba999d7c13bfa39e47d3a5685591902ae64bc3dcbf9e5",
+        "upstream_sha256": null,
+        "bytes": 125051
+      },
+      {
+        "path": "src/Bot/CompanionCraft.h",
+        "kind": "NEW",
+        "overlay_sha256": "bfadb4fb9b811ed0af213baec9a17fa3de5fd25bb184014b5d63934e6217a6da",
+        "upstream_sha256": null,
+        "bytes": 18558
+      },
+      {
+        "path": "src/Bot/CompanionDangerLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "1455fc859819c4877a493f8f91fbc94b9aad091c96fdb464f3dde924c958d57a",
+        "upstream_sha256": null,
+        "bytes": 9268
+      },
+      {
+        "path": "src/Bot/CompanionDuty.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "ab93d18f5f1dbf2cef7952b2f82a57c02e0e783a716b9b9f6f2bea4ed5225f98",
+        "upstream_sha256": null,
+        "bytes": 91722
+      },
+      {
+        "path": "src/Bot/CompanionDuty.h",
+        "kind": "NEW",
+        "overlay_sha256": "2ab96f550ca1abbf9da3b7848f6a3d73cbc9fd438bf0daec5a27e77f0902e1c1",
+        "upstream_sha256": null,
+        "bytes": 6987
+      },
+      {
+        "path": "src/Bot/CompanionElixirLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "c78cdc47dcd4199ce8251200055832311ad2beb745a79701ab80f572895caa12",
+        "upstream_sha256": null,
+        "bytes": 4602
+      },
+      {
+        "path": "src/Bot/CompanionHeirloomPolicy.h",
+        "kind": "NEW",
+        "overlay_sha256": "9ba9a2e2040944b7e02d394e72e18d07df041097a88587d4240ee04e78209efb",
+        "upstream_sha256": null,
+        "bytes": 5743
+      },
+      {
+        "path": "src/Bot/CompanionItemDisposition.h",
+        "kind": "NEW",
+        "overlay_sha256": "2e6ed2b402b45f0f334ae388c5e7be604fb3ff63aafeebbb8269c719f443bc29",
+        "upstream_sha256": null,
+        "bytes": 8675
+      },
+      {
+        "path": "src/Bot/CompanionLease.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "32eb9efe9d955bfc458188a06f73faca01fed25126df2aa4c289fd983454281b",
+        "upstream_sha256": null,
+        "bytes": 35234
+      },
+      {
+        "path": "src/Bot/CompanionLease.h",
+        "kind": "NEW",
+        "overlay_sha256": "2098055461a329035ddfb14ef4899eb7f6b2f194adfc9e31ab42efb61ae480bb",
+        "upstream_sha256": null,
+        "bytes": 12547
+      },
+      {
+        "path": "src/Bot/CompanionLfgBridgeLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "2f06246ae7512e2f264a4ce6ab07b5ba06a39dddfa42e72a847602a1eace98f9",
+        "upstream_sha256": null,
+        "bytes": 61804
+      },
+      {
+        "path": "src/Bot/CompanionLife.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "df37d08f08f26cb564d358a6b53720751bd0faca6973b6fb6b5904d9a273276d",
+        "upstream_sha256": null,
+        "bytes": 91647
+      },
+      {
+        "path": "src/Bot/CompanionLife.h",
+        "kind": "NEW",
+        "overlay_sha256": "fcc76e7be72a63f041b3bc0dcc4eea534b503ac78b2e6c8670445ca7571d0606",
+        "upstream_sha256": null,
+        "bytes": 7840
+      },
+      {
+        "path": "src/Bot/CompanionMail.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "6b12b2121eba63b1639fbe3553060c1580942a0fbc2325cd601e1560cd5e6fab",
+        "upstream_sha256": null,
+        "bytes": 10431
+      },
+      {
+        "path": "src/Bot/CompanionMail.h",
+        "kind": "NEW",
+        "overlay_sha256": "cdc0536af407de4b559fedc4c6d50ecefdf6e02be32c8ae6855fcfc1308ad7eb",
+        "upstream_sha256": null,
+        "bytes": 1013
+      },
+      {
+        "path": "src/Bot/CompanionNodeClaimLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "2d2f358b9869d6d5cf2d656e64c8c3e229827e56639bbfeb41208816b4cc729b",
+        "upstream_sha256": null,
+        "bytes": 2960
+      },
+      {
+        "path": "src/Bot/CompanionOwnerQuestLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "a23f01b6fc15940fa0859c7b41d5647d59c31c3559d7f7b99e91cd7e96491728",
+        "upstream_sha256": null,
+        "bytes": 14509
+      },
+      {
+        "path": "src/Bot/CompanionOwnerXpCapLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "9099aa54d6e73e15188b0060c0f353fa007258e9a6f86560a6c937e9e7e6ae89",
+        "upstream_sha256": null,
+        "bytes": 25285
+      },
+      {
+        "path": "src/Bot/CompanionPoisonLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "76604e3ee8b20cbbf503e5dfe1675cca94f4eb67bf54c9a3b6f6c50b9a57a113",
+        "upstream_sha256": null,
+        "bytes": 1469
+      },
+      {
+        "path": "src/Bot/CompanionPullLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "7901d1a7ea59c121513debd3ca9c60498acfaeddb58421209ce3a44ea92e29db",
+        "upstream_sha256": null,
+        "bytes": 4838
+      },
+      {
+        "path": "src/Bot/CompanionQuest.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "811cb41ac6675f0bc229fae7c59164dd71f323f32b60abbd4b2afb3cf078a2bd",
+        "upstream_sha256": null,
+        "bytes": 132720
+      },
+      {
+        "path": "src/Bot/CompanionQuest.h",
+        "kind": "NEW",
+        "overlay_sha256": "ccaa8d84475a74742562e10b519e1613534c1db6caecba1da784164018c8f4ea",
+        "upstream_sha256": null,
+        "bytes": 13591
+      },
+      {
+        "path": "src/Bot/CompanionRepairLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "f0410351ada5462b19cb8ba2442664f616161e14ec6369f6fbbe155e9eb38aaf",
+        "upstream_sha256": null,
+        "bytes": 2961
+      },
+      {
+        "path": "src/Bot/CompanionReserveLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "095a74fa2fe584571e49a0b2a19b21d8b4ec04843e6fd6d417c7f7dba57aa99b",
+        "upstream_sha256": null,
+        "bytes": 18365
+      },
+      {
+        "path": "src/Bot/CompanionRoute.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "9810ce78efcbb3f8f402f861bb4be5011f2520c2a9214d58c181868ca72f2dbc",
+        "upstream_sha256": null,
+        "bytes": 24843
+      },
+      {
+        "path": "src/Bot/CompanionRoute.h",
+        "kind": "NEW",
+        "overlay_sha256": "3c2063a527e77f1216918b6c544c0168e10e1cead9103af608b6f09a8b91ecb0",
+        "upstream_sha256": null,
+        "bytes": 3269
+      },
+      {
+        "path": "src/Bot/CompanionScheduleLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "aa05f4eab6bc9c4f57a2429c13a93e7c773c11a5cddba04f6c3649c4c8f8c898",
+        "upstream_sha256": null,
+        "bytes": 1655
+      },
+      {
+        "path": "src/Bot/CompanionSpendLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "2565830b5299efb8a3dfabe772ef8dcddbfa2c75301e68a3648208a5cb561ff9",
+        "upstream_sha256": null,
+        "bytes": 3140
+      },
+      {
+        "path": "src/Bot/CompanionStateMergeLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "7db3ec1bf4005872d296540d38156dacc125ab8504d529758e64b721f65714f6",
+        "upstream_sha256": null,
+        "bytes": 18234
+      },
+      {
+        "path": "src/Bot/CompanionTransport.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "67e25f6372e440e4e5c4e21ce9d29c692dc05d3902ff8f2e68473d0dfde994a1",
+        "upstream_sha256": null,
+        "bytes": 71514
+      },
+      {
+        "path": "src/Bot/CompanionTransport.h",
+        "kind": "NEW",
+        "overlay_sha256": "6515bbff9aba8d8fe12d33a15ff53a94a66166627af560924a58ee5403994bd0",
+        "upstream_sha256": null,
+        "bytes": 12170
+      },
+      {
+        "path": "src/Bot/CompanionTrip.cpp",
+        "kind": "NEW",
+        "overlay_sha256": "f4cb387e3c1f3464632c322272f1bce9c6c371ceacab887f0dcf1fb5003abf55",
+        "upstream_sha256": null,
+        "bytes": 36388
+      },
+      {
+        "path": "src/Bot/CompanionTrip.h",
+        "kind": "NEW",
+        "overlay_sha256": "b1e2b85ddcfd60a7b4019170128955754b989b78c4ee29fdb838666f82fda3aa",
+        "upstream_sha256": null,
+        "bytes": 12991
+      },
+      {
+        "path": "src/Bot/CompanionTripAvoidLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "19a87aa737694852d0f396c04d7cf63d95cb828031f4835b01249e498c1c3e54",
+        "upstream_sha256": null,
+        "bytes": 9236
+      },
+      {
+        "path": "src/Bot/CompanionWorkOrderLogic.h",
+        "kind": "NEW",
+        "overlay_sha256": "08d9669e8d3fed92bb9c146adb5cb4f5627e2724e5db744fb97103ecfd474428",
+        "upstream_sha256": null,
+        "bytes": 27014
+      },
+      {
+        "path": "src/Bot/PlayerbotAI.h",
+        "kind": "CHANGED",
+        "overlay_sha256": "d98c0bf0d128764c139a3ff30da6f74dc9ed8b743f98cffb8b78327033beab18",
+        "upstream_sha256": "ca80627f12c9af43bd9873b95a689165cddd4dcd1cd122527dfadc2ed39aab5c",
+        "bytes": 22442
+      },
+      {
+        "path": "src/Script/PlayerbotCommandScript.cpp",
+        "kind": "CHANGED",
+        "overlay_sha256": "4fd92d4424f4148085cd2be7ea793f68d6ada095f7f6fc094d12fb03694c0da9",
+        "upstream_sha256": "754430a1880aa3c8e61376a62e080833e4c61d0f006def62dedfcc89064d416b",
+        "bytes": 49392
+      },
+      {
+        "path": "src/Script/Playerbots.cpp",
+        "kind": "CHANGED",
+        "overlay_sha256": "db05852fc42871ec1561bb70797617cba7ce062bbce6cb9c717e4721b40efda4",
+        "upstream_sha256": "5451fe69bb13c61cc651f62a1d332b7583894b46fa18f7bfe8f34c0fb5041b55",
+        "bytes": 33160
+      }
+    ]
+  },
+  "gapfill": {
+    "applied": true,
+    "files": [
+      {
+        "path": "src/Ai/Base/Actions/TrainerAction.h",
+        "sha256": "249ed646415ded941a353e79ec614f4c329e5812e8ea24b5fc8dc3b73c91b1e7",
+        "marker": true
+      },
+      {
+        "path": "src/Bot/PlayerbotMgr.h",
+        "sha256": "311d5d26ef741e8b8921e4f39f4257adda6d8a884ed1eab2859cf0a2d9f10570",
+        "marker": true
+      },
+      {
+        "path": "src/PlayerbotAIConfig.h",
+        "sha256": "8523c9878911a28afdafbdd8fd67519644c673f2ff49e92597ff8550c1e388ad",
+        "marker": true
+      },
+      {
+        "path": "src/Ai/Base/Strategy/CompanionClassStrategy.h",
+        "sha256": "6732720d950bfc589121281793c9aab6f143ce674864ebf66f435c5c3701a024",
+        "marker": false
+      },
+      {
+        "path": "src/Ai/Base/Strategy/CompanionCraftStrategy.h",
+        "sha256": "121bdb37b695498ea6ae2a91cdf0e7839af3e2376fa2a1780c4af06ff7564646",
+        "marker": false
+      },
+      {
+        "path": "src/Ai/Base/Strategy/CompanionGatherStrategy.h",
+        "sha256": "3be8b4b55f76c75121984c1c91ee128c127d5c23257bb8d5ecf34da6566527f1",
+        "marker": false
+      },
+      {
+        "path": "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.h",
+        "sha256": "c2be19958abc10cc6527abea6590b2e19daf294b76168d7d3424ebe53d0b60b8",
+        "marker": false
+      }
+    ]
+  },
+  "fidelity": {
+    "is_installed_server": false,
+    "level": "compile-only reconstruction",
+    "reason": "Files required by the mirrored code are not in the repository; reconstructed stubs were added."
+  },
+  "toolchain": {
+    "cxx": "/usr/bin/c++",
+    "cxx_version": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "cmake": "cmake version 3.28.3",
+    "ninja": "1.11.1",
+    "ccache": "ccache version 4.9.1",
+    "glibc": "ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39",
+    "os": "Linux-6.18.44-fc-v1098-x86_64-with-glibc2.39",
+    "python": "3.13.18"
+  },
+  "cmake": {
+    "cache": {
+      "APPS_BUILD": "world-only",
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_COMPILER": "/usr/bin/c++",
+      "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_CXX_FLAGS": "",
+      "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+      "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -DNDEBUG",
+      "CMAKE_C_COMPILER": "/usr/bin/cc",
+      "MODULES": "static",
+      "SCRIPTS": "static",
+      "TOOLS_BUILD": "none",
+      "USE_COREPCH": "ON",
+      "WITH_WARNINGS": "OFF"
+    },
+    "compile_flags_sample": {
+      "sample_file": "mod-playerbots/src/Bot/CompanionBrain.cpp",
+      "optimisation_and_arch_flags": [
+        "-O3",
+        "-std=gnu++20"
+      ],
+      "has_march": false
+    }
+  },
+  "dependencies": {
+    "apt": {
+      "build-essential": "12.10ubuntu1",
+      "cmake": "3.28.3-1build7",
+      "ninja-build": "1.11.1-2",
+      "ccache": "4.9.1-1",
+      "clang": "1:18.0-59~exp2",
+      "libboost-all-dev": "1.83.0.1ubuntu2",
+      "libboost-dev": "1.83.0.1ubuntu2",
+      "libmysqlclient-dev": "8.0.46-0ubuntu0.24.04.5",
+      "libssl-dev": "3.0.13-0ubuntu3.16",
+      "libreadline-dev": "8.2-4build1",
+      "libbz2-dev": "1.0.8-5.1ubuntu0.1",
+      "zlib1g-dev": "1:1.3.dfsg-3.1ubuntu2.3",
+      "libncurses-dev": "6.4+20240113-1ubuntu2.2",
+      "libicu-dev": "74.2-1ubuntu3.2",
+      "libc6": "2.39-0ubuntu8.12",
+      "libstdc++6": "14.2.0-4ubuntu2~24.04.1"
+    }
+  },
+  "resources": {
+    "host_cpus": 4,
+    "build_usage": {
+      "command": [
+        "ninja",
+        "-C",
+        "build",
+        "-j4",
+        "worldserver"
+      ],
+      "returncode": 0,
+      "wall_seconds": 2061.1,
+      "user_seconds": 6937.5,
+      "sys_seconds": 839.4,
+      "peak_rss_kib_largest_child": 1564780
+    },
+    "ccache": {
+      "hits": 0,
+      "misses": 1574
+    }
+  },
+  "diagnostics": {
+    "warnings": 0,
+    "errors": 0,
+    "warnings_in_companion_files": 0,
+    "warning_categories_top": {},
+    "ninja_steps": 1813
+  },
+  "binary": {
+    "built": true,
+    "path": "/home/user/native/build/src/server/apps/worldserver",
+    "size_bytes": 74653472,
+    "sha256": "4d6a696e1b225d412bacdd77a65268849b75a49aeee19d12bc1f8fbda817ba6d",
+    "version_output": "AzerothCore rev. 7f12e89ee5f4 2026-09-20 08:10:47 -0700 (HEAD branch) (Unix, Release, Static)",
+    "shared_libraries": [
+      "/lib64/ld-linux-x86-64.so.2",
+      "libboost_filesystem.so.1.83.0",
+      "libboost_program_options.so.1.83.0",
+      "libboost_thread.so.1.83.0",
+      "libc.so.6",
+      "libcrypto.so.3",
+      "libgcc_s.so.1",
+      "libm.so.6",
+      "libmysqlclient.so.21",
+      "libreadline.so.8",
+      "libresolv.so.2",
+      "libssl.so.3",
+      "libstdc++.so.6",
+      "libtinfo.so.6",
+      "libz.so.1",
+      "libzstd.so.1"
+    ],
+    "isa_scan": {
+      "zmm_register_lines": 0,
+      "ymm_register_lines": 5,
+      "note": "ymm = AVX/AVX2 present in the binary (static libs may include runtime-dispatched code); zmm = AVX-512. Acer i5-7400 has AVX2 but no AVX-512."
+    }
+  },
+  "native_tests": {
+    "modules": [
+      "test_all_rdf_dungeons",
+      "test_bank_pickup",
+      "test_elixir_choice",
+      "test_issue11_coop_group_binding",
+      "test_issue12_admission_limits",
+      "test_issue20_native_rdf_bridge",
+      "test_issue21_coop_dungeon_lifecycle",
+      "test_issue22_coop_drain",
+      "test_issue27_work_order_verification",
+      "test_issue30_owner_specific_shared_quests",
+      "test_issue31_secondary_owner_xp_cap",
+      "test_issue33_atomic_reservations",
+      "test_issue36_heirloom_policy",
+      "test_issue37_async_reload_races",
+      "test_issue40_item_disposition",
+      "test_issue41_repair_outcomes",
+      "test_issue42_native_schedule",
+      "test_issue46_craft_spend_persist",
+      "test_issue78_unreachable_pull",
+      "test_issue79_trip_ridethrough",
+      "test_issue81_quest_path_danger",
+      "test_issue85_gather_node_claims",
+      "test_rogue_poisons"
+    ],
+    "tests_run": 60,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "skipped_reasons": [],
+    "passed": 60,
+    "failed_ids": [],
+    "toolchain": {
+      "g++": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "clang++": "Ubuntu clang version 18.1.3 (1ubuntu1)"
+    },
+    "evidence_level": "header-only logic compiled and executed; no worldserver started"
+  },
+  "limitations": [
+    "Compilation evidence only. No worldserver was started; no gameplay or performance was measured.",
+    "The core revision is inferred (pins.core.confidence); the owner must confirm it on the Acer.",
+    "The mirror in mod-playerbots-companions/ omits files the code needs; see gapfill and fidelity."
+  ]
+}
