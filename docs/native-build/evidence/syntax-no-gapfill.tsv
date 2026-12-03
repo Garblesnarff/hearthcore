@@ -1,0 +1,24 @@
+# rc	errors	file
+0	0	src/Ai/Base/Actions/AcceptInvitationAction.cpp
+0	0	src/Ai/Base/Actions/EquipAction.cpp
+1	1	src/Ai/Base/Actions/GuildBankAction.cpp
+0	0	src/Ai/Base/Actions/LfgActions.cpp
+1	2	src/Ai/Base/Actions/ReleaseSpiritAction.cpp
+1	1	src/Ai/Base/Actions/ReviveFromCorpseAction.cpp
+1	1	src/Ai/Base/Strategy/CompanionClassStrategy.cpp
+1	1	src/Ai/Base/Strategy/CompanionCraftStrategy.cpp
+1	1	src/Ai/Base/Strategy/CompanionLeadStrategy.cpp
+1	1	src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.cpp
+1	1	src/Bot/CompanionBotMgr.cpp
+1	1	src/Bot/CompanionBrain.cpp
+1	3	src/Bot/CompanionCraft.cpp
+1	1	src/Bot/CompanionDuty.cpp
+1	10	src/Bot/CompanionLease.cpp
+1	50	src/Bot/CompanionLife.cpp
+0	0	src/Bot/CompanionMail.cpp
+1	1	src/Bot/CompanionQuest.cpp
+1	1	src/Bot/CompanionRoute.cpp
+0	0	src/Bot/CompanionTransport.cpp
+1	1	src/Bot/CompanionTrip.cpp
+0	0	src/Script/PlayerbotCommandScript.cpp
+1	2	src/Script/Playerbots.cpp
