@@ -1,6 +1,6 @@
 {
   "experiment_id": "deadmines-autonomous",
-  "spec_version": 1,
+  "spec_version": 2,
   "purpose": "Repeatable autonomous Deadmines (map 36, normal) run measured with telemetry that already exists on master plus the minimal default-off hooks of this PR.",
   "route": {
     "map_id": 36,
@@ -52,11 +52,13 @@
     "Playerbots.log, Server.log and live_positions.json are readable by the capture script."
   ],
   "expected_outcome_classes": {
-    "success": "completed: VanCleef killed and the party left the instance",
-    "legitimate_gameplay_failure": "partial (some bosses killed), wiped (party_wipe) or stalled (no progress for the stall window)",
-    "missing_telemetry": "no telemetry.jsonl, or no run_end, or evidence channels absent",
+    "success": "full autonomous success: the identity contract holds AND the whole lifecycle ran (see lifecycle) AND no GM or human intervention. Killing VanCleef alone is NOT success.",
+    "legitimate_gameplay_failure": "partial (some bosses killed), wiped (party_wipe), stalled (no progress), or final_boss_only (VanCleef confirmed dead but the lifecycle is incomplete)",
+    "aborted": "a GM or a human intervened (gm_intervention / human_intervention): the attempt is not autonomous",
+    "missing_telemetry": "telemetry missing, truncated, incomplete or without run_end; or evidence channels absent",
     "unsupported_environment": "build cannot emit required events",
-    "infrastructure_failure": "capture or export step failed"
+    "infrastructure_failure": "a collection channel failed (channel health record says failed)",
+    "invalid_evidence": "identity missing or malformed, an evidence file does not match its recorded hash, clocks do not agree, or rows belong to another party, attempt or instance"
   },
   "stall_window_sec": 600,
   "thresholds": {
@@ -374,18 +376,24 @@
     },
     {
       "id": "completion",
-      "title": "Full completion",
+      "title": "Full completion (final boss AND full autonomous lifecycle)",
       "metrics": [
         {
           "name": "completion_state",
           "source": "existing",
-          "channel": "derived: completed | partial | wiped | stalled | no_evidence",
+          "channel": "derived: completed | final_boss_only | partial | wiped | stalled | no_evidence | inconclusive | invalid_evidence",
           "kind": "gameplay"
         },
         {
           "name": "completion_time_sec",
           "source": "new",
           "channel": "telemetry run_end t",
+          "kind": "gameplay"
+        },
+        {
+          "name": "full_autonomous_success",
+          "source": "new",
+          "channel": "derived: lifecycle conditions + identity contract (docs/crucible/EXPERIMENT_IDENTITY.md)",
           "kind": "gameplay"
         }
       ],
@@ -396,6 +404,13 @@
           "op": "ge",
           "value": 1,
           "basis": "VanCleef (entry 639) killed"
+        },
+        {
+          "id": "full_autonomous_success",
+          "metric": "full_autonomous_success",
+          "op": "ge",
+          "value": 1,
+          "basis": "every lifecycle condition holds; VanCleef dead alone is not enough"
         }
       ]
     },
@@ -449,5 +464,101 @@
       ],
       "checks": []
     }
-  ]
+  ],
+  "identity_contract": {
+    "status": "ENFORCED",
+    "doc": "docs/crucible/EXPERIMENT_IDENTITY.md",
+    "max_clock_skew_sec": 120.0,
+    "max_backward_ms": 2000,
+    "max_run_hours": 6.0
+  },
+  "lifecycle": {
+    "note": "Full autonomous success needs every condition. Each is evaluated from evidence scoped to the five declared participants and their exact group, map and instance.",
+    "final_boss_entry": 639,
+    "require": [
+      "group_formed",
+      "all_participants_entered",
+      "all_route_bosses_killed",
+      "final_boss_confirmed",
+      "loot_handled",
+      "all_participants_exited",
+      "individual_activity_resumed",
+      "no_disband_before_final_boss",
+      "no_gm_or_human_intervention"
+    ],
+    "loot_evidence": "Playerbots.log '[CompanionCoop] Group <id> defeated final boss ... on map <id> — starting loot grace' for the declared group and map inside the run window. It shows loot handling STARTED; looted items are not measured.",
+    "individual_activity_evidence": "an activity_selected event from each participant after that participant's dungeon_exited"
+  },
+  "comparison": {
+    "status": "PROVISIONAL_PREDECLARED",
+    "note": "Margins are fixed BEFORE any baseline run. 'Not significantly different' is never read as 'not worse'. A gameplay metric is non_inferior only if the one-sided (1-alpha) confidence bound of the candidate-minus-baseline difference stays inside its margin. Changing a margin after seeing data voids the comparison; change it in git, with a reason, before the next run.",
+    "alpha": 0.05,
+    "min_runs_per_side": 6,
+    "success_rate_margin_abs": 0.15,
+    "margins": {
+      "deaths": {
+        "abs": 1.0
+      },
+      "party_wipes": {
+        "abs": 0.5
+      },
+      "pulls_without_healer": {
+        "abs": 0.5
+      },
+      "stuck_events": {
+        "abs": 1.0
+      },
+      "nav_failures": {
+        "abs": 1.0
+      },
+      "completion_time_sec": {
+        "rel": 0.2
+      },
+      "low_health_sample_share": {
+        "abs": 0.05
+      },
+      "low_mana_sample_share": {
+        "abs": 0.05
+      },
+      "spread_p95_yd": {
+        "abs": 10.0
+      },
+      "straggler_sample_share": {
+        "abs": 0.05
+      },
+      "max_dead_sec": {
+        "abs": 30.0
+      },
+      "lease_stalls": {
+        "abs": 2.0
+      },
+      "combat_stuck_lines": {
+        "abs": 2.0
+      },
+      "healer_not_ready_events": {
+        "abs": 2.0
+      },
+      "time_to_entry_sec": {
+        "abs": 30.0
+      },
+      "damage_done": {
+        "rel": 0.15
+      },
+      "healing_done": {
+        "rel": 0.15
+      },
+      "damage_per_member_sec": {
+        "rel": 0.15
+      },
+      "bosses_killed": {
+        "abs": 0.5
+      },
+      "distinct_route_bosses_killed": {
+        "abs": 0.5
+      },
+      "members_entered": {
+        "abs": 0.5
+      }
+    }
+  }
 }

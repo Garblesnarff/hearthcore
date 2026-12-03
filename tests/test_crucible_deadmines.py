@@ -98,18 +98,23 @@ class AnalysisTests(unittest.TestCase):
         self.assertTrue(all(s["verdict"] == "no_evidence" for s in r["stages"]))
 
     def test_log_only_capture_keeps_telemetry_metrics_none(self):
+        # CHANGED (adversarial audit, defect "final-boss kill alone establishes completion"): this test used to assert
+        # completion_state == "completed" from one master log line. A log line is a claim, not evidence: with the telemetry
+        # file gone the capture no longer matches its recorded hash, and a log line can never confirm a completion.
         with tempfile.TemporaryDirectory() as t:
             write_capture(t + "/c")
             (Path(t) / "c" / "telemetry.jsonl").unlink()
             r = analyze_capture(t + "/c")
         self.assertIsNone(r["metrics"]["deaths"])
         self.assertEqual(r["metrics"]["final_boss_kill_logged"], 1)
-        self.assertEqual(r["completion_state"], "completed")  # from the master log line alone
+        self.assertNotEqual(r["completion_state"], "completed")
+        self.assertNotEqual(r["outcome_class"], "success")
+        self.assertFalse(r["final_boss_completion"]["confirmed"])
         self.assertIsNotNone(r["metrics"]["tick_diff_p95_ms"])
 
 
 class CompareTests(unittest.TestCase):
-    def runs(self, variant, n=4):
+    def runs(self, variant, n=8):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         out = []
@@ -119,10 +124,20 @@ class CompareTests(unittest.TestCase):
         return out
 
     def test_cheaper_same_gameplay_is_ok(self):
+        # CHANGED (adversarial audit, defect "non-significance read as non-inferiority"): this used 4 runs per side and
+        # reached "ok" because no gameplay metric differed SIGNIFICANTLY. With 4 runs nothing can differ significantly,
+        # so "ok" was reachable by a candidate that is much worse. "ok" now needs a non-inferiority proof against the
+        # predeclared margins (comparison block of stages.json), which needs min_runs_per_side (6). 8 runs per side here.
         r = compare_analyses(self.runs("completed"), self.runs("cheap"))
         self.assertEqual(r["guard"]["status"], "ok", r["guard"])
         self.assertEqual(r["guard_exit"], 0)
         self.assertTrue(any(x["metric"].startswith("tick_diff") and x["verdict"] == "candidate_better" for x in r["metrics"]))
+        gameplay = [x for x in r["metrics"] if x["kind"] == "gameplay"]
+        self.assertTrue(all(x["verdict"] in {"non_inferior", "candidate_better"} for x in gameplay), gameplay)
+
+    def test_four_runs_per_side_can_never_be_ok(self):
+        r = compare_analyses(self.runs("completed", 4), self.runs("cheap", 4))
+        self.assertEqual((r["guard"]["status"], r["guard_exit"]), ("inconclusive", 3), r["guard"])
 
     def test_cheaper_but_worse_is_blocked(self):
         r = compare_analyses(self.runs("completed"), self.runs("cheap_worse"))
