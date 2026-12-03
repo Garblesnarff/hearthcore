@@ -6,6 +6,7 @@
 
 #include "CompanionLeadStrategy.h"
 #include "CompanionPullLogic.h"
+#include "CompanionPullReadinessLogic.h"
 #include "CompanionClassStrategy.h"
 
 #include <algorithm>
@@ -29,6 +30,7 @@
 #include "EncounterHelpers.h"
 #include "Event.h"
 #include "Group.h"
+#include "LFG.h"
 #include "GameTime.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
@@ -73,10 +75,22 @@ bool IsDrinking(Unit* unit)
     return false;
 }
 
+// Exact instance match (Issue #39): compares Map* AND (mapId, instanceId) so two copies of the
+// same dungeon map never match or cross-dereference across map threads.
+bool SameExactInstance(Player const* a, WorldObject const* b)
+{
+    if (!a || !b || !a->IsInWorld() || !b->IsInWorld())
+        return false;
+    if (a->GetMap() != b->GetMap())
+        return false;
+    return CompanionPullReadinessLogic::IsSameInstance(a->GetMapId(), a->GetInstanceId(), b->GetMapId(),
+                                                       b->GetInstanceId());
+}
+
 // A hostile, unengaged creature the tank may pull: not a critter, not fleeing or evading.
 bool IsPullable(Player* bot, Unit* unit)
 {
-    if (!unit || !unit->IsAlive() || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId())
+    if (!unit || !unit->IsAlive() || !SameExactInstance(bot, unit))
         return false;
     if (!unit->IsCreature() || unit->IsInCombat())
         return false;
@@ -88,13 +102,16 @@ bool IsPullable(Player* bot, Unit* unit)
     return AttackersValue::IsPossibleTarget(unit, bot);
 }
 
-// Engaged with the group: in combat with ANY group member, the owner included. A mob that attacks the healer counts.
+// Engaged with the group: in combat with ANY group member in the exact same instance, the owner included.
+// Uses map-local ObjectAccessor::GetPlayer so cross-instance Player* dereferences never occur (Issue #39).
 bool EngagedWithGroup(Unit* unit, Group* group)
 {
-    for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
+    if (!unit || !group || !unit->IsInWorld())
+        return false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
-        Player* member = itr->GetSource();
-        if (member && unit->IsEngagedBy(member))
+        Player* member = ObjectAccessor::GetPlayer(*unit, slot.guid);
+        if (member && member->IsInWorld() && member->GetMap() == unit->GetMap() && unit->IsEngagedBy(member))
             return true;
     }
     return false;
@@ -132,7 +149,7 @@ Unit* SkullUnit(PlayerbotAI* botAI, bool engaged)
     if (guid.IsEmpty())
         return nullptr;
     Unit* unit = botAI->GetUnit(guid);
-    if (!unit || !unit->IsAlive() || !unit->IsInWorld() || unit->GetMapId() != bot->GetMapId())
+    if (!unit || !unit->IsAlive() || !SameExactInstance(bot, unit))
         return nullptr;
     if (bot->GetDistance(unit) > sPlayerbotAIConfig.companionLeadSkullRange || !bot->IsHostileTo(unit))
         return nullptr;
@@ -220,9 +237,63 @@ struct HealerTetherState
 };
 std::unordered_map<uint32, HealerTetherState> gHealerTether; // tank low guid -> tether state
 
-// Ready check before a pull. Always: nobody in the group is in combat, every member is alive and above
-// MinMemberHealthPct, the owner is not AFK or drinking and has at least MinHealerManaPct mana, and the PauseSeconds
-// since the last group fight have passed. withRange adds: every member within GroupRange of the tank.
+// Builds the complete party roster snapshot for exact-instance readiness checks (Issue #39).
+// Iterates every actual Group::MemberSlot and resolves strictly via map-local ObjectAccessor::GetPlayer
+// so disconnected, transferring, or other-instance members are never silently skipped or cross-dereferenced.
+std::vector<CompanionPullReadinessLogic::RosterMember> BuildRosterSnapshot(Player* bot, Group* group, bool coopGroup,
+                                                                           std::vector<Unit*>* outEngaged = nullptr)
+{
+    std::vector<CompanionPullReadinessLogic::RosterMember> roster;
+    if (!bot || !group || !bot->IsInWorld())
+        return roster;
+
+    CompanionBotMgr& mgr = sCompanionBotMgr;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        CompanionPullReadinessLogic::RosterMember rm;
+        rm.lowGuid = slot.guid.GetCounter();
+        rm.name = slot.name;
+        rm.isSelf = (slot.guid == bot->GetGUID());
+        rm.isHealer = (slot.roles & lfg::PLAYER_ROLE_HEALER) != 0;
+        rm.isTank = (slot.roles & lfg::PLAYER_ROLE_TANK) != 0;
+
+        Player* member = ObjectAccessor::GetPlayer(*bot, slot.guid);
+        if (!member || !SameExactInstance(bot, member))
+        {
+            rm.inSameInstance = false;
+            rm.connected = (ObjectAccessor::FindConnectedPlayer(slot.guid) != nullptr);
+            roster.push_back(std::move(rm));
+            continue;
+        }
+
+        rm.connected = true;
+        rm.inSameInstance = true;
+        rm.transferring = member->IsBeingTeleported();
+        rm.alive = member->IsAlive();
+        rm.inCombat = member->IsInCombat();
+        rm.isAfk = member->isAFK();
+        rm.isDrinking = IsDrinking(member);
+        rm.isGathering = CompanionGather::IsGathering(rm.lowGuid);
+        rm.isHealer = PlayerbotAI::IsHeal(member);
+        rm.isTank = PlayerbotAI::IsTank(member);
+        rm.isOwner = !coopGroup && mgr.IsOwner(member);
+        rm.healthPct = member->GetHealthPct();
+        rm.maxMana = member->GetMaxPower(POWER_MANA);
+        rm.manaPct = rm.maxMana > 0 ? (member->GetPower(POWER_MANA) * 100 / rm.maxMana) : 100u;
+        rm.distance = rm.isSelf ? 0.0f : bot->GetDistance(member);
+
+        if (outEngaged && !rm.transferring)
+        {
+            for (Unit* attacker : member->getAttackers())
+                if (attacker && std::find(outEngaged->begin(), outEngaged->end(), attacker) == outEngaged->end())
+                    outEngaged->push_back(attacker);
+        }
+        roster.push_back(std::move(rm));
+    }
+    return roster;
+}
+
+// Ready check before a pull (Issue #39): uses the unified complete-roster & exact-instance policy.
 bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
 {
     Player* bot = botAI->GetBot();
@@ -234,79 +305,50 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
     bool const coopGroup = !mgr.IsGroupedWithOwner(bot) && mgr.IsInAuthorizedCoopGroup(bot);
     if (coopGroup && !CompanionBrain::IsCoopGroupReadyForPull(group))
         return false;
-    Player* owner = coopGroup ? FindGroupHealer(bot, group) : mgr.FindOwnerOnlineFor(bot);
-    if (!owner)
-        return false;
 
-    Player* healer = sPlayerbotAIConfig.companionLeadHealerTetherEnabled ? FindGroupHealer(bot, group) : nullptr;
-    uint32 now = static_cast<uint32>(GameTime::GetUptime().count());
-    uint32 low = bot->GetGUID().GetCounter();
+    uint32 const now = static_cast<uint32>(GameTime::GetUptime().count());
+    uint32 const low = bot->GetGUID().GetCounter();
+    bool wipePausing = false;
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
-        if (gWipes.Pausing(bot->GetInstanceId(), now))
-            return false;
+        wipePausing = gWipes.Pausing(bot->GetInstanceId(), now);
     }
-    bool ready = true;
-    uint32 presentInDungeon = 0;
-    // P0-5 & P1-A: Resolve each member strictly via map-local ObjectAccessor::GetPlayer(*bot, slot.guid) so
-    // cross-map-thread Player* dereferences never occur! For coopGroup, fail closed on any missing/offline slot;
-    // for owner-led groups, preserve exact historical behavior (skip offline slots via null-check, wait for
-    // online members on another map!).
-    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+
+    auto roster = BuildRosterSnapshot(bot, group, coopGroup);
+    for (auto const& rm : roster)
     {
-        Player* member = ObjectAccessor::GetPlayer(*bot, slot.guid);
-        if (!member || !member->IsInWorld())
-        {
-            if (coopGroup)
-            {
-                ready = false;
-            }
-            else if (ObjectAccessor::FindConnectedPlayer(slot.guid) != nullptr)
-            {
-                ready = false;  // online member on another map (pointer null-check only, no dereference)
-            }
-            continue;
-        }
-        ++presentInDungeon;
-        if (member->IsInCombat())
+        if (rm.inSameInstance && rm.inCombat)
         {
             mgr.NoteGroupCombat(low, now);
-            {
-                std::lock_guard<std::mutex> lock(gStateMutex);
-                auto it = gHealerTether.find(low);
-                if (it != gHealerTether.end())
-                    it->second.overrideSetMs = 0;
-            }
-            ready = false;
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto it = gHealerTether.find(low);
+            if (it != gHealerTether.end())
+                it->second.overrideSetMs = 0;
+            break;
         }
-        if (!member->IsAlive() || member->GetHealthPct() < sPlayerbotAIConfig.companionLeadMinMemberHealthPct)
-            ready = false;
-        if (PlayerbotAI::IsHeal(member) && IsDrinking(member))
-            ready = false;
-        // Phase 2: a companion gathering a node or skinning is not waited for (the group does not stop for it).
-        // Lead v2: when HealerTether is on, the healer's distance/LOS is governed by the soft healer tether instead.
-        if (withRange && member != healer &&
-            bot->GetDistance(member) > sPlayerbotAIConfig.companionLeadGroupRange &&
-            !CompanionGather::IsGathering(member->GetGUID().GetCounter()))
-            ready = false;
     }
-    // Issue #21: In cooperative bot-only runs, wait until ALL group member slots have loaded into the dungeon map!
-    if (coopGroup && presentInDungeon < group->GetMembersCount())
-        ready = false;
-    if (!ready)
-        return false;
 
-    if (owner->isAFK() || IsDrinking(owner))
+    Player* tetherHealer =
+        sPlayerbotAIConfig.companionLeadHealerTetherEnabled ? FindGroupHealer(bot, group) : nullptr;
+    uint32 const lastFight = mgr.LastGroupCombat(low);
+    CompanionPullReadinessLogic::RosterReadinessPolicy pol;
+    pol.isChainPull = false;
+    pol.requireInRange = withRange;
+    pol.skipHealerInRange = sPlayerbotAIConfig.companionLeadHealerTetherEnabled;
+    pol.tetherHealerGuid = (tetherHealer && SameExactInstance(bot, tetherHealer))
+                               ? tetherHealer->GetGUID().GetCounter()
+                               : 0u;
+    pol.isCoopGroup = coopGroup;
+    pol.wipePausing = wipePausing;
+    pol.consumableBlock = false;   // checked lazily only after roster is ready so its 20s timer isn't burned early
+    pol.pauseElapsed = !(lastFight && now - lastFight < sPlayerbotAIConfig.companionLeadPauseSeconds);
+    pol.minMemberHealthPct = static_cast<float>(sPlayerbotAIConfig.companionLeadMinMemberHealthPct);
+    pol.groupRangeYards = sPlayerbotAIConfig.companionLeadGroupRange;
+    pol.minHealerManaPct = sPlayerbotAIConfig.companionLeadMinHealerManaPct;
+
+    if (!CompanionPullReadinessLogic::EvaluateRosterReadiness(roster, pol).ready)
         return false;
-    // A companion that needs to eat (Smoked Sagefish, no Well Fed) holds the pull for up to 20 seconds.
     if (CompanionClass::BlockPullForConsumables(botAI))
-        return false;
-    uint32 maxMana = owner->GetMaxPower(POWER_MANA);
-    if (maxMana > 0 && owner->GetPower(POWER_MANA) * 100 / maxMana < sPlayerbotAIConfig.companionLeadMinHealerManaPct)
-        return false;
-
-    uint32 lastFight = mgr.LastGroupCombat(low);
-    if (lastFight && now - lastFight < sPlayerbotAIConfig.companionLeadPauseSeconds)
         return false;
     return true;
 }
@@ -698,21 +740,23 @@ Unit* FarPull(PlayerbotAI* botAI)
     return found;
 }
 
-// True when a group member is more than GroupRange from the bot (the tank waits for the group before a far pull).
+// True when any party member slot is absent from the exact instance, transferring, or more than GroupRange
+// from the bot (the tank waits for the group before a far pull; Issue #39).
 bool GroupMemberBehind(Player* bot)
 {
-    Group* group = bot->GetGroup();
-    if (!group)
+    Group* group = bot ? bot->GetGroup() : nullptr;
+    if (!group || !bot->IsInWorld())
         return false;
-    for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
-        Player* member = itr->GetSource();
-        if (!member || member == bot)
+        if (slot.guid == bot->GetGUID())
             continue;
-        if (CompanionGather::IsGathering(member->GetGUID().GetCounter()))
+        Player* member = ObjectAccessor::GetPlayer(*bot, slot.guid);
+        if (!member || !SameExactInstance(bot, member) || member->IsBeingTeleported())
+            return true;
+        if (CompanionGather::IsGathering(slot.guid.GetCounter()))
             continue;   // phase 2: a gatherer catches up by itself
-        if (member->GetMapId() != bot->GetMapId() ||
-            bot->GetDistance(member) > sPlayerbotAIConfig.companionLeadGroupRange)
+        if (bot->GetDistance(member) > sPlayerbotAIConfig.companionLeadGroupRange)
             return true;
     }
     return false;
@@ -720,7 +764,7 @@ bool GroupMemberBehind(Player* bot)
 
 // --- Chain pulls (tank, in combat) --------------------------------------------------------------------------------
 
-// The chain check: owner mana, member health, and the number of distinct units attacking the group. Cached per bot.
+// The chain check: uses the same unified complete-roster & exact-instance policy as ReadyToPull (Issue #39/#35).
 ChainCache CachedChainCheck(PlayerbotAI* botAI)
 {
     Player* bot = botAI->GetBot();
@@ -738,34 +782,38 @@ ChainCache CachedChainCheck(PlayerbotAI* botAI)
     result.valid = true;
     Group* group = bot->GetGroup();
     CompanionBotMgr& mgr = sCompanionBotMgr;
-    bool const coopGroup = !mgr.IsGroupedWithOwner(bot) && mgr.IsInAuthorizedCoopGroup(bot);
-    Player* anchor = coopGroup ? FindGroupHealer(bot, group) : mgr.FindOwnerOnlineFor(bot);
     if (!group)
+    {
         result.reason = "not in a group";
-    else if (!anchor)
-        result.reason = coopGroup ? "healer unavailable" : "owner offline";
+    }
     else
     {
-        uint32 maxMana = anchor->GetMaxPower(POWER_MANA);
-        result.manaPct = maxMana ? anchor->GetPower(POWER_MANA) * 100 / maxMana : 100;
-        if (maxMana && result.manaPct < sPlayerbotAIConfig.companionChainMinHealerManaPct)
-            result.reason = (coopGroup ? "healer mana " : "owner mana ") + std::to_string(result.manaPct) + "%";
+        bool const coopGroup = !mgr.IsGroupedWithOwner(bot) && mgr.IsInAuthorizedCoopGroup(bot);
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        bool wipePausing = false;
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            wipePausing = gWipes.Pausing(bot->GetInstanceId(), nowSec);
+        }
 
         std::vector<Unit*> engaged;
-        for (GroupReference* itr = group->GetFirstMember(); itr != nullptr && result.reason.empty(); itr = itr->next())
-        {
-            Player* member = itr->GetSource();
-            if (!member)
-                continue;
-            if (static_cast<uint32>(member->GetHealthPct()) < sPlayerbotAIConfig.companionChainMinMemberHealthPct)
-                result.reason = std::string(member->GetName()) + " below health";
-            for (Unit* attacker : member->getAttackers())
-                if (std::find(engaged.begin(), engaged.end(), attacker) == engaged.end())
-                    engaged.push_back(attacker);
-        }
+        auto roster = BuildRosterSnapshot(bot, group, coopGroup, &engaged);
         result.engaged = static_cast<uint32>(engaged.size());
-        if (result.reason.empty() && result.engaged > sPlayerbotAIConfig.companionChainMaxEngaged)
-            result.reason = std::to_string(result.engaged) + " units engaged";
+
+        CompanionPullReadinessLogic::RosterReadinessPolicy pol;
+        pol.isChainPull = true;
+        pol.requireInRange = false;
+        pol.isCoopGroup = coopGroup;
+        pol.wipePausing = wipePausing;
+        pol.minMemberHealthPct = static_cast<float>(sPlayerbotAIConfig.companionChainMinMemberHealthPct);
+        pol.minHealerManaPct = sPlayerbotAIConfig.companionChainMinHealerManaPct;
+        pol.maxEngagedForChain = sPlayerbotAIConfig.companionChainMaxEngaged;
+        pol.engagedCount = result.engaged;
+
+        auto eval = CompanionPullReadinessLogic::EvaluateRosterReadiness(roster, pol);
+        result.manaPct = eval.healerManaPct;
+        if (!eval.ready)
+            result.reason = eval.reason;
     }
 
     std::lock_guard<std::mutex> lock(gStateMutex);
@@ -773,8 +821,8 @@ ChainCache CachedChainCheck(PlayerbotAI* botAI)
     return result;
 }
 
-// After a chain pull: the unit the tank opened on, while it is engaged with the tank and the owner is over 10 yards
-// away. The tank walks back to the owner while it fights.
+// After a chain pull: the unit the tank opened on, while it is engaged with the tank and the anchor
+// (actual healer if present, else owner) is over 10 yards away in the exact same instance.
 Unit* ChainReturnUnit(PlayerbotAI* botAI)
 {
     Player* bot = botAI->GetBot();
@@ -788,12 +836,20 @@ Unit* ChainReturnUnit(PlayerbotAI* botAI)
         guid = it->second;
     }
     Unit* unit = botAI->GetUnit(guid);
-    if (!unit || !unit->IsAlive() || !unit->IsEngagedBy(bot))
+    if (!unit || !unit->IsAlive() || !SameExactInstance(bot, unit) || !unit->IsEngagedBy(bot))
         return nullptr;
     CompanionBotMgr& mgr = sCompanionBotMgr;
     bool const coopGroup = !mgr.IsGroupedWithOwner(bot) && mgr.IsInAuthorizedCoopGroup(bot);
-    Player* anchor = coopGroup ? FindGroupHealer(bot, bot->GetGroup()) : mgr.FindOwnerOnlineFor(bot);
-    if (!anchor || bot->GetMapId() != anchor->GetMapId() || bot->GetDistance(anchor) <= 10.0f)
+    Player* anchor = nullptr;
+    if (coopGroup)
+    {
+        anchor = FindGroupHealer(bot, bot->GetGroup());
+    }
+    else if (Player* onlineOwner = mgr.FindOwnerOnlineFor(bot))
+    {
+        anchor = ObjectAccessor::GetPlayer(*bot, onlineOwner->GetGUID());
+    }
+    if (!anchor || !SameExactInstance(bot, anchor) || bot->GetDistance(anchor) <= 10.0f)
         return nullptr;
     return unit;
 }
