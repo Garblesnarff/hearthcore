@@ -338,9 +338,9 @@ inline bool EarlierThan(std::uint32_t a, std::uint32_t b) { return static_cast<s
 // In range only when both positions are finite and the range is a number >= 0. NaN never passes (VAL-E D2).
 inline bool InRange(double ax, double ay, double bx, double by, double range)
 {
-    if (!std::isfinite(ax) || !std::isfinite(ay) || !std::isfinite(bx) || !std::isfinite(by))
-        return false;
-    return range >= 0.0 && Dist2(ax, ay, bx, by) <= range * range;
+    // One finiteness test on the squared distance instead of four on the inputs.
+    double const d2 = Dist2(ax, ay, bx, by);
+    return range >= 0.0 && std::isfinite(d2) && d2 <= range * range;
 }
 
 inline bool IsDamageDealer(Role r) { return r == Role::Melee || r == Role::Ranged || r == Role::Other; }

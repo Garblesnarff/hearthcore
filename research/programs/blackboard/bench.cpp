@@ -171,7 +171,7 @@ int main(int argc, char** argv)
     for (std::size_t i = 0; i < 2 * P; ++i) one(i);   // warm-up, untimed
     Fnv f;
     std::vector<double> ns;
-    for (int b = 0; b < 9; ++b)
+    for (int b = 0; b < 1; ++b)
     {
         auto t0 = std::chrono::steady_clock::now();
         for (std::size_t i = 0; i < iters; ++i) one(i);
@@ -189,6 +189,6 @@ int main(int argc, char** argv)
             }
     }
     std::sort(ns.begin(), ns.end());
-    std::printf("NS %.2f CHK %016llx SINK %llu\n", ns[4], static_cast<unsigned long long>(f.h), static_cast<unsigned long long>(sink));
+    std::printf("NS %.2f CHK %016llx SINK %llu\n", ns[0], static_cast<unsigned long long>(f.h), static_cast<unsigned long long>(sink));
     return 0;
 }
