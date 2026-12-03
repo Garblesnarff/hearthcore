@@ -5,6 +5,7 @@
  */
 
 #include "CompanionRoute.h"
+#include "CompanionRouteLogic.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +36,7 @@ namespace
 {
 constexpr uint32 CONFIG_REFRESH_MS = 10000;
 constexpr float HORIZON_YD = 240.0f;      // route planned for this many yards of the direct path
-constexpr float BLOCKER_VISIT_YD = 150.0f; // creature search radius around the bot (farther aggro: later replans)
+constexpr float BLOCKER_VISIT_YD = HORIZON_YD + CompanionRouteLogic::MAX_AGGRO_SEARCH_PAD_YD; // Issue #82: horizon + aggro pad
 constexpr float SAMPLE_YD = 10.0f;        // path sampling step
 constexpr float ARRIVE_YD = 8.0f;         // detour waypoint reached
 constexpr float LEG_END_YD = 6.0f;        // a validated path must end this close to its target
@@ -257,26 +258,40 @@ std::unordered_map<uint32, RouteState> gRoutes;
 struct Blocker
 {
     G3D::Vector3 pos;
-    float radius;
+    float radius = 0.0f;
+    float distSqFromStart = 0.0f;
+    uint32 level = 1;
+    uint32 rank = 0;
+    float dangerWeight = 1.0f;
 };
 
 struct Exposure
 {
     float yards = 0.0f;
+    float danger = 0.0f;         // yards * dangerWeight (ranks detour vs direct)
+    float pullDanger = 0.0f;     // sum of unique hit mob dangerWeights (refusal metric)
+    float maxSingleWeight = 0.0f;
     uint32 mobs = 0;             // blockers whose aggro radius a sample of the path entered
     int firstSample = -1;        // first exposed sample
-    int firstBlocker = -1;       // blocker of that sample
+    int firstBlocker = -1;       // highest-danger blocker at that first exposed sample
 };
 
 struct PlanOut
 {
     float directLen = 0.0f;
     float directExp = 0.0f;
+    float directDanger = 0.0f;
+    float directPullDanger = 0.0f;
+    float directMaxSingle = 0.0f;
     uint32 mobs = 0;
     bool detour = false;
+    bool refused = false;        // true when no safe route exists (lethal pull danger)
     G3D::Vector3 wp;
     float detourLen = 0.0f;     // best valid candidate (chosen one when detour = true)
     float detourExp = 0.0f;
+    float detourDanger = 0.0f;
+    float detourPullDanger = 0.0f;
+    float detourMaxSingle = 0.0f;
 };
 
 uint32 NowSec()
@@ -348,44 +363,39 @@ std::vector<G3D::Vector3> Truncate(std::vector<G3D::Vector3> const& poly, float 
 
 Exposure Measure(std::vector<G3D::Vector3> const& samples, std::vector<Blocker> const& blockers)
 {
+    std::vector<CompanionRouteLogic::Vec3> sv;
+    sv.reserve(samples.size());
+    for (G3D::Vector3 const& p : samples)
+        sv.push_back({p.x, p.y, p.z});
+
+    std::vector<CompanionRouteLogic::WeightedBlocker> bv;
+    bv.reserve(blockers.size());
+    for (Blocker const& b : blockers)
+        bv.push_back({{b.pos.x, b.pos.y, b.pos.z}, b.radius, b.distSqFromStart, b.level, b.rank, b.dangerWeight});
+
+    CompanionRouteLogic::WeightedExposure const we =
+        CompanionRouteLogic::MeasureWeightedExposure(sv, bv, SAMPLE_YD);
     Exposure e;
-    std::vector<bool> hit(blockers.size(), false);
-    for (size_t s = 0; s < samples.size(); ++s)
-    {
-        bool inside = false;
-        for (size_t b = 0; b < blockers.size(); ++b)
-        {
-            if ((samples[s] - blockers[b].pos).magnitude() <= blockers[b].radius)
-            {
-                inside = true;
-                hit[b] = true;
-                if (e.firstBlocker < 0)
-                {
-                    e.firstBlocker = static_cast<int>(b);
-                    e.firstSample = static_cast<int>(s);
-                }
-            }
-        }
-        if (inside)
-            e.yards += SAMPLE_YD;
-    }
-    for (bool h : hit)
-        if (h)
-            ++e.mobs;
+    e.yards = we.rawYards;
+    e.danger = we.weightedDanger;
+    e.pullDanger = we.uniquePullDanger;
+    e.maxSingleWeight = we.maxSingleWeight;
+    e.mobs = we.mobs;
+    e.firstSample = we.firstSample;
+    e.firstBlocker = we.firstBlocker;
     return e;
 }
 
-// Hostile, alive, non-civilian, non-passive creatures within range of the bot, with their aggro radius for the bot.
-// The check stops accepting once MAX_CREATURES blockers are found, so the visit ends with the cap in the list.
+// Hostile, alive, non-civilian, non-passive creatures within range of the bot (Issue #82: collect all within
+// horizon and select nearest MAX_CREATURES after distance sort instead of stopping in arbitrary grid order).
 struct BlockerCheck
 {
     Player* bot;
     Acore::AnyUnitInObjectRangeCheck inRange;
-    size_t& count;
 
     bool operator()(Unit* unit)
     {
-        if (count >= MAX_CREATURES || !inRange(unit))
+        if (!inRange(unit))
             return false;
         Creature* creature = unit->ToCreature();
         if (!creature || !creature->IsAlive() || creature->IsCivilian() || creature->IsNeutralToAll() ||
@@ -396,7 +406,6 @@ struct BlockerCheck
         // The quest's own objective mobs are the work, not an obstacle: the trip fights them (TripPeace, TripAvoid).
         if (CompanionTrip::IsQuestObjectiveMob(bot, unit))
             return false;
-        ++count;
         return true;
     }
 };
@@ -404,18 +413,37 @@ struct BlockerCheck
 void CollectBlockers(Player* bot, float range, std::vector<Blocker>& out)
 {
     std::list<Unit*> units;
-    size_t count = 0;
-    BlockerCheck check{bot, Acore::AnyUnitInObjectRangeCheck(bot, range), count};
+    BlockerCheck check{bot, Acore::AnyUnitInObjectRangeCheck(bot, range)};
     Acore::UnitListSearcher<BlockerCheck> searcher(bot, units, check);
     Cell::VisitObjects(bot, searcher, range);
 
-    out.clear();
+    uint32 const botLevel = bot->GetLevel();
+    float const bx = bot->GetPositionX();
+    float const by = bot->GetPositionY();
+    float const bz = bot->GetPositionZ();
+
+    std::vector<CompanionRouteLogic::WeightedBlocker> weighted;
+    weighted.reserve(units.size());
     for (Unit* unit : units)
     {
         Creature* creature = unit->ToCreature();
-        out.push_back({G3D::Vector3(creature->GetPositionX(), creature->GetPositionY(), creature->GetPositionZ()),
-                       creature->GetAttackDistance(bot)});
+        float const cx = creature->GetPositionX();
+        float const cy = creature->GetPositionY();
+        float const cz = creature->GetPositionZ();
+        float const dx = cx - bx, dy = cy - by, dz = cz - bz;
+        uint32 const cLevel = creature->GetLevel();
+        uint32 const cRank = creature->GetCreatureTemplate() ? creature->GetCreatureTemplate()->rank : 0u;
+        float const weight = CompanionRouteLogic::ComputeCreatureDangerWeight(cLevel, cRank, botLevel);
+        weighted.push_back(
+            {{cx, cy, cz}, creature->GetAttackDistance(bot), dx * dx + dy * dy + dz * dz, cLevel, cRank, weight});
     }
+    CompanionRouteLogic::SelectNearestBlockers(weighted, MAX_CREATURES);
+
+    out.clear();
+    out.reserve(weighted.size());
+    for (auto const& wb : weighted)
+        out.push_back({G3D::Vector3(wb.pos.x, wb.pos.y, wb.pos.z), wb.radius, wb.distSqFromStart, wb.level, wb.rank,
+                       wb.dangerWeight});
 }
 
 bool ValidLeg(PathGenerator const& path, G3D::Vector3 const& end)
@@ -475,6 +503,9 @@ bool PlanLeg(Player* bot, G3D::Vector3 const& target, bool allowDetour, float ma
     Sample(horizon, SAMPLE_YD, samples);
     Exposure const base = Measure(samples, blockers);
     out.directExp = base.yards;
+    out.directDanger = base.danger;
+    out.directPullDanger = base.pullDanger;
+    out.directMaxSingle = base.maxSingleWeight;
     out.mobs = base.mobs;
     if (base.mobs == 0 || base.firstBlocker < 0)
         return false;
@@ -532,38 +563,71 @@ bool PlanLeg(Player* bot, G3D::Vector3 const& target, bool allowDetour, float ma
             float const len = Length(detourPoly);
             std::vector<G3D::Vector3> detourSamples;
             Sample(detourPoly, SAMPLE_YD, detourSamples);
-            float const exp = Measure(detourSamples, blockers).yards;
+            Exposure const de = Measure(detourSamples, blockers);
+            float const exp = de.yards;
+            float const danger = de.danger;
 
-            if (!haveBest || exp < best.detourExp || (exp == best.detourExp && len < best.detourLen))
+            if (!haveBest || danger < best.detourDanger || (danger == best.detourDanger && len < best.detourLen))
             {
                 haveBest = true;
                 best.detourLen = len;
                 best.detourExp = exp;
+                best.detourDanger = danger;
+                best.detourPullDanger = de.pullDanger;
+                best.detourMaxSingle = de.maxSingleWeight;
                 bestWp = wp;
             }
-            if (len <= maxFactor * out.directLen && exp < out.directExp &&
-                (!haveOk || exp < bestOk.detourExp || (exp == bestOk.detourExp && len < bestOk.detourLen)))
+            if (len <= maxFactor * out.directLen && danger < out.directDanger &&
+                (!haveOk || danger < bestOk.detourDanger || (danger == bestOk.detourDanger && len < bestOk.detourLen)))
             {
                 haveOk = true;
                 bestOk.detourLen = len;
                 bestOk.detourExp = exp;
+                bestOk.detourDanger = danger;
+                bestOk.detourPullDanger = de.pullDanger;
+                bestOk.detourMaxSingle = de.maxSingleWeight;
                 bestOkWp = wp;
             }
         }
     }
 
-    if (haveOk)
+    if (haveOk && !CompanionRouteLogic::ShouldRefuseUnsafeRoute(bestOk.detourPullDanger, bestOk.detourMaxSingle))
     {
         out.detour = true;
         out.wp = bestOkWp;
         out.detourLen = bestOk.detourLen;
         out.detourExp = bestOk.detourExp;
+        out.detourDanger = bestOk.detourDanger;
+        out.detourPullDanger = bestOk.detourPullDanger;
+        out.detourMaxSingle = bestOk.detourMaxSingle;
     }
-    else if (haveBest)
+    else if (haveBest && best.detourLen <= 2.0f * maxFactor * out.directLen &&
+             !CompanionRouteLogic::ShouldRefuseUnsafeRoute(best.detourPullDanger, best.detourMaxSingle))
     {
+        // Before refusing a lethal direct route, accept a longer safe detour up to 2x maxFactor.
+        out.detour = true;
         out.wp = bestWp;
         out.detourLen = best.detourLen;
         out.detourExp = best.detourExp;
+        out.detourDanger = best.detourDanger;
+        out.detourPullDanger = best.detourPullDanger;
+        out.detourMaxSingle = best.detourMaxSingle;
+    }
+    else
+    {
+        if (haveBest)
+        {
+            out.wp = bestWp;
+            out.detourLen = best.detourLen;
+            out.detourExp = best.detourExp;
+            out.detourDanger = best.detourDanger;
+            out.detourPullDanger = best.detourPullDanger;
+            out.detourMaxSingle = best.detourMaxSingle;
+        }
+        float const availPull = haveOk ? bestOk.detourPullDanger : out.directPullDanger;
+        float const availMax = haveOk ? bestOk.detourMaxSingle : out.directMaxSingle;
+        if (CompanionRouteLogic::ShouldRefuseUnsafeRoute(availPull, availMax))
+            out.refused = true;
     }
     return true;
 }
@@ -596,7 +660,8 @@ bool NextPoint(Player* bot, uint32 mapId, float x, float y, float z, float& outX
         return false;
 
     G3D::Vector3 const start(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-    G3D::Vector3 target(x, y, z);
+    G3D::Vector3 const origTarget(x, y, z);
+    G3D::Vector3 target = origTarget;
     bool usingRoad = false;
     if (roadEnabled)
     {
@@ -651,7 +716,31 @@ bool NextPoint(Player* bot, uint32 mapId, float x, float y, float z, float& outX
     }
 
     PlanOut plan;
-    bool const aggro = PlanLeg(bot, target, st.detours < MAX_DETOURS_PER_LEG, maxFactor, plan);
+    bool aggro = PlanLeg(bot, target, st.detours < MAX_DETOURS_PER_LEG, maxFactor, plan);
+    // Issue #82: If a road attachment leg is dangerously exposed/refused, fall back to planning the
+    // direct target instead of taking a dangerous road (cached per replan cycle, zero per-tick overhead).
+    if (usingRoad && plan.refused)
+    {
+        usingRoad = false;
+        target = origTarget;
+        st.target = target;
+        aggro = PlanLeg(bot, target, st.detours < MAX_DETOURS_PER_LEG, maxFactor, plan);
+    }
+
+    if (plan.refused)
+    {
+        {
+            std::lock_guard<std::mutex> lock(gRouteMutex);
+            gRoutes.erase(low);
+        }
+        LOG_INFO("playerbots",
+                 "Companion {}: trip route refused reason=unsafe_route_danger direct={:.1f} pullDanger={:.1f} "
+                 "maxSingle={:.1f} mobs={} lease={}",
+                 bot->GetName(), plan.directLen, plan.directPullDanger, plan.directMaxSingle, plan.mobs, routeOwner);
+        CompanionLease::End(low, routeOwner, "unsafe-route", CompanionLease::Outcome::Failure);
+        return false;
+    }
+
     st.planned = true;
     st.planSec = now;
     st.hasWp = plan.detour;
@@ -668,10 +757,10 @@ bool NextPoint(Player* bot, uint32 mapId, float x, float y, float z, float& outX
 
     if (aggro)
         LOG_INFO("playerbots",
-                 "Companion {}: trip route aggro direct={:.1f} exposure={:.1f} chosen={} detourLen={:.1f} "
-                 "detourExposure={:.1f} mobs={} lease={}",
-                 bot->GetName(), plan.directLen, plan.directExp, plan.detour ? "detour" : "direct", plan.detourLen,
-                 plan.detourExp, plan.mobs, routeOwner);
+                 "Companion {}: trip route aggro direct={:.1f} exposure={:.1f} danger={:.1f} chosen={} "
+                 "detourLen={:.1f} detourExposure={:.1f} detourDanger={:.1f} mobs={} lease={}",
+                 bot->GetName(), plan.directLen, plan.directExp, plan.directDanger, plan.detour ? "detour" : "direct",
+                 plan.detourLen, plan.detourExp, plan.detourDanger, plan.mobs, routeOwner);
 
     if (!plan.detour)
     {
