@@ -1,0 +1,80 @@
+"""Per-opportunity run report for native cooperative dungeon runs (issue #228). Read-only.
+
+MySQL is the authority for the run record; the Playerbots.log window adds pull, wipe and bind evidence.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any, Callable
+
+_LOG_TS = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
+_BOUND = re.compile(r"Bound opportunity #(\d+) \(rev \d+\) to native LFG group (\d+)")
+_CHAIN = re.compile(r"chain pull ")
+_WIPE = re.compile(r"wipe in instance ")
+_BOSS_FINAL = re.compile(r"defeated final boss")
+
+
+def _log_window(log_path: Path, opp_id: int) -> dict[str, Any]:
+    bound_at = None
+    group = None
+    chain = 0
+    wipes = 0
+    with log_path.open(errors="replace") as fh:
+        lines = fh.readlines()
+    for line in lines:
+        m = _BOUND.search(line)
+        if m and int(m.group(1)) == opp_id:
+            bound_at = _LOG_TS.match(line).group(1) if _LOG_TS.match(line) else None
+            group = int(m.group(2))
+    if bound_at is None:
+        return {"bound_at": None, "group": None, "chain_pulls": 0, "wipes": 0}
+    for line in lines:
+        ts = _LOG_TS.match(line)
+        if not ts or ts.group(1) < bound_at:
+            continue
+        if _CHAIN.search(line):
+            chain += 1
+        if _WIPE.search(line):
+            wipes += 1
+    return {"bound_at": bound_at, "group": group, "chain_pulls": chain, "wipes": wipes}
+
+
+def coop_report(
+    opp_id: int,
+    sql_exec: Callable[[str], Any],
+    log_path: Path,
+) -> str:
+    """Return a plain-text run record for one published opportunity."""
+    rows = sql_exec(
+        "SELECT state, outcome_reason, dungeon_map_id, lfg_dungeon_id, group_guid "
+        f"FROM acore_characters.companion_opportunities WHERE id = {int(opp_id)};"
+    )
+    if not rows or not rows[0]:
+        return f"opportunity #{opp_id}: not found in MySQL"
+    state, reason, map_id, lfg, group_guid = rows[0]
+    members = sql_exec(
+        "SELECT character_guid FROM acore_characters.companion_opportunity_interests "
+        f"WHERE opportunity_id = {int(opp_id)} AND state = 'accepted';"
+    )
+    guids = ",".join(str(int(r[0])) for r in members if r and r[0] is not None) or "0"
+    events = sql_exec(
+        "SELECT event_type, summary FROM acore_characters.companion_events "
+        f"WHERE guid IN ({guids}) AND event_type IN ('death', 'boss_kill') ORDER BY id;"
+    )
+    deaths = sum(1 for e in events if e and e[0] == "death")
+    bosses = sorted({str(e[1]).replace("Defeated ", "") for e in events if e and e[0] == "boss_kill"})
+    win = _log_window(log_path, int(opp_id))
+    lines = [
+        f"opportunity #{opp_id}",
+        f"  state: {state}  outcome_reason: {reason}",
+        f"  map: {map_id}  lfg: {lfg}  mysql_group: {group_guid}",
+        f"  bound: {win['bound_at']}  native_group: {win['group']}",
+        f"  members: {len(members)}",
+        f"  deaths: {deaths}",
+        f"  bosses: {', '.join(bosses) if bosses else 'none'}",
+        f"  chain_pulls_since_bind: {win['chain_pulls']}",
+        f"  wipe_lines_since_bind: {win['wipes']}",
+    ]
+    return "\n".join(lines)
