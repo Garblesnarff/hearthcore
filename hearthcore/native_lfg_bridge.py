@@ -198,11 +198,20 @@ def publish_confirmed_opportunity_to_mysql(
     include_lfg_columns: bool = True,
     single_batch: bool = True,
     verify_readback: bool = True,
+    roster_gap_check: Callable[[], list[str]] | None = None,
 ) -> dict[str, Any]:
-    """Publish a confirmed live opportunity into authoritative MySQL for native WotLK RDF queueing."""
+    """Publish a confirmed live opportunity into authoritative MySQL for native WotLK RDF queueing.
+
+    roster_gap_check, when given, returns the names of members whose shift does not cover the run;
+    any gap blocks the publish before SQL runs (issue #228).
+    """
     opp = coordinator.get_opportunity(opportunity_id)
     if opp is None:
         return {"ok": False, "reason": "opportunity_not_found"}
+    if roster_gap_check is not None:
+        gaps = roster_gap_check()
+        if gaps:
+            return {"ok": False, "reason": "roster_shift_gap:" + ",".join(gaps)}
     ok, reason, stmts = build_mysql_publish_statements(
         opp,
         now_ts=now_ts,
