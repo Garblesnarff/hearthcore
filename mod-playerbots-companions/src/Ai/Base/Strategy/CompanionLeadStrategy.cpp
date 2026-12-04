@@ -405,7 +405,8 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
 
 constexpr float PACK_RADIUS = 15.0f;        // a path passing this close to another pullable unit goes through a pack
 constexpr uint32 FAR_RECHECK_MS = 2000;     // the far search runs at most this often per companion
-constexpr size_t FAR_PATH_CHECKS = 6;       // nearest pullable units (straight line) that get a path check
+constexpr size_t FAR_PATH_CHECKS = 6;       // reachable pullable units that get compared by path length
+constexpr size_t FAR_CANDIDATE_SCAN = 24;   // max straight-line candidates scanned (skips PATHFIND_NOPATH across cliffs/floors)
 
 struct FarCache
 {
@@ -757,16 +758,22 @@ Unit* FindFarPull(PlayerbotAI* botAI)
     for (Unit* unit : units)
         if (IsPullable(bot, unit) && !PullBlocked(bot, unit))
             pullables.push_back(unit);
-    std::sort(pullables.begin(), pullables.end(),
-              [bot](Unit* a, Unit* b) { return bot->GetDistance(a) < bot->GetDistance(b); });
+    float const botZ = bot->GetPositionZ();
+    std::sort(pullables.begin(), pullables.end(), [bot, botZ](Unit* a, Unit* b) {
+        return CompanionPullReadinessLogic::FarPullSortScore(bot->GetDistance(a), std::fabs(a->GetPositionZ() - botZ)) <
+               CompanionPullReadinessLogic::FarPullSortScore(bot->GetDistance(b), std::fabs(b->GetPositionZ() - botZ));
+    });
 
     Unit* best = nullptr;
     float bestLen = 0.0f;
     float limit = range * 1.5f;
-    size_t checks = std::min(FAR_PATH_CHECKS, pullables.size());
-    for (size_t i = 0; i < checks; ++i)
+    size_t scanLimit = std::min(FAR_CANDIDATE_SCAN, pullables.size());
+    size_t reachableChecked = 0;
+    for (size_t i = 0; i < scanLimit && reachableChecked < FAR_PATH_CHECKS; ++i)
     {
         Unit* candidate = pullables[i];
+        if (bot->GetDistance(candidate) > limit)
+            continue;
         PathGenerator path(bot);
         path.CalculatePath(candidate->GetPositionX(), candidate->GetPositionY(), candidate->GetPositionZ());
         if (path.GetPathType() & PATHFIND_NOPATH)
@@ -775,6 +782,7 @@ Unit* FindFarPull(PlayerbotAI* botAI)
         float len = PathLength(bot, points);
         if (len > limit)
             continue;
+        ++reachableChecked;
         Unit* target = candidate;
         if (Unit* pack = PackOnPath(points, pullables, candidate))
             target = pack;   // never walk through a pack: the nearer pack is pulled first

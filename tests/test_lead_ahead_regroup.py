@@ -34,6 +34,14 @@ int main()
     // Negative / NaN distances -> fail closed (false)
     assert(!IsMemberAheadTowardTarget(false, false, true, -1.0f, 200.0f));
     assert(!IsMemberAheadTowardTarget(false, false, true, std::numeric_limits<float>::quiet_NaN(), 200.0f));
+
+    // Multi-level dungeon far-pull sort score: same-floor mob (35y, dz=0) must beat lower-floor mob (15y, dz=15).
+    assert(FarPullSortScore(35.0f, 0.0f) < FarPullSortScore(15.0f, 15.0f));
+    // Negative / NaN distance -> pushed to the back (1e9f)
+    assert(FarPullSortScore(-1.0f, 0.0f) > 1e8f);
+    assert(FarPullSortScore(std::numeric_limits<float>::quiet_NaN(), 0.0f) > 1e8f);
+    // Negative absDz clamped to 0
+    assert(FarPullSortScore(20.0f, -5.0f) == 20.0f);
     std::cout << "LEAD_AHEAD_REGROUP_PASS\n";
     return 0;
 }
@@ -61,6 +69,9 @@ class TestLeadAheadRegroup(unittest.TestCase):
         lead = LEAD_CPP.read_text(encoding="utf-8")
         self.assertIn("IsMemberAheadTowardTarget", lead)
         self.assertIn("GroupMemberBehind(bot, target)", lead)
+        self.assertIn("FarPullSortScore", lead)
+        self.assertIn("FAR_CANDIDATE_SCAN", lead)
+        self.assertIn("reachableChecked", lead)
 
 
 if __name__ == "__main__":
