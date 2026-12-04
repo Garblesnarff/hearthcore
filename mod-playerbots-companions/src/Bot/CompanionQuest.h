@@ -143,6 +143,19 @@ public:
         bool zUnknown = false;      // cross-map work: z (and the real zone) are read on arrival on the target map
     };
 
+    struct FlightPlan
+    {
+        bool ok = false;
+        float fmX = 0.0f;
+        float fmY = 0.0f;
+        float fmZ = 0.0f;
+        std::vector<uint32> nodes;
+        float seconds = 0.0f;
+    };
+
+    // Map thread. Plans a same-continent taxi flight if a known flight path beats ground travel to (x, y).
+    static FlightPlan PlanFlight(Player* bot, uint32 mapId, float x, float y);
+
     // Any thread.
     static bool Enabled();
     static bool MountEnabled();

@@ -3463,3 +3463,21 @@ std::vector<std::string> CompanionQuest::WhyLines(uint32 lowGuid)
         lines.push_back("Mount: " + st.mountStatus);
     return lines;
 }
+
+CompanionQuest::FlightPlan CompanionQuest::PlanFlight(Player* bot, uint32 mapId, float x, float y)
+{
+    FlightPlan out;
+    if (!bot || !bot->IsInWorld() || bot->GetMapId() != mapId)
+        return out;
+    RoutePlanner planner(bot);
+    Route const r = planner.Plan(mapId, x, y);
+    if (!r.ok || !r.flight || r.nodes.size() < 2)
+        return out;
+    out.ok = true;
+    out.fmX = r.fmX;
+    out.fmY = r.fmY;
+    out.fmZ = r.fmZ;
+    out.nodes = r.nodes;
+    out.seconds = r.seconds;
+    return out;
+}

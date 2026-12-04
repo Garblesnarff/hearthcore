@@ -213,6 +213,15 @@ public:
         Place gatherSpot;
         std::vector<uint32> gatherNodeEntries;
         std::set<uint32> gatherSkipSpawns;
+        // Optional flight-path leg for long cross-zone gather-farm trips (reuses CompanionQuest::PlanFlight)
+        bool gatherFlightChecked = false;
+        bool gatherFlightActive = false;
+        bool gatherFlying = false;
+        uint32 gatherFlightDeadlineSec = 0;
+        float gatherFmX = 0.0f;
+        float gatherFmY = 0.0f;
+        float gatherFmZ = 0.0f;
+        std::vector<uint32> gatherFlightNodes;
     };
 
     enum SessionPhase : uint8
