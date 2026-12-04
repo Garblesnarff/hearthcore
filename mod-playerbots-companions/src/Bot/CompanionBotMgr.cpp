@@ -1911,7 +1911,8 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
     bool on = dungeon && ((ownerGroup && LeadModeOn(bot->GetGUID().GetCounter())) || coopDungeon);
     bool lead = on && CompanionLead::IsGroupLead(bot);
     bool wantLead = on && lead;
-    bool wantAssist = on && !lead;
+    // Healers must not run "companion assist" (priority 55 AttackAction), which pulls them into DPSing instead of healing.
+    bool wantAssist = on && !lead && !PlayerbotAI::IsHeal(bot);
 
     auto sync = [botAI](char const* name, bool want, BotState state) {
         bool has = botAI->HasStrategy(name, state);

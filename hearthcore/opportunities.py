@@ -35,10 +35,12 @@ from .dungeons import (
     check_character_eligibility,
     classify_level_band,
     compute_schedule_remaining_minutes,
+    dungeon_allows_faction,
     enabled_dungeon_ids,
     estimate_travel_and_prep_minutes,
     evaluate_live_role_capability,
     faction_from_race,
+    use_rdf_teleport_for_dungeon,
 )
 from .identity import (
     PROTECTED_OWNER_GROUPS,
@@ -2229,6 +2231,8 @@ def validate_candidate_for_dungeon(
         bool(ll_state.get("at_level_cap")) or (comp.get("xp_eligible") is False)
     )
 
+    via_rdf = use_rdf_teleport_for_dungeon(spec)
+
     # Stage 1: Hard legal/capability/policy eligibility (independent of transient combat/group/dead/gear/shift)
     elig_ok, elig_reason = check_character_eligibility(
         level=lvl,
@@ -2254,6 +2258,7 @@ def validate_candidate_for_dungeon(
         equipment_known=True,
         level_lead_blocked=level_lead_blocked,
         required_role=required_role,
+        via_rdf=via_rdf,
     )
     if not elig_ok:
         is_unk = elig_reason in ("unknown_faction", "unknown_lockout_telemetry")
@@ -2266,14 +2271,13 @@ def validate_candidate_for_dungeon(
     in_group_raw = comp.get("in_group")
     in_lfg_raw = (live_telem or {}).get("in_lfg_queue")
 
-    rdf_teleport_mode = (os.getenv("HEARTHCORE_COOP_RDF_TELEPORT") or "0").strip().lower() in ("1", "true", "yes", "on")
     travel_prep = estimate_travel_and_prep_minutes(
         spec,
         current_map_id=comp.get("map_id"),
         current_zone_id=comp.get("zone_id"),
         equipped=equipped,
         is_dead=is_dead_raw,
-        via_rdf=rdf_teleport_mode and bool(getattr(spec, "lfg_dungeon_id", 0)),
+        via_rdf=via_rdf,
     )
 
     if comp.get("available_minutes") is not None:
@@ -2314,6 +2318,7 @@ def validate_candidate_for_dungeon(
         travel_minutes_override=travel_prep["travel_minutes"],
         prep_minutes=travel_prep["prep_minutes"],
         required_role=required_role,
+        via_rdf=via_rdf,
     )
     is_unk_stage2 = avail_reason.startswith("unknown_")
     return {
@@ -2446,6 +2451,8 @@ def _match_party_roles(
 def _match_single_faction_party(
     candidates: list[dict[str, Any]],
     spec: DungeonSpec,
+    *,
+    via_rdf: bool = False,
 ) -> dict[str, Any]:
     """Match a single-faction party AND enforce party-wide shift window (P1-3 + P2 mixed-faction fix!).
 
@@ -2453,7 +2460,9 @@ def _match_single_faction_party(
       `min(avail_i) >= spec.estimated_minutes + max(travel_i + prep_i) + 10`.
     """
     roles_req = dict(spec.roles)
-    factions = ("alliance", "horde") if spec.faction == "both" else (spec.faction,)
+    factions = tuple(
+        fac for fac in ("alliance", "horde") if dungeon_allows_faction(spec, fac, via_rdf=via_rdf)
+    )
 
     best: dict[str, Any] | None = None
     for fac in factions:
@@ -2964,8 +2973,9 @@ def run_shadow_match_snapshot(
 
         # Stage 5: Single-faction distinct-persona role matching with party-level shift-window check
         if db_ok:
-            volunteer_match = _match_single_faction_party(willing_available_list, spec)
-            roster_match = _match_single_faction_party(available_list, spec)
+            via_rdf = use_rdf_teleport_for_dungeon(spec)
+            volunteer_match = _match_single_faction_party(willing_available_list, spec, via_rdf=via_rdf)
+            roster_match = _match_single_faction_party(available_list, spec, via_rdf=via_rdf)
         else:
             volunteer_match = _match_party_roles([], dict(spec.roles))
             roster_match = _match_party_roles([], dict(spec.roles))
