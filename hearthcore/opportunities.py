@@ -1189,6 +1189,7 @@ class OpportunityCoordinator:
                 FROM opportunity_interests oi
                 JOIN opportunities o ON o.id = oi.opportunity_id
                 WHERE o.is_shadow = ?
+                  AND o.state IN ('recruiting', 'assembling', 'confirmed', 'active', 'cancelling')
                   AND (
                       oi.state IN ('accepted', 'active')
                       OR (oi.state = 'reserved' AND oi.reserved_until > ?)
