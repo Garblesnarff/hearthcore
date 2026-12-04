@@ -10,4 +10,11 @@ Applies on top of `group-combat-react.patch`. Gated by `AiPlayerbot.GroupCombatR
 - This version closes on the tank (more than 30 yd or no line of sight), hands back to non-combat when the fight ends,
   and logs `[Companion] <bot> healer hold: ...` every 5 s.
 
-Verification status: recorded in the issue after the next live run.
+## Second defect: heals never ran (trace, Opportunity #32)
+
+A held healer has no enemy target, so `invalid target` fired every tick and `drop target` (relevance 99) succeeded
+every tick. The engine stops at the first success, so heals (relevance 11-25) never executed. `DropTargetAction` now
+reports failure when a held healer has nothing to drop.
+
+Verification (Opportunity #33): heals land (11 large in-combat heals on the tank in the first 6 minutes, mana spent).
+Not yet shown: a full Deadmines clear or repeatability. Mana exhaustion in long fights is the next limit.

@@ -1,7 +1,19 @@
 diff -ru a/src/Ai/Base/Actions/ChooseTargetActions.cpp b/src/Ai/Base/Actions/ChooseTargetActions.cpp
 --- a/src/Ai/Base/Actions/ChooseTargetActions.cpp	2026-12-04 12:32:34.237344783 -0600
-+++ b/src/Ai/Base/Actions/ChooseTargetActions.cpp	2026-12-04 12:32:34.211687785 -0600
-@@ -61,7 +61,8 @@
++++ b/src/Ai/Base/Actions/ChooseTargetActions.cpp	2026-12-04 14:45:01.414547307 -0600
+@@ -42,6 +42,11 @@
+ bool DropTargetAction::Execute(Event /*event*/)
+ {
+     Unit* target = context->GetValue<Unit*>("current target")->Get();
++    // GroupCombatReact: a held healer has no enemy target, so "invalid target" fires every tick. With nothing to
++    // drop, report failure so the engine goes on to the heals instead of spending every tick here.
++    if (!target && botAI->ShouldHoldCombatEngineForGroup())
++        return false;
++
+     if (target && target->isDead())
+     {
+         ObjectGuid guid = target->GetGUID();
+@@ -61,7 +66,8 @@
  
      bot->SetTarget(ObjectGuid::Empty);
      bot->SetSelection(ObjectGuid());
@@ -13,7 +25,7 @@ diff -ru a/src/Ai/Base/Actions/ChooseTargetActions.cpp b/src/Ai/Base/Actions/Cho
          Spell const* spell = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL); // Get the current spell being cast by the bot
 diff -ru a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
 --- a/src/Bot/PlayerbotAI.cpp	2026-12-04 12:32:34.235852085 -0600
-+++ b/src/Bot/PlayerbotAI.cpp	2026-12-04 12:32:34.186728859 -0600
++++ b/src/Bot/PlayerbotAI.cpp	2026-12-04 14:45:01.410547265 -0600
 @@ -6,6 +6,7 @@
  
  #include "PlayerbotAI.h"
@@ -30,7 +42,7 @@ diff -ru a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
  
  namespace
  {
-@@ -1655,6 +1657,50 @@
+@@ -1655,6 +1657,51 @@
  
      bool minimal = !this->AllowActivity();
  
@@ -55,9 +67,10 @@ diff -ru a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
 +            if (tank && getMSTimeDiff(last, nowMs) >= 5000)
 +            {
 +                last = nowMs;
-+                LOG_INFO("playerbots", "[Companion] {} healer hold: hold={} lost={} dist={:.1f} los={} combat={} casting={}",
-+                         bot->GetName(), hold, lost, bot->GetDistance(tank), bot->IsWithinLOSInMap(tank),
-+                         bot->IsInCombat(), casting);
++                LOG_INFO("playerbots",
++                         "[Companion] {} healer hold: hold={} lost={} dist={:.1f} los={} casting={} tankHp={:.0f} mana={}",
++                         bot->GetName(), hold, lost, bot->GetDistance(tank), bot->IsWithinLOSInMap(tank), casting,
++                         tank->GetHealthPct(), bot->GetPower(POWER_MANA));
 +            }
 +
 +            if (lost && !casting)
@@ -81,7 +94,7 @@ diff -ru a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
      currentEngine->DoNextAction(nullptr, 0, (minimal || min));
  
      if (minimal)
-@@ -6773,12 +6819,20 @@
+@@ -6773,12 +6820,20 @@
      for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
      {
          Player* member = gref->GetSource();
@@ -105,7 +118,7 @@ diff -ru a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
      uint32 base = sPlayerbotAIConfig.reactDelay;  // Default 100(ms)
 diff -ru a/src/Bot/PlayerbotAI.h b/src/Bot/PlayerbotAI.h
 --- a/src/Bot/PlayerbotAI.h	2026-12-04 12:32:34.237249690 -0600
-+++ b/src/Bot/PlayerbotAI.h	2026-12-04 12:32:34.199094393 -0600
++++ b/src/Bot/PlayerbotAI.h	2026-12-04 14:45:01.412547286 -0600
 @@ -401,6 +401,8 @@
      void HandleMasterOutgoingPacket(WorldPacket const& packet);
      void HandleTeleportAck();
