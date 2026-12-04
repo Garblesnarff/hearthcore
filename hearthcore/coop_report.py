@@ -64,7 +64,8 @@ def coop_report(
         # The log is written in host local time, the same clock the DB event rows use.
         since = int(datetime.strptime(win["bound_at"], "%Y-%m-%d %H:%M:%S").timestamp())
     guids = ",".join(str(int(r[0])) for r in members if r and r[0] is not None) or "0"
-    events = sql_exec(
+    # A run that never bound has no window; counting events then would report each character's whole history.
+    events = [] if not since else sql_exec(
         "SELECT event_type, summary FROM acore_characters.companion_events "
         f"WHERE guid IN ({guids}) AND event_type IN ('death', 'boss_kill') AND created_at >= {since} ORDER BY id;"
     )
@@ -76,8 +77,8 @@ def coop_report(
         f"  map: {map_id}  lfg: {lfg}  mysql_group: {group_guid}",
         f"  bound: {win['bound_at']}  native_group: {win['group']}",
         f"  members: {len(members)}",
-        f"  deaths: {deaths}",
-        f"  bosses: {', '.join(bosses) if bosses else 'none'}",
+        f"  deaths: {deaths if since else 'n/a (never bound)'}",
+        f"  bosses: {(', '.join(bosses) if bosses else 'none') if since else 'n/a (never bound)'}",
         f"  chain_pulls_since_bind: {win['chain_pulls']}",
         f"  wipe_lines_since_bind: {win['wipes']}",
     ]
