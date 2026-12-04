@@ -821,12 +821,13 @@ Unit* FarPull(PlayerbotAI* botAI)
 
 // True when any party member slot is absent from the exact instance, transferring, or more than GroupRange
 // from the bot (the tank waits for the group before a far pull; Issue #39).
-bool GroupMemberBehind(Player* bot)
+bool GroupMemberBehind(Player* bot, Unit const* target = nullptr)
 {
     Group* group = bot ? bot->GetGroup() : nullptr;
     if (!group || !bot->IsInWorld())
         return false;
     float const groupRange = sPlayerbotAIConfig.companionLeadGroupRange;
+    float const tankDistToTarget = target ? bot->GetDistance(target) : -1.0f;
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         if (slot.guid == bot->GetGUID())
@@ -841,6 +842,9 @@ bool GroupMemberBehind(Player* bot)
         bool const isOwner = sCompanionBotMgr.IsOwner(member);
         if (CompanionPullReadinessLogic::IsGatherRangeWaived(
                 CompanionGather::IsGathering(slot.guid.GetCounter()), isHealer, isOwner, dist, dz, inLos, groupRange))
+            continue;
+        if (target && CompanionPullReadinessLogic::IsMemberAheadTowardTarget(
+                          isHealer, isOwner, member->IsAlive(), member->GetDistance(target), tankDistToTarget))
             continue;
         if (dist > groupRange)
             return true;
@@ -2221,7 +2225,7 @@ public:
         }
 
         float pullRange = sPlayerbotAIConfig.companionLeadPullRange;
-        if (far && GroupMemberBehind(bot))
+        if (far && GroupMemberBehind(bot, target))
         {
             LogWaitingOnce(bot);
             return true;   // hold position while the group catches up

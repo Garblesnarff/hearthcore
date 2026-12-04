@@ -542,6 +542,22 @@ inline GatherDetourDecision EvaluateGatherDetourPull(GatherDetourInput const& in
     out.reason = "on_route_node_guard";
     return out;
 }
+
+// Live Deadmines Opp #6 deadlock fix (#17): when the tank is walking forward to a far pull target
+// after a wipe/resurrection and a living non-healer, non-owner party member is ALREADY strictly closer
+// to that target than the tank is (e.g. tank at entrance, DPS ahead past Rhahk'Zor), that member is
+// AHEAD of the tank, not behind. Holding at the entrance waiting for them to "catch up" deadlocks
+// forever; advancing toward the target reunites the party cleanly.
+inline bool IsMemberAheadTowardTarget(bool isHealer, bool isOwner, bool memberAlive,
+                                      float memberDistToTarget, float tankDistToTarget,
+                                      float marginYards = 10.0f)
+{
+    if (isHealer || isOwner || !memberAlive)
+        return false;
+    if (!(memberDistToTarget >= 0.0f) || !(tankDistToTarget >= 0.0f))
+        return false;
+    return (memberDistToTarget + marginYards) < tankDistToTarget;
+}
 }  // namespace CompanionPullReadinessLogic
 
 #endif
