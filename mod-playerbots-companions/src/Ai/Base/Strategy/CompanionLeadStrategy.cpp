@@ -1330,7 +1330,7 @@ Unit* AssistTarget(PlayerbotAI* botAI, std::string* reason)
     if (reason)
         reason->clear();
     Player* bot = botAI->GetBot();
-    if (!bot || !LeadActive(bot) || IsGroupLead(bot))
+    if (!bot || !LeadActive(bot) || IsGroupLead(bot) || PlayerbotAI::IsHeal(bot))
         return nullptr;
 
     Group* group = bot->GetGroup();
@@ -1570,7 +1570,7 @@ Unit* LeadDpsTarget(PlayerbotAI* botAI, bool* handled)
     if (!botAI || !sPlayerbotAIConfig.companionLeadTargetPersistence)
         return nullptr;
     Player* bot = botAI->GetBot();
-    if (!bot || !LeadActive(bot) || IsGroupLead(bot))
+    if (!bot || !LeadActive(bot) || IsGroupLead(bot) || PlayerbotAI::IsHeal(bot))
         return nullptr;
     if (handled)
         *handled = true;
@@ -1586,7 +1586,7 @@ void LockFallbackTarget(PlayerbotAI* botAI, Unit* target)
     if (!botAI || !target || !sPlayerbotAIConfig.companionLeadTargetPersistence)
         return;
     Player* bot = botAI->GetBot();
-    if (!bot || !LeadActive(bot) || IsGroupLead(bot))
+    if (!bot || !LeadActive(bot) || IsGroupLead(bot) || PlayerbotAI::IsHeal(bot))
         return;
     if (CompanionClass::IsOffTankUnit(botAI, target) || IsCrowdControlled(target))
         return;
