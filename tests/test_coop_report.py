@@ -42,6 +42,14 @@ class CoopReportTests(unittest.TestCase):
         self.assertIn("chain_pulls_since_bind: 1", text)
         self.assertIn("wipe_lines_since_bind: 1", text)
 
+    def test_never_bound_run_does_not_count_history(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "Playerbots.log"
+            log.write_text(LOG)
+            text = coop_report(24, fake_sql, log)
+        self.assertIn("deaths: n/a (never bound)", text)
+        self.assertIn("bosses: n/a (never bound)", text)
+
     def test_unknown_opportunity(self) -> None:
         text = coop_report(99, lambda sql: [], Path("/nonexistent"))
         self.assertEqual(text, "opportunity #99: not found in MySQL")
