@@ -55,8 +55,8 @@ def coop_report(
         return f"opportunity #{opp_id}: not found in MySQL"
     state, reason, map_id, lfg, group_guid = rows[0]
     members = sql_exec(
-        "SELECT character_guid FROM acore_characters.companion_opportunity_interests "
-        f"WHERE opportunity_id = {int(opp_id)} AND state = 'accepted';"
+        "SELECT DISTINCT character_guid FROM acore_characters.companion_opportunity_interests "
+        f"WHERE opportunity_id = {int(opp_id)};"
     )
     win = _log_window(log_path, int(opp_id))
     since = 0
