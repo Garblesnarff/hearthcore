@@ -544,6 +544,35 @@ html, body {
   gap: 5px;
   margin-top: 1px;
 }
+.bot-resources {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin-top: 1px;
+}
+.res-chip {
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #0b0f17;
+  border: 1px solid #1e2636;
+  color: var(--text-dim);
+}
+.res-bags.is-warn {
+  color: var(--amber);
+  border-color: rgba(242, 184, 75, 0.45);
+  background: rgba(242, 184, 75, 0.1);
+}
+.res-bags.is-full {
+  color: #ff8f8f;
+  border-color: rgba(224, 92, 92, 0.55);
+  background: rgba(224, 92, 92, 0.16);
+}
+.res-gold {
+  color: var(--gold-bright);
+}
 .xp-row {
   display: flex;
   align-items: center;

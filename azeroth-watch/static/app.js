@@ -422,6 +422,10 @@
         <div class="xp-bar"><div class="xp-fill"></div></div>
         <span class="xp-pct mono"></span>
       </div>
+      <div class="bot-resources">
+        <span class="res-chip res-bags mono"></span>
+        <span class="res-chip res-gold mono"></span>
+      </div>
       <div class="bot-brain" style="display:none"></div>
       <div class="bot-profs"></div>`;
     el._refs = {
@@ -435,6 +439,8 @@
       xpRow: el.querySelector(".xp-row"),
       xpFill: el.querySelector(".xp-fill"),
       xpPct: el.querySelector(".xp-pct"),
+      resBags: el.querySelector(".res-bags"),
+      resGold: el.querySelector(".res-gold"),
       brain: el.querySelector(".bot-brain"),
       profs: el.querySelector(".bot-profs"),
     };
@@ -478,6 +484,37 @@
     if (r.xpPct.textContent !== xpPctTxt) r.xpPct.textContent = xpPctTxt;
     const xpTip = c.xp_max > 0 ? `XP: ${c.xp.toLocaleString()} / ${c.xp_max.toLocaleString()} (${c.xp_pct}%)` : "Max Level";
     if (r.xpRow.title !== xpTip) r.xpRow.title = xpTip;
+
+    const hasBags = c.bag_used != null && c.bag_total != null && Number.isFinite(Number(c.bag_used)) && Number.isFinite(Number(c.bag_total)) && Number(c.bag_total) > 0;
+    if (hasBags) {
+      const bagUsed = Number(c.bag_used);
+      const bagTotal = Number(c.bag_total);
+      const bagFree = Math.max(0, bagTotal - bagUsed);
+      const bagRatio = bagUsed / bagTotal;
+      const bagTxt = `🎒 ${bagUsed}/${bagTotal}`;
+      r.resBags.style.display = "";
+      if (r.resBags.textContent !== bagTxt) r.resBags.textContent = bagTxt;
+      r.resBags.classList.toggle("is-full", bagRatio >= 1);
+      r.resBags.classList.toggle("is-warn", bagRatio >= 0.8 && bagRatio < 1);
+      const bagTip = `Bags: ${bagUsed}/${bagTotal} used (${bagFree} free)`;
+      if (r.resBags.title !== bagTip) r.resBags.title = bagTip;
+    } else {
+      r.resBags.style.display = "none";
+    }
+
+    const hasGold = c.gold != null && Number.isFinite(Number(c.gold));
+    if (hasGold) {
+      const goldVal = Number(c.gold);
+      const goldTxt = goldVal >= 100
+        ? `🪙 ${Math.round(goldVal).toLocaleString()}g`
+        : `🪙 ${goldVal.toFixed(1)}g`;
+      r.resGold.style.display = "";
+      if (r.resGold.textContent !== goldTxt) r.resGold.textContent = goldTxt;
+      const goldTip = `Gold: ${goldVal.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}g`;
+      if (r.resGold.title !== goldTip) r.resGold.title = goldTip;
+    } else {
+      r.resGold.style.display = "none";
+    }
 
     if (c.ai_plan && c.ai_plan.active) {
       const label = `🧠 ${fmtGoalShort(c.ai_plan.primary_goal_id)}`;
