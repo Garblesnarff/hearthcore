@@ -683,6 +683,10 @@ bool CheckHealerTetherForNewPull(PlayerbotAI* botAI, Group* group, Player** outR
                  "[Companion] {} healer tether stall watchdog: reason={} healer={} dist={:.1f} los={} regroup={}",
                  bot->GetName(), tdec.reason, healerName, dist, inLos ? 1 : 0, healerAliveInInstance ? 1 : 0);
     }
+    // Refusing the pull is not enough: the pull trigger goes quiet, so a walk already under way would carry the tank
+    // on and away from the healer. Stop it here, unless it is on its way back to the healer or already fighting.
+    if (!tdec.shouldRegroup && !bot->IsInCombat() && bot->isMoving())
+        bot->StopMoving();
     return false;
 }
 
