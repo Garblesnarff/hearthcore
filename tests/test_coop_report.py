@@ -23,6 +23,7 @@ def fake_sql(sql: str):
     if "companion_opportunity_interests" in sql:
         return [[1637], [1638], [1639], [1640], [1660]]
     if "companion_events" in sql:
+        assert "created_at >=" in sql, sql
         return [["death", "Fell to X"], ["boss_kill", "Defeated Rhahk'Zor"], ["boss_kill", "Defeated Rhahk'Zor"]]
     return []
 

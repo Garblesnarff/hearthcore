@@ -5,7 +5,7 @@ MySQL is the authority for the run record; the Playerbots.log window adds pull, 
 from __future__ import annotations
 
 import re
-from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -58,14 +58,18 @@ def coop_report(
         "SELECT character_guid FROM acore_characters.companion_opportunity_interests "
         f"WHERE opportunity_id = {int(opp_id)} AND state = 'accepted';"
     )
+    win = _log_window(log_path, int(opp_id))
+    since = 0
+    if win["bound_at"]:
+        # The log is written in host local time, the same clock the DB event rows use.
+        since = int(datetime.strptime(win["bound_at"], "%Y-%m-%d %H:%M:%S").timestamp())
     guids = ",".join(str(int(r[0])) for r in members if r and r[0] is not None) or "0"
     events = sql_exec(
         "SELECT event_type, summary FROM acore_characters.companion_events "
-        f"WHERE guid IN ({guids}) AND event_type IN ('death', 'boss_kill') ORDER BY id;"
+        f"WHERE guid IN ({guids}) AND event_type IN ('death', 'boss_kill') AND created_at >= {since} ORDER BY id;"
     )
     deaths = sum(1 for e in events if e and e[0] == "death")
     bosses = sorted({str(e[1]).replace("Defeated ", "") for e in events if e and e[0] == "boss_kill"})
-    win = _log_window(log_path, int(opp_id))
     lines = [
         f"opportunity #{opp_id}",
         f"  state: {state}  outcome_reason: {reason}",
