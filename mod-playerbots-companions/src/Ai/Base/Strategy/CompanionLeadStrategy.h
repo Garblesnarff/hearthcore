@@ -55,6 +55,8 @@ bool GroupHasActiveFight(Group* group);
 // Lead mode v2: returns the live group lead tank for melee DPS (and non-lead melee off-tanks) to follow
 // (null for ranged, the group lead itself, healers, or when lead mode is off).
 Player* MeleeFollowTarget(PlayerbotAI* botAI);
+// Lead mode: returns the live group lead tank for healer companions to follow within healing range & LoS.
+Player* HealerFollowTarget(PlayerbotAI* botAI);
 // Lead mode v2: owner "pull" command releases the soft healer tether wait. Returns true if tank was waiting on tether.
 bool NotifyOwnerPullCommand(PlayerbotAI* botAI, Player* requester);
 // Wipe handling (issue #76). NoteDeath counts a wipe when no group member is left alive in the instance;
