@@ -1,0 +1,117 @@
+diff -ru a/src/Ai/Base/Actions/ChooseTargetActions.cpp b/src/Ai/Base/Actions/ChooseTargetActions.cpp
+--- a/src/Ai/Base/Actions/ChooseTargetActions.cpp	2026-12-04 12:32:34.237344783 -0600
++++ b/src/Ai/Base/Actions/ChooseTargetActions.cpp	2026-12-04 12:32:34.211687785 -0600
+@@ -61,7 +61,8 @@
+ 
+     bot->SetTarget(ObjectGuid::Empty);
+     bot->SetSelection(ObjectGuid());
+-    botAI->ChangeEngine(BOT_STATE_NON_COMBAT);
++    if (!botAI->ShouldHoldCombatEngineForGroup())
++        botAI->ChangeEngine(BOT_STATE_NON_COMBAT);
+     if (bot->getClass() == CLASS_HUNTER) // Check for Hunter Class
+     {
+         Spell const* spell = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL); // Get the current spell being cast by the bot
+diff -ru a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+--- a/src/Bot/PlayerbotAI.cpp	2026-12-04 12:32:34.235852085 -0600
++++ b/src/Bot/PlayerbotAI.cpp	2026-12-04 12:32:34.186728859 -0600
+@@ -6,6 +6,7 @@
+ 
+ #include "PlayerbotAI.h"
+ #include "CompanionBotMgr.h"
++#include "CompanionLeadStrategy.h"
+ #include "CompanionLease.h"
+ #include "CompanionLife.h"
+ #include "AiFactory.h"
+@@ -66,6 +67,7 @@
+ #include <set>
+ #include <sstream>
+ #include <string>
++#include <unordered_map>
+ 
+ namespace
+ {
+@@ -1655,6 +1657,50 @@
+ 
+     bool minimal = !this->AllowActivity();
+ 
++    // GroupCombatReact: a companion healer runs combat heal triggers while the group fights. The combat engine has no
++    // "follow", so close on the tank here, and hand back to non-combat once the fight is over.
++    if (sPlayerbotAIConfig.groupCombatReact && currentEngine != engines[BOT_STATE_DEAD] && IsHeal(bot))
++    {
++        bool const hold = ShouldHoldCombatEngineForGroup();
++        if (hold && currentEngine == engines[BOT_STATE_NON_COMBAT])
++            ChangeEngine(BOT_STATE_COMBAT);
++
++        if (currentEngine == engines[BOT_STATE_COMBAT])
++        {
++            Player* tank = CompanionLead::HealerFollowTarget(this);
++            bool const lost = tank && tank->IsAlive() &&
++                              (bot->GetDistance(tank) > 30.0f || !bot->IsWithinLOSInMap(tank));
++            bool const casting = bot->IsNonMeleeSpellCast(false);
++
++            static thread_local std::unordered_map<uint32, uint32> lastLog;
++            uint32 const nowMs = getMSTime();
++            uint32& last = lastLog[bot->GetGUID().GetCounter()];
++            if (tank && getMSTimeDiff(last, nowMs) >= 5000)
++            {
++                last = nowMs;
++                LOG_INFO("playerbots", "[Companion] {} healer hold: hold={} lost={} dist={:.1f} los={} combat={} casting={}",
++                         bot->GetName(), hold, lost, bot->GetDistance(tank), bot->IsWithinLOSInMap(tank),
++                         bot->IsInCombat(), casting);
++            }
++
++            if (lost && !casting)
++            {
++                DoSpecificAction("follow", Event(), true);
++                if (bot->isMoving())
++                {
++                    SetNextCheckDelay(sPlayerbotAIConfig.reactDelay);
++                    return;
++                }
++            }
++            else if (!hold && !bot->IsInCombat())
++            {
++                Unit* currentTarget = aiObjectContext->GetValue<Unit*>("current target")->Get();
++                if (!currentTarget || !currentTarget->IsAlive())
++                    ChangeEngine(BOT_STATE_NON_COMBAT);
++            }
++        }
++    }
++
+     currentEngine->DoNextAction(nullptr, 0, (minimal || min));
+ 
+     if (minimal)
+@@ -6773,12 +6819,20 @@
+     for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
+     {
+         Player* member = gref->GetSource();
+-        if (member && member != bot && member->IsInCombat())
++        if (member && member != bot && member->IsInWorld() && member->IsAlive() && member->GetMap() == bot->GetMap() &&
++            member->IsInCombat())
+             return true;
+     }
+     return false;
+ }
+ 
++bool PlayerbotAI::ShouldHoldCombatEngineForGroup()
++{
++    if (!sPlayerbotAIConfig.groupCombatReact || !PlayerbotAI::IsHeal(bot))
++        return false;
++    return AnyOtherGroupMemberInCombat(bot);
++}
++
+ uint32 PlayerbotAI::GetReactDelay()
+ {
+     uint32 base = sPlayerbotAIConfig.reactDelay;  // Default 100(ms)
+diff -ru a/src/Bot/PlayerbotAI.h b/src/Bot/PlayerbotAI.h
+--- a/src/Bot/PlayerbotAI.h	2026-12-04 12:32:34.237249690 -0600
++++ b/src/Bot/PlayerbotAI.h	2026-12-04 12:32:34.199094393 -0600
+@@ -401,6 +401,8 @@
+     void HandleMasterOutgoingPacket(WorldPacket const& packet);
+     void HandleTeleportAck();
+     void ChangeEngine(BotState type);
++    // GroupCombatReact: a healer keeps the combat engine (and its heal triggers) while another group member fights.
++    bool ShouldHoldCombatEngineForGroup();
+     void ChangeEngineOnCombat();
+     void ChangeEngineOnNonCombat();
+     void DoNextAction(bool minimal = false);
