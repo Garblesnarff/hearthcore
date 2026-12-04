@@ -1913,6 +1913,8 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
     bool wantLead = on && lead;
     // Healers must not run "companion assist" (priority 55 AttackAction), which pulls them into DPSing instead of healing.
     bool wantAssist = on && !lead && !PlayerbotAI::IsHeal(bot);
+    // Only chain-pull when grouped with a human owner; autonomous bot-only coop RDF runs pull one pack at a time safely.
+    bool wantChain = wantLead && ownerGroup;
 
     auto sync = [botAI](char const* name, bool want, BotState state) {
         bool has = botAI->HasStrategy(name, state);
@@ -1924,7 +1926,7 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
     sync("companion lead", wantLead, BOT_STATE_NON_COMBAT);
     sync("companion assist", wantAssist, BOT_STATE_NON_COMBAT);
     sync("companion assist", wantAssist, BOT_STATE_COMBAT);
-    sync("companion chain", wantLead, BOT_STATE_COMBAT);
+    sync("companion chain", wantChain, BOT_STATE_COMBAT);
     CompanionClass::SyncStrategies(botAI);   // class play tweaks (CompanionClassStrategy.cpp)
     CompanionGather::SyncStrategies(botAI);  // phase 2: dungeon gathering, fishing weapon guard
 }
