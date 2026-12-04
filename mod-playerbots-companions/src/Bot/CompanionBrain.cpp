@@ -1830,6 +1830,9 @@ bool CompanionBrain::TryBuildCompanionLfgJoin(Player const* bot, bool shiftEnded
         break;
     }
 
+    in.allowCrossFactionRdf =
+        sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.Coop.AllowCrossFactionRdf", false, false);
+
     {
         std::lock_guard<std::mutex> llock(gLfgBridgeMutex);
         outDecision = gLfgBridge.EvaluateJoinEligibility(true, runsCopy, in, now);
