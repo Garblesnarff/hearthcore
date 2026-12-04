@@ -558,6 +558,17 @@ inline bool IsMemberAheadTowardTarget(bool isHealer, bool isOwner, bool memberAl
         return false;
     return (memberDistToTarget + marginYards) < tankDistToTarget;
 }
+
+// Multi-level dungeon far-pull sort score (#17): penalizes vertical separation (|dz|) so mobs on
+// the same floor/ledge as the tank are path-checked before mobs directly below a cliff or on
+// another floor (e.g., Ragefire Chasm upper ledge z=-39 directly above lower cavern z=-54).
+inline float FarPullSortScore(float dist3d, float absDz)
+{
+    if (!(dist3d >= 0.0f))
+        return 1e9f;
+    float const dz = (absDz >= 0.0f) ? absDz : 0.0f;
+    return dist3d + 4.0f * dz;
+}
 }  // namespace CompanionPullReadinessLogic
 
 #endif
