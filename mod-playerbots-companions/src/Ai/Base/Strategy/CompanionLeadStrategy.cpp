@@ -2244,7 +2244,11 @@ public:
                 }
                 float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
                 if (CompanionBrain::NextCoopProgressionWaypoint(bot, wpX, wpY, wpZ))
-                    return MoveTo(bot->GetMapId(), wpX, wpY, wpZ);
+                {
+                    bool const moved = MoveTo(bot->GetMapId(), wpX, wpY, wpZ);
+                    LogWaypoint(bot, wpX, wpY, wpZ, moved);
+                    return moved;
+                }
             }
             return false;
         }
@@ -2308,6 +2312,25 @@ public:
     }
 
 private:
+    // One line every 15 s: shows whether the tank can actually start moving to the next dungeon waypoint.
+    void LogWaypoint(Player* bot, float x, float y, float z, bool moved)
+    {
+        static std::mutex logMutex;
+        static std::unordered_map<uint32, uint32> lastMs;
+        uint32 const nowMs = getMSTime();
+        {
+            std::lock_guard<std::mutex> lock(logMutex);
+            uint32& last = lastMs[bot->GetGUID().GetCounter()];
+            if (last && getMSTimeDiff(last, nowMs) < 15000)
+                return;
+            last = nowMs;
+        }
+        PathGenerator path(bot);
+        path.CalculatePath(x, y, z);
+        LOG_INFO("playerbots", "[Companion] {} waypoint ({:.0f},{:.0f},{:.0f}) dist={:.0f} moveStarted={} pathType={}",
+                 bot->GetName(), x, y, z, bot->GetDistance(x, y, z), moved, uint32(path.GetPathType()));
+    }
+
     void LogWaitingOnce(Player* bot)
     {
         uint32 low = bot->GetGUID().GetCounter();
