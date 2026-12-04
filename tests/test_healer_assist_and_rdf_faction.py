@@ -30,6 +30,11 @@ class TestHealerAssistExclusion(unittest.TestCase):
             src,
             r"bool\s+wantAssist\s*=\s*on\s*&&\s*!lead\s*&&\s*!PlayerbotAI::IsHeal\(bot\);",
         )
+        self.assertRegex(
+            src,
+            r"bool\s+wantChain\s*=\s*wantLead\s*&&\s*ownerGroup;",
+        )
+        self.assertIn('sync("companion chain", wantChain, BOT_STATE_COMBAT);', src)
 
     def test_lead_strategy_helpers_exclude_healers(self) -> None:
         src = LEAD_STRATEGY_CPP.read_text(encoding="utf-8")
