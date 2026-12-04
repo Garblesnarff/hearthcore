@@ -27,6 +27,8 @@
 
 #include "GameGraveyard.h"
 
+#include <unordered_map>
+#include <mutex>
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -2279,6 +2281,37 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
                 // Native CMSG_GROUP_DISBAND -> LFGGroupScript::OnRemoveMember -> TeleportToEntryPoint()!
                 botAI->LeaveOrDisbandGroup();
                 return;
+            }
+
+            // The dungeon finder teleports once, when the group forms, and refuses a member who is fighting, dead or
+            // falling at that moment. Nothing else asked again, so that member stayed outside until entry_timeout.
+            if (ldec.opportunityId != 0 && ldec.phase == CompanionCoopLifecycle::RunPhase::WaitingForGroupEntry &&
+                group->isLFGGroup() && bot->GetMapId() != targetMap && bot->IsAlive() && !bot->IsInCombat() &&
+                !bot->IsFalling() && !bot->IsBeingTeleported())
+            {
+                static std::mutex retryMutex;
+                static std::unordered_map<uint32, uint32> lastTry;
+                uint32 const nowMs = getMSTime();
+                bool due = false;
+                {
+                    std::lock_guard<std::mutex> lock(retryMutex);
+                    uint32& last = lastTry[botLow];
+                    if (!last)
+                        last = nowMs;  // first sight: give the original teleport time to happen
+                    else if (getMSTimeDiff(last, nowMs) >= 10000)
+                    {
+                        last = nowMs;
+                        due = true;
+                    }
+                }
+                if (due)
+                {
+                    LOG_INFO("playerbots", "[CompanionCoop] {} still outside dungeon map {}, asking to teleport (opp #{})",
+                             bot->GetName(), targetMap, ldec.opportunityId);
+                    WorldPacket* packet = new WorldPacket(CMSG_LFG_TELEPORT);
+                    *packet << false;  // false = into the dungeon
+                    bot->GetSession()->QueuePacket(packet);
+                }
             }
 
             // P0-2: If not yet bound or lifecycle returned Ignore, fall back cleanly to native group leader without
