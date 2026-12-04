@@ -1105,6 +1105,19 @@ Player* MeleeFollowTarget(PlayerbotAI* botAI)
     return tank;
 }
 
+Player* HealerFollowTarget(PlayerbotAI* botAI)
+{
+    if (!botAI)
+        return nullptr;
+    Player* bot = botAI->GetBot();
+    if (!bot || !LeadActive(bot) || IsGroupLead(bot) || !PlayerbotAI::IsHeal(bot))
+        return nullptr;
+    Player* tank = FindCompanionTank(bot->GetGroup(), bot);
+    if (!tank || tank == bot || tank->GetMapId() != bot->GetMapId())
+        return nullptr;
+    return tank;
+}
+
 void NoteDeath(Player* victim)
 {
     if (!victim || !victim->GetMap() || !victim->GetMap()->IsDungeon())
