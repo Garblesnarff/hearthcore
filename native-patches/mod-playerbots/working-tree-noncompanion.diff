@@ -1,0 +1,737 @@
+diff --git a/conf/playerbots.conf.dist b/conf/playerbots.conf.dist
+index ce0e64c4..740bfe68 100644
+--- a/conf/playerbots.conf.dist
++++ b/conf/playerbots.conf.dist
+@@ -780,6 +780,15 @@ AiPlayerbot.ReactDelay = 100
+ # Dynamically adjust react delay for bots in different status to reduce server lags
+ AiPlayerbot.DynamicReactDelay = 1
+ 
++#
++#    AiPlayerbot.GroupCombatReact
++#    Description: When 1, a bot that is not itself in combat still uses the combat react rate while another member
++#                 of its group is in combat. Without it, a healer who is not yet attacked ticks every 1.5-4.5 s
++#                 (up to 3-30 s while resting) and does not reposition or heal while its tank is being hit.
++#    Default:     0 - (disabled)
++
++AiPlayerbot.GroupCombatReact = 0
++
+ # Inactivity delay
+ AiPlayerbot.PassiveDelay = 10000
+ 
+diff --git a/src/Ai/Base/Actions/ChooseTargetActions.cpp b/src/Ai/Base/Actions/ChooseTargetActions.cpp
+index 412d8734..dbc1f666 100644
+--- a/src/Ai/Base/Actions/ChooseTargetActions.cpp
++++ b/src/Ai/Base/Actions/ChooseTargetActions.cpp
+@@ -42,6 +42,11 @@ bool AggressiveTargetAction::isUseful()
+ bool DropTargetAction::Execute(Event /*event*/)
+ {
+     Unit* target = context->GetValue<Unit*>("current target")->Get();
++    // GroupCombatReact: a held healer has no enemy target, so "invalid target" fires every tick. With nothing to
++    // drop, report failure so the engine goes on to the heals instead of spending every tick here.
++    if (!target && botAI->ShouldHoldCombatEngineForGroup())
++        return false;
++
+     if (target && target->isDead())
+     {
+         ObjectGuid guid = target->GetGUID();
+@@ -61,7 +66,8 @@ bool DropTargetAction::Execute(Event /*event*/)
+ 
+     bot->SetTarget(ObjectGuid::Empty);
+     bot->SetSelection(ObjectGuid());
+-    botAI->ChangeEngine(BOT_STATE_NON_COMBAT);
++    if (!botAI->ShouldHoldCombatEngineForGroup())
++        botAI->ChangeEngine(BOT_STATE_NON_COMBAT);
+     if (bot->getClass() == CLASS_HUNTER) // Check for Hunter Class
+     {
+         Spell const* spell = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL); // Get the current spell being cast by the bot
+diff --git a/src/Ai/Base/Actions/EquipAction.cpp b/src/Ai/Base/Actions/EquipAction.cpp
+index 16445528..1a12c74c 100644
+--- a/src/Ai/Base/Actions/EquipAction.cpp
++++ b/src/Ai/Base/Actions/EquipAction.cpp
+@@ -317,8 +317,12 @@ void EquipAction::EquipItem(Item* item)
+             // Priority 1: Replace main hand if the new weapon is strictly better
+             // and if conditions allow (e.g. no conflicting 2H logic)
+             bool betterThanMH = (newItemScore > mainHandScore);
+-            // A companion never replaces an heirloom in the main hand (CanEquip may have seen only the free off hand).
+-            if (companion && sCompanionBotMgr.SlotHoldsHeirloom(bot, EQUIPMENT_SLOT_MAINHAND))
++            // Issue #36: Slot-aware heirloom policy (preserves heirlooms until owner-authorized threshold,
++            // and blocks indirect off-hand heirloom displacement by a non-Titan's-Grip 2H weapon).
++            if (companion && !sCompanionBotMgr.CanReplaceSlot(bot, EQUIPMENT_SLOT_MAINHAND, newItemScore, mainHandScore))
++                betterThanMH = false;
++            if (companion && invType == INVTYPE_2HWEAPON && !(canTitanGrip && isValidTGWeapon) &&
++                !sCompanionBotMgr.CanReplaceSlot(bot, EQUIPMENT_SLOT_OFFHAND, newItemScore, mainHandScore + offHandScore))
+                 betterThanMH = false;
+             if (tankShield)
+                 mainHandCanGoOff = false;
+@@ -339,8 +343,9 @@ void EquipAction::EquipItem(Item* item)
+                     bot->GetSession()->HandleAutoEquipItemSlotOpcode(nicePacket);
+                 }
+ 
+-                // Try moving old main hand weapon to offhand if beneficial
+-                if (mainHandItem && mainHandCanGoOff && (!offHandItem || mainHandScore > offHandScore))
++                // Try moving old main hand weapon to offhand if beneficial (Issue #36: never displace protected off-hand heirloom)
++                if (mainHandItem && mainHandCanGoOff && (!offHandItem || mainHandScore > offHandScore) &&
++                    (!companion || sCompanionBotMgr.CanReplaceSlot(bot, EQUIPMENT_SLOT_OFFHAND, mainHandScore, offHandScore)))
+                 {
+                     ItemTemplate const* oldMHProto = mainHandItem->GetTemplate();
+ 
+@@ -363,7 +368,9 @@ void EquipAction::EquipItem(Item* item)
+             }
+ 
+             // Priority 2: If not better than main hand, check if better than offhand
+-            else if (canGoOff && newItemScore > offHandScore)
++            else if (canGoOff && newItemScore > offHandScore &&
++                     (!companion || sCompanionBotMgr.CanReplaceSlot(bot, EQUIPMENT_SLOT_OFFHAND, newItemScore, offHandScore,
++                                                                    tankShield && CompanionBotMgr::IsShield(itemProto))))
+             {
+                 // Equip in offhand
+                 WorldPacket eqPacket(CMSG_AUTOEQUIP_ITEM_SLOT, 2);
+@@ -419,9 +426,13 @@ void EquipAction::EquipItem(Item* item)
+                     float firstItemScore = calc.CalculateItem(equippedItems[0]->GetTemplate()->ItemId, firstRandomProp);
+                     float secondItemScore = calc.CalculateItem(equippedItems[1]->GetTemplate()->ItemId, secondRandomProp);
+ 
+-                    // Determine which slot (if any) should be replaced
+-                    bool betterThanFirst = newItemScore > firstItemScore;
+-                    bool betterThanSecond = newItemScore > secondItemScore;
++                    // Determine which slot (if any) should be replaced (Issue #36: respect per-slot heirloom policy)
++                    bool const canRepFirst = !companion ||
++                        sCompanionBotMgr.CanReplaceSlot(bot, dstSlot, newItemScore, firstItemScore);
++                    bool const canRepSecond = !companion ||
++                        sCompanionBotMgr.CanReplaceSlot(bot, dstSlot + 1, newItemScore, secondItemScore);
++                    bool betterThanFirst = canRepFirst && (newItemScore > firstItemScore);
++                    bool betterThanSecond = canRepSecond && (newItemScore > secondItemScore);
+ 
+                     // Early return if new item is not better than either equipped item
+                     if (!betterThanFirst && !betterThanSecond)
+@@ -445,6 +456,20 @@ void EquipAction::EquipItem(Item* item)
+             }
+         }
+ 
++        // Issue #36: Single-slot heirloom protection & stat-weight margin check before final equip packet
++        if (sCompanionBotMgr.IsCompanion(bot) && sCompanionBotMgr.SlotHoldsHeirloom(bot, dstSlot))
++        {
++            Item* curItem = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, dstSlot);
++            StatsWeightCalculator calc(bot);
++            calc.SetItemSetBonus(false);
++            calc.SetOverflowPenalty(false);
++            float const newScore = calc.CalculateItem(itemId, item->GetItemRandomPropertyId());
++            float const curScore = curItem ? calc.CalculateItem(curItem->GetTemplate()->ItemId, curItem->GetItemRandomPropertyId()) : 0.0f;
++            bool const shieldExc = sCompanionBotMgr.TankKeepsShield(bot) && CompanionBotMgr::IsShield(itemProto);
++            if (!sCompanionBotMgr.CanReplaceSlot(bot, dstSlot, newScore, curScore, shieldExc))
++                return;
++        }
++
+         // Equip the item in the chosen slot
+         {
+             WorldPacket packet(CMSG_AUTOEQUIP_ITEM_SLOT, 2);
+diff --git a/src/Ai/Base/Actions/FollowActions.cpp b/src/Ai/Base/Actions/FollowActions.cpp
+index 173b4966..db35ae82 100644
+--- a/src/Ai/Base/Actions/FollowActions.cpp
++++ b/src/Ai/Base/Actions/FollowActions.cpp
+@@ -209,10 +209,30 @@ bool FollowAction::Execute(Event /*event*/)
+     // Lead mode v2: melee DPS companions stay close to the companion tank instead of following the owner.
+     if (Player* leadTank = CompanionLead::MeleeFollowTarget(botAI))
+     {
++        if (bot->GetDistance(leadTank) > 25.0f || !bot->IsWithinLOSInMap(leadTank))
++        {
++            MovementPriority priority =
++                botAI->GetState() == BOT_STATE_COMBAT ? MovementPriority::MOVEMENT_COMBAT : MovementPriority::MOVEMENT_NORMAL;
++            return MoveTo(leadTank->GetMapId(), leadTank->GetPositionX(), leadTank->GetPositionY(),
++                          leadTank->GetPositionZ(), false, false, false, true, priority, true);
++        }
+         float const dist = std::min(sPlayerbotAIConfig.followDistance, 6.0f);
+         return Follow(leadTank, dist);
+     }
+ 
++    // Lead mode: healer companions stay within healing range & LoS of the companion tank (prevents ledge/ramp lag).
++    if (Player* leadTank = CompanionLead::HealerFollowTarget(botAI))
++    {
++        if (bot->GetDistance(leadTank) > 22.0f || !bot->IsWithinLOSInMap(leadTank))
++        {
++            MovementPriority priority =
++                botAI->GetState() == BOT_STATE_COMBAT ? MovementPriority::MOVEMENT_COMBAT : MovementPriority::MOVEMENT_NORMAL;
++            return MoveTo(leadTank->GetMapId(), leadTank->GetPositionX(), leadTank->GetPositionY(),
++                          leadTank->GetPositionZ(), false, false, false, true, priority, true);
++        }
++        return Follow(leadTank, 15.0f);
++    }
++
+     bool moved = false;
+     if (!target.empty())
+     {
+@@ -263,6 +283,15 @@ bool FollowAction::isUseful()
+         return ServerFacade::instance().IsDistanceGreaterThan(bot->GetDistance(leadTank), maxDist);
+     }
+ 
++    // Lead mode: healer companions stay within healing range & LoS of the companion tank.
++    if (Player* leadTank = CompanionLead::HealerFollowTarget(botAI))
++    {
++        if (leadTank->HasUnitState(UNIT_STATE_IN_FLIGHT) || !CanDeadFollow(leadTank) ||
++            leadTank->GetGUID() == bot->GetGUID())
++            return false;
++        return bot->GetDistance(leadTank) > 18.0f || !bot->IsWithinLOSInMap(leadTank);
++    }
++
+     Formation* formation = AI_VALUE(Formation*, "formation");
+     if (!formation)
+         return false;
+diff --git a/src/Ai/Base/Actions/GuildBankAction.cpp b/src/Ai/Base/Actions/GuildBankAction.cpp
+index ae082a51..5a9c3605 100644
+--- a/src/Ai/Base/Actions/GuildBankAction.cpp
++++ b/src/Ai/Base/Actions/GuildBankAction.cpp
+@@ -12,6 +12,7 @@
+ #include "CompanionBankPickupLogic.h"
+ #include "CompanionBotMgr.h"
+ #include "CompanionBrain.h"
++#include "CompanionEvalContextLogic.h"
+ #include "CompanionClassStrategy.h"
+ #include "CompanionDuty.h"
+ #include "CompanionLife.h"
+@@ -461,9 +462,12 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
+ 
+     // Entries deposited in this visit are never withdrawn in it (no same-visit ping-pong).
+     std::set<uint32> deposited;
++    auto invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
+     for (Item* item : bagItems)
+     {
+-        if (CompanionBrain::ClassifyItem(botAI, item) != CompanionBrain::ItemClass::BANK)
++        if (!invCtx.valid)
++            invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
++        if (CompanionBrain::ClassifyItem(botAI, item, &invCtx) != CompanionBrain::ItemClass::BANK)
+             continue;
+ 
+         // Read everything before the move: the item object is gone after it.
+@@ -537,6 +541,8 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
+ 
+         if (takenTab != TAB_UNDEFINED && movedCount > 0)
+         {
++            // Deposit moved items out of bags; invalidate cached inventory context for subsequent items (Issue #45).
++            invCtx.Invalidate();
+             deposited.insert(entry);
+             stock[entry] += movedCount;
+             LOG_INFO("playerbots", "[Companion] {} deposited {} x{} in guild bank tab {} (time {})", bot->GetName(),
+diff --git a/src/Ai/Base/Actions/ReleaseSpiritAction.cpp b/src/Ai/Base/Actions/ReleaseSpiritAction.cpp
+index 6546ae97..da5d3774 100644
+--- a/src/Ai/Base/Actions/ReleaseSpiritAction.cpp
++++ b/src/Ai/Base/Actions/ReleaseSpiritAction.cpp
+@@ -7,9 +7,11 @@
+ #include "ReleaseSpiritAction.h"
+ #include "Battlefield.h"
+ #include "BattlefieldMgr.h"
++#include "CompanionCoopCorpseLogic.h"
+ #include "Corpse.h"
+ #include "Event.h"
+ #include "GameGraveyard.h"
++#include "Group.h"
+ #include "Log.h"
+ #include "NearestNpcsValue.h"
+ #include "ObjectDefines.h"
+@@ -18,8 +20,26 @@
+ #include "Playerbots.h"
+ #include "ServerFacade.h"
+ 
++#include <mutex>
++#include <unordered_map>
++
+ namespace
+ {
++    std::mutex gCoopDeathWaitMutex;
++    std::unordered_map<uint32, CompanionCoopCorpse::BoundedWaitSample> gCoopDeathWaitStart;
++
++    void ClearCoopDeathWait(uint32 lowGuid)
++    {
++        std::lock_guard<std::mutex> lock(gCoopDeathWaitMutex);
++        gCoopDeathWaitStart.erase(lowGuid);
++    }
++
++    int64 TrackCoopDeadSeconds(uint32 lowGuid, time_t now)
++    {
++        std::lock_guard<std::mutex> lock(gCoopDeathWaitMutex);
++        return CompanionCoopCorpse::AdvanceWaitSample(gCoopDeathWaitStart[lowGuid], static_cast<int64>(now));
++    }
++
+     // Wintergrasp and other outdoor Battlefields are NOT Battlegrounds, so Player::InBattleground()
+     // is false in them. A bot dying in an active battlefield should release to the graveyard and
+     // wait for the battlefield's periodic mass-resurrection (like a real player), not corpse-run.
+@@ -124,7 +144,10 @@ bool AutoReleaseSpiritAction::Execute(Event /*event*/)
+ bool AutoReleaseSpiritAction::isUseful()
+ {
+     if (!bot->isDead() || bot->InArena())
++    {
++        ClearCoopDeathWait(bot->GetGUID().GetCounter());
+         return false;
++    }
+ 
+     // Battlefield (WG): stay useful the whole time the bot is dead so we drive
+     // release -> spirit-healer queue -> wait (Execute yields the tick, blocking the corpse-run).
+@@ -135,7 +158,10 @@ bool AutoReleaseSpiritAction::isUseful()
+         return ShouldDelayBattlegroundRelease();
+ 
+     if (bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
++    {
++        ClearCoopDeathWait(bot->GetGUID().GetCounter());
+         return false;
++    }
+ 
+     return ShouldAutoRelease();
+ }
+@@ -231,9 +257,40 @@ bool AutoReleaseSpiritAction::HandleBattlefieldSpiritHealer()
+ 
+ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
+ {
+-    if (!bot->GetGroup())
++    Group* group = bot->GetGroup();
++    if (!group)
+         return true;
+ 
++    // Cooperative companion in an active LFG dungeon: wait briefly for an alive party healer to resurrect
++    // instead of immediately releasing spirit to the outdoor graveyard (Issue #17 live pilot fix).
++    if (botAI->IsCompanion() && group->isLFGGroup() && bot->GetMap() && bot->GetMap()->IsDungeon())
++    {
++        uint32 aliveSameInstance = 0;
++        for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
++        {
++            Player* member = itr->GetSource();
++            if (!member || member == bot || !member->IsInWorld())
++                continue;
++            if (member->GetMapId() == bot->GetMapId() && member->GetInstanceId() == bot->GetInstanceId() &&
++                member->IsAlive())
++                ++aliveSameInstance;
++        }
++        CompanionCoopCorpse::ReleaseInput in;
++        in.isCompanion = true;
++        in.inLfgGroup = true;
++        in.inDungeonMap = true;
++        in.isGhost = bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);
++        in.aliveSameInstanceMembers = aliveSameInstance;
++        int64 const fallbackSec = TrackCoopDeadSeconds(bot->GetGUID().GetCounter(), time(nullptr));
++        in.deadSeconds =
++            CompanionCoopCorpse::ElapsedDeadSecondsFromDeathTimer(bot->GetDeathTimer(), fallbackSec);
++        auto const dec = CompanionCoopCorpse::DecideCoopDungeonRelease(in);
++        if (dec == CompanionCoopCorpse::ReleaseDecision::WAIT_FOR_REZ)
++            return false;
++        ClearCoopDeathWait(bot->GetGUID().GetCounter());
++        return true;
++    }
++
+     Player* groupLeader = botAI->GetGroupLeader();
+     if (!groupLeader || groupLeader == bot)
+         return true;
+diff --git a/src/Ai/Base/Actions/ReviveFromCorpseAction.cpp b/src/Ai/Base/Actions/ReviveFromCorpseAction.cpp
+index 77bca964..317ce280 100644
+--- a/src/Ai/Base/Actions/ReviveFromCorpseAction.cpp
++++ b/src/Ai/Base/Actions/ReviveFromCorpseAction.cpp
+@@ -8,19 +8,40 @@
+ #include "Battlefield.h"
+ #include "BattlefieldMgr.h"
+ #include "CompanionBotMgr.h"
++#include "CompanionCoopCorpseLogic.h"
+ #include "CompanionLease.h"
+ #include "Corpse.h"
++#include "DBCStores.h"
+ #include "Event.h"
+ #include "FleeManager.h"
+ #include "GameGraveyard.h"
++#include "Group.h"
++#include "LFGMgr.h"
+ #include "MapMgr.h"
+ #include "PlayerbotTextMgr.h"
+ #include "Playerbots.h"
+ #include "RandomPlayerbotMgr.h"
+ #include "ServerFacade.h"
+ 
++#include <mutex>
++#include <unordered_map>
++
+ namespace
+ {
++    std::mutex gCoopGhostWaitMutex;
++    std::unordered_map<uint32, CompanionCoopCorpse::BoundedWaitSample> gCoopGhostWait;
++
++    void ClearCoopGhostWait(uint32 lowGuid)
++    {
++        std::lock_guard<std::mutex> lock(gCoopGhostWaitMutex);
++        gCoopGhostWait.erase(lowGuid);
++    }
++
++    int64 TrackCoopGhostSeconds(uint32 lowGuid, time_t now)
++    {
++        std::lock_guard<std::mutex> lock(gCoopGhostWaitMutex);
++        return CompanionCoopCorpse::AdvanceWaitSample(gCoopGhostWait[lowGuid], static_cast<int64>(now));
++    }
+     // WG and other outdoor Battlefields are not Battlegrounds (Player::InBattleground() is false),
+     // but deaths there should resolve via the battlefield spirit-healer mass-res, not a corpse-run.
+     bool InActiveBattlefield(Player* bot)
+@@ -48,6 +69,139 @@ namespace
+         bot->SetSelection(ObjectGuid::Empty);
+     }
+ 
++    // Cooperative LFG dungeon ghost recovery (Issue #17 live pilot fix):
++    // When a companion releases spirit from an active LFG dungeon to an outdoor graveyard, Player::GetCorpse()
++    // returns nullptr (map-local) while Player::HasCorpse() / GetCorpseLocation() holds the dungeon map ID.
++    // After a realistic corpse-run delay, verify LFG teleport preconditions, revive cleanly, and use
++    // AzerothCore's native LFG TeleportPlayer(bot, false) to re-enter the active dungeon instance.
++    bool TryCompanionCoopLfgCorpseReturn(Player* bot, PlayerbotAI* botAI, AiObjectContext* context)
++    {
++        if (!bot || !botAI || !bot->IsInWorld() || bot->IsBeingTeleported() || !botAI->IsCompanion())
++            return false;
++        Group* group = bot->GetGroup();
++        if (!group || !group->isLFGGroup() || !bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
++            return false;
++
++        uint32 const low = bot->GetGUID().GetCounter();
++        uint32 lfgDungeonMapId = 0;
++        if (lfg::LFGDungeonData const* dungeon = sLFGMgr->GetLFGDungeon(sLFGMgr->GetDungeon(group->GetGUID())))
++            lfgDungeonMapId = static_cast<uint32>(dungeon->map);
++        bool const lfgFinished = (sLFGMgr->GetState(group->GetGUID()) == lfg::LFG_STATE_FINISHED_DUNGEON);
++
++        bool const hasCorpse = bot->HasCorpse();
++        uint32 const corpseMapId = hasCorpse ? bot->GetCorpseLocation().GetMapId() : 0;
++        MapEntry const* corpseMap = hasCorpse ? sMapStore.LookupEntry(corpseMapId) : nullptr;
++
++        CompanionCoopCorpse::GhostReturnInput in;
++        in.isCompanion = true;
++        in.inLfgGroup = true;
++        in.isGhost = true;
++        in.hasCorpse = hasCorpse;
++        in.corpseInDungeon = (corpseMap && corpseMap->IsDungeon());
++        in.lfgDungeonFinished = lfgFinished;
++        in.botMapId = bot->GetMapId();
++        in.corpseMapId = corpseMapId;
++        in.lfgDungeonMapId = lfgDungeonMapId;
++        in.ghostSeconds = TrackCoopGhostSeconds(low, time(nullptr));
++
++        auto const decision = CompanionCoopCorpse::DecideCoopLfgGhostReturn(in);
++        if (decision == CompanionCoopCorpse::GhostReturnDecision::NOT_APPLICABLE)
++            return false;
++        if (decision == CompanionCoopCorpse::GhostReturnDecision::WAIT_CORPSE_RUN)
++        {
++            botAI->SetNextCheckDelay(2000);
++            return true;
++        }
++
++        // Verify LFGMgr::TeleportPlayer preconditions before reviving so we never grant a free outdoor revive
++        // when teleport is blocked.
++        if (bot->IsFalling() || bot->HasUnitState(UNIT_STATE_JUMPING) || bot->GetVehicle() || bot->GetCharm() ||
++            bot->IsInCombat())
++        {
++            botAI->SetNextCheckDelay(2000);
++            return true;
++        }
++
++        bot->GetMotionMaster()->Clear();
++        bot->StopMoving();
++        botAI->rpgInfo.ChangeToIdle();
++        ReviveProtectedBotCleanly(bot, context);
++        if (!bot->IsAlive())
++        {
++            botAI->SetNextCheckDelay(5000);
++            LOG_WARN("playerbots", "[CompanionCoop] {} failed to revive at graveyard (map={}); backing off",
++                     bot->GetName(), in.botMapId);
++            return false;
++        }
++
++        bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
++        sLFGMgr->TeleportPlayer(bot, false);
++        ClearCoopGhostWait(low);
++        if (bot->IsBeingTeleported() || bot->GetMapId() == lfgDungeonMapId)
++        {
++            LOG_INFO("playerbots",
++                     "[CompanionCoop] {} revived from graveyard (map={}) and returned to LFG dungeon (map={}, wait={}s)",
++                     bot->GetName(), in.botMapId, lfgDungeonMapId, in.ghostSeconds);
++        }
++        else
++        {
++            botAI->SetNextCheckDelay(5000);
++            LOG_WARN("playerbots",
++                     "[CompanionCoop] {} revived at graveyard (map={}) but LFG TeleportPlayer to map={} did not start",
++                     bot->GetName(), in.botMapId, lfgDungeonMapId);
++        }
++        return true;
++    }
++
++    // Orphaned cross-map corpse recovery: if an ungrouped companion ghost (e.g. dungeon group disbanded or
++    // server restarted after dungeon death) has its corpse on another map, Player::GetCorpse() returns nullptr
++    // forever. Revive cleanly at the graveyard after a brief grace window.
++    bool TryCompanionOrphanedCrossMapGhostRecovery(Player* bot, PlayerbotAI* botAI, AiObjectContext* context)
++    {
++        if (!bot || !botAI || !bot->IsInWorld() || bot->IsBeingTeleported() || !botAI->IsCompanion() ||
++            !bot->HasPlayerFlag(PLAYER_FLAGS_GHOST) || !bot->HasCorpse() || bot->GetGroup() != nullptr)
++            return false;
++
++        uint32 const low = bot->GetGUID().GetCounter();
++        CompanionCoopCorpse::OrphanedGhostInput in;
++        in.isCompanion = true;
++        in.isGhost = true;
++        in.hasCorpse = true;
++        in.inAnyGroup = false;
++        in.botMapId = bot->GetMapId();
++        in.corpseMapId = bot->GetCorpseLocation().GetMapId();
++        in.ghostSeconds = TrackCoopGhostSeconds(low, time(nullptr));
++
++        auto const dec = CompanionCoopCorpse::DecideOrphanedCrossMapGhostRecovery(in);
++        if (dec == CompanionCoopCorpse::OrphanedGhostDecision::NOT_APPLICABLE)
++            return false;
++        if (dec == CompanionCoopCorpse::OrphanedGhostDecision::WAIT_GRACE)
++        {
++            botAI->SetNextCheckDelay(2000);
++            return true;
++        }
++
++        bot->GetMotionMaster()->Clear();
++        bot->StopMoving();
++        botAI->rpgInfo.ChangeToIdle();
++        ReviveProtectedBotCleanly(bot, context);
++        if (bot->IsAlive())
++        {
++            ClearCoopGhostWait(low);
++            LOG_INFO("playerbots",
++                     "Companion {}: revived from orphaned cross-map corpse (ghostMap={}, corpseMap={}, wait={}s)",
++                     bot->GetName(), in.botMapId, in.corpseMapId, in.ghostSeconds);
++        }
++        else
++        {
++            botAI->SetNextCheckDelay(5000);
++            LOG_WARN("playerbots",
++                     "Companion {}: failed to revive from orphaned cross-map corpse (ghostMap={}, corpseMap={}); backing off",
++                     bot->GetName(), in.botMapId, in.corpseMapId);
++        }
++        return true;
++    }
++
+     // Companion danger-death escape: when a companion died in a danger fight or a zone far above its level
+     // (e.g. Burning Steppes at level 27, or Darkshore at level 12), revive cleanly and teleport to its
+     // homebind instead of corpse-looping.
+@@ -211,6 +365,10 @@ bool FindCorpseAction::Execute(Event /*event*/)
+         return false;
+ 
+     Player* groupLeader = botAI->GetGroupLeader();
++    if (TryCompanionCoopLfgCorpseReturn(bot, botAI, context))
++        return true;
++    if (TryCompanionOrphanedCrossMapGhostRecovery(bot, botAI, context))
++        return true;
+     Corpse* corpse = bot->GetCorpse();
+     if (!corpse)
+         return false;
+@@ -370,7 +528,25 @@ bool FindCorpseAction::isUseful()
+     if (bot->InBattleground() || InActiveBattlefield(bot))
+         return false;
+ 
+-    return bot->GetCorpse();
++    if (bot->GetCorpse())
++        return true;
++
++    if (botAI->IsCompanion() && bot->HasPlayerFlag(PLAYER_FLAGS_GHOST))
++    {
++        if (bot->GetGroup() && bot->GetGroup()->isLFGGroup())
++        {
++            if (lfg::LFGDungeonData const* dungeon =
++                    sLFGMgr->GetLFGDungeon(sLFGMgr->GetDungeon(bot->GetGroup()->GetGUID())))
++            {
++                if (sLFGMgr->GetState(bot->GetGroup()->GetGUID()) != lfg::LFG_STATE_FINISHED_DUNGEON &&
++                    bot->GetMapId() != static_cast<uint32>(dungeon->map))
++                    return true;
++            }
++        }
++        if (!bot->GetGroup() && bot->HasCorpse() && bot->GetCorpseLocation().GetMapId() != bot->GetMapId())
++            return true;
++    }
++    return false;
+ }
+ 
+ GraveyardStruct const* SpiritHealerAction::GetGrave(bool startZone)
+diff --git a/src/Ai/Class/Shaman/Strategy/RestoShamanStrategy.cpp b/src/Ai/Class/Shaman/Strategy/RestoShamanStrategy.cpp
+index b0cf7349..66b7dc85 100644
+--- a/src/Ai/Class/Shaman/Strategy/RestoShamanStrategy.cpp
++++ b/src/Ai/Class/Shaman/Strategy/RestoShamanStrategy.cpp
+@@ -39,7 +39,8 @@ void RestoShamanStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
+                                                                        NextAction("lesser healing wave on party", 14.0f) }));
+ 
+     triggers.push_back(new TriggerNode("party member almost full health", { NextAction("riptide on party", 12.0f),
+-                                                                            NextAction("lesser healing wave on party", 11.0f) }));
++                                                                            NextAction("lesser healing wave on party", 11.0f),
++                                                                            NextAction("healing wave on party", 10.5f) }));
+ 
+     triggers.push_back(new TriggerNode("earth shield on main tank", { NextAction("earth shield on main tank", ACTION_HIGH + 7) }));
+ 
+diff --git a/src/Bot/PlayerbotAI.cpp b/src/Bot/PlayerbotAI.cpp
+index d5816187..a524aad6 100644
+--- a/src/Bot/PlayerbotAI.cpp
++++ b/src/Bot/PlayerbotAI.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "PlayerbotAI.h"
+ #include "CompanionBotMgr.h"
++#include "CompanionLeadStrategy.h"
+ #include "CompanionLease.h"
+ #include "CompanionLife.h"
+ #include "AiFactory.h"
+@@ -66,6 +67,7 @@
+ #include <set>
+ #include <sstream>
+ #include <string>
++#include <unordered_map>
+ 
+ namespace
+ {
+@@ -1655,6 +1657,51 @@ void PlayerbotAI::DoNextAction(bool min)
+ 
+     bool minimal = !this->AllowActivity();
+ 
++    // GroupCombatReact: a companion healer runs combat heal triggers while the group fights. The combat engine has no
++    // "follow", so close on the tank here, and hand back to non-combat once the fight is over.
++    if (sPlayerbotAIConfig.groupCombatReact && currentEngine != engines[BOT_STATE_DEAD] && IsHeal(bot))
++    {
++        bool const hold = ShouldHoldCombatEngineForGroup();
++        if (hold && currentEngine == engines[BOT_STATE_NON_COMBAT])
++            ChangeEngine(BOT_STATE_COMBAT);
++
++        if (currentEngine == engines[BOT_STATE_COMBAT])
++        {
++            Player* tank = CompanionLead::HealerFollowTarget(this);
++            bool const lost = tank && tank->IsAlive() &&
++                              (bot->GetDistance(tank) > 30.0f || !bot->IsWithinLOSInMap(tank));
++            bool const casting = bot->IsNonMeleeSpellCast(false);
++
++            static thread_local std::unordered_map<uint32, uint32> lastLog;
++            uint32 const nowMs = getMSTime();
++            uint32& last = lastLog[bot->GetGUID().GetCounter()];
++            if (tank && getMSTimeDiff(last, nowMs) >= 5000)
++            {
++                last = nowMs;
++                LOG_INFO("playerbots",
++                         "[Companion] {} healer hold: hold={} lost={} dist={:.1f} los={} casting={} tankHp={:.0f} mana={}",
++                         bot->GetName(), hold, lost, bot->GetDistance(tank), bot->IsWithinLOSInMap(tank), casting,
++                         tank->GetHealthPct(), bot->GetPower(POWER_MANA));
++            }
++
++            if (lost && !casting)
++            {
++                DoSpecificAction("follow", Event(), true);
++                if (bot->isMoving())
++                {
++                    SetNextCheckDelay(sPlayerbotAIConfig.reactDelay);
++                    return;
++                }
++            }
++            else if (!hold && !bot->IsInCombat())
++            {
++                Unit* currentTarget = aiObjectContext->GetValue<Unit*>("current target")->Get();
++                if (!currentTarget || !currentTarget->IsAlive())
++                    ChangeEngine(BOT_STATE_NON_COMBAT);
++            }
++        }
++    }
++
+     currentEngine->DoNextAction(nullptr, 0, (minimal || min));
+ 
+     if (minimal)
+@@ -6765,6 +6812,28 @@ std::set<uint32> PlayerbotAI::GetCurrentIncompleteQuestIds()
+     return result;
+ }
+ 
++static bool AnyOtherGroupMemberInCombat(Player* bot)
++{
++    Group* group = bot->GetGroup();
++    if (!group)
++        return false;
++    for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
++    {
++        Player* member = gref->GetSource();
++        if (member && member != bot && member->IsInWorld() && member->IsAlive() && member->GetMap() == bot->GetMap() &&
++            member->IsInCombat())
++            return true;
++    }
++    return false;
++}
++
++bool PlayerbotAI::ShouldHoldCombatEngineForGroup()
++{
++    if (!sPlayerbotAIConfig.groupCombatReact || !PlayerbotAI::IsHeal(bot))
++        return false;
++    return AnyOtherGroupMemberInCombat(bot);
++}
++
+ uint32 PlayerbotAI::GetReactDelay()
+ {
+     uint32 base = sPlayerbotAIConfig.reactDelay;  // Default 100(ms)
+@@ -6814,6 +6883,10 @@ uint32 PlayerbotAI::GetReactDelay()
+     if (bot->IsInCombat() || currentState == BOT_STATE_COMBAT)
+         return base * 5;
+ 
++    // Opt-in: a group member is fighting, so keep the combat react rate (see AiPlayerbot.GroupCombatReact).
++    if (sPlayerbotAIConfig.groupCombatReact && AnyOtherGroupMemberInCombat(bot))
++        return base * 5;
++
+     // When not resting, return 10-30 times the base
+     if (!bot->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING))
+         return base * urand(10, 30);
+diff --git a/src/Bot/PlayerbotAI.h b/src/Bot/PlayerbotAI.h
+index 414f03d7..af1e4432 100644
+--- a/src/Bot/PlayerbotAI.h
++++ b/src/Bot/PlayerbotAI.h
+@@ -401,6 +401,8 @@ public:
+     void HandleMasterOutgoingPacket(WorldPacket const& packet);
+     void HandleTeleportAck();
+     void ChangeEngine(BotState type);
++    // GroupCombatReact: a healer keeps the combat engine (and its heal triggers) while another group member fights.
++    bool ShouldHoldCombatEngineForGroup();
+     void ChangeEngineOnCombat();
+     void ChangeEngineOnNonCombat();
+     void DoNextAction(bool minimal = false);
+diff --git a/src/PlayerbotAIConfig.cpp b/src/PlayerbotAIConfig.cpp
+index 94cbc307..ca769c95 100644
+--- a/src/PlayerbotAIConfig.cpp
++++ b/src/PlayerbotAIConfig.cpp
+@@ -95,6 +95,7 @@ bool PlayerbotAIConfig::Initialize()
+     dispelAuraDuration = sConfigMgr->GetOption<int32>("AiPlayerbot.DispelAuraDuration", 700);
+     reactDelay = sConfigMgr->GetOption<int32>("AiPlayerbot.ReactDelay", 100);
+     dynamicReactDelay = sConfigMgr->GetOption<bool>("AiPlayerbot.DynamicReactDelay", true);
++    groupCombatReact = sConfigMgr->GetOption<bool>("AiPlayerbot.GroupCombatReact", false);
+     passiveDelay = sConfigMgr->GetOption<int32>("AiPlayerbot.PassiveDelay", 10000);
+     repeatDelay = sConfigMgr->GetOption<int32>("AiPlayerbot.RepeatDelay", 2000);
+     errorDelay = sConfigMgr->GetOption<int32>("AiPlayerbot.ErrorDelay", 100);
+diff --git a/src/PlayerbotAIConfig.h b/src/PlayerbotAIConfig.h
+index ec6c9120..a11a694b 100644
+--- a/src/PlayerbotAIConfig.h
++++ b/src/PlayerbotAIConfig.h
+@@ -110,6 +110,7 @@ public:
+     uint32 globalCoolDown, reactDelay, maxWaitForMove, disableMoveSplinePath, maxMovementSearchTime, expireActionTime,
+         dispelAuraDuration, passiveDelay, repeatDelay, errorDelay, rpgDelay, sitDelay, returnDelay, lootDelay;
+     bool dynamicReactDelay;
++    bool groupCombatReact;
+     float sightDistance, spellDistance, reactDistance, grindDistance, lootDistance, shootDistance, fleeDistance,
+         tooCloseDistance, meleeDistance, followDistance, whisperDistance, contactDistance, aoeRadius, rpgDistance,
+         targetPosRecalcDistance, farDistance, healDistance, aggroDistance;
+diff --git a/src/Script/Playerbots.cpp b/src/Script/Playerbots.cpp
+index d61da5d8..3eca274f 100644
+--- a/src/Script/Playerbots.cpp
++++ b/src/Script/Playerbots.cpp
+@@ -7,6 +7,7 @@
+ #include "CompanionBotMgr.h"
+ #include "CompanionBrain.h"
+ #include "CompanionLeadStrategy.h"
++#include "CompanionLease.h"
+ #include "CompanionLife.h"
+ #include "CompanionTrip.h"
+ #include "DBCStores.h"
+@@ -207,6 +208,7 @@ public:
+         CompanionLife::OnLevelUp(player);
+         if (!sCompanionBotMgr.IsCompanion(player))
+             return;
++        CompanionLease::OnLevelUp(player->GetGUID().GetCounter(), player->GetLevel());
+         if (PlayerbotAI* botAI = GET_PLAYERBOT_AI(player))
+             sCompanionBotMgr.SendMilestone(botAI, "level", "I reached level " + std::to_string(player->GetLevel()) + ".");
+     }
+@@ -735,6 +737,11 @@ public:
+     {
+         if (player && CompanionBrain::IsCoopLfgTrackedBot(player->GetGUID().GetCounter()))
+             CompanionBrain::OnCompanionLogout(player->GetGUID().GetCounter());
++        if (player)
++        {
++            CompanionLease::OnLogout(player->GetGUID().GetCounter());
++            sCompanionBotMgr.OnCompanionLogout(player->GetGUID().GetCounter());
++        }
+ 
+         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
+         {

@@ -1,0 +1,365 @@
+diff --git a/src/server/game/AI/SmartScripts/SmartScriptMgr.cpp b/src/server/game/AI/SmartScripts/SmartScriptMgr.cpp
+index c46c7f373..485d7740b 100644
+--- a/src/server/game/AI/SmartScripts/SmartScriptMgr.cpp
++++ b/src/server/game/AI/SmartScripts/SmartScriptMgr.cpp
+@@ -121,6 +121,9 @@ void SmartAIMgr::LoadSmartAIFromDB()
+     for (uint8 i = 0; i < SMART_SCRIPT_TYPE_MAX; i++)
+         mEventMap[i].clear();  //Drop Existing SmartAI List
+ 
++    mGameEventStartListeners.clear();
++    mGameEventEndListeners.clear();
++
+     WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_SMART_SCRIPTS);
+     PreparedQueryResult result = WorldDatabase.Query(stmt);
+ 
+@@ -308,6 +311,11 @@ void SmartAIMgr::LoadSmartAIFromDB()
+             SmartAIEventList eventList;
+             mEventMap[source_type][temp.entryOrGuid] = eventList;
+         }
++        if (temp.GetEventType() == SMART_EVENT_GAME_EVENT_START)
++            mGameEventStartListeners.insert(temp.event.gameEvent.gameEventId);
++        else if (temp.GetEventType() == SMART_EVENT_GAME_EVENT_END)
++            mGameEventEndListeners.insert(temp.event.gameEvent.gameEventId);
++
+         // store the new event
+         mEventMap[source_type][temp.entryOrGuid].push_back(temp);
+     } while (result->NextRow());
+diff --git a/src/server/game/AI/SmartScripts/SmartScriptMgr.h b/src/server/game/AI/SmartScripts/SmartScriptMgr.h
+index fa1f94e87..30f7cd9a9 100644
+--- a/src/server/game/AI/SmartScripts/SmartScriptMgr.h
++++ b/src/server/game/AI/SmartScripts/SmartScriptMgr.h
+@@ -26,6 +26,7 @@
+ #include "Optional.h"
+ #include "SpellMgr.h"
+ #include <limits>
++#include <unordered_set>
+ #include "WaypointMgr.h"
+ 
+ typedef uint32 SAIBool;
+@@ -2117,6 +2118,14 @@ public:
+     void LoadSmartAIFromDB();
+     void CheckIfSmartAIInDatabaseExists();
+ 
++    // Whether any SmartAI script listens for this game_event transition
++    // (SMART_EVENT_GAME_EVENT_START / SMART_EVENT_GAME_EVENT_END). GameEventMgr::RunSmartAIScripts
++    // consults this to skip its whole-world object sweep when no script is listening.
++    [[nodiscard]] bool HasGameEventListener(uint32 eventId, bool activate) const
++    {
++        return (activate ? mGameEventStartListeners : mGameEventEndListeners).count(eventId) != 0;
++    }
++
+     SmartAIEventList GetScript(int32 entry, SmartScriptType type)
+     {
+         SmartAIEventList temp;
+@@ -2134,6 +2143,11 @@ private:
+     //event stores
+     SmartAIEventMap mEventMap[SMART_SCRIPT_TYPE_MAX];
+ 
++    // game_event ids with at least one GAME_EVENT_START / GAME_EVENT_END listener (see
++    // HasGameEventListener). Rebuilt by LoadSmartAIFromDB.
++    std::unordered_set<uint32> mGameEventStartListeners;
++    std::unordered_set<uint32> mGameEventEndListeners;
++
+     static bool EventHasInvoker(SMART_EVENT event);
+ 
+     bool IsEventValid(SmartScriptHolder& e);
+diff --git a/src/server/game/Battlefield/Zones/BattlefieldWG.cpp b/src/server/game/Battlefield/Zones/BattlefieldWG.cpp
+index 9dbd46d14..b10af53ac 100644
+--- a/src/server/game/Battlefield/Zones/BattlefieldWG.cpp
++++ b/src/server/game/Battlefield/Zones/BattlefieldWG.cpp
+@@ -248,6 +248,11 @@ bool BattlefieldWG::Update(uint32 diff)
+ 
+ void BattlefieldWG::OnBattleStart()
+ {
++    // A relic win sets IsRelicInteractible (last-door Destroyed handler) but nothing clears
++    // it before the NEXT battle in the same uptime — only SetupBattlefield (server startup)
++    // does. Every post-win battle would otherwise start "relic open".
++    SetRelicInteractible(false);
++
+     // Spawn titan relic
+     GameObject* go = SpawnGameObject(GO_WINTERGRASP_TITAN_S_RELIC, 5440.37890625f, 2840.493408203125f, 430.2816162109375, 4.45059061050415039f); // VerifiedBuild 51943
+     if (go)
+@@ -706,37 +711,27 @@ void BattlefieldWG::OnCreatureCreate(Creature* creature)
+     }
+ }
+ 
+-void BattlefieldWG::OnCreatureRemove(Creature*  /*creature*/)
++void BattlefieldWG::OnCreatureRemove(Creature* creature)
+ {
+-    /* possibly can be used later
+-        if (IsWarTime())
+-        {
+-            switch (creature->GetEntry())
+-            {
+-                case NPC_WINTERGRASP_SIEGE_ENGINE_ALLIANCE:
+-                case NPC_WINTERGRASP_SIEGE_ENGINE_HORDE:
+-                case NPC_WINTERGRASP_CATAPULT:
+-                case NPC_WINTERGRASP_DEMOLISHER:
+-                {
+-                    uint8 team;
+-                    if (creature->GetFaction() == WintergraspFaction[TEAM_ALLIANCE])
+-                        team = TEAM_ALLIANCE;
+-                    else if (creature->GetFaction() == WintergraspFaction[TEAM_HORDE])
+-                        team = TEAM_HORDE;
+-                    else
+-                        return;
+-
+-                    Vehicles[team].erase(creature->GetGUID());
+-                    if (team == TEAM_HORDE)
+-                        UpdateData(BATTLEFIELD_WG_DATA_VEHICLE_H, -1);
+-                    else
+-                        UpdateData(BATTLEFIELD_WG_DATA_VEHICLE_A, -1);
+-                    UpdateVehicleCountWG();
+-
+-                    break;
+-                }
+-            }
+-        }*/
++    // mod-wintergrasp-bots (Fix 2a): the core previously decremented the vehicle cap ONLY on
++    // death (OnUnitDeath). A siege vehicle that DESPAWNS without dying (TempSummon timer,
++    // summoner logout, reaped wreck) leaked its cap slot for the rest of the battle. Free the
++    // slot on removal too. FindAndRemoveVehicleFromList now erases the GUID, so death + despawn
++    // cannot double-decrement the same vehicle.
++    if (!IsWarTime())
++        return;
++    switch (creature->GetEntry())
++    {
++        case NPC_WINTERGRASP_SIEGE_ENGINE_ALLIANCE:
++        case NPC_WINTERGRASP_SIEGE_ENGINE_HORDE:
++        case NPC_WINTERGRASP_CATAPULT:
++        case NPC_WINTERGRASP_DEMOLISHER:
++            if (FindAndRemoveVehicleFromList(creature))
++                UpdateVehicleCountWG();
++            break;
++        default:
++            break;
++    }
+ }
+ 
+ void BattlefieldWG::OnGameObjectCreate(GameObject* go)
+@@ -848,7 +843,7 @@ bool BattlefieldWG::FindAndRemoveVehicleFromList(Unit* vehicle)
+     {
+         if (Vehicles[i].find(vehicle->GetGUID()) != Vehicles[i].end())
+         {
+-            //Vehicles[i].erase(vehicle->GetGUID());
++            Vehicles[i].erase(vehicle->GetGUID());
+             if (i == TEAM_HORDE)
+                 UpdateData(BATTLEFIELD_WG_DATA_VEHICLE_H, -1);
+             else
+diff --git a/src/server/game/DungeonFinding/LFGMgr.cpp b/src/server/game/DungeonFinding/LFGMgr.cpp
+index 0fa79ac64..723f24836 100644
+--- a/src/server/game/DungeonFinding/LFGMgr.cpp
++++ b/src/server/game/DungeonFinding/LFGMgr.cpp
+@@ -1775,8 +1775,12 @@ namespace lfg
+             if (!grp)
+             {
+                 grp = new Group();
+-                grp->ConvertToLFG();
++                // LAN-server patch (tracked in ../patches): Create() first so the loot method
++                // defaults to Group Loot, then convert to a NON-restricted LFG group. This stops
++                // the Dungeon Finder forcing Need-Before-Greed and keeps the loot-rule dropdown
++                // unlocked, so the leader can pick Master Loot (etc.) like in a normal party.
+                 grp->Create(player);
++                grp->ConvertToLFG(false);
+                 ObjectGuid gguid = grp->GetGUID();
+                 SetState(gguid, LFG_STATE_PROPOSAL);
+                 sGroupMgr->AddGroup(grp);
+diff --git a/src/server/game/Entities/Item/Item.cpp b/src/server/game/Entities/Item/Item.cpp
+index b8666fa8e..cbb0f5a52 100644
+--- a/src/server/game/Entities/Item/Item.cpp
++++ b/src/server/game/Entities/Item/Item.cpp
+@@ -758,6 +758,30 @@ void Item::AddToUpdateQueueOf(Player* player)
+     if (player->m_itemUpdateQueueBlocked)
+         return;
+ 
++    // uQueuePos is NOT a reliable "am I queued?" flag, so IsInUpdateQueue() above cannot be
++    // trusted on its own: SetState()'s ITEM_UNCHANGED branch sets uQueuePos = -1 while
++    // deliberately LEAVING this item in the queue ("the item must be removed from the queue
++    // manually"). Any later SetState(ITEM_NEW/ITEM_CHANGED) therefore reached the push_back below
++    // and appended a SECOND reference to an item that was already queued. A heavy re-gearing pass
++    // repeats that many times over: measured on a live bot logout, m_itemUpdateQueue held 108
++    // entries made up of only 27 distinct items, one of them appearing 58 times.
++    //
++    // Player::_SaveInventory() then walks every entry, so the first occurrence of a duplicated
++    // item frees it and each later occurrence touches freed (and by then recycled) memory. That
++    // surfaced as SIGSEGVs scattered across unrelated victims -- Object::GetGuidValue() on a
++    // zeroed field, virtual calls jumping into libstdc++'s vtable data, and stray writes into
++    // neighbouring heap objects.
++    //
++    // Re-adopt an existing slot instead of appending a duplicate, which makes this idempotent.
++    for (std::size_t i = 0; i < player->m_itemUpdateQueue.size(); ++i)
++    {
++        if (player->m_itemUpdateQueue[i] == this)
++        {
++            uQueuePos = int32(i);
++            return;
++        }
++    }
++
+     player->m_itemUpdateQueue.push_back(this);
+     uQueuePos = player->m_itemUpdateQueue.size() - 1;
+ }
+diff --git a/src/server/game/Entities/Unit/Unit.cpp b/src/server/game/Entities/Unit/Unit.cpp
+index 5a38de66e..694921849 100644
+--- a/src/server/game/Entities/Unit/Unit.cpp
++++ b/src/server/game/Entities/Unit/Unit.cpp
+@@ -3725,6 +3725,22 @@ void Unit::_UpdateSpells(uint32 time)
+         }
+     }
+ 
++    // Playerbot aura batching: the sweeps below walk every owned/visible aura each map tick even
++    // though almost none are due — with thousands of fully-buffed bots that iteration is the
++    // largest single map-thread cost. All aura timing is diff-driven, so for bot sessions the
++    // sweeps run at ~100ms cadence with the accumulated diff instead: identical timing semantics,
++    // up to ~90ms added latency on periodic ticks/expiry. Real player sessions are untouched, as
++    // is everything above this line (current-spell bookkeeping is order-sensitive per tick).
++    if (IsPlayer() && ToPlayer()->GetSession() && ToPlayer()->GetSession()->IsBot())
++    {
++        constexpr uint32 BOT_AURA_UPDATE_INTERVAL = 100;
++        m_botAuraUpdateTimer += time;
++        if (m_botAuraUpdateTimer < BOT_AURA_UPDATE_INTERVAL)
++            return;
++        time = m_botAuraUpdateTimer;
++        m_botAuraUpdateTimer = 0;
++    }
++
+     // snapshot - UpdateOwner can mutate the map; pointers stay valid (removed auras
+     // are deleted later in _DeleteRemovedAuras)
+     m_auraUpdateSnapshot.clear();
+@@ -7358,15 +7374,31 @@ void Unit::ModifyAuraState(AuraStateType flag, bool apply)
+         if (!HasFlag(UNIT_FIELD_AURASTATE, 1 << (flag - 1)))
+         {
+             SetFlag(UNIT_FIELD_AURASTATE, 1 << (flag - 1));
+-            Unit::AuraMap& tAuras = GetOwnedAuras();
+-            for (Unit::AuraMap::iterator itr = tAuras.begin(); itr != tAuras.end(); ++itr)
++
++            // Snapshot before iterating: AuraMap is a boost flat_multimap (contiguous storage),
++            // so HandleAllEffects() below — which can add or remove owned auras — invalidates
++            // every iterator into it. Walking it live overran the container in production: the
++            // size shrank under the cursor (measured: iterator at index 30, size 27, capacity
++            // still 35 and the buffer never moved), the loop sailed past end() and dereferenced
++            // a null Aura*. Snapshot pointers stay valid for the whole loop — a removed aura is
++            // erased from the map but not deleted until _DeleteRemovedAuras() — which is the
++            // same invariant _UpdateSpells' m_auraUpdateSnapshot relies on. IsRemoved() skips
++            // the ones that went away mid-loop. A local vector, NOT the shared member buffer:
++            // ModifyAuraState can nest. Only built on an actual state transition, so this is
++            // not a per-proc cost.
++            std::vector<Aura*> snapshot;
++            snapshot.reserve(GetOwnedAuras().size());
++            for (auto const& pair : GetOwnedAuras())
++                snapshot.push_back(pair.second);
++
++            for (Aura* aura : snapshot)
+             {
+-                if ((*itr).second->IsRemoved())
++                if (aura->IsRemoved())
+                     continue;
+ 
+-                if ((*itr).second->GetSpellInfo()->CasterAuraState == flag )
+-                    if (AuraApplication* aurApp = (*itr).second->GetApplicationOfTarget(GetGUID()))
+-                        (*itr).second->HandleAllEffects(aurApp, AURA_EFFECT_HANDLE_REAL, true);
++                if (aura->GetSpellInfo()->CasterAuraState == flag)
++                    if (AuraApplication* aurApp = aura->GetApplicationOfTarget(GetGUID()))
++                        aura->HandleAllEffects(aurApp, AURA_EFFECT_HANDLE_REAL, true);
+             }
+         }
+     }
+@@ -7378,12 +7410,22 @@ void Unit::ModifyAuraState(AuraStateType flag, bool apply)
+ 
+             if (flag != AURA_STATE_ENRAGE)                  // enrage aura state triggering continues auras
+             {
+-                Unit::AuraMap& tAuras = GetOwnedAuras();
+-                for (Unit::AuraMap::iterator itr = tAuras.begin(); itr != tAuras.end(); ++itr)
++                // Same snapshot hazard as the apply branch. This branch additionally had NO
++                // IsRemoved() check at all, so it could touch an aura removed earlier in the
++                // same loop; the guard is added here too.
++                std::vector<Aura*> snapshot;
++                snapshot.reserve(GetOwnedAuras().size());
++                for (auto const& pair : GetOwnedAuras())
++                    snapshot.push_back(pair.second);
++
++                for (Aura* aura : snapshot)
+                 {
+-                    if ((*itr).second->GetSpellInfo()->CasterAuraState == flag )
+-                        if (AuraApplication* aurApp = (*itr).second->GetApplicationOfTarget(GetGUID()))
+-                            (*itr).second->HandleAllEffects(aurApp, AURA_EFFECT_HANDLE_REAL, false);
++                    if (aura->IsRemoved())
++                        continue;
++
++                    if (aura->GetSpellInfo()->CasterAuraState == flag)
++                        if (AuraApplication* aurApp = aura->GetApplicationOfTarget(GetGUID()))
++                            aura->HandleAllEffects(aurApp, AURA_EFFECT_HANDLE_REAL, false);
+                 }
+             }
+         }
+diff --git a/src/server/game/Entities/Unit/Unit.h b/src/server/game/Entities/Unit/Unit.h
+index ba0a98d46..8cdced969 100644
+--- a/src/server/game/Entities/Unit/Unit.h
++++ b/src/server/game/Entities/Unit/Unit.h
+@@ -2239,6 +2239,7 @@ private:
+     uint32 m_state;                                     // Even derived shouldn't modify
+     uint32 m_CombatTimer;
+     uint32 m_lastManaUse;                               // msecs
++    uint32 m_botAuraUpdateTimer = 0;                    // accumulated diff between batched bot aura sweeps
+     //TimeTrackerSmall m_movesplineTimer;
+ 
+     Diminishing m_Diminishing;
+diff --git a/src/server/game/Events/GameEventMgr.cpp b/src/server/game/Events/GameEventMgr.cpp
+index de185926b..b940d0ccb 100644
+--- a/src/server/game/Events/GameEventMgr.cpp
++++ b/src/server/game/Events/GameEventMgr.cpp
+@@ -29,6 +29,7 @@
+ #include "Player.h"
+ #include "PoolMgr.h"
+ #include "ScriptMgr.h"
++#include "SmartScriptMgr.h"
+ #include "Transport.h"
+ #include "UnitAI.h"
+ #include "World.h"
+@@ -1916,6 +1917,12 @@ private:
+ 
+ void GameEventMgr::RunSmartAIScripts(uint16 eventId, bool activate)
+ {
++    // The sweep below visits every creature/GO in every map's object store on the world thread —
++    // with preloaded grids that is a multi-hundred-ms world-tick stall per event transition.
++    // Skip it entirely when no SmartAI script listens for this transition.
++    if (!sSmartScriptMgr->HasGameEventListener(eventId, activate))
++        return;
++
+     //! Iterate over every supported source type (creature and gameobject)
+     //! Not entirely sure how this will affect units in non-loaded grids.
+     sMapMgr->DoForAllMaps([eventId, activate](Map* map)
+diff --git a/src/server/game/Misc/DynamicVisibility.h b/src/server/game/Misc/DynamicVisibility.h
+index b0ec2d1fd..ef3c8da18 100644
+--- a/src/server/game/Misc/DynamicVisibility.h
++++ b/src/server/game/Misc/DynamicVisibility.h
+@@ -28,11 +28,14 @@ struct VisibilitySettingData
+ };
+ 
+ // pussywizard: dynamic visibility settings
+-// 7 player intervals: 0-499, 500-999, 1000-1499, 1500-1999, 2000-2499, 2500-2999, 3000+
++// 11 player intervals: 0-499, 500-999, 1000-1499, 1500-1999, 2000-2499, 2500-2999, 3000-3499,
++//                      3500-3999, 4000-4499, 4500-4999, 5000+
+ // 5 map types: common, instance, raid, bg, arena
+ // feel free to add more intervals, change existing ones or move to conf file :P
++// The 3500+ rows keep bg scaling mild (queued bots still need responsive fights) and leave arena
++// untouched — only continents/instances/raids absorb the extra notify throttling.
+ #define VISIBILITY_SETTINGS_PLAYER_INTERVAL 500
+-#define VISIBILITY_SETTINGS_MAX_INTERVAL_NUM 7
++#define VISIBILITY_SETTINGS_MAX_INTERVAL_NUM 11
+ const VisibilitySettingData VisibilitySettings[VISIBILITY_SETTINGS_MAX_INTERVAL_NUM][5] =
+ {
+     { {300, 150, 1.0f}, {300, 150, 1.0f}, {300, 150, 1.0f}, {300, 150, 1.0f}, {300, 150, 1.0f} }, // 0-499
+@@ -41,7 +44,11 @@ const VisibilitySettingData VisibilitySettings[VISIBILITY_SETTINGS_MAX_INTERVAL_
+     { {700, 350, 6.25f}, {700, 350, 6.25f}, {700, 350, 6.25f}, {600, 300, 6.25f}, {300, 200, 1.0f} }, // 1500-1999
+     { {1000, 500, 16.0f}, {1000, 500, 16.0f}, {1000, 500, 16.0f}, {1000, 500, 16.0f}, {300, 250, 1.0f} }, // 2000-2499
+     { {1000, 500, 16.0f}, {1000, 500, 16.0f}, {1000, 500, 16.0f}, {1000, 500, 16.0f}, {300, 350, 1.0f} }, // 2500-2999
+-    { {1200, 550, 20.0f}, {1200, 550, 25.0f}, {1200, 550, 25.0f}, {1100, 550, 16.0f}, {300, 350, 1.0f} } // 3000+
++    { {1200, 550, 20.0f}, {1200, 550, 25.0f}, {1200, 550, 25.0f}, {1100, 550, 16.0f}, {300, 350, 1.0f} }, // 3000-3499
++    { {1400, 600, 25.0f}, {1400, 600, 25.0f}, {1400, 600, 25.0f}, {1100, 550, 16.0f}, {300, 350, 1.0f} }, // 3500-3999
++    { {1600, 650, 30.25f}, {1600, 650, 30.25f}, {1600, 650, 30.25f}, {1200, 600, 20.25f}, {300, 350, 1.0f} }, // 4000-4499
++    { {1800, 700, 36.0f}, {1800, 700, 36.0f}, {1800, 700, 36.0f}, {1200, 600, 20.25f}, {300, 350, 1.0f} }, // 4500-4999
++    { {2000, 750, 42.25f}, {2000, 750, 42.25f}, {2000, 750, 42.25f}, {1300, 650, 25.0f}, {300, 350, 1.0f} } // 5000+
+ };
+ 
+ class DynamicVisibilityMgr

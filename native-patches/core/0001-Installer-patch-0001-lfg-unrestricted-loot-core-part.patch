@@ -1,0 +1,32 @@
+From ca0ed3324789b1df04d1451630bbbfa38297e0b8 Mon Sep 17 00:00:00 2001
+From: Redacted Author <redacted@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 23:55:59 -0600
+Subject: [PATCH 1/7] Installer patch 0001-lfg-unrestricted-loot (core part)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Ae3u6CsyJSQf5yha6DCrj4
+---
+ src/server/game/DungeonFinding/LFGMgr.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/server/game/DungeonFinding/LFGMgr.cpp b/src/server/game/DungeonFinding/LFGMgr.cpp
+index 0fa79ac64..723f24836 100644
+--- a/src/server/game/DungeonFinding/LFGMgr.cpp
++++ b/src/server/game/DungeonFinding/LFGMgr.cpp
+@@ -1775,8 +1775,12 @@ namespace lfg
+             if (!grp)
+             {
+                 grp = new Group();
+-                grp->ConvertToLFG();
++                // LAN-server patch (tracked in ../patches): Create() first so the loot method
++                // defaults to Group Loot, then convert to a NON-restricted LFG group. This stops
++                // the Dungeon Finder forcing Need-Before-Greed and keeps the loot-rule dropdown
++                // unlocked, so the leader can pick Master Loot (etc.) like in a normal party.
+                 grp->Create(player);
++                grp->ConvertToLFG(false);
+                 ObjectGuid gguid = grp->GetGUID();
+                 SetState(gguid, LFG_STATE_PROPOSAL);
+                 sGroupMgr->AddGroup(grp);
+-- 
+2.53.0
+
