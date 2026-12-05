@@ -1,0 +1,6 @@
+{
+  "faults": {
+    "abort_at_sec": 50
+  },
+  "label": "fault-abort"
+}

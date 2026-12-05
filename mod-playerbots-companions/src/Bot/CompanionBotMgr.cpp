@@ -21,6 +21,7 @@
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
+#include "CompanionTelemetry.h"
 #include "CompanionQuest.h"
 #include "CompanionTransport.h"
 #include "CompanionTrip.h"
@@ -835,6 +836,7 @@ void CompanionBotMgr::Update(uint32 elapsed)
     CompanionQuest::UpdateWorld(elapsed);
     CompanionLife::UpdateWorld(elapsed);   // quest project tables (after the quest-giver spots are loaded)
     CompanionTransport::UpdateWorld(elapsed);   // dock / tram / portal tables once, boat schedule samples
+    CompanionTelemetry::Update(elapsed);   // Crucible: no-op unless a scenario attempt is active
     if (!_classQuestsLoaded)
         LoadClassQuests();
     if (!_questGiverSpotsLoaded)
@@ -2099,6 +2101,7 @@ void CompanionBotMgr::CheckCombatStuck(PlayerbotAI* botAI, Player* bot, bool gro
              "to={:.1f},{:.1f},{:.1f} zone={} attackers={} maxAttLevel={} action={}",
              bot->GetName(), cdec.combatSec, cdec.noProgressSec, cdec.reason, bot->GetMapId(), fromX, fromY, fromZ,
              toX, toY, toZ, bot->GetZoneId(), attackers, maxAttLevel, teleported ? "teleport" : "clear");
+    CompanionTelemetry::OnStuck(bot, "combat");
     if (teleported)
         SendMilestone(botAI, "unstuck", "I was stuck in a fight, so I left it and went to the nearest graveyard.");
 }
@@ -2461,6 +2464,7 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
             sdec.action == CompanionUnstuckLogic::StationaryAction::EmergencyTeleport ||
             sdec.action == CompanionUnstuckLogic::StationaryAction::LoopGuardSoftReset)
         {
+            CompanionTelemetry::OnStuck(bot, "idle");
             if (bot->GetVehicle())
                 bot->ExitVehicle();
             uint32 stuckQuest = 0;

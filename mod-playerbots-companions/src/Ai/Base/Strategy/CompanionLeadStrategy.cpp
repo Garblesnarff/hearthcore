@@ -5,6 +5,7 @@
  */
 
 #include "CompanionLeadStrategy.h"
+#include "CompanionTelemetry.h"
 #include "CompanionPullLogic.h"
 #include "CompanionPullReadinessLogic.h"
 #include "CompanionClassStrategy.h"
@@ -1147,6 +1148,7 @@ Player* HealerFollowTarget(PlayerbotAI* botAI)
 
 void NoteDeath(Player* victim)
 {
+    CompanionTelemetry::OnBotDeath(victim);   // Crucible: before the dungeon filter, a death anywhere counts
     if (!victim || !victim->GetMap() || !victim->GetMap()->IsDungeon())
         return;
     Group* group = victim->GetGroup();
@@ -1172,6 +1174,7 @@ void NoteBossKill(Player* killer, Creature* killed)
 {
     if (!killer || !killed || !(killed->IsDungeonBoss() || killed->isWorldBoss()))
         return;
+    CompanionTelemetry::OnBossKilled(killer, killed);
     std::lock_guard<std::mutex> lock(gStateMutex);
     gWipes.Reset(killed->GetInstanceId());
 }
@@ -1235,7 +1238,9 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
     bool chosenFar = false;
 
     // Steps 1 and 2 need the group within GroupRange of the tank.
-    if (ReadyToPull(botAI, true))
+    bool const readyToPull = ReadyToPull(botAI, true);
+    CompanionTelemetry::OnPullReadiness(bot, readyToPull);   // Crucible: edge-only
+    if (readyToPull)
     {
         // 1. Skull, anywhere within SkullRange.
         if (Unit* skull = SkullUnit(botAI, false))
@@ -2294,6 +2299,7 @@ public:
         {
             // Note() is true once per block, so this is said once.
             botAI->SayToParty("I cannot reach " + std::string(target->GetName()) + ", skipping it.");
+            CompanionTelemetry::OnNavFailure(bot, "pull_unreachable", target->GetEntry());
             LOG_INFO("playerbots", "[Companion] {} pull target {} unreachable, set aside for {} s", bot->GetName(),
                      target->GetName(), CompanionPull::BLOCK_MS / 1000);
             return false;
@@ -2308,6 +2314,7 @@ public:
         }
         context->GetValue<Unit*>("current target")->Set(target);
         NoteTankAttack(target);
+        CompanionTelemetry::OnTankPull(bot, target);   // Crucible: one event per target; reuses the last gate result
 
         float dist = bot->GetDistance(target);
         if (dist > 25.0f)

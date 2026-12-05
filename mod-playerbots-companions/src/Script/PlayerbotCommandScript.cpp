@@ -15,6 +15,7 @@
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
+#include "CompanionTelemetry.h"
 #include "CompanionQuest.h"
 #include "CompanionTransport.h"
 #include "DatabaseEnv.h"
@@ -87,6 +88,7 @@ public:
             {"schedule", HandleCompanionScheduleCommand, SEC_GAMEMASTER, Console::Yes},
             {"life", HandleCompanionLifeCommand, SEC_GAMEMASTER, Console::Yes},
             {"recall", HandleCompanionRecallCommand, SEC_GAMEMASTER, Console::Yes},
+            {"telemetry", HandleCompanionTelemetryCommand, SEC_GAMEMASTER, Console::Yes},
         };
 
         static ChatCommandTable commandTable = {
@@ -971,6 +973,12 @@ public:
         }
         handler->PSendSysMessage("{}", sCompanionBotMgr.ScheduleSummary());
         return true;
+    }
+
+    // .companion telemetry <begin <scenario_id> <attempt> | mark <label> | end | status | flush>   (Project Crucible; default OFF)
+    static bool HandleCompanionTelemetryCommand(ChatHandler* handler, char const* args)
+    {
+        return CompanionTelemetry::HandleCommand(handler, args ? args : "");
     }
 
     static bool HandleCompanionLifeCommand(ChatHandler* handler, char const* args)

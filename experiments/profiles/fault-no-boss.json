@@ -1,0 +1,6 @@
+{
+  "drop_event_types": [
+    "boss_killed"
+  ],
+  "label": "fault-no-boss"
+}

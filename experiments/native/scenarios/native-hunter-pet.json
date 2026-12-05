@@ -1,0 +1,106 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "combat",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A hunter with a pet fights; the pet must be alive, fed and engaged. Needs ability counters for pet commands.",
+  "expected_outcomes": [
+    {
+      "event": "combat_ended",
+      "id": "fought",
+      "min_count": 5
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "hunter",
+        "level": 20,
+        "name": "Stage-Hunter",
+        "role": "ranged",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "bot_death",
+      "id": "no_death",
+      "max": 1,
+      "type": "event_max_count"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "name": "ability_success_rate",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-hunter-pet 1",
+      "Log in Stage-Hunter with a tamed pet",
+      ".companion telemetry mark start",
+      ".companion telemetry mark done",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "combat_engaged",
+      "combat_ended",
+      "bot_death",
+      "counter:abilities"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Hunter",
+      "role": "ranged"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-hunter-pet <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 1,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-hunter-pet",
+  "seed": 4628,
+  "spec_version": 1,
+  "title": "Hunter pet: summon, feed, command and recovery"
+}

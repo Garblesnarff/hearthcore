@@ -1,0 +1,178 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "dungeon",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A long, real fight must not trigger the combat watchdog; a real stuck must still be rescued. Issue #43.",
+  "expected_outcomes": [
+    {
+      "event": "combat_ended",
+      "id": "fight_done",
+      "window": {
+        "end_mark": "long_fight_end",
+        "start_mark": "long_fight"
+      }
+    },
+    {
+      "event": "stuck_detected",
+      "id": "real_stuck_rescued",
+      "window": {
+        "end_mark": "real_stuck_end",
+        "start_mark": "real_stuck"
+      }
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Stage-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 20,
+        "name": "Stage-Heal",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 20,
+        "name": "Stage-Dps1",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 20,
+        "name": "Stage-Dps2",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "hunter",
+        "level": 20,
+        "name": "Stage-Dps3",
+        "role": "damage",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "stuck_detected",
+      "id": "no_false_unstick",
+      "type": "event_absent",
+      "window": {
+        "end_mark": "long_fight_end",
+        "start_mark": "long_fight"
+      }
+    }
+  ],
+  "max_duration_sec": 3600,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-regress-43-unstuck-progress 1",
+      ".companion telemetry mark long_fight",
+      "Pull a staging mob with 3x normal health so the fight outlasts the watchdog time",
+      "Wait for the fight to end",
+      ".companion telemetry mark long_fight_end",
+      ".companion telemetry mark real_stuck",
+      "GM roots one bot in place with no combat",
+      "Wait for the idle watchdog",
+      ".companion telemetry mark real_stuck_end",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "combat_ended",
+      "stuck_detected",
+      "scenario_mark"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Stage-Heal",
+      "role": "healer"
+    },
+    {
+      "character": "Stage-Dps1",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps2",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps3",
+      "role": "damage"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-regress-43-unstuck-progress <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-regress-43-unstuck-progress",
+  "seed": 4759,
+  "spec_version": 1,
+  "title": "Regression #43: watchdog must not break a legitimate fight"
+}

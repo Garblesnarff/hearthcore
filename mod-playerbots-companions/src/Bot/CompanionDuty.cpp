@@ -6,6 +6,7 @@
 
 #include "CompanionDuty.h"
 #include "CompanionLife.h"
+#include "CompanionTelemetry.h"
 #include "CompanionMail.h"
 #include "CompanionPoisonLogic.h"
 
@@ -1710,6 +1711,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
                 if (!leaseOn || TakeLease(bot, *best, best == urgent))
                 {
                     Adopt(st, *best, now);
+                    CompanionTelemetry::OnActivitySelected(low, st.dutyName);
                     text = "start " + st.dutyName + (st.far ? " (far)" : "") + (best == urgent ? " (urgent)" : "");
                 }
                 else
@@ -1748,6 +1750,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
                 if (!leaseOn || TakeLease(bot, *best, best == urgent))
                 {
                     Adopt(st, *best, now);
+                    CompanionTelemetry::OnActivitySelected(low, st.dutyName);
                     text = "switch to " + st.dutyName + (st.far ? " (far)" : "") + (best == urgent ? " (urgent)" : "");
                 }
                 else
@@ -1890,6 +1893,7 @@ void CompanionDuty::CompleteDuty(uint32 lowGuid, std::string const& choice, Duty
         if (!leaseOn && how != DutyEnd::Interrupted && st.far && st.point.valid)
             st.cooldownUntil[st.point.key] = now + FAR_COOLDOWN_SECONDS;
         owner = LeaseOwnerOf(lowGuid, st.dutyName);
+        CompanionTelemetry::OnActivityEnd(lowGuid, st.dutyName, static_cast<uint8>(how));   // name is cleared below
         EndDutyState(st);
         st.ring.push_back(Choice{now, choice, st.top});
         while (st.ring.size() > RING_SIZE)

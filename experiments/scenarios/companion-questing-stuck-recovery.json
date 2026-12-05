@@ -1,0 +1,135 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "quest",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A companion gets stuck, recovers with bounded attempts, and still turns the quest in (issue #43).",
+  "expected_outcomes": [
+    {
+      "event": "stuck_detected",
+      "id": "stuck_seen"
+    },
+    {
+      "event": "quest_turned_in",
+      "id": "turned_in"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 12,
+        "name": "Synth-Quester",
+        "role": "quester",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "unstuck_attempt",
+      "id": "max_three_unstuck",
+      "max": 3,
+      "type": "event_max_count"
+    },
+    {
+      "event": "unstuck_during_combat",
+      "id": "no_unstuck_in_combat",
+      "type": "event_absent"
+    },
+    {
+      "after": "quest_turned_in",
+      "before": "quest_accepted",
+      "id": "accept_before_turnin",
+      "type": "event_order"
+    }
+  ],
+  "max_duration_sec": 1200,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Quester",
+      "role": "quester"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Quest and path available",
+      "id": "quest_available"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "synthetic",
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 1,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "companion-questing-stuck-recovery",
+  "seed": 1707,
+  "spec_version": 1,
+  "synthetic": {
+    "duration_sec": 600,
+    "events": [
+      {
+        "t": 5,
+        "type": "quest_accepted"
+      },
+      {
+        "jitter": 30,
+        "t": 120,
+        "type": "stuck_detected"
+      },
+      {
+        "jitter": 30,
+        "t": 150,
+        "type": "unstuck_attempt"
+      },
+      {
+        "jitter": 60,
+        "t": 400,
+        "type": "quest_turned_in"
+      }
+    ],
+    "perf": {
+      "bots": 5,
+      "mem_avail_mib": 1800,
+      "rss_mib": 2000,
+      "tick_mean_ms": 12,
+      "tick_sd_ms": 2
+    }
+  },
+  "title": "Companion questing with stuck recovery"
+}

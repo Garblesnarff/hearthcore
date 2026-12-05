@@ -1,0 +1,6 @@
+{
+  "faults": {
+    "infra_error": "synthetic MySQL container failed to start"
+  },
+  "label": "fault-infra"
+}
