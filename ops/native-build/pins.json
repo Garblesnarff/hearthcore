@@ -1,0 +1,53 @@
+{
+  "schema": "hearthcore.native-build.pins/1",
+  "description": "Pinned upstream revisions for the Hearthcore modified worldserver. core_confidence and module_confidence say how each pin was established.",
+  "core": {
+    "url": "https://github.com/mod-playerbots/azerothcore-wotlk",
+    "branch": "Playerbot",
+    "sha": "7f12e89ee5f467a50e62eba1d525eac7dc953d03",
+    "committed_at": "2026-09-20T08:10:47-07:00",
+    "subject": "Merge pull request #254 from mod-playerbots/test-staging",
+    "confidence": "inferred",
+    "evidence": "The repository never records the installed core revision. The module pin is merge #2804 at 2026-09-20T08:11:06-07:00; core merge #254 is the Playerbot-branch merge 19 seconds earlier. Owner must confirm (owner_confirm)."
+  },
+  "module": {
+    "url": "https://github.com/mod-playerbots/mod-playerbots",
+    "path": "modules/mod-playerbots",
+    "sha": "7bae1b5c58c76a0aa20381155edc08096d1485b2",
+    "committed_at": "2026-09-20T08:11:06-07:00",
+    "subject": "Merge pull request #2804 from mod-playerbots/test-staging",
+    "confidence": "inferred",
+    "evidence": "README.md and NOTICE.md say 405f8119 (2026-11-05), but the overlay does not compile there (169 errors; upstream renamed PlayerbotAIConfig members on 2026-10-06, PR #2854). Diff score over the 9 replaced files is lowest at this merge point and all upstream-drift errors vanish. See docs/native-build/MIRROR_GAPS.md.",
+    "documented_claim": "405f81196161017eebae3ee7a612d786a3ed2a9d"
+  },
+  "overlay": {
+    "dir": "mod-playerbots-companions",
+    "copy_root": "src",
+    "installed_branch": "companions",
+    "installed_commit_short": "862e9bb0",
+    "installed_commit_note": "The installed fork commit is documented in README.md and docs/SERVER_STATE.md but is not in this repository. The overlay is a mirror of its files, not a git history.",
+    "verified_against_repo_revision": "5848056d56f244ced60cc8bb712dd1ce244ad540",
+    "verified_overlay_files": 72,
+    "note_2026_12_03": "master (#184-#206) added 14 overlay files and changed 9 more, but the pins did not move. Master's ReleaseSpiritAction.cpp needs a fork-only ReleaseSpiritAction.h that is NOT in the mirror (see docs/native-build/MIRROR_GAPS.md section 6)."
+  },
+  "cmake": {
+    "generator": "Ninja",
+    "flags": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DTOOLS_BUILD=none",
+      "-DSCRIPTS=static",
+      "-DAPPS_BUILD=world-only",
+      "-DCMAKE_C_COMPILER_LAUNCHER=ccache",
+      "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+      "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+    ]
+  },
+  "owner_confirm": [
+    "git -C ~/AzerothCore/azerothcore-wotlk rev-parse HEAD",
+    "git -C ~/AzerothCore/azerothcore-wotlk remote -v",
+    "git -C ~/AzerothCore/azerothcore-wotlk/modules/mod-playerbots rev-parse HEAD",
+    "git -C ~/AzerothCore/azerothcore-wotlk/modules/mod-playerbots log -1 --format=%H%n%s",
+    "docker exec ac-worldserver worldserver --version",
+    "bash ops/native-build/acer-recover.sh --out ~/hearthcore-recovery   # preferred: ONE read-only command, see docs/native-build/ACER_RECOVERY.md"
+  ]
+}
