@@ -44,6 +44,16 @@ SERVER_LOG = os.path.join(LOG_DIR, "Server.log")
 ERRORS_LOG = os.path.join(LOG_DIR, "Errors.log")
 PLAYERBOTS_LOG = os.path.join(LOG_DIR, "Playerbots.log")
 LIVE_POS_FILE = os.path.join(LOG_DIR, "live_positions.json")
+COOP_ROUTE_FILE = os.getenv(
+    "AZEROTH_COOP_ROUTE_HEADER",
+    os.path.join(_HOME, "AzerothCore/azerothcore-wotlk/modules/mod-playerbots/src/Bot/CompanionCoopLifecycleLogic.h"),
+)
+# Dungeon run view (/api/dungeon): bounded tail of Playerbots.log, 2 s response cache, stall/gate thresholds.
+DUNGEON_TAIL_BYTES = 1024 * 1024
+DUNGEON_TAIL_LINES = 4000
+DUNGEON_CACHE_SEC = 2.0
+DUNGEON_STALE_SEC = 60.0
+DUNGEON_FRESH_POS_SEC = 30.0
 AI_PLANS_FILE = os.path.join(_HC_ROOT, "runtime/active_plans.json")
 AI_QM_FILE = os.path.join(_HC_ROOT, "runtime/quartermaster.json")
 GEAR_PLAN_FILE = os.path.join(_HC_ROOT, "runtime/gear_plan.json")
@@ -422,6 +432,196 @@ class LogMonitor:
             self.last_error = ""
 
 
+_ROUTE_SPEC_RE = re.compile(
+    r"DungeonRouteSpec\s+const\s+\w+\s*=\s*\{\s*(\d+)\s*,\s*(\d+)\s*,\s*\"([^\"]*)\"\s*,\s*\{(.*?)\}\s*,\s*\}\s*;",
+    re.S,
+)
+_ROUTE_POINT_RE = re.compile(
+    r"\{\s*(-?[\d.]+)f?\s*,\s*(-?[\d.]+)f?\s*,\s*(-?[\d.]+)f?\s*,\s*(\d+)\s*,\s*\"([^\"]*)\"\s*\}"
+)
+
+
+def load_coop_routes(path: str = COOP_ROUTE_FILE) -> Dict[int, Dict[str, Any]]:
+    """Parse DungeonRouteSpec boss waypoints (map id -> spec) from the playerbots lifecycle header.
+
+    Only the header is read (never the game logs). Returns {} if the file is missing; map 389 is
+    absent from the current header, so it is simply not present in the result.
+    """
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return {}
+    text = re.sub(r"//[^\n]*", "", text)
+    routes: Dict[int, Dict[str, Any]] = {}
+    for m in _ROUTE_SPEC_RE.finditer(text):
+        pts = []
+        for i, p in enumerate(_ROUTE_POINT_RE.finditer(m.group(4))):
+            pts.append({
+                "i": i,
+                "x": float(p.group(1)),
+                "y": float(p.group(2)),
+                "z": float(p.group(3)),
+                "entry": int(p.group(4)),
+                "name": p.group(5),
+            })
+        routes[int(m.group(1))] = {"key": m.group(3), "final_boss_entry": int(m.group(2)), "waypoints": pts}
+    return routes
+
+
+def _log_epoch(text: str) -> float:
+    """Epoch for a Playerbots.log line stamped in local time ('YYYY-MM-DD HH:MM:SS ...')."""
+    try:
+        return datetime.datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+    except ValueError:
+        return time.time()
+
+
+def _xyz(s: str) -> Optional[List[float]]:
+    try:
+        return [float(v) for v in s.split(",")]
+    except ValueError:
+        return None
+
+
+class CompanionLogTail:
+    """Incremental tail of Playerbots.log for the dungeon view (own offset, bounded, lock-protected).
+
+    Startup reads only the last DUNGEON_TAIL_BYTES; each poll reads at most that much and skips ahead
+    if it ever falls further behind. Lines are kept verbatim in a bounded deque; `trip route` lines are
+    dropped at ingest. Structured bits (lead decision, ready gate, bind, finalize) are parsed as they arrive.
+    """
+
+    LEAD_RE = re.compile(
+        r"\[Companion\] (\S+) lead decision: target=(.+?) targetDist=(\S+) lead=(\S+) ownerGrouped=(\S+) "
+        r"peek=(\S+) wp=\(([^)]*)\) pos=\(([^)]*)\) combat=(\S+)"
+    )
+    GATE_RE = re.compile(r"\[Companion\] (\S+) ready gate: reason=(\S+)(.*)$")
+    BOUND_RE = re.compile(r"\[CompanionCoop\] Bound opportunity #(\d+) \(rev \d+\) to native LFG group (\d+)")
+    FINAL_RE = re.compile(r"\[CompanionCoop\] Opportunity #(\d+) finalized as '(\w+)'")
+    KV_RE = re.compile(r"(\w+)=(\S+)")
+
+    def __init__(self, path: str = PLAYERBOTS_LOG, max_lines: int = DUNGEON_TAIL_LINES) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+        self._pos = 0
+        self._inode: Optional[int] = None
+        self._align = False
+        self.lines: collections.deque = collections.deque(maxlen=max_lines)
+        self.lead: Dict[str, Dict[str, Any]] = {}
+        self.gate: Dict[str, Dict[str, Any]] = {}
+        self.binds: Dict[int, Dict[str, Any]] = {}
+        self.finals: Dict[int, Dict[str, Any]] = {}
+        with self._lock:
+            self._poll_locked(prime=True)
+
+    def poll(self) -> None:
+        with self._lock:
+            self._poll_locked()
+
+    def snapshot(self) -> List[str]:
+        with self._lock:
+            return list(self.lines)
+
+    def _poll_locked(self, prime: bool = False) -> None:
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return
+        if prime or self._inode != st.st_ino or st.st_size < self._pos:
+            self._inode = st.st_ino
+            self._pos = max(0, st.st_size - DUNGEON_TAIL_BYTES)
+            self._align = self._pos > 0
+        elif st.st_size - self._pos > DUNGEON_TAIL_BYTES:
+            # Fell more than one tail behind (burst or stall): skip ahead instead of replaying history.
+            self._pos = st.st_size - DUNGEON_TAIL_BYTES
+            self._align = True
+        want = st.st_size - self._pos
+        if want <= 0:
+            return
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self._pos)
+                data = f.read(want)
+        except OSError:
+            return
+        if self._align:
+            # Mid-line seek point: drop the partial first line.
+            self._align = False
+            cut = data.find(b"\n")
+            if cut < 0:
+                self._pos += len(data)
+                return
+            data = data[cut + 1:]
+            self._pos += cut + 1
+        end = data.rfind(b"\n")
+        if end < 0:
+            return  # partial line still being written; retry next poll
+        chunk = data[: end + 1]
+        self._pos += len(chunk)
+        for raw in chunk.split(b"\n"):
+            if raw:
+                self._ingest(raw.decode("utf-8", errors="replace").rstrip("\r"))
+
+    def _ingest(self, text: str) -> None:
+        if "trip route" in text:
+            return
+        self.lines.append(text)
+        if "[Companion" not in text:
+            return
+        m = self.LEAD_RE.search(text)
+        if m:
+            self.lead[m.group(1)] = {
+                "ts": _log_epoch(text),
+                "raw": text,
+                "target": m.group(2),
+                "targetDist": _to_float(m.group(3)),
+                "lead": m.group(4) == "true",
+                "ownerGrouped": m.group(5) == "true",
+                "peek": m.group(6) == "true",
+                "wp": _xyz(m.group(7)),
+                "pos": _xyz(m.group(8)),
+                "combat": m.group(9) == "true",
+            }
+            return
+        m = self.GATE_RE.search(text)
+        if m:
+            name, reason = m.group(1), m.group(2)
+            ts = _log_epoch(text)
+            prev = self.gate.get(name)
+            # "Same reason" means an unbroken run of identical gate lines (gap <= 120 s).
+            if prev and prev["reason"] == reason and ts - prev["ts"] <= 120:
+                since = prev["reason_since"]
+            else:
+                since = ts
+            self.gate[name] = {
+                "ts": ts,
+                "reason": reason,
+                "reason_since": since,
+                "fields": dict(self.KV_RE.findall(m.group(3))),
+                "raw": text,
+            }
+            return
+        m = self.BOUND_RE.search(text)
+        if m:
+            self.binds.setdefault(int(m.group(1)), {"ts": _log_epoch(text), "group": int(m.group(2)), "raw": text})
+            return
+        m = self.FINAL_RE.search(text)
+        if m:
+            self.finals[int(m.group(1))] = {"ts": _log_epoch(text), "state": m.group(2), "raw": text}
+
+
+def _to_float(s: str) -> Optional[float]:
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _as_int(v: Any) -> Optional[int]:
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
 class HostVitals:
     """Zero-subprocess host and worldserver/mysqld vitals via /proc."""
 
@@ -554,6 +754,13 @@ class AzerothCollector:
         self.db = PersistentMySQLPipe()
         self.logs = LogMonitor()
         self.vitals = HostVitals()
+        self.companion_tail = CompanionLogTail()
+        self._coop_routes = load_coop_routes()
+        self._dungeon_lock = threading.RLock()
+        self._dungeon_cache: Optional[Tuple[float, bytes]] = None
+        self._live_last: Tuple[float, Dict[int, Dict[str, Any]]] = (0.0, {})
+        self._live_moves: Dict[int, Dict[str, Any]] = {}
+        self._hp_max_seen: Dict[int, int] = {}
 
         self._lock = threading.Lock()
         self._state: Dict[str, Any] = {}
@@ -610,6 +817,12 @@ class AzerothCollector:
 
     def refresh_once(self) -> None:
         self.logs.poll()
+        try:
+            # Keep the dungeon tail and per-guid move/HP trackers warm even when nobody is viewing /api/dungeon.
+            self.companion_tail.poll()
+            self._dungeon_live_units()
+        except Exception as exc:
+            print(f"[collector] dungeon tracker error: {type(exc).__name__}", file=sys.stderr, flush=True)
         vitals = self.vitals.sample()
         now = datetime.datetime.now()
 
@@ -1536,6 +1749,260 @@ class AzerothCollector:
         with self._lock:
             self._state = snapshot
             self._version += 1
+
+    def _dungeon_live_units(self) -> Dict[int, Dict[str, Any]]:
+        """Read live_positions.json (last good parse kept on a torn write) and update move/HP trackers."""
+        with self._dungeon_lock:
+            try:
+                with open(LIVE_POS_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                units: Dict[int, Dict[str, Any]] = {}
+                for u in data.get("units") or []:
+                    if isinstance(u, dict) and _as_int(u.get("g")) is not None:
+                        units[int(u["g"])] = u
+                self._live_last = (float(data.get("t") or 0.0), units)
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+            t_live, units = self._live_last
+            now = time.time()
+            if t_live and now - t_live < DUNGEON_FRESH_POS_SEC:
+                for guid, u in units.items():
+                    x, y = _to_float(str(u.get("x"))), _to_float(str(u.get("y")))
+                    if x is None or y is None:
+                        continue
+                    prev = self._live_moves.get(guid)
+                    if prev is None or (x - prev["x"]) ** 2 + (y - prev["y"]) ** 2 > 0.25:
+                        self._live_moves[guid] = {"x": x, "y": y, "since": now}
+                    hp = _as_int(u.get("hp"))
+                    if hp is not None and hp > self._hp_max_seen.get(guid, 0):
+                        self._hp_max_seen[guid] = hp
+            return units
+
+    def get_dungeon_json(self) -> bytes:
+        """Serialized dungeon view, cached for DUNGEON_CACHE_SEC so concurrent viewers share one build."""
+        with self._dungeon_lock:
+            now = time.monotonic()
+            if self._dungeon_cache and now - self._dungeon_cache[0] < DUNGEON_CACHE_SEC:
+                return self._dungeon_cache[1]
+            try:
+                view = self._build_dungeon_view()
+            except Exception as exc:
+                print(f"[collector] dungeon view error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                view = {"ok": False, "error": "dungeon view unavailable"}
+            body = json.dumps(view, separators=(",", ":")).encode("utf-8")
+            self._dungeon_cache = (now, body)
+            return body
+
+    def _build_dungeon_view(self) -> Dict[str, Any]:
+        """Assemble the dungeon run view. At most three read-only queries per build (opportunity, members, events)."""
+        now = time.time()
+        tail = self.companion_tail
+        tail.poll()
+        units = self._dungeon_live_units()
+        t_live = self._live_last[0]
+
+        opp_rows = self.db.query(
+            "SELECT id, state, dungeon_map_id, group_guid, outcome_reason, created_at, estimated_minutes "
+            "FROM acore_characters.companion_opportunities "
+            "WHERE kind = 'dungeon_run' AND is_shadow = 0 "
+            "ORDER BY (state IN ('assembling', 'active')) DESC, id DESC LIMIT 1"
+        )
+        db_ok = bool(self.db.last_ok)
+        base = {
+            "ok": True,
+            "generated_at": round(now, 1),
+            "db_ok": db_ok,
+            "positions_age_sec": round(now - t_live, 1) if t_live else None,
+        }
+        if not opp_rows:
+            return {**base, "run": None, "members": [], "tank": None, "route": None, "deaths": [], "death_count": 0, "feed": []}
+
+        r = opp_rows[0]
+        opp_id = int(r[0])
+        state = r[1]
+        map_id = int(r[2] or 0)
+        created_at = int(r[5] or 0)
+        live = state in ("assembling", "active")
+
+        bind = tail.binds.get(opp_id)
+        if bind:
+            bind_ts, bind_src = bind["ts"], "log"
+        else:
+            bind_ts, bind_src = float(created_at), "created_at"
+        fin = tail.finals.get(opp_id)
+        end_ts = fin["ts"] if (fin and not live) else None
+        elapsed = round((end_ts if end_ts else now) - bind_ts) if (live or end_ts) else None
+        since_s = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(bind_ts))
+        end_s = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(end_ts)) if end_ts else None
+
+        mem_rows = self.db.query(
+            "SELECT i.character_guid, i.role, i.state, c.name, c.class, c.level "
+            "FROM acore_characters.companion_opportunity_interests i "
+            "JOIN acore_characters.characters c ON c.guid = i.character_guid "
+            f"WHERE i.opportunity_id = {opp_id} ORDER BY i.opportunity_revision DESC, i.id DESC"
+        )
+        by_guid: Dict[int, Dict[str, Any]] = {}
+        for row in mem_rows:
+            g = _as_int(_to_float(row[0]))
+            if g is None or g in by_guid:
+                continue  # newest revision wins (rows are ordered DESC)
+            by_guid[g] = {
+                "guid": g, "role": row[1], "interest_state": row[2], "name": row[3],
+                "class_id": _as_int(_to_float(row[4])) or 0, "level": _as_int(_to_float(row[5])) or 0,
+            }
+        guids = list(by_guid)
+
+        ev_rows: List[List[str]] = []
+        if guids:
+            upper = f" AND created_at <= {int(end_ts)}" if end_ts else ""
+            ev_rows = self.db.query(
+                "SELECT guid, event_type, summary, created_at FROM acore_characters.companion_events "
+                f"WHERE guid IN ({','.join(str(g) for g in guids)}) AND event_type IN ('death', 'boss_kill') "
+                f"AND created_at >= {int(bind_ts)}{upper} ORDER BY id DESC LIMIT 200"
+            )
+        name_by_guid = {g: m["name"] for g, m in by_guid.items()}
+        killed_names = set()
+        deaths: List[Dict[str, Any]] = []
+        for row in ev_rows:
+            g = _as_int(_to_float(row[0]))
+            et, summary = row[1], row[2]
+            ts = _as_int(_to_float(row[3])) or 0
+            if et == "boss_kill":
+                if summary.startswith("Defeated "):
+                    killed_names.add(summary[len("Defeated "):].strip().lower())
+            elif et == "death":
+                km = re.match(r"Fell to (.+?) in (.+)$", summary)
+                deaths.append({
+                    "at": ts,
+                    "name": name_by_guid.get(g),
+                    "killer": km.group(1) if km else None,
+                    "zone": km.group(2) if km else None,
+                    "summary": summary,
+                })
+
+        spec = self._coop_routes.get(map_id)
+        waypoints = []
+        if spec:
+            for wp in spec["waypoints"]:
+                waypoints.append({**wp, "killed": wp["name"].lower() in killed_names})
+        route = {
+            "map": map_id,
+            "key": spec["key"] if spec else None,
+            "boss_total": len(waypoints),
+            "boss_killed": sum(1 for w in waypoints if w["killed"]),
+            "waypoints": waypoints,
+        }
+
+        # Member name matcher and per-name feed/last-line scan over the bounded tail (newest first).
+        names = [m["name"] for m in by_guid.values() if m["name"]]
+        name_re = re.compile(r"\b(" + "|".join(re.escape(n) for n in names) + r")\b") if names else None
+        opp_re = re.compile(r"#%d\b" % opp_id)
+        last_line: Dict[str, str] = {}
+        feed: List[str] = []
+        for text in reversed(tail.snapshot()):
+            ts_str = text[:19]
+            if ts_str < since_s or (end_s and ts_str > end_s):
+                continue
+            mm = name_re.search(text) if name_re else None
+            if mm and mm.group(1) not in last_line:
+                last_line[mm.group(1)] = text
+            is_coop = "[CompanionCoop]" in text and opp_re.search(text) is not None
+            if (mm or is_coop) and len(feed) < 60:
+                feed.append(text)
+
+        members: List[Dict[str, Any]] = []
+        for g, m in by_guid.items():
+            lu = units.get(g)
+            members.append({
+                "guid": g,
+                "name": m["name"],
+                "class": CLASSES.get(m["class_id"], {}).get("name", "?"),
+                "level": m["level"],
+                "role": m["role"],
+                "interest_state": m["interest_state"],
+                "online": lu is not None,
+                "map": _as_int(lu.get("m")) if lu else None,
+                "x": _to_float(str(lu.get("x"))) if lu else None,
+                "y": _to_float(str(lu.get("y"))) if lu else None,
+                "hp": _as_int(lu.get("hp")) if lu else None,
+                "hp_max_seen": self._hp_max_seen.get(g) or None,
+                "dead": bool(lu.get("d")) if lu else False,
+                "combat": bool(lu.get("combat")) if lu else False,
+                "last_line": last_line.get(m["name"]),
+            })
+
+        tank = None
+        tank_m = next((m for m in members if m["role"] == "tank"), None)
+        if tank_m:
+            tname = tank_m["name"]
+            dec = tail.lead.get(tname)
+            if dec and dec["ts"] < bind_ts:
+                dec = None
+            gate = tail.gate.get(tname)
+            if gate and gate["ts"] < bind_ts:
+                gate = None
+            mv = self._live_moves.get(tank_m["guid"])
+            moved_ago = round(max(0.0, now - mv["since"]), 1) if mv else None
+            tlu = units.get(tank_m["guid"])
+            gate_same = round(now - gate["reason_since"], 1) if gate else None
+            tank = {
+                "name": tname,
+                "guid": tank_m["guid"],
+                "decision": {
+                    "age_sec": round(now - dec["ts"], 1),
+                    "target": dec["target"],
+                    "targetDist": dec["targetDist"],
+                    "lead": dec["lead"],
+                    "ownerGrouped": dec["ownerGrouped"],
+                    "peek": dec["peek"],
+                    "wp": dec["wp"],
+                    "pos": dec["pos"],
+                    "combat": dec["combat"],
+                    "raw": dec["raw"],
+                } if dec else None,
+                "gate": {
+                    "age_sec": round(now - gate["ts"], 1),
+                    "reason": gate["reason"],
+                    "same_reason_sec": gate_same,
+                    "fields": gate["fields"],
+                    "raw": gate["raw"],
+                } if gate else None,
+                "moved_ago_sec": moved_ago,
+                "combat": bool(tlu and tlu.get("combat")),
+                "dead": bool(tlu and tlu.get("d")),
+                "stall": bool(live and tlu and _as_int(tlu.get("m")) == map_id
+                              and not tlu.get("combat") and not tlu.get("d")
+                              and moved_ago is not None and moved_ago > DUNGEON_STALE_SEC),
+                "gate_stuck": bool(live and gate_same is not None and gate_same > DUNGEON_STALE_SEC),
+            }
+
+        run = {
+            "id": opp_id,
+            "state": state,
+            "live": live,
+            "outcome_reason": r[4] or "",
+            "dungeon_map": map_id,
+            "group_guid": _as_int(_to_float(r[3])) or 0,
+            "created_at": created_at,
+            "bound_at": int(bind_ts),
+            "bound_source": bind_src,
+            "ended_at": int(end_ts) if end_ts else None,
+            "elapsed_sec": elapsed,
+            "estimated_minutes": _as_int(_to_float(r[6])) or 0,
+            "boss_total": route["boss_total"],
+            "boss_killed": route["boss_killed"],
+            "death_count": len(deaths),
+        }
+        return {
+            **base,
+            "run": run,
+            "members": members,
+            "tank": tank,
+            "route": route,
+            "deaths": deaths[:30],
+            "death_count": len(deaths),
+            "feed": feed,
+        }
 
     def _order_board(self) -> List[Dict[str, Any]]:
         """Every live work order plus the ones finished in the last two days, for the Work Orders tab."""
