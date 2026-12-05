@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hearthcore.stall_report import near_start, parse, stall_report, summarize
+from hearthcore.stall_report import near_start, parse, parse_mem_coverage, stall_report, summarize
 
 LOG = """\
 2026-11-30 10:00:00 [Companion] duty spawns: 1 vendors, 1 repairers
@@ -77,6 +77,35 @@ class DutyBreakdownTests(unittest.TestCase):
             self.assertIn("| sell | 58.8% | 1 |", text)
             log.write_text(LOG, encoding="utf-8")
             self.assertNotIn("SlowDutyBreakdown step", stall_report(log))
+
+
+MEM_LOG = """\
+2026-12-05 09:00:00 [Companion] Mira fish made
+2026-12-05 09:05:00 [MemCoverage] online=12 m0_grids=310 m0_cells=2480 m1_grids=95 m1_cells=760 m530_grids=0 m530_cells=0 m571_grids=40 m571_cells=320 instances=3
+2026-12-05 09:10:00 [MemCoverage] online=0 m0_grids=0 m0_cells=0 m1_grids=0 m1_cells=0 m530_grids=0 m530_cells=0 m571_grids=0 m571_cells=0 instances=0
+"""
+
+
+class MemCoverageTests(unittest.TestCase):
+    def test_parse_reads_every_field_and_ignores_other_lines(self) -> None:
+        rows = parse_mem_coverage(MEM_LOG.splitlines())
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["time"].isoformat(), "2026-12-05T09:05:00")
+        self.assertEqual({k: v for k, v in rows[0].items() if k != "time"},
+                         {"online": 12, "m0_grids": 310, "m0_cells": 2480, "m1_grids": 95, "m1_cells": 760,
+                          "m530_grids": 0, "m530_cells": 0, "m571_grids": 40, "m571_cells": 320, "instances": 3})
+        self.assertEqual(parse(MEM_LOG.splitlines())[0], [])  # not a Slow* event
+
+    def test_report_adds_coverage_table_only_when_lines_exist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "Playerbots.log"
+            log.write_text(MEM_LOG, encoding="utf-8")
+            text = stall_report(log)
+            self.assertIn("| Time | online | instances | Kalimdor grids (cells) |", text)
+            self.assertIn("| 2026-12-05 09:05:00 | 12 | 3 | 95 (760) | 310 (2480) | 0 (0) | 40 (320) |", text)
+            self.assertNotIn("Kalimdor", stall_report(log, since="2026-12-06"))
+            log.write_text(LOG, encoding="utf-8")
+            self.assertNotIn("Kalimdor", stall_report(log))
 
 
 if __name__ == "__main__":
