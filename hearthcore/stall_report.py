@@ -65,6 +65,22 @@ def parse(lines: Iterable[str]) -> tuple[list[dict[str, Any]], list[dt.datetime]
     return events, starts
 
 
+MEM_TAG = "[MemCoverage]"
+_MEM_FIELD = re.compile(r"\b(\w+)=(\d+)")
+
+
+def parse_mem_coverage(lines: Iterable[str]) -> list[dict[str, Any]]:
+    """[MemCoverage] lines (periodic, not slow events): loaded grids and created cells per continent, online, instances."""
+    rows: list[dict[str, Any]] = []
+    for line in lines:
+        match = _LINE.match(line)
+        if not match or MEM_TAG not in match[2]:
+            continue
+        fields = {name: int(value) for name, value in _MEM_FIELD.findall(match[2])}
+        rows.append({"time": dt.datetime.fromisoformat(match[1]), **fields})
+    return rows
+
+
 def near_start(when: dt.datetime, starts: list[dt.datetime]) -> bool:
     return any(-BEFORE_START_SEC <= (when - start).total_seconds() < AFTER_START_SEC for start in starts)
 
@@ -179,9 +195,25 @@ def stall_report(log: Path, since: str = "", windows: list[str] = ()) -> str:
             raise ValueError(f"--window wants 'label,begin,end', got {text!r}")
         parsed.append((parts[0], parts[1], parts[2]))
     with log.open(encoding="utf-8", errors="replace") as handle:
-        events, starts = parse(handle)
+        lines = handle.readlines()
+    events, starts = parse(lines)
+    mem_rows = parse_mem_coverage(lines)
     if since:
         floor = dt.datetime.fromisoformat(since)
         events = [e for e in events if e["time"] >= floor]
         starts = [s for s in starts if s >= floor]
-    return render(events, starts, parsed)
+        mem_rows = [r for r in mem_rows if r["time"] >= floor]
+    text = render(events, starts, parsed)
+    if mem_rows:
+        text += mem_coverage_table(mem_rows)
+    return text
+
+
+def mem_coverage_table(rows: list[dict[str, Any]]) -> str:
+    """Markdown table of [MemCoverage] lines: grids per continent (cells in brackets), online and instance counts."""
+    lines = ["", "| Time | online | instances | Kalimdor grids (cells) | Eastern Kingdoms grids (cells) | "
+                  "Outland grids (cells) | Northrend grids (cells) |", "|---|---|---|---|---|---|---|"]
+    for row in rows:
+        continents = [f"{row.get(f'm{m}_grids', 0)} ({row.get(f'm{m}_cells', 0)})" for m in (1, 0, 530, 571)]
+        lines.append(f"| {row['time']} | {row.get('online', 0)} | {row.get('instances', 0)} | " + " | ".join(continents) + " |")
+    return "\n".join(lines) + "\n"
