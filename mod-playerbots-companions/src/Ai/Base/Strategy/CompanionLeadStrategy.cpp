@@ -394,8 +394,31 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
     pol.groupRangeYards = sPlayerbotAIConfig.companionLeadGroupRange;
     pol.minHealerManaPct = sPlayerbotAIConfig.companionLeadMinHealerManaPct;
 
-    if (!CompanionPullReadinessLogic::EvaluateRosterReadiness(roster, pol).ready)
+    auto const rosterDecision = CompanionPullReadinessLogic::EvaluateRosterReadiness(roster, pol);
+    if (!rosterDecision.ready)
+    {
+        // Diagnostic (ready gate): one line per companion every 15 s showing which readiness check failed.
+        static std::unordered_map<uint32, uint32> lastGateLogSec;
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        bool logIt = false;
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto it = lastGateLogSec.find(low);
+            if (it == lastGateLogSec.end() || nowSec - it->second >= 15)
+            {
+                lastGateLogSec[low] = nowSec;
+                logIt = true;
+            }
+        }
+        if (logIt)
+        {
+            bool const lifecycleReady = coopGroup && CompanionBrain::IsCoopGroupReadyForPull(group);
+            LOG_INFO("playerbots",
+                     "[Companion] {} ready gate: reason={} coop={} lifecycleReady={} wipePausing={} pauseElapsed={}",
+                     bot->GetName(), rosterDecision.reason, coopGroup, lifecycleReady, wipePausing, pol.pauseElapsed);
+        }
         return false;
+    }
     if (CompanionClass::BlockPullForConsumables(botAI))
         return false;
     return true;
