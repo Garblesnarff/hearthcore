@@ -55,7 +55,7 @@ Captured 2026-12-03. Not re-verified on 2026-12-05 (no docker commands were run)
   - +18 lines committed in `ef352a69` (`companions: lead mode v2 ...`), inside the committed range.
   - +29 lines uncommitted in the working tree (hunks at `@@ -209` and `@@ -263`).
 - **Captured in exports:** yes, both parts.
-  - Committed hunk: `committed-net-7bae1b5c..13634514.diff` and the `.mbox` history file.
+  - Committed hunk: `committed-net-7bae1b5c..13634514.diff`.
   - Uncommitted hunk: `working-tree-noncompanion.diff`. Verified with `git apply --check` against `13634514`.
 - **Against `origin/master` (`405f8119`, local ref):** 77 insertions, 4 deletions. This includes upstream drift since `7bae1b5c` (upstream changed 4 lines and removed 59 that the fork no longer has), so it is not a pure fork delta.
 - **Mirror:** the mirrored copy equals the working tree (see section 3).
@@ -83,7 +83,6 @@ Generated 2026-12-05 from the git checkouts above.
 | `core/0006-…-core-gameevent-sai-sweep-skip-core-part.patch` | 4555 | commit 6 of 7 |
 | `core/0007-…-core-modifyaurastate-iterator-safety-core-part.patch` | 4613 | commit 7 of 7 |
 | `core/net-7f12e89ee..94c6c2265.diff` | 18680 | net diff of the 7 commits (9 files, +148/-46). Verified: `git am` of the 7 patches on `7f12e89ee` yields a tree identical to `94c6c2265`. |
-| `mod-playerbots/committed-7bae1b5c..13634514.mbox` | 4158978 | `format-patch --stdout` of the range. **History only:** it does not apply as a series (`git am` fails at patch 0013 because the 14 merge commits are skipped). Use the net diff below to reproduce. |
 | `mod-playerbots/committed-net-7bae1b5c..13634514.diff` | 2953513 | net committed diff, `--binary`. Verified: `git apply` onto `7bae1b5c` succeeds, and the resulting index tree is identical to `13634514`. |
 | `mod-playerbots/working-tree-noncompanion.diff` | 34433 | uncommitted changes to the 13 non-`Companion*` tracked files (`conf/playerbots.conf.dist`, `ChooseTargetActions.cpp`, `EquipAction.cpp`, `FollowActions.cpp`, `GuildBankAction.cpp`, `ReleaseSpiritAction.cpp`, `ReviveFromCorpseAction.cpp`, `RestoShamanStrategy.cpp`, `PlayerbotAI.cpp/.h`, `PlayerbotAIConfig.cpp/.h`, `Script/Playerbots.cpp`). Verified: applies to `13634514`. |
 | `modules/mod-multibot-bridge.diff` | 1621 | uncommitted change to `src/MultiBotBridge.cpp` (+20). Verified with a reverse check against the live tree. |
@@ -117,7 +116,7 @@ Companion-named files are not exported: they are already in `mod-playerbots-comp
 1. **No pushed pins.** Neither `94c6c2265` (core) nor `13634514` (mod-playerbots) is on any remote branch. A cloud build has to use either a pushed fork or the bases plus patches. Bases: core `7f12e89ee`, mod-playerbots `7bae1b5c`. A `pins.json` does not exist in `ops/` yet.
 2. **Module bases are old.** mod-playerbots' base is 130 commits behind local `origin/master`. Core's `origin/master` merge-base is `e72b2219`, which is not `7f12e89ee`.
 3. **Untracked modules.** Ten modules inside the core checkout are not under git. Their content needs a separate hash-and-archive capture before they can be pinned.
-4. **mbox is not applicable as a series.** Use `committed-net-…diff`. Merge-commit resolutions are only represented in the net diff.
+4. **Commit history is not exported as patches.** The 14 merge commits make a format-patch series unappliable; `committed-net-…diff` is the reproducible form. Regenerate history with `git format-patch 7bae1b5c..13634514` from the live checkout if needed.
 5. **Uncommitted core directories.** `config/` and `ip-dbc/` are untracked in core and were not exported, as instructed. A cloud build that needs them will fail.
 6. **Live image not re-verified.** Section 1 is from 2026-12-03. Docker was not inspected on 2026-12-05.
 7. **Mirror drift.** `src/Bot/PlayerbotAI.h` differs between the mirror and the working tree, and `PlayerbotAI.cpp` is not mirrored. `FollowActions.cpp` is mirrored but not listed in `ops/sync-monorepo.sh --mirror-cpp`.
