@@ -43,5 +43,41 @@ class StallReportTests(unittest.TestCase):
                 stall_report(log, windows=["bad"])
 
 
+BREAKDOWN_LOG = """\
+2026-12-05 09:00:00 [SlowDutyBreakdown] Mira total=500ms eval=300ms exec=150ms gate=1ms bank_snapshot=199ms fish=100ms decide=150ms other=50ms active=fish
+2026-12-05 09:05:00 [SlowDutyBreakdown] Ren total=1200ms eval=1000ms exec=0ms sell=1000ms other=200ms active=-
+"""
+
+
+class DutyBreakdownTests(unittest.TestCase):
+    def test_parse_keeps_steps_and_drops_group_sums(self) -> None:
+        events, _ = parse(BREAKDOWN_LOG.splitlines())
+        self.assertEqual([(e["tag"], e["bot"], e["ms"], e["active"]) for e in events],
+                         [("SlowDutyBreakdown", "Mira", 500, "fish"), ("SlowDutyBreakdown", "Ren", 1200, "-")])
+        self.assertEqual(events[0]["steps"],
+                         {"gate": 1, "bank_snapshot": 199, "fish": 100, "decide": 150, "other": 50})
+        self.assertEqual(events[0]["phases"], {})
+
+    def test_summary_shares_are_of_breakdown_total(self) -> None:
+        events, _ = parse(BREAKDOWN_LOG.splitlines())
+        duty = summarize(events)["duty_steps"]
+        self.assertEqual((duty["lines"], duty["spent_ms"]), (2, 1700))
+        self.assertEqual(duty["steps"]["sell"], {"sum_ms": 1000, "share": 58.8, "lines": 1})
+        self.assertEqual(duty["steps"]["bank_snapshot"]["share"], 11.7)
+        self.assertEqual(sum(row["sum_ms"] for row in duty["steps"].values()), 1700)
+        self.assertEqual(duty["active"], [("fish", 1), ("-", 1)])
+        self.assertEqual(summarize([e for e in events if e["tag"] != "SlowDutyBreakdown"])["duty_steps"], {})
+
+    def test_report_has_breakdown_table_only_when_lines_exist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "Playerbots.log"
+            log.write_text(BREAKDOWN_LOG, encoding="utf-8")
+            text = stall_report(log)
+            self.assertIn("| SlowDutyBreakdown step | share of 1700 ms duty time | lines with it |", text)
+            self.assertIn("| sell | 58.8% | 1 |", text)
+            log.write_text(LOG, encoding="utf-8")
+            self.assertNotIn("SlowDutyBreakdown step", stall_report(log))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Iterable
 
-TAGS = ("SlowTickBot", "SlowDoNext", "SlowBot", "SlowDuty")
+TAGS = ("SlowTickBot", "SlowDoNext", "SlowBot", "SlowDuty", "SlowDutyBreakdown")
 PHASES = ("lease", "combat", "duty", "quest")
 START_MARK = "duty spawns:"          # logged once per server start
 AFTER_START_SEC, BEFORE_START_SEC = 600, 120
@@ -23,6 +23,9 @@ _TAG = re.compile(r"\[(Slow\w+)\] (\S+)")
 _TOTAL = re.compile(r"(?:total=|took )(\d+)ms")
 _PHASE = re.compile(r"\b(lease|combat|duty|quest|craft|fish|gather)=(\d+)ms")
 _PRESSURE = re.compile(r"\bpsi_(cpu|memory|io)=([\d.]+)")
+_STEP = re.compile(r"\b(\w+)=(\d+)ms")
+_ACTIVE = re.compile(r"\bactive=(\S+)")
+_BREAKDOWN_GROUPS = {"total", "eval", "exec"}   # [SlowDutyBreakdown] fields that are sums, not steps
 
 
 def parse(lines: Iterable[str]) -> tuple[list[dict[str, Any]], list[dt.datetime]]:
@@ -42,6 +45,14 @@ def parse(lines: Iterable[str]) -> tuple[list[dict[str, Any]], list[dt.datetime]
             continue
         phases = {name: int(ms) for name, ms in _PHASE.findall(rest)}
         total = _TOTAL.search(rest)
+        steps: dict[str, int] = {}
+        active = ""
+        if tag[1] == "SlowDutyBreakdown":
+            # "<bot> total=.. eval=.. exec=.. <step>=..ms ... other=..ms active=<duty>": steps keep their own names.
+            phases = {}
+            steps = {name: int(ms) for name, ms in _STEP.findall(rest) if name not in _BREAKDOWN_GROUPS}
+            found = _ACTIVE.search(rest)
+            active = found[1] if found else ""
         if tag[1] == "SlowDuty":
             ms = sum(phases.values())
         elif total:
@@ -49,7 +60,8 @@ def parse(lines: Iterable[str]) -> tuple[list[dict[str, Any]], list[dt.datetime]
         else:
             continue
         events.append({"time": dt.datetime.fromisoformat(match[1]), "tag": tag[1], "bot": tag[2], "ms": ms,
-                       "phases": phases, "pressure": {k: float(v) for k, v in _PRESSURE.findall(rest)}})
+                       "phases": phases, "pressure": {k: float(v) for k, v in _PRESSURE.findall(rest)},
+                       "steps": steps, "active": active})
     return events, starts
 
 
@@ -89,7 +101,26 @@ def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
                 for key in ("cpu", "memory", "io")} if pressured else {}
     return {"tags": tags, "phases": phases, "long_ticks": len(long_ticks), "long_ticks_shared": shared,
             "top_bots": Counter(e["bot"] for e in long_ticks).most_common(5),
-            "pressure_samples": len(pressured), "pressure": pressure}
+            "pressure_samples": len(pressured), "pressure": pressure, "duty_steps": duty_steps(events)}
+
+
+def duty_steps(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Share of [SlowDutyBreakdown] time per step ('other' is the unnamed remainder). Empty when no such lines."""
+    breakdowns = [e for e in events if e["tag"] == "SlowDutyBreakdown"]
+    if not breakdowns:
+        return {}
+    spent = sum(e["ms"] for e in breakdowns) or 1
+    sums: Counter[str] = Counter()
+    lines: Counter[str] = Counter()
+    for event in breakdowns:
+        for name, ms in event["steps"].items():
+            sums[name] += ms
+            if ms > 0:
+                lines[name] += 1
+    return {"lines": len(breakdowns), "spent_ms": spent,
+            "steps": {name: {"sum_ms": ms, "share": round(100.0 * ms / spent, 1), "lines": lines[name]}
+                      for name, ms in sums.most_common()},
+            "active": Counter(e["active"] for e in breakdowns).most_common(5)}
 
 
 def render(events: list[dict[str, Any]], starts: list[dt.datetime], windows: list[tuple[str, str, str]] = ()) -> str:
@@ -113,6 +144,13 @@ def render(events: list[dict[str, Any]], starts: list[dt.datetime], windows: lis
                   f"{CLUSTER_SEC} s of a slow tick on another companion."]
     if summary["top_bots"]:
         lines.append("Most 1 s+ ticks: " + ", ".join(f"{bot} {n}" for bot, n in summary["top_bots"]) + ".")
+    if summary["duty_steps"]:
+        duty = summary["duty_steps"]
+        lines += ["", f"| SlowDutyBreakdown step | share of {duty['spent_ms']} ms duty time | lines with it |",
+                  "|---|---|---|"]
+        for name, row in duty["steps"].items():
+            lines.append(f"| {name} | {row['share']}% | {row['lines']} |")
+        lines.append("Active duty on those lines: " + ", ".join(f"{name} {n}" for name, n in duty["active"]) + ".")
     if summary["pressure"]:
         p = summary["pressure"]
         lines.append(f"Mean Linux pressure (some avg10) during {summary['pressure_samples']} of them: CPU {p['cpu']}%, "
