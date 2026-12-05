@@ -1,0 +1,49 @@
+From 044e55609c1e54448d7207898c5353fc501a829c Mon Sep 17 00:00:00 2001
+From: Redacted Author <redacted@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 23:55:59 -0600
+Subject: [PATCH 4/7] Installer patch 0010-core-dynamic-visibility-extend (core
+ part)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Ae3u6CsyJSQf5yha6DCrj4
+---
+ src/server/game/Misc/DynamicVisibility.h | 13 ++++++++++---
+ 1 file changed, 10 insertions(+), 3 deletions(-)
+
+diff --git a/src/server/game/Misc/DynamicVisibility.h b/src/server/game/Misc/DynamicVisibility.h
+index b0ec2d1fd..ef3c8da18 100644
+--- a/src/server/game/Misc/DynamicVisibility.h
++++ b/src/server/game/Misc/DynamicVisibility.h
+@@ -28,11 +28,14 @@ struct VisibilitySettingData
+ };
+ 
+ // pussywizard: dynamic visibility settings
+-// 7 player intervals: 0-499, 500-999, 1000-1499, 1500-1999, 2000-2499, 2500-2999, 3000+
++// 11 player intervals: 0-499, 500-999, 1000-1499, 1500-1999, 2000-2499, 2500-2999, 3000-3499,
++//                      3500-3999, 4000-4499, 4500-4999, 5000+
+ // 5 map types: common, instance, raid, bg, arena
+ // feel free to add more intervals, change existing ones or move to conf file :P
++// The 3500+ rows keep bg scaling mild (queued bots still need responsive fights) and leave arena
++// untouched — only continents/instances/raids absorb the extra notify throttling.
+ #define VISIBILITY_SETTINGS_PLAYER_INTERVAL 500
+-#define VISIBILITY_SETTINGS_MAX_INTERVAL_NUM 7
++#define VISIBILITY_SETTINGS_MAX_INTERVAL_NUM 11
+ const VisibilitySettingData VisibilitySettings[VISIBILITY_SETTINGS_MAX_INTERVAL_NUM][5] =
+ {
+     { {300, 150, 1.0f}, {300, 150, 1.0f}, {300, 150, 1.0f}, {300, 150, 1.0f}, {300, 150, 1.0f} }, // 0-499
+@@ -41,7 +44,11 @@ const VisibilitySettingData VisibilitySettings[VISIBILITY_SETTINGS_MAX_INTERVAL_
+     { {700, 350, 6.25f}, {700, 350, 6.25f}, {700, 350, 6.25f}, {600, 300, 6.25f}, {300, 200, 1.0f} }, // 1500-1999
+     { {1000, 500, 16.0f}, {1000, 500, 16.0f}, {1000, 500, 16.0f}, {1000, 500, 16.0f}, {300, 250, 1.0f} }, // 2000-2499
+     { {1000, 500, 16.0f}, {1000, 500, 16.0f}, {1000, 500, 16.0f}, {1000, 500, 16.0f}, {300, 350, 1.0f} }, // 2500-2999
+-    { {1200, 550, 20.0f}, {1200, 550, 25.0f}, {1200, 550, 25.0f}, {1100, 550, 16.0f}, {300, 350, 1.0f} } // 3000+
++    { {1200, 550, 20.0f}, {1200, 550, 25.0f}, {1200, 550, 25.0f}, {1100, 550, 16.0f}, {300, 350, 1.0f} }, // 3000-3499
++    { {1400, 600, 25.0f}, {1400, 600, 25.0f}, {1400, 600, 25.0f}, {1100, 550, 16.0f}, {300, 350, 1.0f} }, // 3500-3999
++    { {1600, 650, 30.25f}, {1600, 650, 30.25f}, {1600, 650, 30.25f}, {1200, 600, 20.25f}, {300, 350, 1.0f} }, // 4000-4499
++    { {1800, 700, 36.0f}, {1800, 700, 36.0f}, {1800, 700, 36.0f}, {1200, 600, 20.25f}, {300, 350, 1.0f} }, // 4500-4999
++    { {2000, 750, 42.25f}, {2000, 750, 42.25f}, {2000, 750, 42.25f}, {1300, 650, 25.0f}, {300, 350, 1.0f} } // 5000+
+ };
+ 
+ class DynamicVisibilityMgr
+-- 
+2.53.0
+
