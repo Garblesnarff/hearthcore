@@ -2143,11 +2143,13 @@ public:
     bool IsActive() override
     {
         CompanionLead::ClearKillOrderIfIdle(botAI);
-        if (CompanionLead::PickPullTarget(botAI) != nullptr)
+        Unit* const pullTarget = CompanionLead::PickPullTarget(botAI);
+        Player* bot = botAI->GetBot();
+        LogLeadDecision(bot, pullTarget);
+        if (pullTarget != nullptr)
             return true;
         // Issue #21: In authorized cooperative bot-only dungeon runs, advance along verified dungeon progression
         // waypoints when no pullable mob is within FindFarPull range (zero effect on owner-led groups!).
-        Player* bot = botAI->GetBot();
         if (bot && !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
             CompanionLead::IsGroupLead(bot) && ReadyToPull(botAI, false))
         {
@@ -2155,6 +2157,34 @@ public:
             return CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
         }
         return false;
+    }
+
+private:
+    // Diagnostic (#228): in a coop dungeon, one line per companion every 15 s with every input of this trigger.
+    void LogLeadDecision(Player* bot, Unit* pullTarget)
+    {
+        if (!bot || !bot->GetMap() || !bot->GetMap()->IsDungeon() || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+            return;
+        static std::unordered_map<uint32, uint32> lastLogSec;
+        uint32 const low = bot->GetGUID().GetCounter();
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto it = lastLogSec.find(low);
+            if (it != lastLogSec.end() && nowSec - it->second < 15)
+                return;
+            lastLogSec[low] = nowSec;
+        }
+        bool const ownerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+        bool const lead = CompanionLead::IsGroupLead(bot);
+        float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
+        bool const peek = CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
+        LOG_INFO("playerbots",
+                 "[Companion] {} lead decision: target={} targetDist={:.1f} lead={} ownerGrouped={} peek={} "
+                 "wp=({:.1f},{:.1f},{:.1f}) pos=({:.1f},{:.1f},{:.1f}) combat={}",
+                 bot->GetName(), pullTarget ? pullTarget->GetName() : std::string("none"),
+                 pullTarget ? bot->GetDistance(pullTarget) : 0.0f, lead, ownerGrouped, peek, wpX, wpY, wpZ,
+                 bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsInCombat());
     }
 };
 
