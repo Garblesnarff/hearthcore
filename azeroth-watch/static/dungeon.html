@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dungeon Run — Azeroth Watch</title>
+  <link rel="stylesheet" href="/static/app.css" />
+  <link rel="stylesheet" href="/static/dungeon.css" />
+</head>
+<body class="dungeon-page">
+  <div id="dv">
+    <header class="topbar dv-topbar">
+      <div class="brand">
+        <svg class="crest" viewBox="0 0 32 32" width="28" height="28" aria-hidden="true">
+          <path d="M16 2 L28 7 V16 C28 23.2 22.8 28.4 16 30 C9.2 28.4 4 23.2 4 16 V7 Z"
+                fill="#161d2b" stroke="#d6b25e" stroke-width="1.8"/>
+          <path d="M16 7 L21 16 L16 25 L11 16 Z" fill="#d6b25e" opacity="0.88"/>
+          <circle cx="16" cy="16" r="2.4" fill="#0a0d12"/>
+        </svg>
+        <div class="brand-text">
+          <div class="brand-title">AZEROTH WATCH</div>
+          <div class="brand-sub">Dungeon run</div>
+        </div>
+      </div>
+      <div class="header-right">
+        <nav class="tabs" aria-label="Views">
+          <a class="tab-link" href="/">Overview</a>
+          <a class="tab-link active" href="/dungeon" aria-current="page">Dungeon run</a>
+        </nav>
+        <div class="clock-box">
+          <span class="live-dot" id="dv-dot" title="Polling /api/dungeon every 2 s"></span>
+          <span class="mono" id="dv-clock">--:--</span>
+        </div>
+      </div>
+    </header>
+
+    <section class="card dv-summary" aria-label="Run summary">
+      <div class="dv-stat"><span class="dv-k">Opportunity</span><span class="dv-v mono" id="dv-opp">—</span></div>
+      <div class="dv-stat"><span class="dv-k">State</span><span class="dv-v" id="dv-state">—</span></div>
+      <div class="dv-stat"><span class="dv-k">Elapsed</span><span class="dv-v mono" id="dv-elapsed">—</span></div>
+      <div class="dv-stat"><span class="dv-k">Bosses</span><span class="dv-v mono" id="dv-bosses">—</span></div>
+      <div class="dv-stat"><span class="dv-k">Deaths</span><span class="dv-v mono" id="dv-deaths">—</span></div>
+      <div class="dv-stat dv-wide"><span class="dv-k">Outcome</span><span class="dv-v" id="dv-outcome">—</span></div>
+      <div class="dv-notes" id="dv-notes" role="status"></div>
+    </section>
+
+    <div class="dv-grid">
+      <section class="card dv-map-card" aria-labelledby="dv-map-h">
+        <div class="card-head">
+          <h2 id="dv-map-h">Positions</h2>
+          <span class="badge mono" id="dv-map-badge">—</span>
+        </div>
+        <svg id="dv-svg" role="img" aria-label="Party positions on the dungeon route" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="dv-legend muted">
+          <span><i class="lg lg-tank"></i>Tank</span>
+          <span><i class="lg lg-healer"></i>Healer</span>
+          <span><i class="lg lg-damage"></i>DPS</span>
+          <span><i class="lg lg-combat"></i>In combat</span>
+          <span><i class="lg lg-dead"></i>Dead</span>
+          <span><i class="lg lg-boss"></i>Boss</span>
+          <span><i class="lg lg-killed"></i>Killed</span>
+        </div>
+      </section>
+
+      <section class="card dv-tank-card" aria-labelledby="dv-tank-h">
+        <div class="card-head">
+          <h2 id="dv-tank-h">Tank decision</h2>
+          <span class="badge mono" id="dv-tank-name">—</span>
+        </div>
+        <div id="dv-stall" class="dv-alert" role="alert" hidden></div>
+        <div id="dv-tank-body"></div>
+        <div class="dv-gate" id="dv-gate"></div>
+      </section>
+
+      <section class="card dv-members-card" aria-labelledby="dv-mem-h">
+        <div class="card-head">
+          <h2 id="dv-mem-h">Party</h2>
+          <span class="muted" id="dv-mem-note"></span>
+        </div>
+        <div class="dv-members" id="dv-members"></div>
+      </section>
+
+      <section class="card dv-deaths-card" aria-labelledby="dv-death-h">
+        <div class="card-head">
+          <h2 id="dv-death-h">Deaths</h2>
+          <span class="muted" id="dv-death-note"></span>
+        </div>
+        <ol class="dv-deaths" id="dv-deaths-list"></ol>
+      </section>
+
+      <section class="card dv-feed-card" aria-labelledby="dv-feed-h">
+        <div class="card-head">
+          <h2 id="dv-feed-h">Feed</h2>
+          <span class="muted">newest first</span>
+        </div>
+        <div class="dv-feed mono" id="dv-feed" tabindex="0" aria-live="off"></div>
+      </section>
+    </div>
+  </div>
+  <script src="/static/dungeon.js"></script>
+</body>
+</html>

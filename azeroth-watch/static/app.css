@@ -171,6 +171,24 @@ html, body {
   color: var(--gold-bright);
   border: 1px solid rgba(214, 178, 94, 0.35);
 }
+/* Plain page link styled like .tab (not .tab: app.js binds every .tab to view switching) */
+.tab-link {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+  padding: 5px 11px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.tab-link:hover { color: var(--text); }
+.tab-link.active {
+  background: rgba(214, 178, 94, 0.16);
+  color: var(--gold-bright);
+  border-color: rgba(214, 178, 94, 0.35);
+}
 
 .clock-box {
   display: flex;
