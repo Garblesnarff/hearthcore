@@ -1,0 +1,14 @@
+diff --git a/src/Ai/Class/Shaman/Strategy/RestoShamanStrategy.cpp b/src/Ai/Class/Shaman/Strategy/RestoShamanStrategy.cpp
+index b0cf7349..66b7dc85 100644
+--- a/src/Ai/Class/Shaman/Strategy/RestoShamanStrategy.cpp
++++ b/src/Ai/Class/Shaman/Strategy/RestoShamanStrategy.cpp
+@@ -39,7 +39,8 @@ void RestoShamanStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
+                                                                        NextAction("lesser healing wave on party", 14.0f) }));
+ 
+     triggers.push_back(new TriggerNode("party member almost full health", { NextAction("riptide on party", 12.0f),
+-                                                                            NextAction("lesser healing wave on party", 11.0f) }));
++                                                                            NextAction("lesser healing wave on party", 11.0f),
++                                                                            NextAction("healing wave on party", 10.5f) }));
+ 
+     triggers.push_back(new TriggerNode("earth shield on main tank", { NextAction("earth shield on main tank", ACTION_HIGH + 7) }));
+ 
