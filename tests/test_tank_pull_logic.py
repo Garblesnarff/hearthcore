@@ -108,6 +108,22 @@ int main()
     assert(dockForward == 0.0f);
     assert(coveSwimBack > 100.0f);
 
+    // 7. Ranged-pull retry cap: max 2 attempts per target within 15s, then melee fallback; resets on new target or cooldown
+    RangedPullAttemptState rstate{};
+    assert(CanAttemptRangedPull(rstate, 1001, 1000));
+    assert(RecordRangedPullAttempt(rstate, 1001, 1000) == 1);
+    assert(CanAttemptRangedPull(rstate, 1001, 3000));
+    assert(RecordRangedPullAttempt(rstate, 1001, 3000) == 2);
+    assert(!CanAttemptRangedPull(rstate, 1001, 5000));   // capped -> melee fallback
+    assert(CanAttemptRangedPull(rstate, 1002, 5000));    // different target allowed
+    assert(CanAttemptRangedPull(rstate, 1001, 18000));   // cooldown expired (15s after 3000)
+    assert(RecordRangedPullAttempt(rstate, 1001, 18000) == 1);
+
+    // 8. Pre-pull self-buff attempt cooldown (10s)
+    assert(CanAttemptPrePullBuff(0, false, 1000));
+    assert(!CanAttemptPrePullBuff(1000, true, 5000));
+    assert(CanAttemptPrePullBuff(1000, true, 11000));
+
     std::cout << "ALL TANK PULL LOGIC TESTS PASSED\n";
     return 0;
 }

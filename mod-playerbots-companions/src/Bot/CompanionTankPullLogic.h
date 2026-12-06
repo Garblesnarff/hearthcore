@@ -182,6 +182,57 @@ inline float WaypointProgressPenalty(float botToCandDist, float botToWpDist, flo
     return penalty;
 }
 
+inline constexpr std::uint32_t MAX_RANGED_PULL_ATTEMPTS = 2;
+inline constexpr std::uint32_t RANGED_PULL_COOLDOWN_MS = 15000;
+inline constexpr std::uint32_t PRE_PULL_BUFF_COOLDOWN_MS = 10000;
+
+struct RangedPullAttemptState
+{
+    std::uint64_t targetGuid = 0;
+    std::uint32_t lastAttemptMs = 0;
+    std::uint32_t attempts = 0;
+    bool fallbackLogged = false;
+};
+
+// Returns true when another ranged-pull attempt on `targetGuid` is permitted.
+// Caps retries at MAX_RANGED_PULL_ATTEMPTS per target within RANGED_PULL_COOLDOWN_MS so a patrolling
+// or LOS-jittering target cannot stall the tank; once capped, the caller falls through to Attack().
+inline bool CanAttemptRangedPull(RangedPullAttemptState const& state, std::uint64_t targetGuid, std::uint32_t nowMs)
+{
+    if (state.targetGuid != targetGuid)
+        return true;
+    std::uint32_t const elapsed = nowMs - state.lastAttemptMs;
+    if (elapsed >= RANGED_PULL_COOLDOWN_MS)
+        return true;
+    return state.attempts < MAX_RANGED_PULL_ATTEMPTS;
+}
+
+// Records a ranged-pull attempt and returns the updated attempt count for this target window.
+inline std::uint32_t RecordRangedPullAttempt(RangedPullAttemptState& state, std::uint64_t targetGuid,
+                                             std::uint32_t nowMs)
+{
+    std::uint32_t const elapsed = nowMs - state.lastAttemptMs;
+    if (state.targetGuid != targetGuid || elapsed >= RANGED_PULL_COOLDOWN_MS)
+    {
+        state.targetGuid = targetGuid;
+        state.lastAttemptMs = nowMs;
+        state.attempts = 1;
+        state.fallbackLogged = false;
+        return state.attempts;
+    }
+    state.lastAttemptMs = nowMs;
+    ++state.attempts;
+    return state.attempts;
+}
+
+// True when a pre-pull self-buff attempt is off cooldown for this (tank, spell) pair.
+inline bool CanAttemptPrePullBuff(std::uint32_t lastAttemptMs, bool hasAttempted, std::uint32_t nowMs)
+{
+    if (!hasAttempted)
+        return true;
+    return (nowMs - lastAttemptMs) >= PRE_PULL_BUFF_COOLDOWN_MS;
+}
+
 }  // namespace CompanionTankPullLogic
 
 #endif

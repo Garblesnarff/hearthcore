@@ -2385,6 +2385,13 @@ public:
 
         // Pre-pull self-buff maintenance for ALL tank classes (Druid Thorns/MotW, Paladin RF/Aura/Seal/Blessing,
         // Warrior Shout, DK Frost Presence/Horn/Bone Shield) so companion lead pull (55.0f) never starves them.
+        // Per-(tank, spell) 10s attempt cooldown prevents any aura-name/shapeshift mismatch from stalling pulls.
+        static std::mutex pullOpenerMutex;
+        static std::unordered_map<std::string, uint32> lastBuffAttemptMs;
+        static std::unordered_map<uint32, CompanionTankPullLogic::RangedPullAttemptState> rangedPullAttempts;
+        uint32 const tankLow = bot->GetGUID().GetCounter();
+        uint32 const nowMs = getMSTime();
+
         if (!bot->IsInCombat())
         {
             bool const inBearForm = bot->getClass() == CLASS_DRUID &&
@@ -2405,6 +2412,22 @@ public:
                 uint32 const spellId = AI_VALUE2(uint32, "spell id", slot.castSpell);
                 if (!spellId)
                     continue;
+                std::string const buffKey = std::to_string(tankLow) + ":" + slot.castSpell;
+                {
+                    std::lock_guard<std::mutex> lock(pullOpenerMutex);
+                    auto it = lastBuffAttemptMs.find(buffKey);
+                    if (!CompanionTankPullLogic::CanAttemptPrePullBuff(it != lastBuffAttemptMs.end() ? it->second : 0,
+                                                                       it != lastBuffAttemptMs.end(), nowMs))
+                        continue;
+                }
+                auto recordBuff = [&](char const* spell) {
+                    {
+                        std::lock_guard<std::mutex> lock(pullOpenerMutex);
+                        lastBuffAttemptMs[buffKey] = nowMs;
+                    }
+                    LOG_INFO("playerbots", "[Companion] {} tank pull: kind=self_buff spell={} target={} dist={:.1f}",
+                             bot->GetName(), spell, target->GetName(), bot->GetDistance(target));
+                };
                 if (inBearForm && !botAI->CanCastSpell(slot.castSpell, bot))
                 {
                     // Druid self-buffs (Thorns, Mark of the Wild) require caster form out of combat.
@@ -2412,23 +2435,49 @@ public:
                     {
                         bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
                         if (botAI->CanCastSpell(slot.castSpell, bot) && botAI->CastSpell(slot.castSpell, bot))
+                        {
+                            recordBuff(slot.castSpell);
                             return true;
+                        }
                     }
                     continue;
                 }
                 if (botAI->CanCastSpell(slot.castSpell, bot) && botAI->CastSpell(slot.castSpell, bot))
+                {
+                    recordBuff(slot.castSpell);
                     return true;
+                }
             }
         }
 
         float dist = bot->GetDistance(target);
-        if (dist > CompanionTankPullLogic::MAX_RANGED_PULL_DIST &&
+        uint64 const targetRawGuid = target->GetGUID().GetRawValue();
+        bool rangedAllowed = true;
+        bool logFallback = false;
+        {
+            std::lock_guard<std::mutex> lock(pullOpenerMutex);
+            auto& st = rangedPullAttempts[tankLow];
+            rangedAllowed = CompanionTankPullLogic::CanAttemptRangedPull(st, targetRawGuid, nowMs);
+            if (!rangedAllowed && !st.fallbackLogged)
+            {
+                st.fallbackLogged = true;
+                logFallback = true;
+            }
+        }
+        if (logFallback)
+        {
+            LOG_INFO("playerbots",
+                     "[Companion] {} tank pull: kind=ranged_cap_melee_fallback target={} dist={:.1f}",
+                     bot->GetName(), target->GetName(), dist);
+        }
+
+        if (rangedAllowed && dist > CompanionTankPullLogic::MAX_RANGED_PULL_DIST &&
             CompanionTankPullLogic::ShouldApproachToRangedPull(bot->getClass(), dist))
             return ReachCombatTo(target, 24.0f);   // step into ranged pull range (30 yd) without body-pulling room
 
         // General all-class tank pull opener (Druid FFF/Moonfire/FF, Paladin AS/HoR/Exorcism, DK IT/DG/DC,
         // Warrior Throw/Shoot when crowded else Charge) so tanks pull packs cleanly instead of walking into rooms.
-        if (!bot->IsInCombat() && bot->IsWithinLOSInMap(target))
+        if (rangedAllowed && !bot->IsInCombat() && bot->IsWithinLOSInMap(target))
         {
             uint32 nearbyHostiles = 0;
             GuidVector possible = botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get();
@@ -2441,6 +2490,17 @@ public:
             }
             bool const inBearForm = bot->getClass() == CLASS_DRUID &&
                                     (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+            auto recordOpener = [&](char const* spell) {
+                uint32 attempt = 0;
+                {
+                    std::lock_guard<std::mutex> lock(pullOpenerMutex);
+                    attempt = CompanionTankPullLogic::RecordRangedPullAttempt(rangedPullAttempts[tankLow],
+                                                                              targetRawGuid, nowMs);
+                }
+                LOG_INFO("playerbots",
+                         "[Companion] {} tank pull: kind=opener spell={} target={} dist={:.1f} attempt={}",
+                         bot->GetName(), spell, target->GetName(), dist, attempt);
+            };
             for (auto const& opener :
                  CompanionTankPullLogic::TankPullOpeners(bot->getClass(), dist, nearbyHostiles, inBearForm))
             {
@@ -2461,16 +2521,22 @@ public:
                         bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
                         bot->SetFacingToObject(target);
                         if (botAI->CanCastSpell(opener.spellName, target) && botAI->CastSpell(opener.spellName, target))
+                        {
+                            recordOpener(opener.spellName);
                             return true;
+                        }
                     }
                     continue;
                 }
                 bot->SetFacingToObject(target);
                 if (botAI->CanCastSpell(opener.spellName, target) && botAI->CastSpell(opener.spellName, target))
+                {
+                    recordOpener(opener.spellName);
                     return true;
+                }
             }
         }
-        if (dist > 25.0f)
+        if (rangedAllowed && dist > 25.0f)
             return ReachCombatTo(target, 20.0f);
         return Attack(target);
     }
