@@ -68,10 +68,43 @@ int main()
         auto const* stk = LookupDungeonRoute(34);
         CHECK(stk != nullptr && stk->finalBossEntry == 1716 && stk->waypoints.size() == 4);
         auto const* dm = LookupDungeonRoute(36);
-        CHECK(dm != nullptr && dm->finalBossEntry == 639 && dm->waypoints.size() == 6);
+        CHECK(dm != nullptr && dm->finalBossEntry == 639 && dm->waypoints.size() == 9);
         CHECK(dm->waypoints[1].bossEntry == 643);  // Sneed (instance_encounters #162) opens Mast Room door
         CHECK(LookupDungeonRoute(33) == nullptr);  // SFK unsupported
         CHECK(LookupDungeonRoute(409) == nullptr); // Molten Core raid unsupported
+
+        // Post-wipe spatial walkback (#256): after killing Rhahk'Zor & Sneed and wiping in Foundry,
+        // reviving at the entrance walks back through Rhahk'Zor -> Sneed -> Foundry Ramp -> Gilnid.
+        LifecycleController wbCtrl;
+        for (uint32_t g : {101u, 102u, 103u, 104u, 105u}) {
+            auto m = MakeStockadeMember(g, 999, 777, 101, 101);
+            m.targetMapId = 36;
+            wbCtrl.EvaluateMember(m, T0);
+        }
+        wbCtrl.RecordCreatureKill(777, 36, 644, true, T0 + 10);  // Rhahk'Zor
+        wbCtrl.RecordCreatureKill(777, 36, 643, true, T0 + 20);  // Sneed
+        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+        CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -289.0f, -513.0f, 49.7f, T0 + 21, wx, wy, wz));
+        CHECK(wx < -300.0f);  // Foundry Ramp (-305, -593, 48)
+        // Simulate full party wipe -> WipeRecovery -> all 5 revive at entrance
+        for (uint32_t g : {101u, 102u, 103u, 104u, 105u}) {
+            auto m = MakeStockadeMember(g, 999, 777, 101, 101, true, true, false);
+            m.targetMapId = 36;
+            wbCtrl.EvaluateMember(m, T0 + 30);
+        }
+        for (uint32_t g : {101u, 102u, 103u, 104u, 105u}) {
+            auto m = MakeStockadeMember(g, 999, 777, 101, 101, true, false, false);
+            m.targetMapId = 36;
+            wbCtrl.EvaluateMember(m, T0 + 50);
+        }
+        CHECK(wbCtrl.PeekProgressionWaypoint(777, 36, -16.4f, -383.1f, 61.8f, wx, wy, wz));
+        CHECK(wx > -195.0f && wx < -190.0f);  // Re-anchored to Rhahk'Zor (-192.9) first, NOT Gilnid!
+        CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -192.9f, -448.2f, 54.4f, T0 + 60, wx, wy, wz));
+        CHECK(wx > -291.0f && wx < -288.0f);  // Then Sneed (-289.5)
+        CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -289.5f, -513.0f, 49.7f, T0 + 70, wx, wy, wz));
+        CHECK(wx < -300.0f);                  // Then Foundry Ramp (-305.0)
+        CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -305.0f, -593.0f, 48.0f, T0 + 80, wx, wy, wz));
+        CHECK(wx > -179.0f && wx < -176.0f);  // Then Gilnid (-177.4), clearing walkbackActive!
     }
 
     // 2. P0-1 & owner-led isolation: targetMapId==0, oppId==0, groupId==0, owner-grouped, or human-member -> Ignore & NO leaked record!

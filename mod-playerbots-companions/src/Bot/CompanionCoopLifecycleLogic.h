@@ -107,7 +107,10 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId)
         {
             {-192.915f, -448.211f, 54.4339f, 644, "Rhahk'Zor"},
             {-289.453f, -513.009f, 49.6785f, 643, "Sneed"},
+            {-305.000f, -593.000f, 48.0000f, 0, "Foundry Ramp"},
             {-177.362f, -574.458f, 19.3113f, 1763, "Gilnid"},
+            {-106.409f, -617.284f, 13.8495f, 0, "Defias Gunpowder"},
+            {-107.562f, -659.674f, 7.21211f, 0, "Defias Cannon"},
             {-22.8471f, -797.283f, 20.3745f, 646, "Mr. Smite"},
             {-59.6200f, -820.132f, 41.6134f, 647, "Captain Greenskin"},
             {-87.3690f, -819.895f, 39.3004f, 639, "Edwin VanCleef"},
@@ -190,6 +193,7 @@ struct RunProgressRecord
     std::uint32_t leaderFailoverCount = 0;
     std::unordered_map<std::uint32_t, std::uint32_t> lastLeaderByMember;  // P0-3: per-member leader prevents flapping!
     std::size_t waypointIndex = 0;
+    bool walkbackActive = false;  // True after wipe recovery: walk back through cleared boss waypoints in order.
     bool lastAllAliveInDungeon = false;
 
     // Real in-instance combat, boss kill, and loot evidence (NEVER fabricated!)
@@ -545,6 +549,13 @@ public:
                 rec.wipeStartedAt = 0;
                 rec.phase = RunPhase::Traversing;
                 rec.lastProgressAt = nowSec;
+                // Re-anchor route to the entrance (#256): after a wipe, walk back through cleared boss
+                // waypoints sequentially instead of trying one unpathable entrance-to-deep-boss jump.
+                if (rec.waypointIndex > 0)
+                {
+                    rec.waypointIndex = 0;
+                    rec.walkbackActive = true;
+                }
             }
             else if (rec.wipeStartedAt > 0 &&
                      nowSec >= rec.wipeStartedAt + std::max<std::uint32_t>(30, cfg.wipeRecoveryTimeoutSec))
@@ -640,14 +651,18 @@ public:
             return false;
 
         std::size_t idx = rec.waypointIndex;
+        bool walkback = rec.walkbackActive;
         while (idx < spec->waypoints.size())
         {
             DungeonWaypoint const& wp = spec->waypoints[idx];
-            if (wp.bossEntry != 0 && rec.killedBossEntries.count(wp.bossEntry) > 0)
+            bool const killedBoss = (wp.bossEntry != 0 && rec.killedBossEntries.count(wp.bossEntry) > 0);
+            if (killedBoss && !walkback)
             {
                 ++idx;
                 continue;
             }
+            if (!killedBoss && wp.bossEntry != 0)
+                walkback = false;
             float const dx = wp.x - curX;
             float const dy = wp.y - curY;
             float const dz = wp.z - curZ;
@@ -685,12 +700,15 @@ public:
         while (rec.waypointIndex < spec->waypoints.size())
         {
             DungeonWaypoint const& wp = spec->waypoints[rec.waypointIndex];
-            if (wp.bossEntry != 0 && rec.killedBossEntries.count(wp.bossEntry) > 0)
+            bool const killedBoss = (wp.bossEntry != 0 && rec.killedBossEntries.count(wp.bossEntry) > 0);
+            if (killedBoss && !rec.walkbackActive)
             {
                 ++rec.waypointIndex;
                 rec.lastProgressAt = nowSec;
                 continue;
             }
+            if (!killedBoss && wp.bossEntry != 0)
+                rec.walkbackActive = false;
             float const dx = wp.x - curX;
             float const dy = wp.y - curY;
             float const dz = wp.z - curZ;

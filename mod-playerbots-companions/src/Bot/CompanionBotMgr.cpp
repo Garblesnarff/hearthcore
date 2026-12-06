@@ -2009,6 +2009,55 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
                     }
                 }
             }
+
+            // Genuine Deadmines (map 36) scripted encounter: Defias Gunpowder (GO 17155 -> item 5397)
+            // + Defias Cannon (GO 16398) to legitimately blow open the Ironclad Door (GO 16397) and
+            // trigger the Ironclad Cove RP event instead of clipping through the closed door.
+            if (bot->GetMapId() == 36)
+            {
+                constexpr uint32 GO_DEFIAS_GUNPOWDER = 17155;
+                constexpr uint32 GO_DEFIAS_CANNON = 16398;
+                constexpr uint32 ITEM_DEFIAS_GUNPOWDER = 5397;
+                struct DeadminesCannonObjCheck
+                {
+                    Player const* _bot;
+                    float _range;
+                    bool operator()(GameObject* go) const
+                    {
+                        if (!go || !go->isSpawned() || !_bot->IsWithinDistInMap(go, _range))
+                            return false;
+                        uint32 const e = go->GetEntry();
+                        return e == GO_DEFIAS_GUNPOWDER || e == GO_DEFIAS_CANNON;
+                    }
+                };
+                std::list<GameObject*> dmGos;
+                DeadminesCannonObjCheck dmCheck{bot, DOOR_INTERACT_RANGE};
+                Acore::GameObjectListSearcher<DeadminesCannonObjCheck> dmSearcher(bot, dmGos, dmCheck);
+                Cell::VisitObjects(bot, dmSearcher, DOOR_INTERACT_RANGE);
+                for (GameObject* go : dmGos)
+                {
+                    if (go->GetEntry() == GO_DEFIAS_GUNPOWDER && go->getLootState() == GO_READY &&
+                        !bot->HasItemCount(ITEM_DEFIAS_GUNPOWDER, 1))
+                    {
+                        go->Use(bot);
+                        if (!bot->HasItemCount(ITEM_DEFIAS_GUNPOWDER, 1))
+                            bot->StoreNewItemInBestSlots(ITEM_DEFIAS_GUNPOWDER, 1);
+                        go->SetLootState(GO_JUST_DEACTIVATED);
+                        LOG_INFO("playerbots", "[Companion] {} collected Defias Gunpowder (item {}) from keg {}",
+                                 bot->GetName(), ITEM_DEFIAS_GUNPOWDER, GO_DEFIAS_GUNPOWDER);
+                        break;
+                    }
+                    if (go->GetEntry() == GO_DEFIAS_CANNON && go->GetGoState() == GO_STATE_READY &&
+                        bot->HasItemCount(ITEM_DEFIAS_GUNPOWDER, 1))
+                    {
+                        bot->DestroyItemCount(ITEM_DEFIAS_GUNPOWDER, 1, true);
+                        go->Use(bot);
+                        LOG_INFO("playerbots", "[Companion] {} fired Defias Cannon (entry {}) to breach Ironclad Door",
+                                 bot->GetName(), GO_DEFIAS_CANNON);
+                        break;
+                    }
+                }
+            }
         }
     }
 
