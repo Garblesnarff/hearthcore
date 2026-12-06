@@ -162,6 +162,26 @@ inline bool ShouldApproachToRangedPull(std::uint8_t classId, float dist)
            classId == CLASS_ID_DEATH_KNIGHT || classId == CLASS_ID_WARRIOR;
 }
 
+// Forward-waypoint bias for FindFarPull in cooperative dungeons (#256):
+// Penalizes far candidates that pull the tank *away* from the next progression waypoint (or off an
+// elevated dock/balcony into lower water/alcoves), while keeping nearby threats (< 35 yd) unpenalized.
+inline float WaypointProgressPenalty(float botToCandDist, float botToWpDist, float candToWpDist,
+                                     float candZ, float wpZ)
+{
+    if (botToCandDist <= 35.0f)
+        return 0.0f;
+    float penalty = 0.0f;
+    // Backtracking penalty: candidate is farther from the waypoint than the tank currently is.
+    float const regress = candToWpDist - botToWpDist;
+    if (regress > 0.0f)
+        penalty += regress * 2.5f;
+    // Elevation-drop penalty: candidate sits significantly below the waypoint's floor (e.g. underwater).
+    float const dropBelowWp = wpZ - candZ;
+    if (dropBelowWp > 12.0f)
+        penalty += (dropBelowWp - 12.0f) * 3.0f;
+    return penalty;
+}
+
 }  // namespace CompanionTankPullLogic
 
 #endif

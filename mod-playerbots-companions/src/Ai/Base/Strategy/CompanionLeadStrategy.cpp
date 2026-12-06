@@ -789,9 +789,20 @@ Unit* FindFarPull(PlayerbotAI* botAI)
         if (IsPullable(bot, unit) && !PullBlocked(bot, unit))
             pullables.push_back(unit);
     float const botZ = bot->GetPositionZ();
-    std::sort(pullables.begin(), pullables.end(), [bot, botZ](Unit* a, Unit* b) {
-        return CompanionPullReadinessLogic::FarPullSortScore(bot->GetDistance(a), std::fabs(a->GetPositionZ() - botZ)) <
-               CompanionPullReadinessLogic::FarPullSortScore(bot->GetDistance(b), std::fabs(b->GetPositionZ() - botZ));
+    float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
+    bool const hasWp = !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
+                       CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
+    float const botToWp = hasWp ? bot->GetDistance(wpX, wpY, wpZ) : 0.0f;
+    auto farScore = [bot, botZ, hasWp, wpX, wpY, wpZ, botToWp](Unit* u) -> float {
+        float const d = bot->GetDistance(u);
+        float s = CompanionPullReadinessLogic::FarPullSortScore(d, std::fabs(u->GetPositionZ() - botZ));
+        if (hasWp)
+            s += CompanionTankPullLogic::WaypointProgressPenalty(d, botToWp, u->GetDistance(wpX, wpY, wpZ),
+                                                                 u->GetPositionZ(), wpZ);
+        return s;
+    };
+    std::sort(pullables.begin(), pullables.end(), [&farScore](Unit* a, Unit* b) {
+        return farScore(a) < farScore(b);
     });
 
     Unit* best = nullptr;

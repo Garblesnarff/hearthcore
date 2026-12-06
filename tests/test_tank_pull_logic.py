@@ -101,6 +101,13 @@ int main()
     assert(!ShouldApproachToRangedPull(CLASS_ID_DRUID, 28.0f));
     assert(!ShouldApproachToRangedPull(8, 38.0f));
 
+    // 6. Forward-waypoint bias: nearby threats (<35 yd) unpenalized; backtracking/underwater penalized
+    assert(WaypointProgressPenalty(20.0f, 120.0f, 140.0f, -15.0f, 20.0f) == 0.0f);
+    float const dockForward = WaypointProgressPenalty(50.0f, 120.0f, 75.0f, 12.0f, 20.0f);
+    float const coveSwimBack = WaypointProgressPenalty(45.0f, 120.0f, 145.0f, -16.0f, 20.0f);
+    assert(dockForward == 0.0f);
+    assert(coveSwimBack > 100.0f);
+
     std::cout << "ALL TANK PULL LOGIC TESTS PASSED\n";
     return 0;
 }
