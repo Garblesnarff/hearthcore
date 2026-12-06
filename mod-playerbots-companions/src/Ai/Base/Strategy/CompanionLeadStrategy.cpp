@@ -2450,13 +2450,13 @@ public:
                     if (bot->GetPower(POWER_MANA) >= bot->GetMaxPower(POWER_MANA) / 4)
                     {
                         bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
-                        if (botAI->CanCastSpell(slot.castSpell, bot))
-                            return botAI->CastSpell(slot.castSpell, bot);
+                        if (botAI->CanCastSpell(slot.castSpell, bot) && botAI->CastSpell(slot.castSpell, bot))
+                            return true;
                     }
                     continue;
                 }
-                if (botAI->CanCastSpell(slot.castSpell, bot))
-                    return botAI->CastSpell(slot.castSpell, bot);
+                if (botAI->CanCastSpell(slot.castSpell, bot) && botAI->CastSpell(slot.castSpell, bot))
+                    return true;
             }
         }
 
@@ -2487,20 +2487,26 @@ public:
                 if (!spellId)
                     continue;
                 if (opener.requiresBattleStance && bot->HasAura(71) && botAI->CanCastSpell("battle stance", bot))
-                    return botAI->CastSpell("battle stance", bot);
+                {
+                    if (botAI->CastSpell("battle stance", bot))
+                        return true;
+                    continue;
+                }
                 if (inBearForm && !botAI->CanCastSpell(opener.spellName, target))
                 {
                     // Moonfire / Faerie Fire pull from caster form; Bear strategy shifts right back on combat.
                     if (bot->GetPower(POWER_MANA) >= bot->GetMaxPower(POWER_MANA) / 4)
                     {
                         bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
-                        if (botAI->CanCastSpell(opener.spellName, target))
-                            return botAI->CastSpell(opener.spellName, target);
+                        bot->SetFacingToObject(target);
+                        if (botAI->CanCastSpell(opener.spellName, target) && botAI->CastSpell(opener.spellName, target))
+                            return true;
                     }
                     continue;
                 }
-                if (botAI->CanCastSpell(opener.spellName, target))
-                    return botAI->CastSpell(opener.spellName, target);
+                bot->SetFacingToObject(target);
+                if (botAI->CanCastSpell(opener.spellName, target) && botAI->CastSpell(opener.spellName, target))
+                    return true;
             }
         }
         if (dist > 25.0f)
