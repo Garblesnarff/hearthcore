@@ -690,6 +690,28 @@ void TryBuyStarterBags(Player* bot, Creature* vendor)
     }
 }
 
+// True when `vendor` actually sells projectile ammo matching `wantSub` (arrows/bullets) usable by `bot`.
+bool VendorSellsHunterAmmo(Player* bot, Creature* vendor, uint32 wantSub)
+{
+    if (!bot || !vendor || !wantSub)
+        return false;
+    VendorItemData const* vItems = vendor->GetVendorItems();
+    if (!vItems || vItems->Empty())
+        return false;
+    uint8 const lvl = bot->GetLevel();
+    for (uint32 i = 0; i < vItems->GetItemCount(); ++i)
+    {
+        VendorItem const* vi = vItems->GetItem(i);
+        if (!vi || vi->ExtendedCost != 0)
+            continue;
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(vi->item);
+        if (proto && proto->Class == ITEM_CLASS_PROJECTILE && proto->SubClass == wantSub &&
+            proto->RequiredLevel <= lvl && proto->BuyPrice > 0)
+            return true;
+    }
+    return false;
+}
+
 // Restocks Hunter bullets/arrows at any vendor that carries them whenever ammo is below 400.
 void TryBuyHunterAmmo(Player* bot, Creature* vendor)
 {
@@ -1513,13 +1535,19 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     float fullPct = total ? 100.0f * used / total : 0.0f;
     float fullNeed = std::clamp((fullPct - 50.0f) * 2.0f, 0.0f, 100.0f);
     // A sell or bank need only exists when there is something to sell or bank; fullness alone never creates one.
-    // Exception: a Hunter low on ammo (< 100) actively visits a vendor to restock bullets/arrows.
+    // Exception: a Hunter low on ammo (< 100) actively visits an ammo-selling vendor to restock bullets/arrows
+    // (only when able to hold ammo: either a free bag slot or an existing stack to top up).
     float sellNeed = sellCount ? std::min(100.0f, fullNeed + sellCount) : 0.0f;
+    uint32 wantAmmoSub = 0;
+    bool hunterNeedsAmmo = false;
     if (bot->getClass() == CLASS_HUNTER && bot->GetMoney() >= 20)
     {
-        uint32 ammoSub = 0;
-        if (CountHunterAmmo(bot, ammoSub) < 100 && ammoSub != 0)
+        uint32 const haveAmmo = CountHunterAmmo(bot, wantAmmoSub);
+        if (haveAmmo < 100 && wantAmmoSub != 0 && (bot->GetFreeInventorySpace() > 0 || haveAmmo > 0))
+        {
+            hunterNeedsAmmo = true;
             sellNeed = std::max(sellNeed, 75.0f);
+        }
     }
     brk.Mark("bag_scan");
 
@@ -1625,10 +1653,25 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     {
         std::vector<Creature*> vendors;
         CollectNpcs(bot, {UNIT_NPC_FLAG_VENDOR}, range, vendors);
-        if (Creature* vendor = FirstAllowed(low, vendors))
-            Fill(sell, "sell", sellNeed, sellW, travelW, vendor, bot);
-        else
+        Creature* chosenVendor = nullptr;
+        if (hunterNeedsAmmo)
+        {
+            std::vector<Creature*> ammoVendors;
+            for (Creature* v : vendors)
+                if (VendorSellsHunterAmmo(bot, v, wantAmmoSub))
+                    ammoVendors.push_back(v);
+            chosenVendor = FirstAllowed(low, ammoVendors);
+        }
+        // Only fall back to a non-ammo vendor if the bot actually has items to sell (prevents infinite loop
+        // visiting a non-ammo vendor like an armor merchant when out of ammo with sellCount == 0).
+        if (!chosenVendor && sellCount > 0)
+            chosenVendor = FirstAllowed(low, vendors);
+        if (chosenVendor)
+            Fill(sell, "sell", sellNeed, sellW, travelW, chosenVendor, bot);
+        else if (sellCount > 0)
             FillFar(sell, "sell", sellNeed, sellW, travelW, FarPoint(bot, low, DutyKind::Vendor, range), bot);
+        else
+            Fill(sell, "sell", 0.0f, sellW, travelW, nullptr, bot);
     }
     else
         Fill(sell, "sell", 0.0f, sellW, travelW, nullptr, bot);
