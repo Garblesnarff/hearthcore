@@ -2412,6 +2412,33 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
         botAI->LeaveOrDisbandGroup();
     }
 
+    // Solo-dungeon strand recovery (#256): if a companion logs back in stranded solo inside a dungeon
+    // after a mid-run server restart or disband, return cleanly to homebind so it never blocks RDF forever.
+    if (!group && bot->IsAlive() && !bot->IsInCombat() && !bot->IsBeingTeleported() &&
+        bot->GetMap() && bot->GetMap()->IsNonRaidDungeon())
+    {
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        uint32 const low = bot->GetGUID().GetCounter();
+        bool due = false;
+        {
+            static std::unordered_map<uint32, uint32> sLastHomebindSec;
+            std::lock_guard<std::mutex> lock(_stateMutex);
+            auto it = sLastHomebindSec.find(low);
+            if (it == sLastHomebindSec.end() || nowSec - it->second >= 15)
+            {
+                sLastHomebindSec[low] = nowSec;
+                due = true;
+            }
+        }
+        if (due)
+        {
+            LOG_INFO("playerbots", "[Companion] {} stranded solo in dungeon map {} — returning to homebind",
+                     bot->GetName(), bot->GetMapId());
+            bot->TeleportToHomebind();
+            return;
+        }
+    }
+
     // Autonomy keeps the owner as master while the owner is online, so the owner's "summon" and whispered commands
     // still reach the bot. Always heal strategy drift too (e.g. if ResetStrategies() or an earlier "stay"/"follow"
     // whisper stripped companion duty / companion quest / new rpg while the bot is ungrouped in autonomy mode).
