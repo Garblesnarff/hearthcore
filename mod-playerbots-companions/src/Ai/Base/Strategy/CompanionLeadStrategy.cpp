@@ -2536,6 +2536,8 @@ public:
                 }
             }
         }
+        if (!bot->IsWithinLOSInMap(target))
+            return ReachCombatTo(target, 5.0f);
         if (rangedAllowed && dist > 25.0f)
             return ReachCombatTo(target, 20.0f);
         return Attack(target);
