@@ -2493,7 +2493,8 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
         {
             LOG_INFO("playerbots", "[Companion] {} stranded solo in dungeon map {} — returning to homebind",
                      bot->GetName(), bot->GetMapId());
-            bot->TeleportToHomebind();
+            bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ,
+                            bot->GetOrientation());
             return;
         }
     }
