@@ -1,0 +1,184 @@
+From a6eb8438db3f8cd3ac82efab881ff5c409c9e999 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 5 Dec 2026 20:03:31 -0600
+Subject: [PATCH] perf(core): opt-in, transports load grids only when observed
+
+MotionTransport::UpdatePosition calls Map::LoadGrid for every grid the
+hull enters, and the core never unloads grids at runtime, so every
+continent route stays loaded once a transport has travelled it.
+
+Add Transport.LoadGridsOnlyWhenObserved (default 0, identical to
+previous behaviour). When enabled, a motion transport is "observed" if a
+player is aboard it or any player on its map is within the visibility
+range plus one grid. The flag is recomputed about once a second and set
+immediately when a player boards. While unobserved the hull still
+relocates, but UpdatePosition skips LoadGrid, passenger and crew
+relocation, and LoadStaticPassengers, since each of those loads the grid
+it enters.
+
+Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Ae3u6EEKT5we7i5PNrzjP5
+---
+ .../apps/worldserver/worldserver.conf.dist    | 10 ++++
+ .../game/Entities/Transport/Transport.cpp     | 48 ++++++++++++++++++-
+ .../game/Entities/Transport/Transport.h       |  6 +++
+ src/server/game/World/WorldConfig.cpp         |  2 +
+ src/server/game/World/WorldConfig.h           |  1 +
+ 5 files changed, 66 insertions(+), 1 deletion(-)
+
+diff --git a/src/server/apps/worldserver/worldserver.conf.dist b/src/server/apps/worldserver/worldserver.conf.dist
+index a2a3cc4c2..109b78e36 100644
+--- a/src/server/apps/worldserver/worldserver.conf.dist
++++ b/src/server/apps/worldserver/worldserver.conf.dist
+@@ -4292,6 +4292,16 @@ IsContinentTransport.Enabled = 1
+ 
+ IsPreloadedContinentTransport.Enabled = 0
+ 
++#
++#    Transport.LoadGridsOnlyWhenObserved
++#        Description: When 1, a motion transport (boat, zeppelin) only loads map grids while a player
++#                     is aboard it or within the visibility range (+1 grid) of it on the same map.
++#                     Unobserved transports keep moving but load no grids and do not relocate their crew.
++#                     Grids already loaded are not unloaded by this option (the core has no runtime unload).
++#        Default:     0 - (Disabled, identical to previous behaviour)
++
++Transport.LoadGridsOnlyWhenObserved = 0
++
+ #
+ ###################################################################################################
+ 
+diff --git a/src/server/game/Entities/Transport/Transport.cpp b/src/server/game/Entities/Transport/Transport.cpp
+index 5204d2636..88bfd0aa1 100644
+--- a/src/server/game/Entities/Transport/Transport.cpp
++++ b/src/server/game/Entities/Transport/Transport.cpp
+@@ -30,6 +30,7 @@
+ #include "ScriptMgr.h"
+ #include "Spell.h"
+ #include "Vehicle.h"
++#include "World.h"
+ #include "WorldModel.h"
+ #include <chrono>
+ 
+@@ -52,7 +53,7 @@ namespace
+ }
+ 
+ MotionTransport::MotionTransport() : Transport(), _transportInfo(nullptr), _isMoving(true), _pendingStop(false), _triggeredArrivalEvent(false), _triggeredDepartureEvent(false), _passengersLoaded(false), _delayedTeleport(false),
+-    _requiresFirstDepartureSync(false), _firstDepartureTime(transportStartDate)
++    _requiresFirstDepartureSync(false), _firstDepartureTime(transportStartDate), _observeCheckTimer(0), _observed(true)
+ {
+     m_updateFlag = UPDATEFLAG_TRANSPORT | UPDATEFLAG_LOWGUID | UPDATEFLAG_STATIONARY_POSITION | UPDATEFLAG_ROTATION;
+ }
+@@ -224,6 +225,16 @@ void MotionTransport::Update(uint32 diff)
+ 
+     uint32 const positionUpdateDelay = 1;
+ 
++    if (sWorld->getBoolConfig(CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED))
++    {
++        _observeCheckTimer.Update(diff);
++        if (_observeCheckTimer.Passed())
++        {
++            _observeCheckTimer.Reset(1000);
++            _observed = ComputeObserved();
++        }
++    }
++
+     if (AI())
+         AI()->UpdateAI(diff);
+     else if (!AIM_Initialize())
+@@ -330,8 +341,40 @@ void MotionTransport::DelayedUpdate(uint32  /*diff*/)
+     DelayedTeleportTransport();
+ }
+ 
++bool MotionTransport::ComputeObserved() const
++{
++    // A player aboard always counts. Crew and other riders are not checked here.
++    for (PassengerSet::const_iterator itr = _passengers.begin(); itr != _passengers.end(); ++itr)
++        if ((*itr)->IsPlayer())
++            return true;
++
++    Map* map = GetMap();
++    if (map->HavePlayers())
++    {
++        // One grid beyond the visibility range, so the grid is loaded before a player can see the hull.
++        float const range = map->GetVisibilityRange() + SIZE_OF_GRIDS;
++        for (Map::PlayerList::const_iterator itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
++        {
++            Player* player = itr->GetSource();
++            if (player && player->IsInWorld() && player->GetDistance2d(GetPositionX(), GetPositionY()) <= range)
++                return true;
++        }
++    }
++
++    return false;
++}
++
+ void MotionTransport::UpdatePosition(float x, float y, float z, float o)
+ {
++    // Opt-in: while unobserved the hull still moves (Relocate), but no grid is loaded and the
++    // crew/passengers are not relocated, because each of those loads the grid it enters.
++    if (!_observed && sWorld->getBoolConfig(CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED))
++    {
++        Relocate(x, y, z, o);
++        UpdateModelPosition();
++        return;
++    }
++
+     if (!GetMap()->IsGridLoaded(x, y)) // pussywizard: should not happen, but just in case
+         GetMap()->LoadGrid(x, y);
+ 
+@@ -352,7 +395,10 @@ void MotionTransport::AddPassenger(WorldObject* passenger, bool withAll)
+     if (_passengers.insert(passenger).second)
+     {
+         if (Player* plr = passenger->ToPlayer())
++        {
++            _observed = true; // do not wait for the next observe check
+             sScriptMgr->OnAddPassenger(ToTransport(), plr);
++        }
+ 
+         if (withAll)
+         {
+diff --git a/src/server/game/Entities/Transport/Transport.h b/src/server/game/Entities/Transport/Transport.h
+index dfdf094db..60c1979b7 100644
+--- a/src/server/game/Entities/Transport/Transport.h
++++ b/src/server/game/Entities/Transport/Transport.h
+@@ -103,6 +103,12 @@ private:
+     bool _isMoving;
+     bool _pendingStop;
+ 
++    //! Transport.LoadGridsOnlyWhenObserved: _observed is refreshed about once a second in Update()
++    //! and forced true when a player boards. Starts true so the first tick matches the old behaviour.
++    TimeTrackerSmall _observeCheckTimer;
++    bool _observed;
++    bool ComputeObserved() const;
++
+     //! These are needed to properly control events triggering only once for each frame
+     bool _triggeredArrivalEvent;
+     bool _triggeredDepartureEvent;
+diff --git a/src/server/game/World/WorldConfig.cpp b/src/server/game/World/WorldConfig.cpp
+index 749b1e3a4..bd61faa1d 100644
+--- a/src/server/game/World/WorldConfig.cpp
++++ b/src/server/game/World/WorldConfig.cpp
+@@ -630,6 +630,8 @@ void WorldConfig::BuildConfigCache()
+ 
+     SetConfigValue<bool>(CONFIG_ENABLE_CONTINENT_TRANSPORT, "IsContinentTransport.Enabled", true);
+     SetConfigValue<bool>(CONFIG_ENABLE_CONTINENT_TRANSPORT_PRELOADING, "IsPreloadedContinentTransport.Enabled", false);
++    SetConfigValue<bool>(CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED,
++        "Transport.LoadGridsOnlyWhenObserved", false);
+ 
+     SetConfigValue<bool>(CONFIG_IP_BASED_ACTION_LOGGING, "Allow.IP.Based.Action.Logging", false);
+ 
+diff --git a/src/server/game/World/WorldConfig.h b/src/server/game/World/WorldConfig.h
+index 4b6bf0075..131425a09 100644
+--- a/src/server/game/World/WorldConfig.h
++++ b/src/server/game/World/WorldConfig.h
+@@ -109,6 +109,7 @@ enum ServerConfigs
+     CONFIG_WARDEN_ENABLED,
+     CONFIG_ENABLE_CONTINENT_TRANSPORT,
+     CONFIG_ENABLE_CONTINENT_TRANSPORT_PRELOADING,
++    CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED,
+     CONFIG_MINIGOB_MANABONK,
+     CONFIG_IP_BASED_ACTION_LOGGING,
+     CONFIG_LOGSPAMREPORTS,
+-- 
+2.53.0
+
