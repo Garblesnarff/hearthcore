@@ -2426,9 +2426,9 @@ public:
         // Warrior Shout, DK Frost Presence/Horn/Bone Shield) so companion lead pull (55.0f) never starves them.
         if (!bot->IsInCombat())
         {
-            bool const inBearForm = bot->GetClass() == CLASS_DRUID &&
+            bool const inBearForm = bot->getClass() == CLASS_DRUID &&
                                     (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
-            for (auto const& slot : CompanionTankPullLogic::TankPrePullSelfBuffs(bot->GetClass()))
+            for (auto const& slot : CompanionTankPullLogic::TankPrePullSelfBuffs(bot->getClass()))
             {
                 bool covered = false;
                 for (char const* const* a = slot.coveredBy; a && *a; ++a)
@@ -2462,7 +2462,7 @@ public:
 
         float dist = bot->GetDistance(target);
         if (dist > CompanionTankPullLogic::MAX_RANGED_PULL_DIST &&
-            CompanionTankPullLogic::ShouldApproachToRangedPull(bot->GetClass(), dist))
+            CompanionTankPullLogic::ShouldApproachToRangedPull(bot->getClass(), dist))
             return ReachCombatTo(target, 24.0f);   // step into ranged pull range (30 yd) without body-pulling room
 
         // General all-class tank pull opener (Druid FFF/Moonfire/FF, Paladin AS/HoR/Exorcism, DK IT/DG/DC,
@@ -2478,10 +2478,10 @@ public:
                     target->GetDistance(u) <= CompanionTankPullLogic::CROWDED_PACK_RADIUS)
                     ++nearbyHostiles;
             }
-            bool const inBearForm = bot->GetClass() == CLASS_DRUID &&
+            bool const inBearForm = bot->getClass() == CLASS_DRUID &&
                                     (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
             for (auto const& opener :
-                 CompanionTankPullLogic::TankPullOpeners(bot->GetClass(), dist, nearbyHostiles, inBearForm))
+                 CompanionTankPullLogic::TankPullOpeners(bot->getClass(), dist, nearbyHostiles, inBearForm))
             {
                 uint32 const spellId = AI_VALUE2(uint32, "spell id", opener.spellName);
                 if (!spellId)

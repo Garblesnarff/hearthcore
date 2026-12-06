@@ -1929,6 +1929,30 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
     sync("companion assist", wantAssist, BOT_STATE_NON_COMBAT);
     sync("companion assist", wantAssist, BOT_STATE_COMBAT);
     sync("companion chain", wantChain, BOT_STATE_COMBAT);
+
+    // Brake on combat entry (#256): PlayerbotAI::ChangeEngineOnCombat does not cancel a long non-combat
+    // pull/waypoint spline, which can drag a tank past mobs while being beaten on. Halt once on entry.
+    if (wantLead)
+    {
+        uint32 const low = bot->GetGUID().GetCounter();
+        bool const inCombatNow = bot->IsInCombat() || !bot->getAttackers().empty();
+        bool enteredCombat = false;
+        {
+            static std::unordered_map<uint32, bool> sTankWasInCombat;
+            std::lock_guard<std::mutex> lock(_stateMutex);
+            bool& prev = sTankWasInCombat[low];
+            enteredCombat = (!prev && inCombatNow);
+            prev = inCombatNow;
+        }
+        if (enteredCombat && bot->isMoving())
+        {
+            bot->StopMoving();
+            bot->GetMotionMaster()->Clear();
+            LOG_INFO("playerbots", "[Companion] {} braked stale pull path on combat entry (attackers={})",
+                     bot->GetName(), bot->getAttackers().size());
+        }
+    }
+
     CompanionClass::SyncStrategies(botAI);   // class play tweaks (CompanionClassStrategy.cpp)
     CompanionGather::SyncStrategies(botAI);  // phase 2: dungeon gathering, fishing weapon guard
 }
