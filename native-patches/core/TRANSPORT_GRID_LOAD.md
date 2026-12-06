@@ -135,8 +135,15 @@ The two designs fit together but there is one real hazard in #254 that this patc
 
 ## Unverified
 
-- Compilation, linkage, and runtime behaviour.
 - Whether any continent transport's crew sit on a map id that is also a continent map.
-- Client-side behaviour for a hull whose crew arrive late.
+- Client-side behaviour for a hull whose crew arrive late when a human boards a previously unobserved boat.
 - Whether playerbots or any script keeps raw pointers to crew across ticks.
-- Whether `m571_grids` drops in practice after a restart.
+
+## Verification (2026-12-06, #256 / #258)
+
+- **Compile & link:** Built cleanly in `acore/ac-wotlk-worldserver:port-transport255-20261205` (`0a49b8428701...`) and `port-soak259v2-20261206` (`e987bc6c3d65...`) with `exit 0`. Field declaration order in `Transport.h` was subsequently aligned to eliminate the `-Wreorder-ctor` warning.
+- **Controlled cold-start A/B (+10m, `0` bytes `Errors.log`, `p99 = 10 ms` both arms):**
+  - Arm A (`OFF = 0`, 71 online): `635` continent grids (`m0=188, m1=223, m530=40, m571=184`), `3731.8 MiB` (`157.6 MiB` swap).
+  - Arm B (`ON = 1`, 73 online): `559` continent grids (`m0=143, m1=232, m530=32, m571=152`), `3621.8 MiB` (`0.0 MiB` swap) -> **`-76` grids (-12.0%)**, **`-110.0 MiB`** (`~1.45 MiB/grid`).
+- **6-hour uninterrupted soak (`port-soak259v2-20261206`, 180 samples, `01:09–07:08 CST`, `71` online, `0` bytes `Errors.log`):**
+  - Steady growth (+1h → +6h): `+24.9 MiB/hr` (`+16.4 grids/hr`), slowing to `+16.0 MiB/hr` in the final hour; Northrend (`m571`) held a flat plateau at `154–155` grids across 5.5 hours; disk swap decreased `1515 → 1400 MiB`; max tick `p99 = 18 ms`.

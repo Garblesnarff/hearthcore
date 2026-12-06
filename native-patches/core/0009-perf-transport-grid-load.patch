@@ -1,6 +1,6 @@
-From 2a6693843c293007526a7801981c60cbe8f6f071 Mon Sep 17 00:00:00 2001
+From 4098a1e4fecc01aea04f44be36ecab2a3fe27822 Mon Sep 17 00:00:00 2001
 From: Neon <neon@users.noreply.github.com>
-Date: Sat, 5 Dec 2026 20:46:56 -0600
+Date: Sun, 6 Dec 2026 09:24:46 -0600
 Subject: [PATCH] perf(core): opt-in, transports load grids only when observed
 
 MotionTransport::UpdatePosition calls Map::LoadGrid for every grid the
@@ -178,7 +178,7 @@ index 5204d2636..b5cfbede9 100644
  
  void MotionTransport::UpdatePassengerPositions(PassengerSet& passengers)
 diff --git a/src/server/game/Entities/Transport/Transport.h b/src/server/game/Entities/Transport/Transport.h
-index dfdf094db..c94993eea 100644
+index dfdf094db..811810bb9 100644
 --- a/src/server/game/Entities/Transport/Transport.h
 +++ b/src/server/game/Entities/Transport/Transport.h
 @@ -23,6 +23,7 @@
@@ -189,10 +189,11 @@ index dfdf094db..c94993eea 100644
  
  struct CreatureData;
  
-@@ -103,6 +104,14 @@ private:
-     bool _isMoving;
-     bool _pendingStop;
+@@ -114,6 +115,14 @@ private:
  
+     bool _requiresFirstDepartureSync;
+     std::chrono::system_clock::time_point _firstDepartureTime;
++
 +    //! Transport.LoadGridsOnlyWhenObserved: _observed is refreshed about once a second in Update()
 +    //! and forced true when a player boards. Starts true so the first tick matches the old behaviour.
 +    //! _needsDockedResync triggers a crew/grid resync if observed flips true while stopped at a dock.
@@ -200,10 +201,9 @@ index dfdf094db..c94993eea 100644
 +    std::atomic<bool> _observed;
 +    std::atomic<bool> _needsDockedResync;
 +    bool ComputeObserved() const;
-+
-     //! These are needed to properly control events triggering only once for each frame
-     bool _triggeredArrivalEvent;
-     bool _triggeredDepartureEvent;
+ };
+ 
+ class StaticTransport : public Transport
 diff --git a/src/server/game/World/WorldConfig.cpp b/src/server/game/World/WorldConfig.cpp
 index 749b1e3a4..bd61faa1d 100644
 --- a/src/server/game/World/WorldConfig.cpp
