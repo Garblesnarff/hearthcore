@@ -110,7 +110,13 @@ Companion-named files are not exported: they are already in `mod-playerbots-comp
 | `mod-playerbots` | own repo | `https://github.com/mod-playerbots/mod-playerbots.git` | `13634514` | 56 | section 6 |
 | `mod-raid-gate` | own repo | none | `2892816` | 0 | n/a (no remote, nothing to pin) |
 
-- The 10 "not tracked" modules are ignored by the core `.gitignore` (`/modules/*`). They have no git metadata here, so their source cannot be pinned or proven unchanged from git. Their state was not verified.
+- The 10 "not tracked" modules are ignored by the core `.gitignore` (`/modules/*`).
+- **2026-12-06 provenance update (#256):**
+  - **9 of the 10 unversioned modules are 100% byte-identical** (`diff -rq` = 0 diffs) to the public wrapper repository `/home/wonky/AzerothCore/modules/` (`https://github.com/lathcf/azerothcore-playerbots-docker-automated.git` @ `e8f9c15e91781c5b18645f6ec12ca3cb92285872`): `mod-ah-bot-plus` (`sha256:7db65f20b3cd71e9`, 23 files), `mod-ahbot-price` (`ee3397efb123e86c`, 9 files), `mod-arena-roster` (`4d691c86f8649025`, 15 files), `mod-battleground-bots` (`9efbb2358403b35d`, 16 files), `mod-console-tools` (`350ab59899b9eb92`, 2 files), `mod-enchanter-npc` (`4bd4ace431cd2923`, 17 files), `mod-playerbot-chatter` (`9e4e2ecbe7b95465`, 44 files), `mod-raid-roster` (`ceb5f1b7edfc1c05`, 24 files), and `mod-wintergrasp-bots` (`547a8a8eebda8748`, 8 files). That wrapper repo also carries `repo-pins.txt` pinning `azerothcore-wotlk` (`7f12e89ee`), `mod-playerbots` (`7bae1b5c`), `mod-multibot-bridge` (`1da05982`), and `mod-era-talents` (`0dac15c4`).
+  - **Only 2 small modules remain outside public remotes** (tree SHA-256 over sorted relative path + file bytes):
+    - `mod-era-talents-stub`: 5 files, 10,860 B, `sha256:c8c6d80ec4be0bc2`
+    - `mod-raid-gate`: 8 files, 11,416 B, local git HEAD `2892816`, `sha256:d9d4ea355f1899d9`
+  - **Mirror hash check (2026-12-06):** `FollowActions.cpp` (`0aa65753f30f`), `GuildBankAction.cpp` (`ac94271889f1`), `ReviveFromCorpseAction.cpp` (`7f590ee177c6`), `LfgActions.cpp` (`77b731f13cd7`), and `Playerbots.cpp` (`8498bce80918`) are byte-identical between live and mirror; `PlayerbotAI.h` still drifts (`live=1c546298d778`, `mir=d98c0bf0d128`).
 
 ## 8. Remaining Gaps and Blockers to a Reproducible Cloud Build
 1. **No pushed pins.** Neither `94c6c2265` (core) nor `13634514` (mod-playerbots) is on any remote branch. A cloud build has to use either a pushed fork or the bases plus patches. Bases: core `7f12e89ee`, mod-playerbots `7bae1b5c`. A `pins.json` does not exist in `ops/` yet.
