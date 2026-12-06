@@ -43,7 +43,10 @@
 #include "CharacterCache.h"
 #include "Creature.h"
 #include "DBCStores.h"
+#include "CellImpl.h"
 #include "GameObject.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "GameObjectData.h"
 #include "Map.h"
 #include "MapMgr.h"
@@ -1950,6 +1953,62 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
             bot->GetMotionMaster()->Clear();
             LOG_INFO("playerbots", "[Companion] {} braked stale pull path on combat entry (attackers={})",
                      bot->GetName(), bot->getAttackers().size());
+        }
+
+        // Mid-walk unlocked dungeon door / lever opener (#256): runs every tick while the tank walks
+        // (even mid-spline), strictly limited to spawned, closed, lockId==0, unlocked, selectable
+        // GAMEOBJECT_TYPE_DOOR or GAMEOBJECT_TYPE_BUTTON within 10 yd.
+        if (!inCombatNow && bot->IsAlive() && bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon())
+        {
+            constexpr float DOOR_INTERACT_RANGE = 10.0f;
+            struct UnlockedDoorOrLeverCheck
+            {
+                Player const* _bot;
+                float _range;
+                bool operator()(GameObject* go) const
+                {
+                    if (!go || !go->isSpawned() || go->GetGoState() != GO_STATE_READY ||
+                        !_bot->IsWithinDistInMap(go, _range))
+                        return false;
+                    GameobjectTypes const t = go->GetGoType();
+                    if (t != GAMEOBJECT_TYPE_DOOR && t != GAMEOBJECT_TYPE_BUTTON)
+                        return false;
+                    if (go->GetGOInfo() && go->GetGOInfo()->GetLockId() != 0)
+                        return false;
+                    return !go->HasGameObjectFlag(GO_FLAG_LOCKED | GO_FLAG_NOT_SELECTABLE | GO_FLAG_IN_USE |
+                                                  GO_FLAG_INTERACT_COND);
+                }
+            };
+            std::list<GameObject*> gos;
+            UnlockedDoorOrLeverCheck check{bot, DOOR_INTERACT_RANGE};
+            Acore::GameObjectListSearcher<UnlockedDoorOrLeverCheck> searcher(bot, gos, check);
+            Cell::VisitObjects(bot, searcher, DOOR_INTERACT_RANGE);
+            if (!gos.empty())
+            {
+                uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+                for (GameObject* go : gos)
+                {
+                    uint64 const key = go->GetGUID().GetRawValue();
+                    bool due = false;
+                    {
+                        static std::unordered_map<uint64, uint32> sLastDoorUseSec;
+                        std::lock_guard<std::mutex> lock(_stateMutex);
+                        auto it = sLastDoorUseSec.find(key);
+                        if (it == sLastDoorUseSec.end() || nowSec - it->second >= 5)
+                        {
+                            sLastDoorUseSec[key] = nowSec;
+                            due = true;
+                        }
+                    }
+                    if (due)
+                    {
+                        go->Use(bot);
+                        LOG_INFO("playerbots", "[Companion] {} opened unlocked dungeon door/lever '{}' (entry {})",
+                                 bot->GetName(), go->GetName(), go->GetEntry());
+                        break;
+                    }
+                }
+            }
         }
     }
 

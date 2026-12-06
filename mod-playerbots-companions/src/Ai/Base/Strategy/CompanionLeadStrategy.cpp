@@ -2281,43 +2281,6 @@ bool SkullNeedsReplacing(PlayerbotAI* botAI, Group* group)
     return !IsPullable(bot, unit) || PullBlocked(bot, unit);
 }
 
-// General dungeon primitive (#256): interact with a nearby closed, strictly unlocked, player-clickable
-// GAMEOBJECT_TYPE_DOOR (e.g. Deadmines Mast Room door, SM/SFK/Stockade doors). Never bypasses locked,
-// key-gated, or non-selectable encounter doors.
-bool TryOpenNearbyUnlockedDoor(Player* bot)
-{
-    if (!bot || !bot->IsInWorld() || !bot->GetMap() || !bot->GetMap()->IsDungeon() || bot->IsInCombat())
-        return false;
-    constexpr float DOOR_INTERACT_RANGE = 8.0f;
-    struct UnlockedDoorCheck
-    {
-        Player const* _bot;
-        float _range;
-        bool operator()(GameObject* go) const
-        {
-            if (!go || !go->isSpawned() || go->GetGoType() != GAMEOBJECT_TYPE_DOOR ||
-                go->GetGoState() != GO_STATE_READY || !_bot->IsWithinDistInMap(go, _range))
-                return false;
-            if (go->GetGOInfo() && go->GetGOInfo()->GetLockId() != 0)
-                return false;
-            return !go->HasGameObjectFlag(GO_FLAG_LOCKED | GO_FLAG_NOT_SELECTABLE | GO_FLAG_IN_USE |
-                                          GO_FLAG_INTERACT_COND);
-        }
-    };
-    std::list<GameObject*> gos;
-    UnlockedDoorCheck check{bot, DOOR_INTERACT_RANGE};
-    Acore::GameObjectListSearcher<UnlockedDoorCheck> searcher(bot, gos, check);
-    Cell::VisitObjects(bot, searcher, DOOR_INTERACT_RANGE);
-    for (GameObject* go : gos)
-    {
-        go->Use(bot);
-        LOG_INFO("playerbots", "[Companion] {} opened unlocked dungeon door '{}' (entry {})",
-                 bot->GetName(), go->GetName(), go->GetEntry());
-        return true;
-    }
-    return false;
-}
-
 class CompanionLeadPullAction : public AttackAction
 {
 public:
@@ -2326,8 +2289,6 @@ public:
     bool Execute(Event /*event*/) override
     {
         Player* bot = botAI->GetBot();
-        if (TryOpenNearbyUnlockedDoor(bot))
-            return true;
         bool far = false;
         Unit* target = CompanionLead::PickPullTarget(botAI, &far);
         if (!target)
