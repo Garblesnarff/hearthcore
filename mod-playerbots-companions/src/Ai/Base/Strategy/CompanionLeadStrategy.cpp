@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <list>
 #include <mutex>
 #include <set>
@@ -1245,8 +1246,12 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 chosen = skull;
 
         // 2. Nearest pullable unit in line of sight within PullRange, in front of the tank.
+        // Uses FarPullSortScore (same-floor Z penalty) + PackOnPath so tanks pull top-of-ramp packs
+        // instead of diving past them toward a lower-floor mob with shorter 3D Euclidean distance.
         Unit* normalBest = nullptr;
         float normalBestDist = sPlayerbotAIConfig.companionLeadPullRange;
+        float normalBestScore = std::numeric_limits<float>::max();
+        float const botZ = bot->GetPositionZ();
         std::vector<Unit*> normalPullables;
         if (!chosen)
         {
@@ -1257,12 +1262,19 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 if (!IsPullable(bot, unit) || PullBlocked(bot, unit))
                     continue;
                 normalPullables.push_back(unit);
-                float dist = bot->GetDistance(unit);
-                if (dist > normalBestDist || !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
+                float const dist = bot->GetDistance(unit);
+                if (dist > sPlayerbotAIConfig.companionLeadPullRange ||
+                    !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
                     !bot->IsWithinLOSInMap(unit) || SkipUnmarked(bot, unit))
                     continue;
-                normalBest = unit;
-                normalBestDist = dist;
+                float const score =
+                    CompanionPullReadinessLogic::FarPullSortScore(dist, std::fabs(unit->GetPositionZ() - botZ));
+                if (score < normalBestScore)
+                {
+                    normalBest = unit;
+                    normalBestDist = dist;
+                    normalBestScore = score;
+                }
             }
             // Never walk past a closer pack to pull a deeper mob (same safety invariant as FindFarPull).
             if (normalBest && normalBestDist > PACK_RADIUS)
