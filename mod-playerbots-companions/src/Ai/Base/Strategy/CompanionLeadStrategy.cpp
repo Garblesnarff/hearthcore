@@ -7,6 +7,7 @@
 #include "CompanionLeadStrategy.h"
 #include "CompanionPullLogic.h"
 #include "CompanionPullReadinessLogic.h"
+#include "CompanionTankPullLogic.h"
 #include "CompanionClassStrategy.h"
 
 #include <algorithm>
@@ -1245,6 +1246,7 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
         // 2. Nearest pullable unit in line of sight within PullRange, in front of the tank.
         Unit* normalBest = nullptr;
         float normalBestDist = sPlayerbotAIConfig.companionLeadPullRange;
+        std::vector<Unit*> normalPullables;
         if (!chosen)
         {
             GuidVector possible = botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get();
@@ -1253,12 +1255,30 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 Unit* unit = botAI->GetUnit(guid);
                 if (!IsPullable(bot, unit) || PullBlocked(bot, unit))
                     continue;
+                normalPullables.push_back(unit);
                 float dist = bot->GetDistance(unit);
                 if (dist > normalBestDist || !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
                     !bot->IsWithinLOSInMap(unit) || SkipUnmarked(bot, unit))
                     continue;
                 normalBest = unit;
                 normalBestDist = dist;
+            }
+            // Never walk past a closer pack to pull a deeper mob (same safety invariant as FindFarPull).
+            if (normalBest && normalBestDist > PACK_RADIUS)
+            {
+                PathGenerator path(bot);
+                path.CalculatePath(normalBest->GetPositionX(), normalBest->GetPositionY(), normalBest->GetPositionZ());
+                if (!(path.GetPathType() & PATHFIND_NOPATH))
+                {
+                    if (Unit* pack = PackOnPath(path.GetPath(), normalPullables, normalBest))
+                    {
+                        if (!SkipUnmarked(bot, pack))
+                        {
+                            normalBest = pack;
+                            normalBestDist = bot->GetDistance(pack);
+                        }
+                    }
+                }
             }
         }
 
@@ -2339,15 +2359,89 @@ public:
         context->GetValue<Unit*>("current target")->Set(target);
         NoteTankAttack(target);
 
+        // Pre-pull self-buff maintenance for ALL tank classes (Druid Thorns/MotW, Paladin RF/Aura/Seal/Blessing,
+        // Warrior Shout, DK Frost Presence/Horn/Bone Shield) so companion lead pull (55.0f) never starves them.
+        if (!bot->IsInCombat())
+        {
+            bool const inBearForm = bot->GetClass() == CLASS_DRUID &&
+                                    (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+            for (auto const& slot : CompanionTankPullLogic::TankPrePullSelfBuffs(bot->GetClass()))
+            {
+                bool covered = false;
+                for (char const* const* a = slot.coveredBy; a && *a; ++a)
+                {
+                    if (botAI->HasAura(*a, bot))
+                    {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (covered)
+                    continue;
+                uint32 const spellId = AI_VALUE2(uint32, "spell id", slot.castSpell);
+                if (!spellId)
+                    continue;
+                if (inBearForm && !botAI->CanCastSpell(slot.castSpell, bot))
+                {
+                    // Druid self-buffs (Thorns, Mark of the Wild) require caster form out of combat.
+                    if (bot->GetPower(POWER_MANA) >= bot->GetMaxPower(POWER_MANA) / 4)
+                    {
+                        bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
+                        if (botAI->CanCastSpell(slot.castSpell, bot))
+                            return botAI->CastSpell(slot.castSpell, bot);
+                    }
+                    continue;
+                }
+                if (botAI->CanCastSpell(slot.castSpell, bot))
+                    return botAI->CastSpell(slot.castSpell, bot);
+            }
+        }
+
         float dist = bot->GetDistance(target);
+        if (dist > CompanionTankPullLogic::MAX_RANGED_PULL_DIST &&
+            CompanionTankPullLogic::ShouldApproachToRangedPull(bot->GetClass(), dist))
+            return ReachCombatTo(target, 24.0f);   // step into ranged pull range (30 yd) without body-pulling room
+
+        // General all-class tank pull opener (Druid FFF/Moonfire/FF, Paladin AS/HoR/Exorcism, DK IT/DG/DC,
+        // Warrior Throw/Shoot when crowded else Charge) so tanks pull packs cleanly instead of walking into rooms.
+        if (!bot->IsInCombat() && bot->IsWithinLOSInMap(target))
+        {
+            uint32 nearbyHostiles = 0;
+            GuidVector possible = botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get();
+            for (ObjectGuid guid : possible)
+            {
+                Unit* u = botAI->GetUnit(guid);
+                if (u && u != target && IsPullable(bot, u) &&
+                    target->GetDistance(u) <= CompanionTankPullLogic::CROWDED_PACK_RADIUS)
+                    ++nearbyHostiles;
+            }
+            bool const inBearForm = bot->GetClass() == CLASS_DRUID &&
+                                    (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+            for (auto const& opener :
+                 CompanionTankPullLogic::TankPullOpeners(bot->GetClass(), dist, nearbyHostiles, inBearForm))
+            {
+                uint32 const spellId = AI_VALUE2(uint32, "spell id", opener.spellName);
+                if (!spellId)
+                    continue;
+                if (opener.requiresBattleStance && bot->HasAura(71) && botAI->CanCastSpell("battle stance", bot))
+                    return botAI->CastSpell("battle stance", bot);
+                if (inBearForm && !botAI->CanCastSpell(opener.spellName, target))
+                {
+                    // Moonfire / Faerie Fire pull from caster form; Bear strategy shifts right back on combat.
+                    if (bot->GetPower(POWER_MANA) >= bot->GetMaxPower(POWER_MANA) / 4)
+                    {
+                        bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
+                        if (botAI->CanCastSpell(opener.spellName, target))
+                            return botAI->CastSpell(opener.spellName, target);
+                    }
+                    continue;
+                }
+                if (botAI->CanCastSpell(opener.spellName, target))
+                    return botAI->CastSpell(opener.spellName, target);
+            }
+        }
         if (dist > 25.0f)
-            return ReachCombatTo(target, 20.0f);   // inside Charge range next tick
-        // Charge needs Battle Stance. The protection strategy keeps the tank in Defensive Stance (aura 71), so switch
-        // first; the next tick opens with the Charge.
-        if (dist >= 8.0f && bot->HasAura(71) && botAI->CanCastSpell("battle stance", bot))
-            return botAI->CastSpell("battle stance", bot);
-        if (dist >= 8.0f && botAI->CanCastSpell("charge", target))
-            return botAI->CastSpell("charge", target);
+            return ReachCombatTo(target, 20.0f);
         return Attack(target);
     }
     bool isUseful() override
