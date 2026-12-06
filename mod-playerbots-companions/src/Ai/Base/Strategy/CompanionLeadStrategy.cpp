@@ -352,7 +352,27 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
 
     bool const coopGroup = !mgr.IsGroupedWithOwner(bot) && mgr.IsInAuthorizedCoopGroup(bot);
     if (coopGroup && !CompanionBrain::IsCoopGroupReadyForPull(group))
+    {
+        // Diagnostic (#256): surface silent lifecycle_not_ready blocks (throttled 15s per companion).
+        static std::unordered_map<uint32, uint32> lastLifecycleGateLogSec;
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        uint32 const botLow = bot->GetGUID().GetCounter();
+        bool logIt = false;
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto it = lastLifecycleGateLogSec.find(botLow);
+            if (it == lastLifecycleGateLogSec.end() || nowSec - it->second >= 15)
+            {
+                lastLifecycleGateLogSec[botLow] = nowSec;
+                logIt = true;
+            }
+        }
+        if (logIt)
+            LOG_INFO("playerbots",
+                     "[Companion] {} ready gate: reason=lifecycle_not_ready coop=true lifecycleReady=false",
+                     bot->GetName());
         return false;
+    }
 
     uint32 const now = static_cast<uint32>(GameTime::GetUptime().count());
     uint32 const low = bot->GetGUID().GetCounter();

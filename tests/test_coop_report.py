@@ -54,6 +54,20 @@ class CoopReportTests(unittest.TestCase):
         text = coop_report(99, lambda sql: [], Path("/nonexistent"))
         self.assertEqual(text, "opportunity #99: not found in MySQL")
 
+    def test_rebound_and_end_bounded_window(self) -> None:
+        log_text = (
+            "2026-12-05 09:00:00 [CompanionCoop] Rebound opportunity #20 (rev 4) to native group 7 (5 members)\n"
+            "2026-12-05 09:05:00 [Companion] wipe in instance 36 (last death: A)\n"
+            "2026-12-05 09:10:00 [CompanionCoop] Opportunity #20 finalized as 'aborted' (wipe_limit_exceeded)\n"
+            "2026-12-05 09:20:00 [Companion] wipe in instance 36 (last death: B)\n"
+        )
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d) / "Playerbots.log"
+            log.write_text(log_text)
+            text = coop_report(20, fake_sql, log)
+        self.assertIn("bound: 2026-12-05 09:00:00  native_group: 7", text)
+        self.assertIn("wipe_lines_since_bind: 1", text)
+
 
 if __name__ == "__main__":
     unittest.main()
