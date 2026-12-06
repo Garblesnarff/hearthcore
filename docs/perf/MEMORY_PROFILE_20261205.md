@@ -158,3 +158,29 @@ Not a config change, and not proposed here: more RAM on the host is the only lev
 - Continent grid unload at runtime (only the shutdown path was located).
 - Companion bots' memory separately from random bots.
 - mysqld slope.
+
+## Update, 2026-12-05 evening: memory against loaded grids
+
+The `[MemCoverage]` log line (#252) has run since 14:32, and a read-only sampler recorded worldserver RSS and swap every minute. The online count stayed at 77 (one sample at 78) from 15:02 to 19:32, so the growth below is map coverage, not more bots.
+
+| Time | Online | Eastern Kingdoms (0) | Kalimdor (1) | Outland (530) | Northrend (571) | Total grids | RSS+swap MiB |
+|---|---|---|---|---|---|---|---|
+| 14:32 | 68 | 151 | 124 | 37 | 159 | 471 | 3518 |
+| 15:32 | 77 | 275 | 213 | 51 | 181 | 720 | 3827 |
+| 16:32 | 77 | 287 | 237 | 53 | 181 | 758 | 3882 |
+| 17:32 | 77 | 291 | 255 | 57 | 181 | 784 | 3919 |
+| 18:32 | 77 | 295 | 269 | 57 | 181 | 802 | 3948 |
+| 19:32 | 77 | 296 | 360 | 58 | 181 | 895 | 4067 |
+
+- From 14:32 to 19:32 the server loaded 424 more grids and grew 549 MiB: about **1.3 MiB per loaded grid**. The first hour also included 9 more characters logging in, so this is a rough figure.
+- Since grids are never unloaded at runtime (upstream ee69a569c), memory only ratchets up with the area bots have visited.
+- Northrend holds 181 grids with nobody there. The transports keep loading their routes (`MotionTransport::UpdatePosition` calls `LoadGrid`).
+- The two code levers that follow are an opt-in idle-grid unloader, and transports that do not load grids while nobody is aboard or nearby.
+
+## Config decided on 2026-12-05 (applies at the next restart)
+
+Owner decision: the server is soft-capped at vanilla, Outland and Northrend are not needed for now, and only one or two DKs are wanted for the raid group.
+
+- `playerbots.conf`: `AiPlayerbot.RandomBotMaxLevel = 60` (was 80). No random bot was above 60 when this was set (0 of 620).
+- `worldserver.conf`: `CharacterCreating.Disabled.ClassMask = 32` (was 0) stops new Death Knights, including bot-made ones (`RandomPlayerbotFactory` honours it). The 62 existing DK random bots stay.
+- Both edits are in the live config on the host (`env/dist/etc`, not tracked in git). The pre-change copies sit next to the run log as `*.pre-cap60`. Neither is active until the worldserver restarts.
