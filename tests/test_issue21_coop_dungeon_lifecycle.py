@@ -68,7 +68,7 @@ int main()
         auto const* stk = LookupDungeonRoute(34);
         CHECK(stk != nullptr && stk->finalBossEntry == 1716 && stk->waypoints.size() == 4);
         auto const* dm = LookupDungeonRoute(36);
-        CHECK(dm != nullptr && dm->finalBossEntry == 639 && dm->waypoints.size() == 9);
+        CHECK(dm != nullptr && dm->finalBossEntry == 639 && dm->waypoints.size() == 10);
         CHECK(dm->waypoints[1].bossEntry == 643);  // Sneed (instance_encounters #162) opens Mast Room door
         CHECK(LookupDungeonRoute(33) == nullptr);  // SFK unsupported
         CHECK(LookupDungeonRoute(409) == nullptr); // Molten Core raid unsupported

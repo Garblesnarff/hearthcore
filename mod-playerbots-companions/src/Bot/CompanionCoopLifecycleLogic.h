@@ -112,6 +112,7 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId)
             {-106.409f, -617.284f, 13.8495f, 0, "Defias Gunpowder"},
             {-107.562f, -659.674f, 7.21211f, 0, "Defias Cannon"},
             {-22.8471f, -797.283f, 20.3745f, 646, "Mr. Smite"},
+            {-67.6000f, -853.700f, 17.1000f, 645, "Cookie"},
             {-59.6200f, -820.132f, 41.6134f, 647, "Captain Greenskin"},
             {-87.3690f, -819.895f, 39.3004f, 639, "Edwin VanCleef"},
         },
