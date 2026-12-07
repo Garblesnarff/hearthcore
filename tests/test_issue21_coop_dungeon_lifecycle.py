@@ -68,7 +68,7 @@ int main()
         auto const* stk = LookupDungeonRoute(34);
         CHECK(stk != nullptr && stk->finalBossEntry == 1716 && stk->waypoints.size() == 4);
         auto const* dm = LookupDungeonRoute(36);
-        CHECK(dm != nullptr && dm->finalBossEntry == 639 && dm->waypoints.size() == 10);
+        CHECK(dm != nullptr && dm->finalBossEntry == 639 && dm->waypoints.size() == 11);
         CHECK(dm->waypoints[1].bossEntry == 643);  // Sneed (instance_encounters #162) opens Mast Room door
         CHECK(LookupDungeonRoute(33) == nullptr);  // SFK unsupported
         CHECK(LookupDungeonRoute(409) == nullptr); // Molten Core raid unsupported
@@ -104,6 +104,8 @@ int main()
         CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -289.5f, -513.0f, 49.7f, T0 + 70, wx, wy, wz));
         CHECK(wx > -245.0f && wx < -241.0f);  // Then Foundry Door (-243.0)
         CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -243.0f, -578.6f, 51.1f, T0 + 80, wx, wy, wz));
+        CHECK(wx > -217.0f && wx < -213.0f);  // Then Foundry Ramp (-215.0)
+        CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -215.0f, -595.0f, 36.0f, T0 + 85, wx, wy, wz));
         CHECK(wx > -179.0f && wx < -176.0f);  // Then Gilnid (-177.4), clearing walkbackActive!
         // Killing Gilnid (1763) auto-advances past Foundry Door/Gilnid straight to Defias Gunpowder (-106.4)!
         CHECK(!wbCtrl.RecordCreatureKill(777, 36, 1763, true, T0 + 90));

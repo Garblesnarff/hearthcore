@@ -1948,22 +1948,14 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
             enteredCombat = (!prev && inCombatNow);
             prev = inCombatNow;
         }
-        if (enteredCombat)
+        if (enteredCombat || (inCombatNow && bot->isMoving()))
         {
-            if (bot->isMoving())
-            {
-                bot->StopMoving();
-                bot->GetMotionMaster()->Clear();
-                LOG_INFO("playerbots", "[Companion] {} braked stale pull path on combat entry (attackers={})",
-                         bot->GetName(), bot->getAttackers().size());
-            }
-            // If intercepted en route to a distant pull target (>10 yd), switch immediately to the nearest
-            // attacker hitting the tank so stock `reach melee` fights here instead of diving past packs.
             Unit* curTarget = botAI->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
-            if (!curTarget || !curTarget->IsAlive() || bot->GetDistance(curTarget) > 10.0f)
+            bool const chasingFar = !curTarget || !curTarget->IsAlive() || bot->GetDistance(curTarget) > 10.0f;
+            Unit* nearestAttacker = nullptr;
+            float bestDist = enteredCombat ? 10.0f : 7.0f;
+            if (chasingFar)
             {
-                Unit* nearestAttacker = nullptr;
-                float bestDist = 10.0f;
                 for (Unit* att : bot->getAttackers())
                 {
                     if (!att || !att->IsAlive() || !att->IsInWorld() || att->GetMapId() != bot->GetMapId())
@@ -1975,14 +1967,31 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
                         nearestAttacker = att;
                     }
                 }
-                if (nearestAttacker && nearestAttacker != curTarget)
-                {
-                    botAI->GetAiObjectContext()->GetValue<Unit*>("current target")->Set(nearestAttacker);
-                    bot->Attack(nearestAttacker, true);
-                    LOG_INFO("playerbots", "[Companion] {} retargeted on combat entry to nearest attacker {} ({:.1f} yd)",
-                             bot->GetName(), nearestAttacker->GetName(), bestDist);
-                }
             }
+            if ((enteredCombat || nearestAttacker) && bot->isMoving())
+            {
+                bot->StopMoving();
+                bot->GetMotionMaster()->Clear();
+                if (enteredCombat)
+                    LOG_INFO("playerbots", "[Companion] {} braked stale pull path on combat entry (attackers={})",
+                             bot->GetName(), bot->getAttackers().size());
+            }
+            if (nearestAttacker && nearestAttacker != curTarget)
+            {
+                botAI->GetAiObjectContext()->GetValue<Unit*>("current target")->Set(nearestAttacker);
+                bot->Attack(nearestAttacker, true);
+                LOG_INFO("playerbots", "[Companion] {} retargeted on combat intercept to nearest attacker {} ({:.1f} yd)",
+                         bot->GetName(), nearestAttacker->GetName(), bestDist);
+            }
+        }
+
+        // Keep coop progression waypoint synced continuously as the tank moves (even mid-combat / mid-pull)
+        // so passing a corridor/cannon/boss waypoint never leaves waypointIndex behind and causes backtracking.
+        if (bot->IsAlive() && bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsNonRaidDungeon() &&
+            !groupedWithOwner && IsInAuthorizedCoopGroup(bot))
+        {
+            float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
+            CompanionBrain::NextCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
         }
 
         // Mid-walk unlocked dungeon door / lever opener (#256): runs every tick while the tank walks
@@ -2077,9 +2086,10 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
                     }
                 };
                 std::list<GameObject*> dmGos;
-                DeadminesCannonObjCheck dmCheck{bot, DOOR_INTERACT_RANGE};
+                constexpr float DM_CANNON_RANGE = 25.0f;
+                DeadminesCannonObjCheck dmCheck{bot, DM_CANNON_RANGE};
                 Acore::GameObjectListSearcher<DeadminesCannonObjCheck> dmSearcher(bot, dmGos, dmCheck);
-                Cell::VisitObjects(bot, dmSearcher, DOOR_INTERACT_RANGE);
+                Cell::VisitObjects(bot, dmSearcher, DM_CANNON_RANGE);
                 for (GameObject* go : dmGos)
                 {
                     if (go->GetEntry() == GO_DEFIAS_GUNPOWDER && go->getLootState() == GO_READY &&

@@ -806,7 +806,7 @@ Unit* FindFarPull(PlayerbotAI* botAI)
     });
 
     Unit* best = nullptr;
-    float bestLen = 0.0f;
+    float bestScore = std::numeric_limits<float>::max();
     float limit = range * 1.5f;
     size_t scanLimit = std::min(FAR_CANDIDATE_SCAN, pullables.size());
     size_t reachableChecked = 0;
@@ -829,10 +829,14 @@ Unit* FindFarPull(PlayerbotAI* botAI)
             target = pack;   // never walk through a pack: the nearer pack is pulled first
         if (SkipUnmarked(bot, target))
             continue;
-        if (!best || len < bestLen)
+        float candScore = CompanionPullReadinessLogic::FarPullSortScore(len, std::fabs(target->GetPositionZ() - botZ));
+        if (hasWp)
+            candScore += CompanionTankPullLogic::WaypointProgressPenalty(
+                len, botToWp, target->GetDistance(wpX, wpY, wpZ), target->GetPositionZ(), wpZ);
+        if (!best || candScore < bestScore)
         {
             best = target;
-            bestLen = len;
+            bestScore = candScore;
         }
     }
     return best;
@@ -2471,6 +2475,19 @@ public:
                      bot->GetName(), target->GetName(), dist);
         }
 
+        // Druid tank with Faerie Fire (Feral): shift back into Bear/Dire Bear Form BEFORE walking toward a pack
+        // (e.g. right after casting pre-pull Mark of the Wild / Thorns) so they never approach or body-pull in caster form.
+        bool const inBearFormNow = bot->getClass() == CLASS_DRUID &&
+                                   (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+        bool const knowsFff =
+            bot->getClass() == CLASS_DRUID && AI_VALUE2(uint32, "spell id", "faerie fire (feral)") != 0;
+        if (!bot->IsInCombat() && knowsFff && !inBearFormNow)
+        {
+            if ((botAI->CanCastSpell("dire bear form", bot) && botAI->CastSpell("dire bear form", bot)) ||
+                (botAI->CanCastSpell("bear form", bot) && botAI->CastSpell("bear form", bot)))
+                return true;
+        }
+
         if (rangedAllowed && dist > CompanionTankPullLogic::MAX_RANGED_PULL_DIST &&
             CompanionTankPullLogic::ShouldApproachToRangedPull(bot->getClass(), dist))
             return ReachCombatTo(target, 24.0f);   // step into ranged pull range (30 yd) without body-pulling room
@@ -2490,16 +2507,6 @@ public:
             }
             bool const inBearForm = bot->getClass() == CLASS_DRUID &&
                                     (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
-            bool const knowsFff =
-                bot->getClass() == CLASS_DRUID && AI_VALUE2(uint32, "spell id", "faerie fire (feral)") != 0;
-            // Druid tank with Faerie Fire (Feral): shift back into Bear/Dire Bear Form before pulling rather than
-            // ever dropping Bear Form to cast Moonfire/Faerie Fire in caster form.
-            if (knowsFff && !inBearForm)
-            {
-                if ((botAI->CanCastSpell("dire bear form", bot) && botAI->CastSpell("dire bear form", bot)) ||
-                    (botAI->CanCastSpell("bear form", bot) && botAI->CastSpell("bear form", bot)))
-                    return true;
-            }
             auto recordOpener = [&](char const* spell) {
                 uint32 attempt = 0;
                 {

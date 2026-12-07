@@ -108,6 +108,7 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId)
             {-192.915f, -448.211f, 54.4339f, 644, "Rhahk'Zor"},
             {-289.453f, -513.009f, 49.6785f, 643, "Sneed"},
             {-243.000f, -578.600f, 51.1000f, 0, "Foundry Door"},
+            {-215.000f, -595.000f, 36.0000f, 0, "Foundry Ramp"},
             {-177.362f, -574.458f, 19.3113f, 1763, "Gilnid"},
             {-106.409f, -617.284f, 13.8495f, 0, "Defias Gunpowder"},
             {-107.562f, -659.674f, 7.21211f, 0, "Defias Cannon"},
