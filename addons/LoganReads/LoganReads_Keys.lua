@@ -37,7 +37,8 @@ K.STAGE3_AFTER = 3         -- stage-2 letters introduced before stage 3 opens
 K.PRACTICE_ROUNDS = 6
 K.PRACTICE_TIMEOUT = 45    -- seconds; the practice window closes itself
 
--- Compact hunter layout (key -> ability). Pet commands are macro entries, not spells.
+-- Compact layouts (key -> ability). Hunter pet commands are macro entries, not spells.
+-- Rogue: keys 1-6 and R C match the legacy rogue keys, so the recorded "Press <key>!" clips stay true.
 K.COMPACT = {
 	HUNTER = {
 		["1"] = "Arcane Shot",
@@ -55,6 +56,20 @@ K.COMPACT = {
 		T = "Pet Attack",
 		G = "Pet Follow",
 		V = "Call Pet",
+	},
+	ROGUE = {
+		["1"] = "Sinister Strike",
+		["2"] = "Eviscerate",
+		["3"] = "Slice and Dice",
+		["4"] = "Rupture",
+		["5"] = "Riposte",
+		["6"] = "Adrenaline Rush",
+		R = "Kick",
+		F = "Evasion",
+		Z = "Gouge",
+		X = "Blade Flurry",
+		C = "Cheap Shot",
+		V = "Sprint",   -- no Q for the rogue, even if approved: Killing Spree stays clicked on slot 71
 	},
 }
 

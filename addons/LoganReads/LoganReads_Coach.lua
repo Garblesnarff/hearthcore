@@ -1,5 +1,5 @@
--- LoganReads coach (version 2 — Multi-Class: Arms Warrior & Beast Mastery Hunter Lv 1-80):
--- Teaches Logan (Warrior) and Kaleb (Hunter) to play their class and find keys.
+-- LoganReads coach (version 2 — Multi-Class: Arms Warrior, Beast Mastery Hunter & Combat Rogue Lv 1-80):
+-- Teaches Logan (Warrior), Kaleb (Hunter) and a Rogue to play their class and find keys.
 -- Works only while LoganReads is ON (/lr on). Commands: /lr coach ...
 -- The coach never auto-casts and never presses a key for them. It shows, speaks, binds optional keys, and counts.
 -- Target: WoW 3.3.5a (interface 30300, Lua 5.1).
@@ -14,6 +14,7 @@ local TEX_TAB = "Interface\\Icons\\Ability_Tracking"
 local TEX_FOOD = "Interface\\Icons\\INV_Misc_Food_15"
 local TEX_CLOSER = "Interface\\Icons\\Ability_Rogue_Sprint"
 local TEX_STANCE = "Interface\\Icons\\Ability_Warrior_OffensiveStance"
+local TEX_POISON = "Interface\\Icons\\Ability_Poisons"
 local SND_CHIME = "igMainMenuOptionCheckBoxOn"   -- PlaySound name, used by 3.3.5a FrameXML
 local AUDIO_DIR = "Interface\\AddOns\\LoganReads\\audio\\coach\\"
 local SKULL = 8                                   -- raid target index for the skull
@@ -28,8 +29,10 @@ local BOOKTYPE_SPELL = "spell"                    -- same value as SpellBookFram
 -- binding sets: ACCOUNT_BINDINGS / CHARACTER_BINDINGS live in load-on-demand Blizzard_BindingUI
 local ACCOUNT_SET, CHARACTER_SET = 1, 2
 local PET_MANUAL_QUIET = 10   -- seconds a pet prompt stays quiet after the child's own opposite pet command
+local POISON_LEVEL = 20       -- rogues can buy and apply weapon poisons from level 20
+local MAIN_HAND_SLOT = 16     -- INVSLOT_MAINHAND
 
--- ============ PART 1: Class profiles (Arms Warrior & Hunter Lv 1-80) ============
+-- ============ PART 1: Class profiles (Arms Warrior, Hunter & Combat Rogue Lv 1-80) ============
 -- Uses 1-6 number row + C/R/T/V/H letters.
 -- NEVER touches W A S D Q E (movement), B (Bags), or M (World Map).
 -- Warrior also reserves 3 (Logan's Shoot key).
@@ -40,6 +43,7 @@ local TAB_ENTRY    = { name = "Find a foe!",  key = "TAB", color = { 1.00, 1.00,
 local EAT_ENTRY    = { name = "Eat!",         key = nil,   color = { 0.40, 1.00, 0.40 }, icon = TEX_FOOD,   voice = "eat" }
 local CLOSER_ENTRY = { name = "Move closer!", key = nil,   color = { 1.00, 0.78, 0.25 }, icon = TEX_CLOSER, voice = "closer" }
 local STANCE_ENTRY = { name = "Battle Stance!", key = nil, color = { 0.95, 0.65, 0.25 }, icon = TEX_STANCE, voice = "stance" }
+local POISON_ENTRY = { name = "Poison your weapon!", key = nil, color = { 0.35, 0.95, 0.35 }, icon = TEX_POISON, voice = "poison" }
 
 local STAGE_RANK = { A = 1, B = 2, C = 3, D = 4 }
 
@@ -333,6 +337,133 @@ local PROFILES = {
 				if not (x.hostile and x.inMelee and (not x.inRanged) and x.ready("Raptor Strike") and x.res("Raptor Strike")) then return false end
 				if IsCurrentSpell("Raptor Strike") then return false end
 				return true
+			  end },
+		},
+	},
+
+	ROGUE = {
+		label = "Combat Rogue",
+		usesStanceBar = false,
+		mainBarUnstealthedOnly = true,  -- Stealth pages the main bar (slots 73-84): only place spells on Bar 1 unstealthed
+		stageBDesc = " (keys + Tab + Eat + Poison + Move Closer)",
+		barsNote = "",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
+		-- Only true 5-yd targeted melee spells
+		meleeProbes = { "Sinister Strike", "Eviscerate", "Gouge", "Kick", "Rupture" },
+		rangedProbes = {},
+		queuedSpell = nil,
+		-- Only Sinister Strike, Eviscerate, Rupture, Riposte and Kick start auto-attack.
+		-- Cheap Shot and Gouge must NEVER /startattack (the swing would break Stealth or the Gouge incapacitate).
+		abilities = {
+			{ name = "Cheap Shot",      key = "C", color = { 0.95, 0.75, 0.20 }, slug = "cheapshot",      melee = false, fixedSlot = 61,
+			  macro = "/cast [nostealth] Stealth; Cheap Shot" },   -- C: sneak first, then the stun opener
+			{ name = "Kick",            key = "R", color = { 0.30, 0.75, 1.00 }, slug = "kick",           melee = true,  fixedSlot = 62 },
+			{ name = "Gouge",           key = "T", color = { 0.95, 0.45, 0.85 }, slug = "gouge",          melee = false, fixedSlot = 63 },
+			{ name = "Evasion",         key = "V", color = { 0.40, 0.95, 0.55 }, slug = "evasion",        melee = false, fixedSlot = 64 },
+			{ name = "Sprint",          key = "H", color = { 1.00, 0.85, 0.35 }, melee = false, fixedSlot = 65 }, -- key only, no prompt
+			{ name = "Sinister Strike", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "sinisterstrike", melee = true,  barButton = 1 },
+			{ name = "Eviscerate",      key = "2", color = { 1.00, 0.30, 0.20 }, slug = "eviscerate",     melee = true,  barButton = 2 },
+			{ name = "Slice and Dice",  key = "3", color = { 1.00, 0.65, 0.15 }, slug = "sliceanddice",   melee = false, barButton = 3 },
+			{ name = "Rupture",         key = "4", color = { 0.85, 0.15, 0.15 }, slug = "rupture",        melee = true,  barButton = 4 },
+			{ name = "Riposte",         key = "5", color = { 0.75, 0.75, 1.00 }, slug = "riposte",        melee = true,  barButton = 5 },
+			{ name = "Adrenaline Rush", key = "6", color = { 1.00, 0.55, 0.10 }, slug = "adrenalinerush", melee = false, barButton = 6 },
+			-- one ability per key: the later talents of the same lesson are clicked (or get a key in the compact layout)
+			{ name = "Blade Flurry",    key = nil, color = { 0.25, 0.88, 1.00 }, slug = "bladeflurry",    melee = false, fixedSlot = 70 }, -- clicked
+			{ name = "Killing Spree",   key = nil, color = { 0.85, 0.30, 1.00 }, slug = "killingspree",   melee = false, fixedSlot = 71 }, -- clicked
+		},
+		rules = {
+			-- 1. Combat target acquisition & out-of-combat recovery (Stage B)
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+
+			-- 2. Poison reminder (Lv 20+, out of combat, nothing targeted, so loot/skin prompts on a corpse still win)
+			{ id = "poison", stage = 2, needTarget = false, entry = POISON_ENTRY,
+			  test = function(x)
+				return (not x.inCombat) and (not x.targetExists) and (not x.eating) and (not x.stealthed) and (not x.mounted)
+					and x.level >= POISON_LEVEL and x.knowsPoisons and x.hasPoisonItem
+					and x.hasMainHandWeapon and (not x.hasMainHandPoison)
+			  end },
+
+			-- 3. Out of melee range -> move closer (never suggest melee strikes from afar)
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and (not x.inMelee) end },
+
+			-- 4. Kick (Lv 12) stops an enemy spell; Gouge (Lv 6) is the backup when Kick is not ready or not learned
+			{ id = "kick", stage = 1, needTarget = true, ab = "Kick",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.targetCasting and x.ready("Kick") and x.res("Kick")
+			  end },
+			{ id = "gouge", stage = 1, needTarget = true, ab = "Gouge",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.targetCasting and (not x.stealthed)
+					and not (x.knowsKick and x.ready("Kick"))
+					and x.ready("Gouge") and x.res("Gouge")
+			  end },
+
+			-- 5. Evasion (Lv 8): low health or two or more enemies hitting us
+			{ id = "evasion", stage = 1, needTarget = false, ab = "Evasion",
+			  test = function(x)
+				return x.inCombat and (x.pHealth < 0.45 or x.attackers >= 2)
+					and (not x.hasBuffPlayer("Evasion")) and x.ready("Evasion") and x.res("Evasion")
+			  end },
+
+			-- 6. Cheap Shot (Lv 26) opener from Stealth
+			{ id = "cheapshot", stage = 1, needTarget = true, ab = "Cheap Shot",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.stealthed and x.ready("Cheap Shot") and x.res("Cheap Shot")
+			  end },
+
+			-- 7. Blade Flurry (Combat talent, Lv 30): two or more enemies
+			{ id = "bladeflurry", stage = 1, needTarget = true, ab = "Blade Flurry",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.inCombat and x.attackers >= 2
+					and (not x.hasBuffPlayer("Blade Flurry")) and x.ready("Blade Flurry") and x.res("Blade Flurry")
+			  end },
+
+			-- 8. Riposte (Combat talent, Lv 20): IsUsableSpell is only true right after a parry
+			{ id = "riposte", stage = 1, needTarget = true, ab = "Riposte",
+			  test = function(x) return x.hostile and x.inMelee and x.ready("Riposte") and x.res("Riposte") end },
+
+			-- 9. Big Combat cooldowns (Lv 40 / Lv 60): healthy target or two or more enemies
+			{ id = "adrenalinerush", stage = 1, needTarget = true, ab = "Adrenaline Rush",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.inCombat and (x.attackers >= 2 or x.tHealth > 0.65)
+					and (not x.hasBuffPlayer("Adrenaline Rush")) and x.ready("Adrenaline Rush") and x.res("Adrenaline Rush")
+			  end },
+			{ id = "killingspree", stage = 1, needTarget = true, ab = "Killing Spree",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.inCombat and (x.attackers >= 2 or x.tHealth > 0.65)
+					and x.ready("Killing Spree") and x.res("Killing Spree")
+			  end },
+
+			-- 10. Slice and Dice (Lv 10): keep the attack-speed buff up on enemies worth it
+			{ id = "sliceanddice", stage = 1, needTarget = true, ab = "Slice and Dice",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.cp >= 1 and x.tHealth > 0.35
+					and (not x.hasBuffPlayer("Slice and Dice")) and x.ready("Slice and Dice") and x.res("Slice and Dice")
+			  end },
+
+			-- 11. Rupture (Lv 20) BEFORE Eviscerate: its test is strictly narrower, so Eviscerate keeps every other case
+			{ id = "rupture", stage = 1, needTarget = true, ab = "Rupture",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.cp >= 4 and x.hasBuffPlayer("Slice and Dice") and x.tHealth > 0.50
+					and (not x.myDebuffTarget("Rupture")) and x.ready("Rupture") and x.res("Rupture")
+			  end },
+
+			-- 12. Eviscerate (Lv 1): 4+ combo points, or 2+ when the enemy is almost beaten
+			{ id = "eviscerate", stage = 1, needTarget = true, ab = "Eviscerate",
+			  test = function(x)
+				return x.hostile and x.inMelee and (x.cp >= 4 or (x.cp >= 2 and x.tHealth < 0.35))
+					and x.ready("Eviscerate") and x.res("Eviscerate")
+			  end },
+
+			-- 13. Sinister Strike (Lv 1): builds combo points (not at 5: those would be wasted)
+			{ id = "sinisterstrike", stage = 1, needTarget = true, ab = "Sinister Strike",
+			  test = function(x)
+				return x.hostile and x.inMelee and x.cp < 5 and x.ready("Sinister Strike") and x.res("Sinister Strike")
 			  end },
 		},
 	},
@@ -659,6 +790,54 @@ local function petEngageSafe()
 	return true
 end
 
+-- ============ rogue-only state (computed only for rogues; every API is guarded) ============
+-- 3.3.5a: UnitCastingInfo returns notInterruptible as the 9th value, UnitChannelInfo as the 8th. nil = interruptible.
+local function targetCastingInterruptible()
+	if UnitCastingInfo then
+		local name, _, _, _, _, _, _, _, notInterruptible = UnitCastingInfo("target")
+		if name then return not notInterruptible end
+	end
+	if UnitChannelInfo then
+		local name, _, _, _, _, _, _, notInterruptible = UnitChannelInfo("target")
+		if name then return not notInterruptible end
+	end
+	return false
+end
+
+local POISON_NAMES = { "Instant Poison", "Deadly Poison", "Wound Poison", "Crippling Poison", "Mind-numbing Poison", "Anesthetic Poison" }
+local POISON_RANKS = { "", " II", " III", " IV", " V", " VI", " VII", " VIII", " IX" }
+
+-- Is there a weapon poison in the bags? (GetItemCount by name only sees items the client knows: bags count.)
+local function hasPoisonItem()
+	if not GetItemCount then return false end
+	for _, base in ipairs(POISON_NAMES) do
+		for _, rank in ipairs(POISON_RANKS) do
+			if (GetItemCount(base .. rank) or 0) > 0 then return true end
+		end
+	end
+	return false
+end
+
+local function addRogueCtx(x)
+	x.level = (UnitLevel and UnitLevel("player")) or 1
+	x.cp = (GetComboPoints and x.hasTarget) and (GetComboPoints("player", "target") or 0) or 0
+	x.stealthed = (IsStealthed and IsStealthed()) and true or false
+	x.targetCasting = x.hostile and targetCastingInterruptible() or false
+	x.hasMainHandPoison = false
+	if GetWeaponEnchantInfo then
+		x.hasMainHandPoison = GetWeaponEnchantInfo() and true or false
+	end
+	x.hasMainHandWeapon = (GetInventoryItemLink and GetInventoryItemLink("player", MAIN_HAND_SLOT)) and true or false
+	x.knowsKick = st.known["Kick"] == true
+	-- bag scan only when every cheaper poison-reminder condition already holds
+	x.hasPoisonItem = false
+	if (not x.inCombat) and (not x.targetExists) and x.level >= POISON_LEVEL
+		and x.hasMainHandWeapon and (not x.hasMainHandPoison) then
+		x.hasPoisonItem = hasPoisonItem()
+	end
+	x.knowsPoisons = st.known["Poisons"] == true or x.hasPoisonItem
+end
+
 local function buildCtx()
 	local x = {}
 	x.inCombat = UnitAffectingCombat("player") and true or false
@@ -701,6 +880,8 @@ local function buildCtx()
 	x.petHasBuff = petHasBuff
 	x.myDebuffTarget = myDebuffOnTarget
 	x.targetHasDebuff = targetHasDebuff
+	x.targetExists = UnitExists("target") and true or false   -- also true for a corpse (hasTarget is not)
+	if PLAYER_CLASS == "ROGUE" then addRogueCtx(x) end
 	return x
 end
 
@@ -738,6 +919,11 @@ local function mainBarSlot(n)
 	return n
 end
 
+-- Rogue: Stealth pages the main bar to its stealth page, so Bar 1 slots are only filled while unstealthed.
+local function mainBarPaged()
+	return ACTIVE_PROFILE.mainBarUnstealthedOnly and IsStealthed and IsStealthed() and true or false
+end
+
 local function resolveActionSlot(ab)
 	if compactLayoutActive() then
 		-- Compact layout: the bar mirrors the keys (number key N = main bar button N). Abilities without a key
@@ -745,10 +931,16 @@ local function resolveActionSlot(ab)
 		if ab.compactOnly then return nil end
 		if ab.key then
 			local d = tonumber(ab.key)
-			if d then return mainBarSlot(d) end
+			if d then
+				if mainBarPaged() then return nil end
+				return mainBarSlot(d)
+			end
 			return COMPACT_LETTER_SLOT[ab.key]
 		end
-		if ab.compactBarButton then return mainBarSlot(ab.compactBarButton) end
+		if ab.compactBarButton then
+			if mainBarPaged() then return nil end
+			return mainBarSlot(ab.compactBarButton)
+		end
 		if ab.fixedSlot and ab.fixedSlot >= 68 and ab.fixedSlot <= 72 then return ab.fixedSlot end
 		return nil
 	end
@@ -764,6 +956,7 @@ local function resolveActionSlot(ab)
 			return (form == 1 and 72 or 0) + ab.barButton
 		end
 		-- Non-stance classes (e.g. Hunter, where Aspects are shapeshift forms that do NOT page Bar 1)
+		if mainBarPaged() then return nil end
 		local btn = _G["ActionButton" .. ab.barButton]
 		if btn and btn.action and btn.action > 0 then
 			return btn.action

@@ -33,7 +33,8 @@ def manifest_names() -> set[str]:
     return set(re.findall(r'\["([^"]+)"\]\s*=\s*true', text))
 
 
-def compact_hunter() -> dict[str, str]:
+def compact_layouts() -> dict[str, str]:
+    """ability -> compact key, for every class in K.COMPACT (ability names are unique across classes)."""
     text = (ADDON / "LoganReads_Keys.lua").read_text(encoding="utf-8")
     block = text[text.index("K.COMPACT"):]
     block = block[: block.index("\n}\n")]
@@ -46,7 +47,7 @@ def compact_hunter() -> dict[str, str]:
 def build() -> dict:
     lines = generator_lines()
     manifest = manifest_names()
-    compact = compact_hunter()
+    compact = compact_layouts()
     spoken = {}  # ability -> (clip id, key spoken by the recorded level-1 clip)
     for clip, text in lines.items():
         m = re.match(r"^Press (\w)! (.+)!$", text)

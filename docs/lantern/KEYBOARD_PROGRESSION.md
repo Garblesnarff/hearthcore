@@ -14,7 +14,7 @@ The owner asked for compact, progressive keyboard learning. Nothing in the code 
 | Layout | Who | Notes |
 |---|---|---|
 | `legacy` | Everyone by default. Warrior always. | Exactly today's keys. Nothing changes until a parent migrates. |
-| `compact` | Hunter, by explicit parent command | Number row first, then single keys one at a time. |
+| `compact` | Hunter and Rogue, by explicit parent command | Number row first, then single keys one at a time. |
 
 Compact hunter layout (`K.COMPACT.HUNTER`):
 
@@ -29,6 +29,22 @@ Compact hunter layout (`K.COMPACT.HUNTER`):
 Abilities are bound only after the character has learned them. Wing Clip is no longer on H.
 Aspects stay clicked (bar slots 69-72). Bars mirror keys: number key N is main bar button N; letters use
 bottom-left bar slots 61-67; Feed Pet sits on main bar button 12.
+
+Compact rogue layout (`K.COMPACT.ROGUE`). Keys 1-6, R and C match the legacy rogue keys, so their recorded
+"Press <key>!" clips stay true; Evasion (V to F) and Gouge (T to Z) play the name-only clip in compact:
+
+| Stage | Key | Ability | Introduced |
+|---|---|---|---|
+| 1 | 1 2 3 4 | Sinister Strike, Eviscerate, Slice and Dice, Rupture | At migration (once learned) |
+| 1 | 5 6 | Riposte, Adrenaline Rush | At migration (once learned: talents, Lv 20 / Lv 40) |
+| 2 | R F Z X C | Kick, Evasion, Gouge, Blade Flurry, Cheap Shot | One at a time (unlearned ones are skipped) |
+| 3 | V | Sprint | After three stage-2 keys |
+
+Legacy rogue layout: 1 Sinister Strike, 2 Eviscerate, 3 Slice and Dice, 4 Rupture, 5 Riposte, 6 Adrenaline Rush,
+C Cheap Shot (`/cast [nostealth] Stealth; Cheap Shot`: first press sneaks, second press opens), R Kick, T Gouge,
+V Evasion, H Sprint. Blade Flurry (slot 70) and Killing Spree (slot 71) are clicked. One ability per key: a shared
+key would cast whichever came last in the table, not what the coach shows. Rogue main-bar slots are only filled while
+unstealthed (Stealth pages Bar 1).
 
 ## Rules the code enforces (each has a test)
 

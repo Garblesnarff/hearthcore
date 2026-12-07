@@ -59,6 +59,18 @@ Setup: install the branch's `addons/LoganReads` folder, `/reload`, then `/lr on`
 - [ ] H8 Call the pet back (G or pet bar Follow), then attack a safe enemy: no "Pet Attack" prompt for 10 seconds. Send the pet in, leave combat: no "Pet Follow" for 10 seconds, but a pet below 35% still gets the Follow prompt.
 - [ ] H9 Leatherworking: open the window, skill up 10 points, do not reopen it: no "Make ..." idea until you reopen the window.
 
+## R. Combat Rogue (MOCKED only until these pass)
+- [ ] R1 Fresh rogue, `keys on`: only 1 (Sinister Strike) and 2 (Eviscerate) are bound; C R T V H and 3-6 bind as each ability is learned. W A S D Q E B M untouched.
+- [ ] R2 `GetComboPoints("player", "target")` drives the prompts: 0 points Sinister Strike; 1 point Slice and Dice; 4 points + Slice and Dice + healthy enemy Rupture; otherwise Eviscerate.
+- [ ] R3 C out of Stealth casts Stealth; C in Stealth casts Cheap Shot (confirm the `[nostealth]` macro conditional) and does not start auto-attack first. T (Gouge) never starts auto-attack.
+- [ ] R4 Enemy caster: "Kick" prompt while the cast bar is interruptible; nothing for a shielded (not interruptible) cast (confirm 9th return of `UnitCastingInfo` / 8th of `UnitChannelInfo`). Kick on cooldown: "Gouge".
+- [ ] R5 Two mobs hitting you: Evasion, then Blade Flurry. Below 45% health: Evasion.
+- [ ] R6 Riposte prompt appears only right after a parry (`IsUsableSpell`).
+- [ ] R7 Level 20+, a poison in the bags, nothing targeted, out of combat, bare main hand: "Poison your weapon!" Prompt stops once `GetWeaponEnchantInfo()` reports a main-hand enchant. Confirm whether "Poisons" appears in the 3.3.5a spellbook (the bag check alone also enables the reminder).
+- [ ] R8 A targeted skinnable corpse still gets the skin/loot prompt, not the poison reminder.
+- [ ] R9 `/lr coach bars` while in Stealth leaves Bar 1 alone (stealth page); out of Stealth it fills 1-6.
+- [ ] R10 `layout compact`: 1-6 as legacy; `keys unlock R/F/Z/X/C` give Kick/Evasion/Gouge/Blade Flurry/Cheap Shot; `layout restore` and `keys off` return every binding.
+
 ## G. Gathering (design only, nothing to test yet)
 - [ ] G1 Confirm whether any client API can list nearby gatherable nodes (source inspection says no). Record the answer.
 

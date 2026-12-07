@@ -7,6 +7,18 @@
       "says": "Press C!"
     },
     {
+      "clip": "L1_evasion",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_gouge",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
       "clip": "L1_huntersmark",
       "compact_layout_key": "5",
       "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
@@ -60,6 +72,10 @@
   },
   "wanted_compact_level1_clips": [
     {
+      "id": "K_adrenalinerush",
+      "text": "Press 6! Adrenaline Rush!"
+    },
+    {
       "id": "K_arcaneshot",
       "text": "Press 1! Arcane Shot!"
     },
@@ -72,16 +88,40 @@
       "text": "Press Q! Bestial Wrath!"
     },
     {
+      "id": "K_bladeflurry",
+      "text": "Press X! Blade Flurry!"
+    },
+    {
       "id": "K_callpet",
       "text": "Press V! Call Pet!"
+    },
+    {
+      "id": "K_cheapshot",
+      "text": "Press C! Cheap Shot!"
     },
     {
       "id": "K_concussiveshot",
       "text": "Press 6! Concussive Shot!"
     },
     {
+      "id": "K_evasion",
+      "text": "Press F! Evasion!"
+    },
+    {
+      "id": "K_eviscerate",
+      "text": "Press 2! Eviscerate!"
+    },
+    {
+      "id": "K_gouge",
+      "text": "Press Z! Gouge!"
+    },
+    {
       "id": "K_huntersmark",
       "text": "Press 5! Hunter's Mark!"
+    },
+    {
+      "id": "K_kick",
+      "text": "Press R! Kick!"
     },
     {
       "id": "K_killshot",
@@ -108,8 +148,28 @@
       "text": "Press 2! Raptor Strike!"
     },
     {
+      "id": "K_riposte",
+      "text": "Press 5! Riposte!"
+    },
+    {
+      "id": "K_rupture",
+      "text": "Press 4! Rupture!"
+    },
+    {
       "id": "K_serpentsting",
       "text": "Press 4! Serpent Sting!"
+    },
+    {
+      "id": "K_sinisterstrike",
+      "text": "Press 1! Sinister Strike!"
+    },
+    {
+      "id": "K_sliceanddice",
+      "text": "Press 3! Slice and Dice!"
+    },
+    {
+      "id": "K_sprint",
+      "text": "Press V! Sprint!"
     },
     {
       "id": "K_steadyshot",
