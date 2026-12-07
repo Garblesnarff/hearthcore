@@ -1988,7 +1988,7 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
         // Keep coop progression waypoint synced continuously as the tank moves (even mid-combat / mid-pull)
         // so passing a corridor/cannon/boss waypoint never leaves waypointIndex behind and causes backtracking.
         if (bot->IsAlive() && bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsNonRaidDungeon() &&
-            !groupedWithOwner && IsInAuthorizedCoopGroup(bot))
+            !IsGroupedWithOwner(bot) && IsInAuthorizedCoopGroup(bot))
         {
             float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
             CompanionBrain::NextCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
