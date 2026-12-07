@@ -6,6 +6,7 @@
 
 #include "CompanionBotMgr.h"
 #include "AiFactory.h"
+#include "AiObjectContext.h"
 
 #include "CompanionBrain.h"
 #include "CompanionDangerLogic.h"
