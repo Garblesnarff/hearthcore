@@ -483,6 +483,8 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
             limit = reqMin;
         if (item->GetTemplate() && item->GetTemplate()->Class == ITEM_CLASS_RECIPE)
             limit = 1;
+        else if (CompanionBrain::IsSingleStackEnhancement(item->GetTemplate()))
+            limit = std::max<uint32>(1, item->GetTemplate()->GetMaxStackSize());
         uint32 const pendingOrderNeed =
             (!item->IsSoulBound() && CompanionLife::IsGuildBankTransferable(item->GetTemplate()))
                 ? CompanionLife::PendingDeliveryQty(bot->GetGUID().GetCounter(), entry)
@@ -633,8 +635,11 @@ bool GuildBankAction::RunCompanionBankDuty(GameObject* bank)
 
     // Class play consumables (CompanionClass::WantedConsumables, e.g. Minor Mana Oil, Smoked Sagefish): topped up to
     // the listed count when the bank has them BEFORE general bank pickup so class consumables get daily slot priority.
-    for (auto const& [entry, wanted] : CompanionClass::WantedConsumables(bot))
+    for (auto const& [entry, wantedRaw] : CompanionClass::WantedConsumables(bot))
     {
+        ItemTemplate const* wProto = sObjectMgr->GetItemTemplate(entry);
+        uint32 const wanted =
+            CompanionBrain::IsSingleStackEnhancement(wProto) ? std::min<uint32>(wantedRaw, 5u) : wantedRaw;
         uint32 const have = bot->GetItemCount(entry, false);
         if (have < wanted && !deposited.count(entry))
             WithdrawForCompanion(entry, wanted - have, "consumables");
@@ -786,6 +791,8 @@ bool GuildBankAction::OrganizeCompanionBank(bool force, uint32* outPurged, uint3
                                std::max<uint32>(1, proto->GetMaxStackSize());
                 if (proto->Class == ITEM_CLASS_RECIPE)
                     limit = 1;
+                else if (CompanionBrain::IsSingleStackEnhancement(proto))
+                    limit = std::max<uint32>(1, proto->GetMaxStackSize());
                 if (requested && reqMin > limit)
                     limit = reqMin;
                 limit += reservedQty;
