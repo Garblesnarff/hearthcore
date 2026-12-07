@@ -2625,18 +2625,25 @@ void CompanionBotMgr::EnsureClassSpells(Player* player)
         }
     }
 
-    // 2. All Companion Hunters (lvl >= 10): if Call Pet (883) is known and no active/stabled CurrentPet exists,
+    // 2. All Companion Hunters (lvl >= 10): if Call Pet (883) is known and no active/stabled/DB pet exists,
     // provision a level-appropriate tameable beast via stock PlayerbotFactory::InitPet().
     if (player->getClass() == CLASS_HUNTER && player->GetLevel() >= 10 && player->HasSpell(883) &&
-        !player->GetPet() && !(player->GetPetStable() && player->GetPetStable()->CurrentPet))
+        !player->GetPet() && player->GetTemporaryUnsummonedPetNumber() == 0 &&
+        !(player->GetPetStable() && player->GetPetStable()->CurrentPet))
     {
-        PlayerbotFactory factory(player, player->GetLevel());
-        factory.InitPet();
-        factory.InitPetTalents();
-        if (player->GetPet() || (player->GetPetStable() && player->GetPetStable()->CurrentPet))
+        // Guard against replacing a dead/dismissed pet on level-up: only provision if character_pet has 0 rows.
+        QueryResult petCheck = CharacterDatabase.Query("SELECT 1 FROM character_pet WHERE owner = {} LIMIT 1",
+                                                       player->GetGUID().GetCounter());
+        if (!petCheck)
         {
-            LOG_INFO("playerbots", "Companion {} starter Hunter pet provisioned (lvl={})",
-                     player->GetName(), player->GetLevel());
+            PlayerbotFactory factory(player, player->GetLevel());
+            factory.InitPet();
+            factory.InitPetTalents();
+            if (player->GetPet() || (player->GetPetStable() && player->GetPetStable()->CurrentPet))
+            {
+                LOG_INFO("playerbots", "Companion {} starter Hunter pet provisioned (lvl={})",
+                         player->GetName(), player->GetLevel());
+            }
         }
     }
 }
