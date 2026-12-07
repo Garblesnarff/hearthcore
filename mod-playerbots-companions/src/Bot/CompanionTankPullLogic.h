@@ -101,16 +101,25 @@ inline std::vector<SelfBuffSlot> TankPrePullSelfBuffs(std::uint8_t classId)
 // `nearbyHostiles` is the count of other pullable hostiles within CROWDED_PACK_RADIUS of the target.
 // When crowded, ranged pulls are preferred over melee Charge to avoid body-pulling adjacent packs.
 inline std::vector<PullOpenerCandidate> TankPullOpeners(std::uint8_t classId, float dist,
-                                                        std::uint32_t nearbyHostiles, bool inBearForm)
+                                                        std::uint32_t nearbyHostiles, bool inBearForm,
+                                                        bool knowsFeralFaerieFire = false)
 {
     std::vector<PullOpenerCandidate> raw;
     switch (classId)
     {
         case CLASS_ID_DRUID:
-            if (inBearForm)
+            if (knowsFeralFaerieFire)
+            {
+                // Druid tank with Faerie Fire (Feral): stay in Bear Form and never shift to caster for Moonfire/FF.
                 raw.push_back({"faerie fire (feral)", 8.0f, 30.0f, false, false});
-            raw.push_back({"moonfire", 8.0f, 30.0f, false, false});
-            raw.push_back({"faerie fire", 8.0f, 30.0f, false, false});
+            }
+            else
+            {
+                if (inBearForm)
+                    raw.push_back({"faerie fire (feral)", 8.0f, 30.0f, false, false});
+                raw.push_back({"moonfire", 8.0f, 30.0f, false, false});
+                raw.push_back({"faerie fire", 8.0f, 30.0f, false, false});
+            }
             break;
         case CLASS_ID_PALADIN:
             raw.push_back({"avenger's shield", 8.0f, 30.0f, false, false});

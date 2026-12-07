@@ -1947,24 +1947,69 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
             enteredCombat = (!prev && inCombatNow);
             prev = inCombatNow;
         }
-        if (enteredCombat && bot->isMoving())
+        if (enteredCombat)
         {
-            bot->StopMoving();
-            bot->GetMotionMaster()->Clear();
-            LOG_INFO("playerbots", "[Companion] {} braked stale pull path on combat entry (attackers={})",
-                     bot->GetName(), bot->getAttackers().size());
+            if (bot->isMoving())
+            {
+                bot->StopMoving();
+                bot->GetMotionMaster()->Clear();
+                LOG_INFO("playerbots", "[Companion] {} braked stale pull path on combat entry (attackers={})",
+                         bot->GetName(), bot->getAttackers().size());
+            }
+            // If intercepted en route to a distant pull target (>10 yd), switch immediately to the nearest
+            // attacker hitting the tank so stock `reach melee` fights here instead of diving past packs.
+            Unit* curTarget = botAI->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
+            if (!curTarget || !curTarget->IsAlive() || bot->GetDistance(curTarget) > 10.0f)
+            {
+                Unit* nearestAttacker = nullptr;
+                float bestDist = 10.0f;
+                for (Unit* att : bot->getAttackers())
+                {
+                    if (!att || !att->IsAlive() || !att->IsInWorld() || att->GetMapId() != bot->GetMapId())
+                        continue;
+                    float const d = bot->GetDistance(att);
+                    if (d < bestDist)
+                    {
+                        bestDist = d;
+                        nearestAttacker = att;
+                    }
+                }
+                if (nearestAttacker && nearestAttacker != curTarget)
+                {
+                    botAI->GetAiObjectContext()->GetValue<Unit*>("current target")->Set(nearestAttacker);
+                    bot->Attack(nearestAttacker, true);
+                    LOG_INFO("playerbots", "[Companion] {} retargeted on combat entry to nearest attacker {} ({:.1f} yd)",
+                             bot->GetName(), nearestAttacker->GetName(), bestDist);
+                }
+            }
         }
 
         // Mid-walk unlocked dungeon door / lever opener (#256): runs every tick while the tank walks
-        // (even mid-spline), strictly limited to spawned, closed, lockId==0, unlocked, selectable
-        // GAMEOBJECT_TYPE_DOOR or GAMEOBJECT_TYPE_BUTTON within 10 yd.
-        if (!inCombatNow && bot->IsAlive() && bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon())
+        // (even mid-spline or if combat starts right at a doorway), strictly limited to spawned, closed,
+        // no-key/no-skill unlocked GAMEOBJECT_TYPE_DOOR or GAMEOBJECT_TYPE_BUTTON within 15 yd.
+        if (bot->IsAlive() && bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon())
         {
-            constexpr float DOOR_INTERACT_RANGE = 10.0f;
+            constexpr float DOOR_INTERACT_RANGE = 15.0f;
+            auto isUnlockedLock = [](uint32 lockId) -> bool {
+                if (lockId == 0)
+                    return true;
+                LockEntry const* lock = sLockStore.LookupEntry(lockId);
+                if (!lock)
+                    return false;
+                for (uint32 i = 0; i < MAX_LOCK_CASE; ++i)
+                {
+                    if (lock->Type[i] == LOCK_KEY_ITEM)
+                        return false;
+                    if (lock->Type[i] == LOCK_KEY_SKILL && lock->Skill[i] > 0)
+                        return false;
+                }
+                return true;
+            };
             struct UnlockedDoorOrLeverCheck
             {
                 Player const* _bot;
                 float _range;
+                decltype(isUnlockedLock) _unlocked;
                 bool operator()(GameObject* go) const
                 {
                     if (!go || !go->isSpawned() || go->GetGoState() != GO_STATE_READY ||
@@ -1973,14 +2018,14 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
                     GameobjectTypes const t = go->GetGoType();
                     if (t != GAMEOBJECT_TYPE_DOOR && t != GAMEOBJECT_TYPE_BUTTON)
                         return false;
-                    if (go->GetGOInfo() && go->GetGOInfo()->GetLockId() != 0)
+                    if (go->GetGOInfo() && !_unlocked(go->GetGOInfo()->GetLockId()))
                         return false;
                     return !go->HasGameObjectFlag(GO_FLAG_LOCKED | GO_FLAG_NOT_SELECTABLE | GO_FLAG_IN_USE |
                                                   GO_FLAG_INTERACT_COND);
                 }
             };
             std::list<GameObject*> gos;
-            UnlockedDoorOrLeverCheck check{bot, DOOR_INTERACT_RANGE};
+            UnlockedDoorOrLeverCheck check{bot, DOOR_INTERACT_RANGE, isUnlockedLock};
             Acore::GameObjectListSearcher<UnlockedDoorOrLeverCheck> searcher(bot, gos, check);
             Cell::VisitObjects(bot, searcher, DOOR_INTERACT_RANGE);
             if (!gos.empty())

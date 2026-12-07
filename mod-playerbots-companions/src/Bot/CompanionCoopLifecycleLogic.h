@@ -107,7 +107,7 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId)
         {
             {-192.915f, -448.211f, 54.4339f, 644, "Rhahk'Zor"},
             {-289.453f, -513.009f, 49.6785f, 643, "Sneed"},
-            {-305.000f, -593.000f, 48.0000f, 0, "Foundry Ramp"},
+            {-243.000f, -578.600f, 51.1000f, 0, "Foundry Door"},
             {-177.362f, -574.458f, 19.3113f, 1763, "Gilnid"},
             {-106.409f, -617.284f, 13.8495f, 0, "Defias Gunpowder"},
             {-107.562f, -659.674f, 7.21211f, 0, "Defias Cannon"},
@@ -311,7 +311,21 @@ public:
         std::uint32_t const finalBoss =
             spec ? spec->finalBossEntry : CompanionLfgBridge::LookupDungeonFinalBoss(mapId, rec.lfgDungeonId);
         if (isDungeonBoss || isKnownRouteBoss)
+        {
             rec.killedBossEntries.insert(creatureEntry);
+            if (spec)
+            {
+                for (std::size_t i = 0; i < spec->waypoints.size(); ++i)
+                {
+                    if (spec->waypoints[i].bossEntry == creatureEntry && i + 1 > rec.waypointIndex)
+                    {
+                        rec.waypointIndex = i + 1;
+                        rec.walkbackActive = false;
+                        break;
+                    }
+                }
+            }
+        }
 
         if (finalBoss != 0 && creatureEntry == finalBoss)
         {
@@ -717,6 +731,28 @@ public:
                 ++rec.waypointIndex;
                 rec.lastProgressAt = nowSec;
                 continue;
+            }
+            // If we bypassed an earlier corridor waypoint and are already at a later waypoint, advance past it
+            // so the tank never backtracks off a dock/corridor to touch a skipped intermediate point.
+            if (!rec.walkbackActive)
+            {
+                bool jumpedAhead = false;
+                for (std::size_t j = rec.waypointIndex + 1; j < spec->waypoints.size(); ++j)
+                {
+                    DungeonWaypoint const& later = spec->waypoints[j];
+                    float const ldx = later.x - curX;
+                    float const ldy = later.y - curY;
+                    float const ldz = later.z - curZ;
+                    if (std::sqrt(ldx * ldx + ldy * ldy + ldz * ldz) <= WAYPOINT_ARRIVAL_DIST)
+                    {
+                        rec.waypointIndex = j + 1;
+                        rec.lastProgressAt = nowSec;
+                        jumpedAhead = true;
+                        break;
+                    }
+                }
+                if (jumpedAhead)
+                    continue;
             }
             outX = wp.x;
             outY = wp.y;

@@ -2490,6 +2490,16 @@ public:
             }
             bool const inBearForm = bot->getClass() == CLASS_DRUID &&
                                     (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+            bool const knowsFff =
+                bot->getClass() == CLASS_DRUID && AI_VALUE2(uint32, "spell id", "faerie fire (feral)") != 0;
+            // Druid tank with Faerie Fire (Feral): shift back into Bear/Dire Bear Form before pulling rather than
+            // ever dropping Bear Form to cast Moonfire/Faerie Fire in caster form.
+            if (knowsFff && !inBearForm)
+            {
+                if ((botAI->CanCastSpell("dire bear form", bot) && botAI->CastSpell("dire bear form", bot)) ||
+                    (botAI->CanCastSpell("bear form", bot) && botAI->CastSpell("bear form", bot)))
+                    return true;
+            }
             auto recordOpener = [&](char const* spell) {
                 uint32 attempt = 0;
                 {
@@ -2502,7 +2512,7 @@ public:
                          bot->GetName(), spell, target->GetName(), dist, attempt);
             };
             for (auto const& opener :
-                 CompanionTankPullLogic::TankPullOpeners(bot->getClass(), dist, nearbyHostiles, inBearForm))
+                 CompanionTankPullLogic::TankPullOpeners(bot->getClass(), dist, nearbyHostiles, inBearForm, knowsFff))
             {
                 uint32 const spellId = AI_VALUE2(uint32, "spell id", opener.spellName);
                 if (!spellId)
@@ -2537,7 +2547,7 @@ public:
             }
         }
         if (!bot->IsWithinLOSInMap(target))
-            return ReachCombatTo(target, 5.0f);
+            return ReachCombatTo(target, 18.0f);
         if (rangedAllowed && dist > 25.0f)
             return ReachCombatTo(target, 20.0f);
         return Attack(target);

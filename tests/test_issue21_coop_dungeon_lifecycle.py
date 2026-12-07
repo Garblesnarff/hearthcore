@@ -85,7 +85,7 @@ int main()
         wbCtrl.RecordCreatureKill(777, 36, 643, true, T0 + 20);  // Sneed
         float wx = 0.0f, wy = 0.0f, wz = 0.0f;
         CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -289.0f, -513.0f, 49.7f, T0 + 21, wx, wy, wz));
-        CHECK(wx < -300.0f);  // Foundry Ramp (-305, -593, 48)
+        CHECK(wx > -245.0f && wx < -241.0f);  // Foundry Door (-243, -578.6, 51.1)
         // Simulate full party wipe -> WipeRecovery -> all 5 revive at entrance
         for (uint32_t g : {101u, 102u, 103u, 104u, 105u}) {
             auto m = MakeStockadeMember(g, 999, 777, 101, 101, true, true, false);
@@ -102,9 +102,13 @@ int main()
         CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -192.9f, -448.2f, 54.4f, T0 + 60, wx, wy, wz));
         CHECK(wx > -291.0f && wx < -288.0f);  // Then Sneed (-289.5)
         CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -289.5f, -513.0f, 49.7f, T0 + 70, wx, wy, wz));
-        CHECK(wx < -300.0f);                  // Then Foundry Ramp (-305.0)
-        CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -305.0f, -593.0f, 48.0f, T0 + 80, wx, wy, wz));
+        CHECK(wx > -245.0f && wx < -241.0f);  // Then Foundry Door (-243.0)
+        CHECK(wbCtrl.NextProgressionWaypoint(777, 36, -243.0f, -578.6f, 51.1f, T0 + 80, wx, wy, wz));
         CHECK(wx > -179.0f && wx < -176.0f);  // Then Gilnid (-177.4), clearing walkbackActive!
+        // Killing Gilnid (1763) auto-advances past Foundry Door/Gilnid straight to Defias Gunpowder (-106.4)!
+        CHECK(!wbCtrl.RecordCreatureKill(777, 36, 1763, true, T0 + 90));
+        CHECK(wbCtrl.PeekProgressionWaypoint(777, 36, -177.4f, -574.5f, 19.3f, wx, wy, wz));
+        CHECK(wx > -108.0f && wx < -105.0f);  // Defias Gunpowder (-106.4)
     }
 
     // 2. P0-1 & owner-led isolation: targetMapId==0, oppId==0, groupId==0, owner-grouped, or human-member -> Ignore & NO leaked record!
