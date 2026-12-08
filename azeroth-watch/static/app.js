@@ -1579,7 +1579,8 @@
     board.filter((w) => live(w) && owners.includes(w.requester)).forEach((w) => {
       mine.push(stackItem(`#${w.id} ${w.item} ×${w.qty}`, "coming to you", `${w.requester}: ${w.made}/${w.qty} ready${w.crafter ? " from " + w.crafter : ""}`));
     });
-    const makes = plan.owner_can_make || [];
+    // Drop crafts for Wonky (owner gears priests manually)
+    const makes = (plan.owner_can_make || []).filter((m) => String(m.wearer || "").toLowerCase() !== "wonky");
     const bags = plan.bags || {};
     if (bags.needed) {
       mine.push(`<div class="orders-group">Bags</div>`);
@@ -1592,6 +1593,34 @@
       }
     }
     const toMake = makes.filter((m) => !m.in_bank);
+    // Total materials summary across ALL crafts for the owner
+    if (toMake.length > 0) {
+      const tot = plan.owner_total_materials || null;
+      let farmList = tot ? (tot.farm || []) : [];
+      let buyList = tot ? (tot.buy || []) : [];
+      let allList = tot ? (tot.all_reagents || []) : [];
+      if (!tot) {
+        const sumEntries = (key) => {
+          const acc = {};
+          toMake.forEach((m) => (m[key] || []).forEach((s) => {
+            const match = String(s).match(/^(\d+)\s+(.+)$/);
+            if (match) acc[match[2]] = (acc[match[2]] || 0) + parseInt(match[1], 10);
+          }));
+          return Object.entries(acc).sort((a, b) => b[1] - a[1]).map(([n, c]) => `${c} ${n}`);
+        };
+        farmList = sumEntries("farm");
+        buyList = sumEntries("buy");
+      }
+      const parts = [];
+      if (farmList.length) parts.push("Farm: " + farmList.join(", "));
+      if (buyList.length) parts.push("Buy: " + buyList.join(", "));
+      if (!parts.length) parts.push("All materials in hand or in the guild bank");
+      mine.push(`<div class="orders-group">Total materials (${toMake.length} crafts)</div>`);
+      mine.push(stackItem("Still needed", `${toMake.length} items`, parts.join(" · ")));
+      if (allList.length) {
+        mine.push(stackItem("Total reagents across all crafts", "", allList.join(", ")));
+      }
+    }
     const groups = [["You can make now", toMake.filter((m) => !m.later && !m.learn)],
       ["After training or learning a pattern", toMake.filter((m) => !m.later && m.learn)],
       ["Within a couple of levels", toMake.filter((m) => m.later)],
@@ -1602,13 +1631,14 @@
       list.slice(0, 25).forEach((m) => {
         const need = m.in_bank ? "no need to craft another" : [m.farm.length ? "farm " + m.farm.join(", ") : "", m.buy.length ? "buy " + m.buy.join(", ") : ""]
           .filter(Boolean).join("; ") || "materials in hand or in the guild bank";
+        const enchLine = m.enchant ? `<div class="muted" style="color:var(--green)">Enchant: ${esc(m.enchant)}</div>` : "";
         const doneBtn = !m.in_bank && m.item_entry
           ? `<button class="chip plan-complete-btn" data-crafter="${esc(m.crafter)}" data-wearer="${esc(m.wearer)}" data-item-entry="${m.item_entry}" title="Mark crafted & hide">Complete</button>`
           : "";
         mine.push(`<div class="stack-item"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
           <b>${esc(`${m.item} for ${m.wearer}`)}</b>
           <span style="display:flex;align-items:center;gap:6px"><span class="act-badge">+${m.gain}</span>${doneBtn}</span></div>
-          <div class="muted">${esc(`${m.crafter} · ${m.slot}${m.later ? " · level " + m.level : ""} · ${need}`)}</div></div>`);
+          <div class="muted">${esc(`${m.crafter} · ${m.slot}${m.later ? " · level " + m.level : ""} · ${need}`)}</div>${enchLine}</div>`);
       });
     });
     $("orders-mine-badge").textContent = toMake.length;
