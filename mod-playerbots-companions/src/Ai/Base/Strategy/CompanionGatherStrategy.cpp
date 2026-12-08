@@ -251,7 +251,46 @@ ObjectGuid Scan(PlayerbotAI* botAI)
         return best;
     bool const inDungeon = bot->GetMap() && bot->GetMap()->IsDungeon();
     bool const hasNodeSkill = bot->HasSkill(SKILL_MINING) || bot->HasSkill(SKILL_HERBALISM);
-    if (!hasNodeSkill && !inDungeon)
+    // Only the group tank (or lowest-GUID companion when no tank is present) scans unlocked dungeon treasure chests,
+    // throttled to once per 2s, avoiding redundant GO cell scans across every party member and preventing chest dogpiles.
+    bool allowDungeonChests = false;
+    if (inDungeon && !need)
+    {
+        bool designated = PlayerbotAI::IsTank(bot);
+        if (!designated)
+        {
+            if (Group* grp = bot->GetGroup())
+            {
+                bool hasTank = false;
+                uint32 lowestComp = std::numeric_limits<uint32>::max();
+                for (GroupReference* itr = grp->GetFirstMember(); itr != nullptr; itr = itr->next())
+                {
+                    Player* m = itr->GetSource();
+                    if (!m || !m->IsAlive() || !m->IsInWorld() || m->GetMapId() != bot->GetMapId() ||
+                        !sCompanionBotMgr.IsCompanion(m))
+                        continue;
+                    if (PlayerbotAI::IsTank(m))
+                        hasTank = true;
+                    uint32 const ml = m->GetGUID().GetCounter();
+                    if (ml < lowestComp)
+                        lowestComp = ml;
+                }
+                designated = (!hasTank && lowestComp == low);
+            }
+        }
+        if (designated)
+        {
+            static std::unordered_map<uint32, uint32> sLastChestScanMs;
+            std::lock_guard<std::mutex> lock(gMutex);
+            auto it = sLastChestScanMs.find(low);
+            if (it == sLastChestScanMs.end() || getMSTimeDiff(it->second, now) >= 2000u)
+            {
+                sLastChestScanMs[low] = now;
+                allowDungeonChests = true;
+            }
+        }
+    }
+    if (!hasNodeSkill && !allowDungeonChests)
         return best;
 
     float const range =
@@ -272,7 +311,7 @@ ObjectGuid Scan(PlayerbotAI* botAI)
         if (!info)
             continue;
         uint32 const lockId = info->GetLockId();
-        bool const isDungeonTreasureChest = inDungeon && !need && (lockId == 0 || lockId == 57) &&
+        bool const isDungeonTreasureChest = allowDungeonChests && (lockId == 0 || lockId == 57) &&
                                             info->chest.questId == 0 &&
                                             info->name.find("Chest") != std::string::npos;
         if (!isDungeonTreasureChest && (!hasNodeSkill || !lockId))
