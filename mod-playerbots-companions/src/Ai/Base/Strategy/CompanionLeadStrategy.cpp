@@ -746,7 +746,8 @@ float PathLength(Player* bot, Movement::PointsArray const& points)
 }
 
 // The other pullable unit that a path point passes within PACK_RADIUS of, if any. One substitution, no recursion.
-Unit* PackOnPath(Movement::PointsArray const& points, std::vector<Unit*> const& pullables, Unit* target)
+// Requires same-floor Z proximity (<= 6 yd) and LOS from the tank so mobs on other floors or behind walls are skipped.
+Unit* PackOnPath(Player* bot, Movement::PointsArray const& points, std::vector<Unit*> const& pullables, Unit* target)
 {
     for (auto const& point : points)
     {
@@ -756,11 +757,23 @@ Unit* PackOnPath(Movement::PointsArray const& points, std::vector<Unit*> const& 
                 continue;
             float dx = other->GetPositionX() - point.x;
             float dy = other->GetPositionY() - point.y;
-            if (std::sqrt(dx * dx + dy * dy) < PACK_RADIUS)
+            float dz = std::fabs(other->GetPositionZ() - point.z);
+            if (dz <= 6.0f && std::sqrt(dx * dx + dy * dy) < PACK_RADIUS &&
+                (!bot || bot->IsWithinLOSInMap(other)))
                 return other;
         }
     }
     return nullptr;
+}
+
+// Owner rule: Prot Warriors keep their master pull behaviour unchanged unless explicitly opted in.
+bool TankPullEnhanced(Player* bot)
+{
+    if (!bot)
+        return false;
+    if (bot->getClass() != CLASS_WARRIOR)
+        return true;
+    return sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.TankPull.WarriorEnhanced", false, false);
 }
 
 // In an owner-led run the tank does not open on a boss or a far higher mob without a mark.
@@ -825,7 +838,7 @@ Unit* FindFarPull(PlayerbotAI* botAI)
             continue;
         ++reachableChecked;
         Unit* target = candidate;
-        if (Unit* pack = PackOnPath(points, pullables, candidate))
+        if (Unit* pack = PackOnPath(bot, points, pullables, candidate))
             target = pack;   // never walk through a pack: the nearer pack is pulled first
         if (SkipUnmarked(bot, target))
             continue;
@@ -1261,8 +1274,9 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 chosen = skull;
 
         // 2. Nearest pullable unit in line of sight within PullRange, in front of the tank.
-        // Uses FarPullSortScore (same-floor Z penalty) + PackOnPath so tanks pull top-of-ramp packs
-        // instead of diving past them toward a lower-floor mob with shorter 3D Euclidean distance.
+        // Non-warrior tanks (and opted-in warriors) use FarPullSortScore (same-floor Z penalty) + cached PackOnPath
+        // so tanks pull top-of-ramp packs instead of diving past them toward a lower-floor mob.
+        bool const enhanced = TankPullEnhanced(bot);
         Unit* normalBest = nullptr;
         float normalBestDist = sPlayerbotAIConfig.companionLeadPullRange;
         float normalBestScore = std::numeric_limits<float>::max();
@@ -1283,7 +1297,8 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                     !bot->IsWithinLOSInMap(unit) || SkipUnmarked(bot, unit))
                     continue;
                 float const score =
-                    CompanionPullReadinessLogic::FarPullSortScore(dist, std::fabs(unit->GetPositionZ() - botZ));
+                    enhanced ? CompanionPullReadinessLogic::FarPullSortScore(dist, std::fabs(unit->GetPositionZ() - botZ))
+                             : dist;
                 if (score < normalBestScore)
                 {
                     normalBest = unit;
@@ -1291,21 +1306,45 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                     normalBestScore = score;
                 }
             }
-            // Never walk past a closer pack to pull a deeper mob (same safety invariant as FindFarPull).
-            if (normalBest && normalBestDist > PACK_RADIUS)
+            // Never walk past a closer pack to pull a deeper mob (cached 1.5 s per tank/target to avoid per-tick pathing).
+            if (enhanced && normalBest && normalBestDist > PACK_RADIUS)
             {
-                PathGenerator path(bot);
-                path.CalculatePath(normalBest->GetPositionX(), normalBest->GetPositionY(), normalBest->GetPositionZ());
-                if (!(path.GetPathType() & PATHFIND_NOPATH))
+                struct NormalPathCache { ObjectGuid target; ObjectGuid pack; uint32 atMs = 0; };
+                static std::unordered_map<uint32, NormalPathCache> normalPathCache;
+                uint32 const low = bot->GetGUID().GetCounter();
+                uint32 const nowMs = getMSTime();
+                ObjectGuid cachedPack;
+                bool hit = false;
                 {
-                    if (Unit* pack = PackOnPath(path.GetPath(), normalPullables, normalBest))
+                    std::lock_guard<std::mutex> lock(gStateMutex);
+                    auto it = normalPathCache.find(low);
+                    if (it != normalPathCache.end() && it->second.target == normalBest->GetGUID() &&
+                        GetMSTimeDiff(it->second.atMs, nowMs) < 1500u)
                     {
-                        if (!SkipUnmarked(bot, pack))
-                        {
-                            normalBest = pack;
-                            normalBestDist = bot->GetDistance(pack);
-                        }
+                        cachedPack = it->second.pack;
+                        hit = true;
                     }
+                }
+                Unit* pack = nullptr;
+                if (hit)
+                {
+                    if (!cachedPack.IsEmpty())
+                        pack = botAI->GetUnit(cachedPack);
+                }
+                else
+                {
+                    PathGenerator path(bot);
+                    path.CalculatePath(normalBest->GetPositionX(), normalBest->GetPositionY(), normalBest->GetPositionZ());
+                    if (!(path.GetPathType() & PATHFIND_NOPATH))
+                        pack = PackOnPath(bot, path.GetPath(), normalPullables, normalBest);
+                    std::lock_guard<std::mutex> lock(gStateMutex);
+                    normalPathCache[low] = {normalBest->GetGUID(), pack ? pack->GetGUID() : ObjectGuid::Empty, nowMs};
+                }
+                if (pack && std::find(normalPullables.begin(), normalPullables.end(), pack) != normalPullables.end() &&
+                    !SkipUnmarked(bot, pack))
+                {
+                    normalBest = pack;
+                    normalBestDist = bot->GetDistance(pack);
                 }
             }
         }
@@ -2396,7 +2435,8 @@ public:
         uint32 const tankLow = bot->GetGUID().GetCounter();
         uint32 const nowMs = getMSTime();
 
-        if (!bot->IsInCombat())
+        bool const enhanced = TankPullEnhanced(bot);
+        if (enhanced && !bot->IsInCombat())
         {
             bool const inBearForm = bot->getClass() == CLASS_DRUID &&
                                     (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
@@ -2488,13 +2528,13 @@ public:
                 return true;
         }
 
-        if (rangedAllowed && dist > CompanionTankPullLogic::MAX_RANGED_PULL_DIST &&
+        if (enhanced && rangedAllowed && dist > CompanionTankPullLogic::MAX_RANGED_PULL_DIST &&
             CompanionTankPullLogic::ShouldApproachToRangedPull(bot->getClass(), dist))
             return ReachCombatTo(target, 24.0f);   // step into ranged pull range (30 yd) without body-pulling room
 
         // General all-class tank pull opener (Druid FFF/Moonfire/FF, Paladin AS/HoR/Exorcism, DK IT/DG/DC,
-        // Warrior Throw/Shoot when crowded else Charge) so tanks pull packs cleanly instead of walking into rooms.
-        if (rangedAllowed && !bot->IsInCombat() && bot->IsWithinLOSInMap(target))
+        // Warrior Throw/Shoot when crowded else Charge if WarriorEnhanced is enabled).
+        if (enhanced && rangedAllowed && !bot->IsInCombat() && bot->IsWithinLOSInMap(target))
         {
             uint32 nearbyHostiles = 0;
             GuidVector possible = botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get();
@@ -2555,7 +2595,7 @@ public:
         }
         if (!bot->IsWithinLOSInMap(target))
             return ReachCombatTo(target, 18.0f);
-        if (rangedAllowed && dist > 25.0f)
+        if (dist > 25.0f)
             return ReachCombatTo(target, 20.0f);
         return Attack(target);
     }
