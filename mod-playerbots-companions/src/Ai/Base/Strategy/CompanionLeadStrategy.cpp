@@ -1319,7 +1319,7 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                     std::lock_guard<std::mutex> lock(gStateMutex);
                     auto it = normalPathCache.find(low);
                     if (it != normalPathCache.end() && it->second.target == normalBest->GetGUID() &&
-                        GetMSTimeDiff(it->second.atMs, nowMs) < 1500u)
+                        getMSTimeDiff(it->second.atMs, nowMs) < 1500u)
                     {
                         cachedPack = it->second.pack;
                         hit = true;
