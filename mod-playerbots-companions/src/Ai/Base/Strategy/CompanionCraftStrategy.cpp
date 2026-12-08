@@ -1054,22 +1054,29 @@ private:
 
             if (!bot->IsInCombat())
             {
-                // 1. Skin any nearby skinnable corpse first!
-                std::list<Creature*> corpses;
-                Acore::AnyUnitInObjectRangeCheck ccheck(bot, 70.0f);
-                Acore::CreatureListSearcher<Acore::AnyUnitInObjectRangeCheck> csearcher(bot, corpses, ccheck);
-                Cell::VisitObjects(bot, csearcher, 70.0f);
+                // 1. Loot and skin any nearby dead skinnable beast first (beasts must be looted before UNIT_FLAG_SKINNABLE appears).
+                std::list<Creature*> nearby;
+                Acore::AnyUnitInObjectRangeCheck ccheck(bot, 120.0f);
+                Acore::CreatureListSearcher<Acore::AnyUnitInObjectRangeCheck> csearcher(bot, nearby, ccheck);
+                Cell::VisitObjects(bot, csearcher, 120.0f);
                 Creature* skinTarget = nullptr;
                 float skinDist = 999.0f;
-                for (Creature* cr : corpses)
+                for (Creature* cr : nearby)
                 {
-                    if (!cr || cr->IsAlive() || !cr->HasUnitFlag(UNIT_FLAG_SKINNABLE))
+                    if (!cr || cr->IsAlive())
+                        continue;
+                    bool const skinnable = cr->HasUnitFlag(UNIT_FLAG_SKINNABLE);
+                    CreatureTemplate const* cinfo = cr->GetCreatureTemplate();
+                    bool const lootableBeast = cr->HasDynamicFlag(UNIT_DYNFLAG_LOOTABLE) &&
+                                               cr->GetCreatureType() == CREATURE_TYPE_BEAST && cinfo &&
+                                               cinfo->SkinLootId;
+                    if (!skinnable && !lootableBeast)
                         continue;
                     LootObject loot(bot, cr->GetGUID());
                     if (loot.IsEmpty() || !loot.IsLootPossible(bot))
                         continue;
                     float const d = bot->GetDistance(cr);
-                    if (d < skinDist)
+                    if (d < 70.0f && d < skinDist)
                     {
                         skinDist = d;
                         skinTarget = cr;
@@ -1098,14 +1105,19 @@ private:
                 }
 
                 // 2. If inside the beast hunting ground (<= 220 yd), pull nearest level-appropriate skinnable beast!
+                // Exact WotLK Skinning level requirement: Lv<=10 -> req 1, Lv 11..20 -> (L-10)*10, Lv>20 -> L*5.
                 float const spotDist = bot->GetDistance(run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
                 if (spotDist <= 220.0f)
                 {
                     uint32 const curSkin = bot->GetPureSkillValue(SKILL_SKINNING);
-                    uint32 const maxMobLvl = std::max<uint32>(10, curSkin / 5 + 4);
-                    Creature* prey = nullptr;
-                    float preyDist = 999.0f;
-                    for (Creature* cr : corpses)
+                    uint32 const maxMobLvl = curSkin < 100u ? (10u + curSkin / 10u) : (curSkin / 5u);
+                    uint32 const prefMinLvl = curSkin >= 125u ? (maxMobLvl > 12u ? maxMobLvl - 12u : 1u)
+                                                              : (curSkin >= 75u ? 10u : 1u);
+                    Creature* prefPrey = nullptr;
+                    float prefDist = 999.0f;
+                    Creature* anyPrey = nullptr;
+                    float anyDist = 999.0f;
+                    for (Creature* cr : nearby)
                     {
                         if (!cr || !cr->IsAlive() || cr->IsCritter() || cr->IsPet() || cr->IsTotem() ||
                             !bot->IsValidAttackTarget(cr) || bot->IsFriendlyTo(cr))
@@ -1118,12 +1130,19 @@ private:
                         if (!cinfo || !cinfo->SkinLootId)
                             continue;
                         float const d = bot->GetDistance(cr);
-                        if (d < preyDist)
+                        if (cr->GetLevel() >= prefMinLvl && d < prefDist)
                         {
-                            preyDist = d;
-                            prey = cr;
+                            prefDist = d;
+                            prefPrey = cr;
+                        }
+                        if (d < anyDist)
+                        {
+                            anyDist = d;
+                            anyPrey = cr;
                         }
                     }
+                    Creature* prey = prefPrey ? prefPrey : anyPrey;
+                    float const preyDist = prefPrey ? prefDist : anyDist;
                     if (prey)
                     {
                         CompanionLease::KeepAlive(low);
@@ -1134,6 +1153,14 @@ private:
                             botAI->DoSpecificAction("attack", Event(), true);
                         return true;
                     }
+                    // No beast within 120 yd: sweep cardinal offsets around the hunting spot instead of stalling.
+                    static float const kOffsets[4][2] = {{75.0f, 0.0f}, {0.0f, 75.0f}, {-75.0f, 0.0f}, {0.0f, -75.0f}};
+                    uint32 const idx = static_cast<uint32>((now / 25) % 4);
+                    float const px = run.gatherSpot.x + kOffsets[idx][0];
+                    float const py = run.gatherSpot.y + kOffsets[idx][1];
+                    CompanionLease::KeepAlive(low);
+                    MoveTo(run.gatherSpot.mapId, px, py, run.gatherSpot.z);
+                    return true;
                 }
             }
 

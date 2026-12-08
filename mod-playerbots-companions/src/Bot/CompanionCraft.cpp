@@ -2621,9 +2621,6 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
             needs.push_back(gn);
         }
     }
-    if (needs.empty())
-        return offer;
-
     uint32 const guildId = bot->GetGuildId();
     uint32 const cfgBatch = std::max<uint32>(20, sPlayerbotAIConfig.companionGatherFarmBatchSize);
     uint32 const bagScaled = FreeSlots(bot) * 8;
@@ -2751,7 +2748,7 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
     // Skinning catch-up / leather farming: when a Skinner's skill lags behind their level (or Light/Medium/Heavy
     // Leather is requested for Leatherworking), hunt level-appropriate beasts on the current continent instead of
     // fighting high-level mobs whose hides require higher Skinning.
-    if (bot->HasSkill(SKILL_SKINNING) && bot->GetTeamId() == TEAM_ALLIANCE)
+    if (bot->HasSkill(SKILL_SKINNING))
     {
         uint32 const curSkin = bot->GetPureSkillValue(SKILL_SKINNING);
         uint32 const maxSkin = bot->GetPureMaxSkillValue(SKILL_SKINNING);
@@ -2767,18 +2764,35 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
             {
                 struct HuntSpot { uint32 mapId; float x, y, z; };
                 std::vector<HuntSpot> spots;
+                bool const isAlliance = (bot->GetTeamId() == TEAM_ALLIANCE);
                 if (bot->GetMapId() == 0)
                 {
                     if (curSkin < 75)
                     {
-                        spots.push_back({0, -9460.0f, -670.0f, 56.0f});    // Elwynn Forest (Lv 5-9 wolves/bears/boars)
-                        spots.push_back({0, -5620.0f, -490.0f, 396.0f});   // Dun Morogh (Lv 6-10 wolves/boars/bears)
+                        if (isAlliance)
+                        {
+                            spots.push_back({0, -9460.0f, -670.0f, 56.0f});    // Elwynn Forest (Lv 5-9 wolves/bears/boars)
+                            spots.push_back({0, -5620.0f, -490.0f, 396.0f});   // Dun Morogh (Lv 6-10 wolves/boars/bears)
+                        }
+                        else
+                        {
+                            spots.push_back({0, 2100.0f, 1200.0f, 35.0f});     // Tirisfal Glades (Lv 5-9 bats/wolves/spiders)
+                            spots.push_back({0, 650.0f, 1100.0f, 65.0f});      // Silverpine Forest (Lv 10-13 bears/worgs)
+                        }
                     }
                     else if (curSkin < 125)
                     {
-                        spots.push_back({0, -5230.0f, -2950.0f, 323.0f});  // Loch Modan (Lv 12-16 bears/boars/crocs)
-                        spots.push_back({0, -10420.0f, 1080.0f, 35.0f});   // Westfall (Lv 12-17 boars/vultures)
-                        spots.push_back({0, -3540.0f, -2580.0f, 12.0f});   // Wetlands (Lv 21-26 crocs/raptors, Medium Leather)
+                        if (isAlliance)
+                        {
+                            spots.push_back({0, -5230.0f, -2950.0f, 323.0f});  // Loch Modan (Lv 12-16 bears/boars/crocs)
+                            spots.push_back({0, -10420.0f, 1080.0f, 35.0f});   // Westfall (Lv 12-17 boars/vultures)
+                            spots.push_back({0, -3540.0f, -2580.0f, 12.0f});   // Wetlands (Lv 21-26 crocs/raptors, Medium Leather)
+                        }
+                        else
+                        {
+                            spots.push_back({0, 650.0f, 1100.0f, 65.0f});      // Silverpine Forest (Lv 12-18 bears/worgs)
+                            spots.push_back({0, -350.0f, -500.0f, 55.0f});     // Hillsbrad Foothills (Lv 20-25 bears/lions, Medium Leather)
+                        }
                     }
                     else
                     {
@@ -2790,14 +2804,36 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
                 {
                     if (curSkin < 75)
                     {
-                        spots.push_back({1, -1080.0f, -3080.0f, 92.0f});   // The Barrens (Lv 12-16 plainstriders/lions/zhevras, mainland Kalimdor)
-                        spots.push_back({1, 6160.0f, 380.0f, 20.0f});      // Darkshore (Lv 12-16 bears/crawlers, mainland Kalimdor)
-                        spots.push_back({1, 9860.0f, 1020.0f, 1308.0f});   // Teldrassil (Lv 5-9 sabers/spiders/owls)
+                        if (isAlliance)
+                        {
+                            if (bot->GetZoneId() == 141)
+                                spots.push_back({1, 9860.0f, 1020.0f, 1308.0f});   // Teldrassil (Lv 5-9 sabers/spiders/owls)
+                            spots.push_back({1, 6550.0f, 520.0f, 8.0f});           // Northern Darkshore (Lv 10-12 moonstalkers/bears, skinnable from skill 1-20)
+                            if (curSkin >= 20)
+                                spots.push_back({1, 6160.0f, 380.0f, 20.0f});      // Darkshore (Lv 12-15 bears/crawlers, mainland Kalimdor)
+                            if (curSkin >= 30)
+                                spots.push_back({1, -1080.0f, -3080.0f, 92.0f});   // The Barrens (Lv 12-16 plainstriders/lions/zhevras)
+                        }
+                        else
+                        {
+                            spots.push_back({1, 350.0f, -4700.0f, 15.0f});         // Durotar (Lv 5-9 boars/scorpids)
+                            spots.push_back({1, -2300.0f, -400.0f, -8.0f});        // Mulgore (Lv 5-10 wolves/plainstriders)
+                            if (curSkin >= 20)
+                                spots.push_back({1, -1080.0f, -3080.0f, 92.0f});   // The Barrens (Lv 12-16 plainstriders/lions/zhevras)
+                        }
                     }
                     else if (curSkin < 125)
                     {
-                        spots.push_back({1, 6160.0f, 380.0f, 20.0f});      // Darkshore (Lv 12-18 bears/crawlers/moonstalkers)
-                        spots.push_back({1, 2750.0f, -1500.0f, 95.0f});    // Ashenvale (Lv 19-24 bears/wolves, Medium Leather)
+                        if (isAlliance)
+                        {
+                            spots.push_back({1, 6160.0f, 380.0f, 20.0f});      // Darkshore (Lv 12-18 bears/crawlers/moonstalkers)
+                            spots.push_back({1, 2750.0f, -1500.0f, 95.0f});    // Ashenvale (Lv 19-24 bears/wolves, Medium Leather)
+                        }
+                        else
+                        {
+                            spots.push_back({1, -1080.0f, -3080.0f, 92.0f});   // The Barrens (Lv 14-20 lions/raptors/hyenas)
+                            spots.push_back({1, 2750.0f, -1500.0f, 95.0f});    // Ashenvale (Lv 19-24 bears/wolves, Medium Leather)
+                        }
                     }
                     else
                     {
@@ -2849,6 +2885,85 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
                 }
             }
         }
+        }
+    }
+
+    // Mining & Herbalism catch-up: when a gatherer's skill lags behind their level and no recipe/guild request
+    // matched above, proactively farm the highest-reqSkill harvestable ore/herb on the current continent so
+    // low-level gatherers never get stuck far behind their character level.
+    for (uint32 const catchupSkill : {static_cast<uint32>(SKILL_MINING), static_cast<uint32>(SKILL_HERBALISM)})
+    {
+        if (!bot->HasSkill(catchupSkill))
+            continue;
+        uint32 const curSkill = bot->GetPureSkillValue(catchupSkill);
+        uint32 const maxSkill = bot->GetPureMaxSkillValue(catchupSkill);
+        if (curSkill >= maxSkill || curSkill >= std::min<uint32>(205u, bot->GetLevel() * 5u))
+            continue;
+
+        struct CandidateItem { uint32 itemEntry; uint32 maxReq; };
+        std::vector<CandidateItem> candidates;
+        std::vector<uint32> allSkillNodes;
+        {
+            std::lock_guard<std::mutex> lock(gLootMutex);
+            std::set<uint32> seenNodes;
+            for (auto const& kv : gGatherNodesByItem)
+            {
+                uint32 bestReq = 0;
+                bool matched = false;
+                for (GatherNodeInfo const& info : kv.second)
+                {
+                    if (info.skillId != catchupSkill || curSkill < info.reqSkill)
+                        continue;
+                    matched = true;
+                    if (info.reqSkill > bestReq)
+                        bestReq = info.reqSkill;
+                    if (seenNodes.insert(info.goEntry).second)
+                        allSkillNodes.push_back(info.goEntry);
+                }
+                if (matched)
+                    candidates.push_back({kv.first, bestReq});
+            }
+        }
+        if (candidates.empty() || allSkillNodes.empty())
+            continue;
+
+        // Prefer highest reqSkill <= curSkill so the bot farms nodes that actually grant skill-ups.
+        std::sort(candidates.begin(), candidates.end(),
+                  [](CandidateItem const& a, CandidateItem const& b) { return a.maxReq > b.maxReq; });
+
+        for (CandidateItem const& cand : candidates)
+        {
+            if (bot->GetItemCount(cand.itemEntry, false) >= targetCount)
+                continue;
+            std::string const leaseKey = "gather:" + std::to_string(cand.itemEntry);
+            if (!CompanionLease::MayTry(low, leaseKey))
+                continue;
+            Place const spot = NextGatherSpot(bot, cand.itemEntry, catchupSkill, {});
+            if (!spot.valid)
+                continue;
+
+            uint32 const gap = std::max<uint32>(20, SkillGap(bot, catchupSkill));
+            Run run;
+            run.valid = true;
+            run.duty = "gather";
+            run.step = STEP_STATION;
+            run.gatherSkill = catchupSkill;
+            run.gatherItem = cand.itemEntry;
+            run.gatherTargetCount = targetCount;
+            run.gatherStartCount = bot->GetItemCount(cand.itemEntry, false);
+            run.gatherSpot = spot;
+            run.gatherNodeEntries = std::move(allSkillNodes);
+            SaveRun(low, run);
+
+            offer.valid = true;
+            offer.need = std::min(72.0f, 45.0f + static_cast<float>(gap) * 0.7f);
+            offer.first = spot;
+            offer.here = bot->GetDistance(spot.x, spot.y, spot.z) <= 60.0f;
+            offer.key = leaseKey;
+            offer.travelFactor = 0.20f;
+            offer.summary = "catch-up gather item " + std::to_string(cand.itemEntry) +
+                            " (skill " + std::to_string(curSkill) + "/" + std::to_string(maxSkill) + ")";
+            return offer;
         }
     }
     return offer;
