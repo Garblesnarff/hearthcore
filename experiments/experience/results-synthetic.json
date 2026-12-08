@@ -1081,6 +1081,68 @@
    }
   }
  },
+ "G1_gap_scheduling": {
+  "bounded_gap": {
+   "maps_with_route_mean": 2.7,
+   "per_rep": [
+    2,
+    1,
+    3,
+    3,
+    2,
+    3,
+    4,
+    3,
+    2,
+    4
+   ]
+  },
+  "bounded_minus_uniform": {
+   "hi95": 1.5,
+   "lo95": -0.2,
+   "mean": 0.6,
+   "n": 10
+  },
+  "budget_runs": 48,
+  "greedy_gap": {
+   "maps_with_route_mean": 6.9,
+   "per_rep": [
+    7,
+    7,
+    7,
+    7,
+    7,
+    7,
+    6,
+    7,
+    7,
+    7
+   ]
+  },
+  "greedy_minus_uniform": {
+   "hi95": 5.5,
+   "lo95": 4.1,
+   "mean": 4.8,
+   "n": 10
+  },
+  "maps": 12,
+  "reps": 10,
+  "uniform": {
+   "maps_with_route_mean": 2.1,
+   "per_rep": [
+    2,
+    0,
+    3,
+    2,
+    3,
+    3,
+    0,
+    4,
+    1,
+    3
+   ]
+  }
+ },
  "N1_shuffled_evidence": {
   "arms": {
    "naive": {
@@ -1310,8 +1372,8 @@
   "promoted": 361
  },
  "manifest": {
-  "code_sha256": "7fdba87797f47a2bdd3b967b6cc5a26f764446ff113aa3e6110f2025295f878a",
-  "git_head": "e470597ce851a329e7d73de35bf28f3864b82ef2",
+  "code_sha256": "96f40a2f75f56917699d31f5be3712c14602fd4f3a2772de7130c0212177b026",
+  "git_head": "19e93966148df2c700b25b71364aeb8c74c316d9",
   "label": "SYNTHETIC - not native gameplay evidence",
   "python": "3.13.18"
  }

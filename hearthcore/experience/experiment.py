@@ -311,6 +311,7 @@ def run_all(quick: bool = False) -> dict[str, Any]:
                           TRAIN_MAPS, TEST_COMPS, seeds)}
     res["A2_stale_after_change"] = stale_check(led, now)
     res.update(review_findings(led, now, seeds, quick))
+    res["G1_gap_scheduling"] = gap_scheduling(48, 4 if quick else 10)
     res["A3_one_lucky_run"] = lucky_run_check()
     return res
 
@@ -377,6 +378,51 @@ def review_findings(led: Ledger, now: float, seeds: range, quick: bool) -> dict[
             "promoted": lp.stats().get(PROMOTED, 0)}
     out["F2_party_diversity_cost"] = eff
     return out
+
+
+def gap_scheduling(budget: int = 48, reps: int = 10, n_parties: int = 8) -> dict[str, Any]:
+    """G1: does choosing among eligible dungeons by knowledge gap help the guild learn faster?
+
+    Arms: uniform random choice; random choice weighted by the bounded gap multiplier (<= 1.10, what
+    PERSISTENT_MEMORY section 8 allows); greedy choice of the largest gap (an unbounded reference, not a
+    proposal). Party choice: the bounded and greedy arms prefer a party not yet seen on that map.
+    """
+    from . import gaps
+    maps = TRAIN_MAPS + HELD_MAPS
+    out: dict[str, list[int]] = {"uniform": [], "bounded_gap": [], "greedy_gap": []}
+    for rep in range(reps):
+        for arm in out:
+            rng = random.Random(f"g1:{rep}")
+            led = Ledger()
+            seen: dict[int, set[str]] = {}
+            clock = 0.0
+            for k in range(budget):
+                clock += HOUR
+                if arm == "uniform":
+                    m = rng.choice(maps)
+                    party = f"p{rng.randrange(n_parties)}"
+                else:
+                    sug = {x["map"]: x for x in gaps.suggest(led, maps, clock, seen)}
+                    w = [sug[m]["multiplier"] if m in sug else 1.0 for m in maps]
+                    m = maps[max(range(len(maps)), key=lambda i: (w[i], -i))] if arm == "greedy_gap" \
+                        else rng.choices(maps, w)[0]
+                    fresh = [f"p{j}" for j in range(n_parties) if f"p{j}|r1" not in seen.get(m, set())]
+                    party = rng.choice(fresh) if fresh else f"p{rng.randrange(n_parties)}"
+                d = sim.generate(m, 1)
+                comp = TRAIN_COMPS[k % 2]
+                tr = run_case(d, comp, sim.Policy("experienced", ledger=led, now=clock), 77000 + rep * 997 + k,
+                              f"g1-{arm}-{rep}-{k}")
+                tr.update(party=party, revision="r1")
+                sim.learn(led, tr, clock)
+                seen.setdefault(m, set()).add(f"{party}|r1")
+            out[arm].append(sum(1 for m in maps if sim.Run(sim.generate(m, 1), sim.default_comps()["std"],
+                                                           sim.Policy("x", ledger=led, now=clock), 0, "probe").view))
+    res: dict[str, Any] = {"budget_runs": budget, "maps": len(maps), "reps": reps}
+    for arm, v in out.items():
+        res[arm] = {"maps_with_route_mean": round(mean(v), 2), "per_rep": v}
+    res["bounded_minus_uniform"] = paired_ci([float(a - b) for a, b in zip(out["bounded_gap"], out["uniform"])])
+    res["greedy_minus_uniform"] = paired_ci([float(a - b) for a, b in zip(out["greedy_gap"], out["uniform"])])
+    return res
 
 
 def _count_fake(led: Ledger) -> int:

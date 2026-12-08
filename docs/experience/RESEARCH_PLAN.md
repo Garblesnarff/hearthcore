@@ -23,10 +23,11 @@
    - failure classification with bounded recovery;
    - a priors file exporter;
    - a pure, default-off C++ header that reads the file and fails closed.
-4. Synthetic experiments (n = 120 paired cases per arm, common random numbers) show three results:
-   - **Cross-party, same dungeon:** experience-informed parties finish 189 s faster than naive parties (95% CI −229 to −150 s). Unreachable-path attempts drop from 0.32 to 0.05 per run.
-   - **Cross-dungeon:** on held-out dungeons, only general tactical knowledge transfers. It raises completion by 41 points over naive, but is **worse than a fixed "always careful pull" heuristic** (+43 points, and faster). This is a negative result for the learned tactical rule.
-   - **Generalization vs memorization:** a memorizer that replays a past route drops to 27% completion on held-out dungeons (naive: 53%). The learner does not drop.
+4. Synthetic experiments (n = 120 paired cases per arm) show these results. All numbers are after the review fixes in §13.
+   - **Cross-party, same dungeon:** experience-informed parties finish 193 s faster than naive (95% CI −235 to −151 s). Unreachable attempts drop from 0.32 to 0.01 per run.
+   - **Cross-dungeon:** on held-out dungeons, only general tactical knowledge transfers (+41 points completion). A fixed "always careful" heuristic does better (+43 points), at +89 s. This negative result stands.
+   - **Generalization vs memorization:** a route-replaying memorizer drops to 37% completion on held-out dungeons (naive: 53%). The learner does not drop.
+   - **Tactics (§14, pre-registered):** two cheap learners match a strong fixed heuristic but do not beat it. The only superiority result does not transfer to an independent scenario generator.
 5. **Synthetic results are not gameplay evidence.** The simulator encodes my assumptions. The first native result must come from recorded Deadmines/RFC evidence (roadmap R2). Two small telemetry additions are needed first (section 6).
 
 ## 0. Evidence labels
@@ -172,7 +173,7 @@ Site knowledge is *meant* to be dungeon-specific: the same coordinates mean noth
   - A hand-authored route always wins.
   - A learned route is used only when all of these hold: the feature is enabled (default **off**), the map has no hand-authored route, the priors are unexpired, every waypoint has confidence of at least 0.65, there are at least 2 waypoints, and at least 6 sources support them.
   - Otherwise there is no route, which is today's behaviour.
-- **`IsBlockedLeg`.** An exact cell-pair lookup, in either direction, over at most 256 edges for one map.
+- **`IsBlockedLeg`.** An exact, **directed** cell-pair lookup (schema 2, finding F3), over at most 256 edges for one map.
   - An early draft exported the *endpoints* of blocked edges as blocked cells. That would have blocked real rooms. It was corrected before any test ran.
 - **`AttemptGuard`.**
   - After 2 contradictions in one attempt, the attempt stops using priors. A contradiction is an unreachable leg, a landmark not found, or 8 prior-guided moves without progress.
@@ -239,37 +240,37 @@ The output manifest records the code sha256 and the git head.
 - **A2 stale:** the dungeon layout changes under the same map id, with learning left on.
 - **A3:** one lucky run.
 
-### 5.2 Results (SYNTHETIC, n = 120 paired, 95% bootstrap CI of paired difference vs naive)
+### 5.2 Results (SYNTHETIC, n = 120 paired, 95% bootstrap CI of paired difference vs naive; rerun after §13 fixes)
 
 | Test | Arm | Completion | Δ completion | Time (s) | Δ time (s) | Unreachable / run |
 |---|---|---:|---|---:|---|---:|
 | E1 seen maps, unseen comps | naive | 0.59 | — | 928 | — | 0.32 |
 | | always_careful | 0.99 | +0.40 [0.31, 0.49] | 961 | +33 [−4, +69] | 0.33 |
-| | site_only | 0.56 | −0.03 [−0.08, +0.02] | 816 | **−112 [−148, −77]** | 0.11 |
+| | site_only | 0.58 | −0.01 [−0.08, +0.06] | 836 | **−92 [−132, −56]** | 0.03 |
 | | general_only | 0.98 | +0.38 [0.30, 0.48] | 892 | −36 [−74, +2] | 0.33 |
-| | **experienced** | 0.98 | +0.38 [0.29, 0.48] | **739** | **−189 [−229, −150]** | **0.05** |
+| | **experienced** | 0.98 | +0.38 [0.29, 0.48] | **735** | **−193 [−235, −151]** | **0.01** |
 | E2 held-out maps | naive | 0.53 | — | 886 | — | 0.17 |
 | | **always_careful** | **0.96** | **+0.43 [0.34, 0.52]** | 975 | +89 [+49, +128] | 0.17 |
 | | experienced (= general_only) | 0.93 | +0.41 [0.32, 0.49] | 886 | +1 [−37, +36] | 0.17 |
-| N1 shuffled | shuffled | 0.64 | +0.05 [0.02, 0.09] | 1021 | **+93 [+66, +122]** | 0.33 |
-| N2 memorizer | seen / held-out | 0.61 / **0.27** | | 826 / 817 | | |
+| N1 shuffled | shuffled | 0.64 | +0.05 [0.02, 0.09] | 1026 | **+98 [+71, +127]** | 0.33 |
+| N2 memorizer | seen / held-out | 0.58 / **0.37** | | 836 / 824 | | |
 
 **Adversarial and stale cases:**
 - **A1 (one poisoning source):** 0 fake landmarks promoted. Completion is identical to the clean ledger.
 - **A1b (three colluding sources):** 0 fake landmarks promoted. The fake "all safe" statistics dilute the real ones: completion 0.93 vs 0.98 clean, still above naive at 0.59. This sets the bound on what a minority of colluding sources can do.
-- **A1c (six colluding sources):** 36 fake landmarks promoted. The party loses all of its learned gain and falls exactly to naive (completion 0.59, 928 s), but not below. In the simulator this happens because the fake first landmark has no known path, so priors silently stop applying. Natively, a waypoint would be walked to directly, so the bound would have to come from `AttemptGuard`. That is untested natively (X4).
-- **A2 (stale):** on the first attempt after the change, the old landmarks lose confidence and the guard stops priors after 2 failures. That attempt still completes, at 930 s vs 1105 s naive, helped by tactical knowledge. The new layout is promoted after 6 attempts, and the old places are quarantined by attempt 8. No attempt in the series completed worse than naive.
-- **A3 (one lucky run):** 91 candidate records, 0 promoted, no route. This is a check of the policy constant (`min_sources`), not an empirical control.
+- **A1c (six colluding sources):** 36 fake landmarks promoted. With the runtime-view consumer (F5) the fake waypoints are now walked to, `AttemptGuard` trips after 1.8 failures on average, and the party falls slightly **below** naive: completion 0.575 vs 0.59, −0.02 [−0.04, 0.00], +31 s. The circuit breaker bounds the harm; it does not remove it. This replaces the earlier "exactly naive" result, which came from the simulator silently ignoring priors.
+- **A2 (stale):** on the first attempt after the change, the old landmarks lose confidence and the guard stops priors after 2 failures. That attempt still completes, at 960 s vs 1105 s naive, helped by tactical knowledge. The new layout is usable from attempt 6, and 2 old places are quarantined at attempt 8. No attempt in the series completed worse than naive.
+- **A3 (one lucky run):** 112 candidate records, 0 promoted, no route. This is a check of the policy constant (`min_sources`), not an empirical control.
 - **Learning curve (training):** unreachable attempts stay at 0.33 per run for parties 1–6, then drop to 0 from party 7, when the blocked-edge evidence crosses the 6-source promotion bar.
 
 ### 5.3 What these results mean, and what they do not
 
-- **The pipeline transfers site knowledge across parties and compositions as designed.** The gain is time and stalls, not completion: `site_only` has a completion CI of [−0.08, +0.02], so non-inferiority is not shown at a 0.05 margin. In the simulator, completion is set by fight risk, not navigation.
+- **The pipeline transfers site knowledge across parties and compositions as designed.** The gain is time and stalls, not completion: `site_only` has a completion CI of [−0.08, +0.06], so non-inferiority is not shown at a 0.05 margin. In the simulator, completion is set by fight risk, not navigation.
 - **The learned tactical rule is beaten by a fixed heuristic on held-out dungeons.** It is deliberately conservative:
   - It acts only on buckets with at least 6 sources and a proven lower bound.
   - Unseen compositions land in unseen buckets, so they fall back to stock.
   - "Learned" is not automatically better than "sensible default". Native tactical work must include a fixed-heuristic arm, and the learned rule should *adjust* a default instead of replacing stock.
-- **The shuffled control is not perfectly null.** It shows +5 points completion with +93 s time. Any bias toward careful pulls helps in this simulator. The control measures that confound, and the learner's +38 points is well above it. A native experiment needs the same control.
+- **The shuffled control is not perfectly null.** It shows +5 points completion with +98 s time. Any bias toward careful pulls helps in this simulator. The control measures that confound, and the learner's +38 points is well above it. A native experiment needs the same control.
 - **Memorization and generalization are distinguishable.** The memorizer is near naive on seen dungeons and collapses on held-out ones; the learner holds up. The same probe is designed for native use (section 7).
 - **None of this says anything about real Deadmines, RFC, the Acer or bots.** The simulator's numbers (speeds, wipe logistic, careful-pull factor) are assumptions.
 
@@ -334,9 +335,14 @@ Off-policy evaluation from existing logs (inverse propensity weighting) is **not
 | `hearthcore/experience/extract.py` | Master log formats and live-position JSONL → traces |
 | `hearthcore/experience/sim.py` | SYNTHETIC procedural dungeon simulator and policies |
 | `hearthcore/experience/experiment.py` | Splits, arms, controls, adversarial cases, manifest |
-| `hearthcore/experience/export.py` | Ledger → `HCEXP 1` priors text |
+| `hearthcore/experience/export.py` | Ledger → `HCEXP 2` priors text (directed blocked edges, corridor waypoints, expiry over every asserted record) |
+| `hearthcore/experience/runtime_view.py` | Second, independent reader of the priors file + `ChooseRoute` mirror; the only thing the simulated experienced party sees (F5) |
+| `hearthcore/experience/gaps.py` | Knowledge gaps → bounded, expiring, shadow-only dungeon suggestions (§15.3) |
+| `hearthcore/experience/tactical*.py` | Pre-registered tactical simulator, schema, independent held-out generator, experiment (§14) |
+| `docs/experience/TACTICAL_PREREG.md` | Pre-registration, calibration record, results and verdicts for §14 |
+| `experiments/experience/results-tactical.json` | Tactical results with manifest |
 | `mod-playerbots-companions/src/Bot/CompanionExperienceLogic.h` | Pure C++17 reader and decisions; **not included anywhere** |
-| `tests/test_experience.py` | 33 tests, including g++ `-Werror` with ASan/UBSan, 24 adversarial files, 20k-case fuzz and the review regressions |
+| `tests/test_experience.py` | 57 tests (ThreadSanitizer publication test included), including g++ `-Werror` with ASan/UBSan, 24 adversarial files, 20k-case fuzz and the review regressions |
 | `experiments/experience/results-synthetic.json` | Reproducible SYNTHETIC results with manifest |
 
 ## 12. Independent review (same day) and what changed
@@ -358,3 +364,157 @@ The reviewer checked and found correct:
 - `Reset()` behaves on reuse;
 - train and test seeds are disjoint;
 - held-out maps export nothing.
+
+
+## 13. Review findings F1–F6 (second review cycle)
+
+Each finding was reproduced before it was fixed. Each fix has a regression test.
+
+| # | Finding | Evidence before the fix | Fix | Evidence after |
+|---|---|---|---|---|
+| F1 | The atomic double buffer did not keep a reader's table alive across two reloads. | The old buffer under ThreadSanitizer showed **5 data-race reports** and 17 torn reads; a plain `-O2` build showed 116 torn reads. | `PriorsStore`: an immutable `shared_ptr<const PriorsTable>` snapshot published under a mutex. `Decide()` returns the snapshot it chose from. A failed parse never publishes. | TSan (`-Werror`): 0 reports, 0 torn reads in 327,413 reads, with 2 writers, interleaved bad reloads and 3 readers that hold tables across reloads. The old design is kept in the test as a negative control, and the test asserts that TSan flags it. |
+| F2 | Distinct attempt ids are not independent evidence. | A defective party (two valid legs always reported unreachable) repeating a dungeon 6 times promoted **12 false blocked edges**. | Each observation carries a cluster (party member set + software revision). **Claims:** each cluster counts for at most 2 units, and promotion needs 3 distinct clusters. **Rates:** the sample size is divided by the Kish design effect, with the intra-cluster correlation estimated by one-way ANOVA. Quarantine deliberately still counts sources, because stopping is the safe direction. | 0 false blocked edges, with identical behaviour on clean data. **Cost:** a guild with only 1 or 2 distinct parties promotes nothing (`F2_party_diversity_cost`). A first attempt that used a hard cluster minimum for rates as well removed rare high-risk buckets and dropped completion from 0.98 to 0.77; it was replaced by the design effect and is reported here. |
+| F3 | Edges ignored elapsed time and were treated as bidirectional. | n/a (by inspection) | Edges are directed. An edge needs 0 < dt ≤ 9 s and ≤ 12 yd/s, so sampling gaps, teleports, charges and blinks make no edge. Edges first crossed after a door are **gated** by that door. The check also exposed a simulator defect: the sampler stopped during fights. It was fixed (the native 3 s sampler keeps running). | Undirected learning promotes 472 edges vs 300 directed; the extra 172 were never observed in that direction. **Behaviour is identical in the simulator**, because the runtime re-plans every leg with stock pathing. Direction matters for knowledge correctness and for `IsBlockedLeg`, not for this consumer. |
+| F4 | Lever-before-door is association, not causation. | A decoy lever (usable, no effect), added to the generator, was promoted as a requirement on **4 maps** under the temporal rule. | "Door D requires lever L" is supported only by a within-attempt contrast: D blocked, then L used, then D passed. When several levers fall in that window, each gets 1/k of a unit. Passing D without L refutes it. Order alone is a diagnostic record that nothing reads. A requirement is used only to order the route (a door after its proven levers) and to drop levers proven unnecessary. | Causal rule: **0 false**, 2 of 6 true requirements promoted. Temporal rule: 4 false, 6 of 6 true. **Recall is the cost.** Native logs today have no `door_blocked` event, so no requirement can be promoted from them (telemetry ask, §16). |
+| F5 | The learned graph was not what the exporter writes or the runtime reads. | The simulated experienced party walked the learned cell graph directly. The native follower only has an ordered waypoint list plus stock pathing. | The exporter compiles **corridor waypoints** (kind 4) from the shortest path over promoted directed edges. The simulated experienced party now reads only the exported file, through a second parser and a `ChooseRoute` mirror, and follows waypoints with a stock pather limited to `PATH_MAX_HOPS`. | Hops 2: corridors save 100 s over landmarks-only. Hops 99 (unlimited pathing): landmarks-only is 16 s faster. Hops 1: corridors with a partly working prior (0.92 completion) do worse than landmarks-only (0.98), whose guard trips cleanly. **The value of corridors depends on a native fact nobody has measured: how far stock pathing reaches per dungeon.** The N1 shuffled control no longer gains completion in the quick run, but it still shows +0.05 [+0.02, +0.09] in the full run, so the confound is reduced, not removed. |
+| F6 | Export expiry ignored blocked edges. | The expiry used landmark records only. | Per-map expiry = the earliest expiry of every asserted record: landmarks, corridor edges and blocked edges. Restricting records (gated edges, requirements) are not asserted, so their expiry cannot make the written file unsafe. | Tests cover blocked and corridor expiry. A test also proves that the lower bound stays constant after the last observation (uniform decay), so no record becomes unusable before its expiry without new evidence. |
+
+Schema bumps: the priors file is `HCEXP 2` and the ledger JSON is schema 2. Schema 1 is rejected, because reading undirected edges as directed would be silently wrong. Nothing had been deployed.
+
+## 14. Tactical simulator (pre-registered; full record in `TACTICAL_PREREG.md`)
+
+**Setup.**
+- Heterogeneous members (interrupt cooldowns, CC counts, mana), three enemy kinds, LOS vs charge pulls, carried-over mana, and recovery (tank cooldown, potion, patrol joins).
+- 32 actions per pull.
+- Baselines: stock, expert (strong heuristic) and safe.
+- Learners: `table` (ledger design-effect rates, upper-bound cost) and `cbr` (k-nearest cases).
+- Held-out scenarios come from a generator written by a separate agent that saw only the schema.
+- Calibration used only the stock baseline, and the grid is recorded.
+
+**Results** (cost per 6-pull episode vs expert, 95% CI):
+- Both learners are non-inferior on in-distribution, held-out-generator and unseen-composition tests. Neither is superior.
+- The only superiority is `table[stock_only]` in-distribution (−13.9 s [−20.3, −6.6]). It came from learning where the expert over-prepares, and it did not transfer.
+- The expert is within 7.2 s per pull of the per-pull oracle, so the headroom is small.
+- More data (150 to 3000 pulls) changed nothing.
+- **Poisoning:**
+  - `cbr` without provenance is inferior (+53 s).
+  - `table` with clusters: +14 s, which misses the non-inferiority margin by 0.8 s.
+- **Cost:**
+  - expert: 0.9 µs per decision;
+  - table: 92 µs;
+  - cbr: 1.5 ms. With a linear scan, cbr is not fit for the worldserver.
+
+**What follows.**
+- In this model, writing one good heuristic beats learning tactics from logs.
+- The defensible native use of tactical statistics is narrower: bounded rates that let the existing heuristic **skip a precaution** where it is proven unnecessary, gated by Crucible non-inferiority.
+- R6 is re-scoped accordingly.
+
+## 15. Roadmap v2
+
+### 15.1 Hierarchical knowledge scopes
+
+The scopes map onto `PERSISTENT_MEMORY.md` §7–§9. No new store is created.
+
+| Scope | Holds | Store | Who may read | Promotion rule |
+|---|---|---|---|---|
+| Individual | Own practical knowledge: what this character saw and did; familiarity | persistent memory §7 "practical knowledge" (per character, map-scoped) | the character | its own evidence; neutral when unknown |
+| Party | Run-local facts: this attempt's blocked legs, the AttemptGuard state, the current route index | native in-memory state, attempt-scoped (`gUnreachable`, AttemptGuard) | the party, this attempt | none: discarded at attempt end |
+| Guild | Shared site and procedure knowledge, tactical rates | experience ledger (`ledger.py`): provenance, clusters, expiry, quarantine | exported priors only; a character reads it as "legitimately shared guild information" (§9) | ≥3 clusters, Wilson LB ≥ 0.65, design effect for rates |
+| World | Facts true for every guild: the game data (`creature.sql`, `gameobject` locks), the hand-authored tables | SRC; Oracle in NORTH_STAR (read-only, versioned) | everyone | not learned; only verified from source |
+
+A party fact can become guild knowledge only through the ledger. Guild knowledge never overrides world facts (a learned route never beats `LookupDungeonRoute`, and a learned procedure never makes a locked GO usable).
+
+### 15.2 Methods considered
+
+| Method | Use here | Status |
+|---|---|---|
+| Case-based reasoning | Site cases keyed by map (in use). Tactical k-NN tested in §14: no gain, fails under poisoning, 1.5 ms. | Keep map-keyed cases. Drop free-form tactical CBR for native use. |
+| Active learning / uncertainty-driven exploration | Only in **which eligible dungeon** is suggested (§15.3). Never inside a dungeon in production; ε-exploration only in offline or shadow practice. | Prototype (`gaps.py`) + G1 experiment. |
+| Causal inference | Within-attempt contrasts for procedures (F4). Natural experiments only; no interventions on live parties. | Implemented. Needs `door_blocked` telemetry. |
+| Hierarchical planning | Already implicit: route (landmark order) → leg (corridor waypoints) → stock pathing. Learning stays at the top two levels; the bottom level stays mmaps. | In use. |
+| Off-policy evaluation | Not possible from native logs: the policy is deterministic and logs no propensities (§7). | Unchanged. |
+
+### 15.3 Knowledge gaps → informative activity through existing scheduling
+
+`gaps.py` reads the ledger once per scheduling pass. For each **already eligible** dungeon it returns:
+- a multiplier in [1.00, 1.10] (the `PERSISTENT_MEMORY` §8 ceiling);
+- reasons: no knowledge, candidates near promotion, needs a new party, contradiction to recheck, or route expiring;
+- a list of parties whose repeat would add little (F2);
+- `expires_at` and `shadow: true`.
+
+**Where it could enter.** The scheduler does not choose dungeons today: every entry point takes `dungeon_id` (`commitments.py:843` `advertise_future_intent`, `:1229` `propose_future_commitment`). The natural place is a shadow selector that chooses which `dungeon_id` to advertise, with `reason_code="knowledge_gap"` (`commitments.py:853`).
+
+**What it never bypasses.** It does not bypass and does not read: protected owner groups, owner recall, raid readiness, family schedule windows, the roster shift guard, headroom and admission limits, busy personas, the instances-per-hour cap or enablement. All of these stay in `commitments.py` / `opportunities.py`.
+
+**Measured (G1, SYNTHETIC; 48 runs over 12 dungeons, 8 parties, 10 repetitions).** Measure: dungeons with a usable learned route.
+- Uniform choice: 2.1.
+- **Bounded multiplier (≤ 1.10): 2.7, +0.6 [−0.2, +1.5], not significant.**
+- Greedy largest-gap choice (an unbounded reference, not a proposal): 6.9, +4.8 [+4.1, +5.5].
+
+The memory-system ceiling is too weak to speed up guild learning. A stronger lever exists, and it trades against variety and player-facing behaviour. That is an owner decision, not a technical one.
+
+### 15.4 Learning topology and procedures without hand-authored routes, preserving encounter requirements
+
+- **Rule:** learning may choose order and path. It must never create a capability.
+  - Only GOs the native allowlist already permits may be used.
+  - Locked GOs (lockId with the LOCKED flag) stay locked.
+  - Gossip and escorts stay unimplemented unless separately built and reviewed.
+  - Summoned encounters must be killed.
+- **The learner treats a failed requirement as a contradiction** (the door stays blocked), never as a reason to try a workaround.
+- **Dungeon verification** (AzerothCore source, read by an independent agent; SRC, not yet re-read by me):
+  - **Wailing Caverns (43):** Mutanus (3654) has no spawn. He is summoned at the end of the Disciple of Naralex escort, which starts by gossip (SmartAI `smart_scripts.sql` ~7669–7704). Bots cannot do gossip or escorts. **Not suitable** without new, separately reviewed native work.
+  - **Blackfathom Deeps (48):** Aku'mai (4829) is a static spawn behind the Portal of Aku'Mai (GO 21117; lockId 85, LOCKED|NODESPAWN). The instance script opens it after the four Fire of Aku'mai braziers (GO 21118–21121; BUTTON, no lock) are lit and every summoned wave is killed. **Suitable**, provided an allowlist covers exactly those four buttons, every wave is killed, and the encounter is not bypassed.
+    - Risks: the summon counter is not saved across a restart, and the long swimming sections have unverified bot pathing.
+  - **Razorfen Kraul (47):** no gates in the instance script. The ward (GO 21099) is tied to the optional Agathelos. Suitable, but a level 20–21 party is underlevelled (range about 23–33, UNVERIFIED).
+  - **Shadowfang Keep (33):** the courtyard door needs prisoner gossip. Not suitable.
+  - **Gnomeregan (90):** unclear, and too large and high level for a first test.
+
+### 15.5 First native transfer experiment (PLANNED; staging only; Crucible-scored)
+
+- **Dungeon: Blackfathom Deeps (map 48)**, not Wailing Caverns.
+  - It has no hand-authored route (`LookupDungeonRoute` returns `nullptr`).
+  - It is in `SupportedDungeonTable` (`{10, 48, …, 4829, "bfd_n"}`).
+  - Its procedure (four braziers, then waves, then the door opens) is exactly the kind a learner must discover without a hand-authored correction.
+- **Gate 0 (source and progression).** Before any run, re-verify the AzerothCore source on the staging build:
+  - the brazier SmartAI and summon groups;
+  - the door script;
+  - the BFD level range in `lfgdungeons`;
+  - that stock bots can swim the route.
+
+  If bots cannot path the water sections, stop and report: a blocked prerequisite, not a learner failure.
+- **Phase A (naive baseline):**
+  - Stock bots with no route. Expected: they stall at the portal, because they never light braziers outside the allowlist.
+  - This measures the **legitimate** gap: a brazier allowlist entry is a separate, reviewed native change (a capability, not knowledge) and is owner-gated.
+- **Phase B (after the allowlist change is approved):**
+  - ≥6 attempts by ≥3 distinct parties. The priors needed are the landmarks + corridor waypoints + the order of braziers before the portal.
+  - The order is promoted only from `door_blocked` → brazier → passed contrasts (F4).
+- **Phase C (transfer A/B):**
+  - A fourth party with an unseen composition, naive vs priors. ≥6 runs per arm, Crucible `noninferiority` on completion, superiority test on time and stalls.
+  - Controls: a shuffled priors file (map derangement), a +40 yd perturbed file (must trip `AttemptGuard`), and a malformed file (must be rejected at parse).
+- **Measures:**
+  - sample efficiency: attempts until the route is usable;
+  - behavioural quality: completion, time, stalls, wipes, prior failures;
+  - cost: parse time and per-decision µs on the Acer;
+  - robustness: the controls above;
+  - transfer: an unseen composition.
+- **Stop rules:** any intervention by a human or GM makes the run INVALID. Two consecutive aborts in Phase C stop the experiment for review.
+
+### 15.6 Gated roadmap v2
+
+| Phase | Work | Gate |
+|---|---|---|
+| R0 ✔ | Prototype, review fixes F1–F6, tactical pre-registration, gaps prototype | Independent review of this draft PR |
+| R1 | Telemetry (§16) folded into #213/#214 by Neon | Default-off equivalence, hook cost measured |
+| R2 | X1 route recovery on recorded Deadmines/Stockade; measure stock pathing reach per leg (the F5 unknown) | X1 passes or the failure is documented |
+| R3 | Header wired shadow-only on maps with no route | Shadow logs: learned legs reachable across ≥6 attempts |
+| R4 | §15.5 BFD Gate 0 → Phase A → (owner-approved allowlist) → B → C | Crucible verdict; no safety regression |
+| R5 | Owner decision per dungeon | Explicit approval |
+| R6 (re-scoped) | Bounded "skip a precaution" rates for the existing heuristic, shadow first | Non-inferior to the heuristic on Crucible |
+| R7 | Gap-directed suggestions, shadow first, then at whatever strength the owner chooses | G1-style measurement on staging |
+
+## 16. Telemetry needs (for Neon; additions to §6)
+
+5. **`door_blocked` (map, door GO entry, position).** Emit when a bot is stopped by a closed door it cannot open. Without it, no procedural requirement can be promoted (F4).
+6. **Directed nav failures.** On `nav_failure` / `pull target … unreachable`, add the *from* position as well as the target. Direction is part of the fact (F3).
+7. **Leg-pathing reach.** On a waypoint leg, record whether the stock path was complete or partial, and its length. This is the unknown that decides whether corridor waypoints are worth exporting (F5).
+8. **Party signature and revision** on every captured attempt: a stable hash of the sorted member guids, plus the build revision. #214 already records identities, so this is a derived field (F2).

@@ -827,3 +827,28 @@ class NativeHeaderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KnowledgeGapTests(unittest.TestCase):
+    def test_suggestions_are_bounded_expiring_shadow_and_only_for_eligible_maps(self):
+        from hearthcore.experience import gaps
+        led = Ledger()
+        for i in range(2):  # one party, twice: candidate, not promoted, clusters missing
+            led.observe(("landmark", 43, "boss_kill", 3654, (0, 0, 0)), supports=True, source=f"a{i}", ts=0.0,
+                        cluster="p1|r1", payload={"x": 0.0, "y": 0.0, "z": 0.0, "rank": 0.0})
+        s = gaps.suggest(led, [43, 48], 10.0, recent_parties={43: {"p1|r1"}})
+        maps = [x["map"] for x in s]
+        self.assertEqual(set(maps), {43, 48})  # 48 never seen
+        self.assertNotIn(36, maps)  # not eligible -> never suggested
+        for x in s:
+            self.assertTrue(1.0 <= x["multiplier"] <= gaps.MAX_MULT)
+            self.assertTrue(x["shadow"])
+            self.assertEqual(x["expires_at"], int(10.0 + gaps.SUGGESTION_TTL_S))
+        wc = [x for x in s if x["map"] == 43][0]
+        self.assertIn("needs_new_party", wc["reasons"])
+        self.assertEqual(wc["prefer_party_not_in"], ["p1|r1"])
+
+    def test_no_gap_no_suggestion(self):
+        from hearthcore.experience import gaps
+        led, _, now = experiment.train([101], attempts_per_map=8, parties=4)
+        self.assertEqual([x for x in gaps.suggest(led, [101], now) if "no_knowledge" in x["reasons"]], [])
