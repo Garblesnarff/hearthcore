@@ -24,8 +24,10 @@ class TransportGridLoadPatchTests(unittest.TestCase):
         self.assertIn('"Transport.LoadGridsOnlyWhenObserved", false);', text)
         self.assertIn("+Transport.LoadGridsOnlyWhenObserved = 0", text)
 
-    def test_doc_states_not_compiled(self) -> None:
-        self.assertIn("**not been compiled**", DOC.read_text(encoding="utf-8"))
+    def test_doc_records_verification(self) -> None:
+        text = DOC.read_text(encoding="utf-8")
+        self.assertIn("Status: VERIFIED", text)
+        self.assertNotIn("**not been compiled**", text)
 
     def test_patch_applies_to_base_when_core_repo_present(self) -> None:
         if CORE is None or not (CORE / ".git").exists():

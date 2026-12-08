@@ -1,18 +1,17 @@
 # Opt-in transport grid loading (core patch 0009)
 
-Status: DRAFT. Patch 0009 has **not been compiled** and has **not been run** on a server. Syntax, linkage
-and runtime behaviour are unverified.
+Status: VERIFIED (opt-in, default off). Patch 0009 has been compiled, linked, and soak-tested on a live server (see Verification below).
 
 Base: AzerothCore `94c6c2265`. The patch touches only `Transport.h`, `Transport.cpp`, `WorldConfig.h`,
-`WorldConfig.cpp` and `src/server/apps/worldserver/worldserver.conf.dist`. Source commit in the core
-worktree: `a6eb8438d`.
+`WorldConfig.cpp` and `src/server/apps/worldserver/worldserver.conf.dist`.
 
 ## Problem
 
 `MotionTransport::UpdatePosition` calls `Map::LoadGrid` for each grid a boat or zeppelin enters, every tick
-(`positionUpdateDelay` is 1 ms). The core does not unload grids at runtime (see `IDLE_GRID_UNLOAD.md`), so a
-route stays loaded once travelled. On Northrend (map 571) this is 181 grids at roughly 1.3 MiB each, with
-nobody there.
+(`positionUpdateDelay` is 1 ms). Stock AzerothCore does not unload grids at runtime (unless patch 0008 /
+`IDLE_GRID_UNLOAD.md` is also enabled), so a route stays loaded once travelled. On Northrend (map 571)
+unpatched cold-start measurements show ~184 continent grids loaded with nobody there (roughly 1.3–1.5 MiB
+per grid in whole-process RSS).
 
 ## Code path (base `94c6c2265`, line numbers from the unpatched files)
 
@@ -53,10 +52,16 @@ computing anything.
 When the setting is on, each `MotionTransport` has `_observed` (initially true):
 
 1. `Update()` refreshes `_observed` once a second (`TimeTrackerSmall _observeCheckTimer`, not per tick).
-   `ComputeObserved()` returns true if a player is in `_passengers`, or if any player on the map (IsInWorld)
-   is within `GetVisibilityRange() + SIZE_OF_GRIDS` of the hull (2D).
+   `ComputeObserved()` returns true if a player is in `_passengers`, or if any player on the map (`IsInWorld`)
+   is within `GetVisibilityRange() + SIZE_OF_GRIDS` of the hull (2D). Both `_observed` and `_needsDockedResync`
+   are `std::atomic<bool>` (relaxed/acquire-release safe across session/map boundaries).
 2. `AddPassenger` sets `_observed = true` immediately when a player boards, so the first tick does not wait.
-3. `UpdatePosition` while unobserved only calls `Relocate` and `UpdateModelPosition`. It skips `LoadGrid`,
+3. **Docked resync (`_needsDockedResync`):** If `_observed` transitions `false -> true` while a transport is
+   stopped at a dock (so `UpdatePosition` is not called by hull movement), `_needsDockedResync` triggers a
+   single `UpdatePosition` pass on the next tick so the dock grid and crew are loaded immediately.
+4. **Cross-map recompute (`DelayedTeleportTransport`):** When a transport teleports to a new continent map,
+   `_observed` is recomputed immediately on the destination map rather than waiting up to 1 second.
+5. `UpdatePosition` while unobserved only calls `Relocate` and `UpdateModelPosition`. It skips `LoadGrid`,
    passenger and crew relocation, and `LoadStaticPassengers`.
 
 The hull keeps moving and keeps broadcasting position to all clients. Only grid and cell work stops.
@@ -110,16 +115,14 @@ The two designs fit together but there is one real hazard in #254 that this patc
 
 ## Risks
 
-1. **Not compiled.** Includes (`World.h` added to `Transport.cpp`) and the `Map::PlayerList` and
-   `GetDistance2d` usage are unverified against the real headers.
-2. **Stale crew.** While unobserved, crew positions and their home positions are stale. Anything keyed on
+1. **Stale crew.** While unobserved, crew positions and their home positions are stale. Anything keyed on
    crew position (scripts, playerbot targeting from a distance) may see old coordinates until resync.
-3. **Crew creation is delayed.** Crew are created on first observation, not at boot. The first player to
+2. **Crew creation is delayed.** Crew are created on first observation, not at boot. The first player to
    approach a boat that has never been observed sees it without crew for up to ~1 s.
-4. **Interaction with #254** (above). Do not enable both without the #254 blocker.
-5. **No immediate memory drop.** Grids already loaded stay loaded (no runtime unload). The effect shows after a
-   restart, not in place.
-6. **Cross-map arrivals** still load one grid each (not gated).
+3. **Interaction with #254** (above). Do not enable both without the #254 blocker.
+4. **No immediate memory drop.** Grids already loaded are not unloaded by this option itself (unless patch 0008
+   is also enabled). The effect shows after a restart, not in place.
+5. **Cross-map arrivals** still load one grid each (not gated).
 
 ## Rollout
 
@@ -142,8 +145,8 @@ The two designs fit together but there is one real hazard in #254 that this patc
 ## Verification (2026-12-06, #256 / #258)
 
 - **Compile & link:** Built cleanly in `acore/ac-wotlk-worldserver:port-transport255-20261205` (`0a49b8428701...`) and `port-soak259v2-20261206` (`e987bc6c3d65...`) with `exit 0`. Field declaration order in `Transport.h` was subsequently aligned to eliminate the `-Wreorder-ctor` warning.
-- **Controlled cold-start A/B (+10m, `0` bytes `Errors.log`, `p99 = 10 ms` both arms):**
-  - Arm A (`OFF = 0`, 71 online): `635` continent grids (`m0=188, m1=223, m530=40, m571=184`), `3731.8 MiB` (`157.6 MiB` swap).
-  - Arm B (`ON = 1`, 73 online): `559` continent grids (`m0=143, m1=232, m530=32, m571=152`), `3621.8 MiB` (`0.0 MiB` swap) -> **`-76` grids (-12.0%)**, **`-110.0 MiB`** (`~1.45 MiB/grid`).
+- **Controlled cold-start A/B (1 run per arm, +10m, `0` bytes `Errors.log`, `p99 = 10 ms` both arms; raw logs kept on host, not committed):**
+  - Arm A (`OFF = 0`, 71 online): `635` continent grids (`m0=188, m1=223, m530=40, m571=184`), `3731.8 MiB` RSS (`157.6 MiB` swap).
+  - Arm B (`ON = 1`, 73 online): `559` continent grids (`m0=143, m1=232, m530=32, m571=152`), `3621.8 MiB` RSS (`0.0 MiB` swap) -> **`-76` grids (-12.0%)**, **`-110.0 MiB` whole-process RSS delta** (note: single-run whole-process delta with 71 vs 73 online and differing swap, so the RSS figure is directional rather than attributed solely to transports; `m0` fell 45 grids, `m571` fell 32 grids, `m530` fell 8 grids, `m1` rose 9 grids due to bot distribution).
 - **6-hour uninterrupted soak (`port-soak259v2-20261206`, 180 samples, `01:09–07:08 CST`, `71` online, `0` bytes `Errors.log`):**
   - Steady growth (+1h → +6h): `+24.9 MiB/hr` (`+16.4 grids/hr`), slowing to `+16.0 MiB/hr` in the final hour; Northrend (`m571`) held a flat plateau at `154–155` grids across 5.5 hours; disk swap decreased `1515 → 1400 MiB`; max tick `p99 = 18 ms`.

@@ -36,7 +36,7 @@ index a2a3cc4c2..109b78e36 100644
 +#        Description: When 1, a motion transport (boat, zeppelin) only loads map grids while a player
 +#                     is aboard it or within the visibility range (+1 grid) of it on the same map.
 +#                     Unobserved transports keep moving but load no grids and do not relocate their crew.
-+#                     Grids already loaded are not unloaded by this option (the core has no runtime unload).
++#                     Grids already loaded are not unloaded by this option itself.
 +#        Default:     0 - (Disabled, identical to previous behaviour)
 +
 +Transport.LoadGridsOnlyWhenObserved = 0
