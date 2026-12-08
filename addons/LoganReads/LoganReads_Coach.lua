@@ -1785,7 +1785,7 @@ local function scanLive()
 end
 
 -- The coach remembers the main-bar slots it filled itself. After a layout change those leftovers are not "the player
--- moved a spell". Characters from before this version: a spell on its old standard button counts as ours, once.
+-- moved a spell". Set up once per character: a spell on its standard button counts as ours.
 local function coachPlaced(c)
 	if not c.placed then
 		c.placed = {}
@@ -1794,6 +1794,14 @@ local function coachPlaced(c)
 			if offset then
 				local slot = pagedSlot(ab.barButton, offset, 1)
 				if slotSpell(slot) == ab.name then c.placed[slot] = ab.name end
+			end
+		end
+		-- Upgrade with coach keys already on: a learned key must not move at login, whatever the icons say. Every coached
+		-- icon is the starting point; only a spell moved after this can take a key the coach is using.
+		if c.savedBindings and c.kbd and next(c.kbd.bound) then
+			for slot = 1, 120 do
+				local name = slotSpell(slot)
+				if name and BY_NAME[name] then c.placed[slot] = name end
 			end
 		end
 	end

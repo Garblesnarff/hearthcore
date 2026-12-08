@@ -77,7 +77,7 @@ Setup: install the branch's `addons/LoganReads` folder, `/reload`, then `/lr on`
 - [ ] L3 Key Bindings window: bind a key to a bottom-left button that holds a coached spell. After closing the window that key is shown.
 - [ ] L4 Change stance with Rend on a different button of each stance bar (keys off): the letter follows. Also page 2 (confirm page 2 hides the stance bar). With `keys on`, a moved spell shows no key while a bar without it is visible (other stance, Stealth).
 - [ ] L5 A macro with one `/cast` shows its key (`GetMacroSpell`). Pick up a spell and hold it: the coach does not drop it or refill the slot.
-- [ ] L6 Log in on each existing character once with `keys on` and look at every key: the bar now decides.
+- [ ] L6 Existing character with `keys on`, first login after the update: icons sitting on keys the coach already uses change nothing. A coached spell on a key the coach does not use is followed at once.
 
 ## K. Seven new classes (MOCKED only until these pass)
 - [ ] K1 Each class at a low level: first prompts can be cast; self heals work with an enemy targeted.

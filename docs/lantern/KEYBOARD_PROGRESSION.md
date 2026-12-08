@@ -67,7 +67,8 @@ and the hints show **that** key, and the coach gives its own old key back.
 
 - Scanned: the visible Bar 1 (page, stance, form or stealth bar) and the four extra bars; spells and macros.
 - A key the coach took from a bar button still counts as that button's key. Drop Rend on button 5 and the coach lets go
-  of both R and 5. An ability that loses its key this way is put on the first **empty** main button with a plain key.
+  of both R and 5. (Icons that were already on such a key when this version was first loaded do not count until the
+  spell is moved, so an update does not move learned keys.) An ability that loses its key this way is put on the first **empty** main button with a plain key.
 - If the bar key equals the coach key, the coach keeps its binding (it also starts auto-attack and counts key practice).
 - Presses of a bar key the coach does not hold are not counted as key practice (rule 8).
 - In combat the screen shows what each key really does now; binding changes wait for the end of combat. They also wait

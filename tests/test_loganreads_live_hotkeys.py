@@ -198,29 +198,37 @@ assert(bound("4") and btn("4"):GetAttribute("macrotext") == "/cast Serpent Sting
 put(4, nil); step(0.25); put(4, "Kill Shot"); step(0.25)
 assert(not bound("4") and sim.bindings["4"] == "ACTIONBUTTON4", "a real move does")""", "HUNTER")
 
+    # The version before live hotkeys never called GetBindingKey, so running without it recreates its saved state.
     UPGRADE = r"""
+local realGetBindingKey = _G.GetBindingKey
+_G.GetBindingKey = nil
 fire("PLAYER_ENTERING_WORLD"); cmd("keys on"); step(0.25)
-LoganReadsPC.coach.placed = nil                    -- saved data from before live hotkeys
-local before, macros, n = snapshot(), {}, 0
+local before, macros, n = snapshot(), {}, sim.setCalls
 for k in pairs(before) do macros[k] = btn(k) and btn(k):GetAttribute("macrotext") end
-for k, v in pairs(before) do if bound(k) then n = n + 1 end end
-assert(n >= 4)
+for _, k in ipairs(HELD) do assert(bound(k), "old version holds " .. k) end
+_G.GetBindingKey = realGetBindingKey
+LoganReadsPC.coach.placed = nil
 fire("PLAYER_ENTERING_WORLD")
 for i = 1, 20 do step(0.25) end
 local ok, k = same(before, sim.bindings); assert(ok, "learned key moved on upgrade: " .. tostring(k))
 for key, m in pairs(macros) do assert(btn(key):GetAttribute("macrotext") == m, key) end
 """
 
-    def test_upgrade_moves_no_key_on_the_warrior_and_hunter_starter_bars(self) -> None:
-        # Warrior: Heroic Strike on button 1 of the Battle Stance bar. Hunter: Attack 1, Raptor Strike 2, Auto Shot 3.
-        self.lua(r"""
-sim.knownSpells = { "Battle Stance", "Heroic Strike", "Rend", "Charge", "Thunder Clap", "Mortal Strike" }
-sim.actionSlots = { [73] = 2, [1] = 2, [5] = 6 }   -- the old version also filled the hidden slots 1-6
-""" + self.UPGRADE)
-        self.lua(r"""
-sim.knownSpells = { "Attack", "Raptor Strike", "Auto Shot", "Serpent Sting", "Arcane Shot", "Hunter's Mark" }
+    def test_upgrade_keeps_learned_keys_when_icons_disagree(self) -> None:
+        with self.subTest("rogue starter bar"):
+            self.lua(r"""
+sim.knownSpells = { "Attack", "Sinister Strike", "Eviscerate", "Slice and Dice", "Rupture" }
 sim.actionSlots = { [1] = 1, [2] = 2, [3] = 3 }
-""" + self.UPGRADE, "HUNTER")
+local HELD = { "1", "2", "3", "4" }
+""" + self.UPGRADE, "ROGUE")
+        with self.subTest("warrior, then a real move"):
+            self.lua(r"""
+sim.knownSpells = { "Battle Stance", "Heroic Strike", "Overpower", "Rend", "Mortal Strike" }
+sim.actionSlots = { [74] = 2 }                     -- Heroic Strike icon on button 2, the Overpower key
+local HELD = { "1", "2", "5", "R" }
+""" + self.UPGRADE + r"""
+put(62, nil); put(77, "Rend"); show("Rend", "5", "a move after the upgrade counts")
+assert(sim.bindings.R == "REPLY" and sim.bindings["5"] == "ACTIONBUTTON5")""")
 
     def test_key_of_a_hidden_home_bar_is_not_shown(self) -> None:
         self.lua(r"""
