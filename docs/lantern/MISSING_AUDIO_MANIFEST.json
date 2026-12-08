@@ -1,0 +1,151 @@
+{
+  "level1_clips_that_are_wrong_under_the_compact_layout": [
+    {
+      "clip": "L1_concussiveshot",
+      "compact_layout_key": "6",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press C!"
+    },
+    {
+      "clip": "L1_huntersmark",
+      "compact_layout_key": "5",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_killshot",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press 4!"
+    },
+    {
+      "clip": "L1_mendpet",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_multishot",
+      "compact_layout_key": "R",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press 6!"
+    },
+    {
+      "clip": "L1_serpentsting",
+      "compact_layout_key": "4",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press R!"
+    },
+    {
+      "clip": "L1_steadyshot",
+      "compact_layout_key": "C",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press 5!"
+    },
+    {
+      "clip": "L1_wingclip",
+      "compact_layout_key": "X",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press H!"
+    }
+  ],
+  "note": "Request list only. Nothing here is generated, wired into the addon or paid for. Visual prompts (big key letter and ability name) always work without audio.",
+  "schema": 1,
+  "source_discrepancies": {
+    "audio_files_in_repository": "none (audio/ is not tracked); cannot verify the mp3 files from the cloud",
+    "generator_claims": "Piper voice (must match the quest audio)",
+    "generator_lines_missing_from_manifest": [],
+    "manifest_entries_without_generator_line": [],
+    "manifest_header_claims": "ElevenLabs voice: Liam"
+  },
+  "wanted_compact_level1_clips": [
+    {
+      "id": "K_arcaneshot",
+      "text": "Press 1! Arcane Shot!"
+    },
+    {
+      "id": "K_autoshot",
+      "text": "Press 3! Auto Shot!"
+    },
+    {
+      "id": "K_bestialwrath",
+      "text": "Press Q! Bestial Wrath!"
+    },
+    {
+      "id": "K_callpet",
+      "text": "Press V! Call Pet!"
+    },
+    {
+      "id": "K_concussiveshot",
+      "text": "Press 6! Concussive Shot!"
+    },
+    {
+      "id": "K_huntersmark",
+      "text": "Press 5! Hunter's Mark!"
+    },
+    {
+      "id": "K_killshot",
+      "text": "Press F! Kill Shot!"
+    },
+    {
+      "id": "K_mendpet",
+      "text": "Press Z! Mend Pet!"
+    },
+    {
+      "id": "K_multishot",
+      "text": "Press R! Multi-Shot!"
+    },
+    {
+      "id": "K_petattack",
+      "text": "Press T! Pet Attack!"
+    },
+    {
+      "id": "K_petfollow",
+      "text": "Press G! Pet Follow!"
+    },
+    {
+      "id": "K_raptorstrike",
+      "text": "Press 2! Raptor Strike!"
+    },
+    {
+      "id": "K_serpentsting",
+      "text": "Press 4! Serpent Sting!"
+    },
+    {
+      "id": "K_steadyshot",
+      "text": "Press C! Steady Shot!"
+    },
+    {
+      "id": "K_wingclip",
+      "text": "Press X! Wing Clip!"
+    }
+  ],
+  "wanted_pet_and_care_clips": [
+    {
+      "id": "pet_attack",
+      "text": "Send your pet!"
+    },
+    {
+      "id": "pet_follow",
+      "text": "Call your pet back!"
+    },
+    {
+      "id": "pet_call",
+      "text": "Call your pet!"
+    },
+    {
+      "id": "pet_feed",
+      "text": "Feed your pet!"
+    }
+  ],
+  "wanted_profession_clips": [
+    {
+      "id": "prof_craft",
+      "text": "You can make something!"
+    },
+    {
+      "id": "prof_train",
+      "text": "Visit a trainer!"
+    }
+  ]
+}
