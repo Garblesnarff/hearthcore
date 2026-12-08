@@ -1254,7 +1254,8 @@ void SyncStrategies(PlayerbotAI* botAI)
     sync("companion class nc", on, BOT_STATE_NON_COMBAT);
     sync("companion class cb", on, BOT_STATE_COMBAT);
 
-    // In dungeons/raids with a group, Warlock companions use Imp (Blood Pact + Fire Shield) instead of Voidwalker.
+    // In dungeons/raids with a group, Warlock companions use Imp (Blood Pact + Fire Shield) instead of Voidwalker;
+    // after leaving a group dungeon/raid, restore Voidwalker and remove Imp (without clobbering Felguard/etc. or Lv 1-9).
     if (bot->getClass() == CLASS_WARLOCK)
     {
         bool const inGroupDungeon =
@@ -1263,6 +1264,11 @@ void SyncStrategies(PlayerbotAI* botAI)
         {
             sync("voidwalker", false, BOT_STATE_NON_COMBAT);
             sync("imp", true, BOT_STATE_NON_COMBAT);
+        }
+        else if (bot->HasSpell(697) && botAI->HasStrategy("imp", BOT_STATE_NON_COMBAT))
+        {
+            sync("imp", false, BOT_STATE_NON_COMBAT);
+            sync("voidwalker", true, BOT_STATE_NON_COMBAT);
         }
         return;
     }
