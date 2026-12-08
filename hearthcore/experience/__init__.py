@@ -7,4 +7,4 @@ versioned priors file that a pure C++ header can read. See
 docs/experience/RESEARCH_PLAN.md.
 """
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # 2: directed blocked edges, corridor waypoints (kind 4)

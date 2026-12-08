@@ -53,7 +53,8 @@ def run_case(d: sim.Dungeon, comp: str, pol: sim.Policy, seed: int, attempt: str
     return sim.Run(d, sim.default_comps()[comp], pol, seed, attempt).play()
 
 
-def train(maps: list[int], attempts_per_map: int = 6, seed: int = 1) -> tuple[Ledger, list[dict], float]:
+def train(maps: list[int], attempts_per_map: int = 6, seed: int = 1, directed: bool = True,
+          temporal_procedures: bool = False) -> tuple[Ledger, list[dict], float]:
     """Parties take turns; each later party uses what earlier parties learned (online)."""
     led = Ledger()
     curve: list[dict] = []
@@ -65,7 +66,7 @@ def train(maps: list[int], attempts_per_map: int = 6, seed: int = 1) -> tuple[Le
             comp = TRAIN_COMPS[k % len(TRAIN_COMPS)]
             pol = sim.Policy("experienced", ledger=led, now=clock)
             tr = run_case(d, comp, pol, seed * 1000 + k * 37 + m, f"train-{m}-{k}")
-            sim.learn(led, tr, clock)
+            sim.learn(led, tr, clock, directed=directed, temporal_procedures=temporal_procedures)
             curve.append({"k": k, "map": m, "ok": tr["ok"], "time_s": tr["time_s"], "wipes": tr["wipes"],
                           "unreachable": tr["unreachable"]})
     return led, curve, clock
@@ -108,7 +109,7 @@ def compare(arms: dict[str, sim.Policy], maps: list[int], comps: list[str], seed
     return out
 
 
-SITE_KINDS = ("landmark", "edge", "blocked", "lever_before")
+SITE_KINDS = ("landmark", "edge", "blocked", "gated", "requires", "lever_precedes")
 
 
 def shuffled_ledger(src: Ledger, seed: int = 7) -> Ledger:
@@ -270,8 +271,53 @@ def run_all(quick: bool = False) -> dict[str, Any]:
                            "poisoned6": sim.Policy("poisoned6", ledger=poisoned6, now=now)},
                           TRAIN_MAPS, TEST_COMPS, seeds)}
     res["A2_stale_after_change"] = stale_check(led, now)
+    res.update(review_findings(led, now, seeds, quick))
     res["A3_one_lucky_run"] = lucky_run_check()
     return res
+
+
+def procedure_claims(led: Ledger, maps: list[int], now: float) -> dict[str, int]:
+    """P1: promoted 'door requires lever' claims scored against the generator's ground truth."""
+    true_pairs = set()
+    for m in maps:
+        d = sim.generate(m, 1)
+        true_pairs |= {(m, door, lever) for door, lever in d.lever_for.items()}
+    out = {"true_promoted": 0, "false_promoted": 0, "true_total": len(true_pairs)}
+    for k in led.records:
+        if k[0] == "requires" and led.usable(k, now):
+            out["true_promoted" if (k[1], k[2], k[3]) in true_pairs else "false_promoted"] += 1
+    return out
+
+
+def review_findings(led: Ledger, now: float, seeds: range, quick: bool) -> dict[str, Any]:
+    """Experiments added for the #273 review findings F3, F4 and F5 (same splits and seeds as E1)."""
+    n_train = 6 if quick else 8
+    naive = sim.Policy("naive")
+    exp = sim.Policy("experienced", ledger=led, now=now)
+    out: dict[str, Any] = {}
+    und, _, und_now = train(TRAIN_MAPS, attempts_per_map=n_train, directed=False)
+    out["F3_directed_vs_undirected"] = {
+        "undirected_edges_promoted": sum(1 for k, r in und.records.items() if k[0] == "edge" and r.status == PROMOTED),
+        "directed_edges_promoted": sum(1 for k, r in led.records.items() if k[0] == "edge" and r.status == PROMOTED),
+        "result": compare({"naive": naive, "experienced": exp,
+                           "undirected": sim.Policy("undirected", ledger=und, now=und_now)},
+                          TRAIN_MAPS, TEST_COMPS, seeds)}
+    tmp, _, tmp_now = train(TRAIN_MAPS, attempts_per_map=n_train, temporal_procedures=True)
+    out["P1_procedure_temporal_vs_causal"] = {
+        "causal": procedure_claims(led, TRAIN_MAPS, now),
+        "temporal": procedure_claims(tmp, TRAIN_MAPS, tmp_now),
+        "result": compare({"naive": naive, "experienced": exp,
+                           "temporal": sim.Policy("temporal", ledger=tmp, now=tmp_now)},
+                          TRAIN_MAPS, TEST_COMPS, seeds)}
+    hops = {}
+    for h in (1, 2, 3, 99):
+        hops[str(h)] = compare({"naive": naive,
+                                "experienced": sim.Policy("experienced", ledger=led, now=now, path_hops=h),
+                                "landmarks_only": sim.Policy("landmarks_only", ledger=led, now=now, path_hops=h,
+                                                             corridors=False)},
+                               TRAIN_MAPS, TEST_COMPS, seeds)
+    out["F5_runtime_view_hops"] = hops
+    return out
 
 
 def _count_fake(led: Ledger) -> int:

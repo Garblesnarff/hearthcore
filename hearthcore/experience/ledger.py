@@ -34,6 +34,7 @@ CANDIDATE = "candidate"
 PROMOTED = "promoted"
 QUARANTINED = "quarantined"
 RETIRED = "retired"
+LEDGER_SCHEMA = 2  # 2: edge and blocked keys are directed (review finding F3)
 
 
 @dataclass(frozen=True)
@@ -196,12 +197,13 @@ class Ledger:
                 "rule_version": r.rule_version, "ever_promoted": r.ever_promoted,
                 "source_payload": r.source_payload,
             })
-        return json.dumps({"schema": 1, "records": rows}, sort_keys=True)
+        return json.dumps({"schema": LEDGER_SCHEMA, "records": rows}, sort_keys=True)
 
     @classmethod
     def from_json(cls, text: str, policy: Policy | None = None) -> "Ledger":
         data = json.loads(text)
-        if data.get("schema") != 1:
+        if data.get("schema") != LEDGER_SCHEMA:
+            # Schema 1 stored undirected edges; reading them as directed would be silently wrong.
             raise ValueError("unknown ledger schema")
         led = cls(policy)
         for row in data["records"]:

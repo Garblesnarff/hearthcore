@@ -13,6 +13,17 @@ What it models (deliberately coarse, deterministic for a seed):
   time cost;
 * the lifecycle limits mirror CompanionCoopLifecycleLogic.h (3 wipes, 600 s
   without progress, 3600 s cap here for the whole attempt).
+
+Added for the review findings (the generator only appends to the old random
+stream, so every earlier room, pack and door is unchanged for a seed):
+* one-way drops (F3): a spine room drops back down to an earlier one; the way
+  up does not exist;
+* a decoy lever (F4) on a branch that does nothing; parties often use it
+  before the door, so order alone suggests a dependency that is not there;
+* a stock pather (F5) standing in for mmaps: it knows the real walkable graph
+  (including drops) but not door state, and it fails beyond PATH_MAX_HOPS
+  rooms, as the native comment on unpathable entrance-to-deep-boss legs
+  reports. The experienced arm sees only the exported runtime view.
 """
 
 from __future__ import annotations
@@ -22,7 +33,8 @@ import random
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import topo
+from . import runtime_view, topo
+from .export import export_priors
 from .failures import RecoveryBudget, PRIOR_CONTRADICTED, UNREACHABLE
 from .ledger import Ledger
 
@@ -34,6 +46,8 @@ TIME_CAP_S = 3600.0
 CAREFUL_FACTOR = 0.62
 PRIOR_IDLE_STEPS = 8  # prior-guided moves without a new room or kill before the prior is dropped
 CAREFUL_COST_S = 20.0
+PATH_MAX_HOPS = 2  # stock pathing reaches at most this many rooms ahead (sensitivity checked in experiment F5)
+ARRIVAL_YD = 14.0  # CompanionCoopLifecycleLogic WAYPOINT_ARRIVAL_DIST
 WIPE_COST_S = 250.0  # rez/rest + walk back, order of magnitude from #256 wipe cycles
 
 ROLE_POWER = {"tank": 1.4, "healer": 1.6, "dps": 1.0}
@@ -57,6 +71,7 @@ class Edge:
     b: int
     reachable: bool = True
     door: int = 0  # door entry; passable only after the matching lever
+    oneway: bool = False  # passable only from a to b (a drop)
 
 
 @dataclass
@@ -134,6 +149,13 @@ def generate(map_id: int, seed: int) -> Dungeon:
         i = rng.randint(0, spine_len - 3)
         if not any({e.a, e.b} == {i, i + 2} for e in edges):
             edges.append(Edge(i, i + 2, reachable=False))
+    # one-way drops: from a later spine room down to an earlier one (no way back up)
+    for _ in range(rng.randint(1, 2)):
+        i = rng.randint(2, spine_len - 2)
+        if not any({e.a, e.b} == {i, i - 2} for e in edges):
+            edges.append(Edge(i, i - 2, oneway=True))
+    # decoy lever on another branch: usable, changes nothing
+    rooms[spine_len + 1].lever = map_id * 1000 + 3
     return Dungeon(map_id, rooms, edges, final_boss, {door_entry: lever_entry})
 
 
@@ -163,6 +185,9 @@ class Policy:
     replay: list[int] | None = None  # memorizer: exact room sequence from one training run
     always_careful: bool = False  # fixed hand-written heuristic control (no learning)
     now: float = 0.0
+    path_hops: int = PATH_MAX_HOPS
+    corridors: bool = True  # False = first-draft export (landmarks only), for the F5 ablation
+    gate: runtime_view.Gate = field(default_factory=runtime_view.Gate)
 
 
 class Run:
@@ -185,6 +210,13 @@ class Run:
         self.prior_failures = 0
         self.prior_idle_steps = 0
         self.priors_on = policy.ledger is not None and policy.use_site
+        self.view: runtime_view.MapView | None = None
+        if self.priors_on:
+            parsed = runtime_view.parse(export_priors(policy.ledger, [d.map_id], policy.now))
+            self.view = runtime_view.choose(parsed, d.map_id, False, policy.now, policy.gate)
+            if self.view is not None and not policy.corridors:
+                self.view.waypoints = [w for w in self.view.waypoints if w[0] != "corridor"]
+        self.wp_index = 0
         self.budget = RecoveryBudget()
         self.outcome = ""
         self.power = party_power(comp)
@@ -195,6 +227,10 @@ class Run:
 
     def _emit_path(self, a: Room, b: Room, frac: float = 1.0) -> None:
         dist = math.dist((a.x, a.y, a.z), (b.x, b.y, b.z)) * frac
+        if self.samples[-1][0] < self.t:
+            # The 3 s sampler keeps running while the party stands still (fights, waits). Without this
+            # sample the first step after a fight spans the whole fight and time validation drops it.
+            self.samples.append([self.t, a.x, a.y, a.z])
         steps = max(1, math.ceil(dist / (SPEED * 3)))
         for s in range(1, steps + 1):
             f = s / steps * frac
@@ -213,7 +249,7 @@ class Run:
         a, b = self._room(self.pos), self._room(target)
         if e is None:
             return False
-        if not e.reachable:
+        if not e.reachable or (e.oneway and self.pos != e.a):
             self._emit_path(a, b, 0.3)
             self.t += STALL_S
             self.samples.append([self.t, a.x, a.y, a.z])
@@ -224,7 +260,7 @@ class Run:
             return False
         if e.door and self.d.lever_for[e.door] not in self.levers:
             self.t += 5
-            self.events.append({"t": self.t, "type": "door_locked", "entry": e.door})
+            self.events.append({"t": self.t, "type": "door_locked", "entry": e.door, "x": a.x, "y": a.y, "z": a.z})
             self.known_blocked.add(frozenset((self.pos, target)))
             return False
         if e.door:
@@ -305,7 +341,7 @@ class Run:
         here = self._room(self.pos)
         cands = []
         for n, _e in self.d.neighbours(self.pos):
-            if frozenset((self.pos, n)) in self.known_blocked:
+            if frozenset((self.pos, n)) in self.known_blocked or self._view_blocked(self.pos, n):
                 continue
             r = self._room(n)
             unvisited = n not in self.visited
@@ -361,66 +397,83 @@ class Run:
                 q.append(n)
         return None
 
-    def prior_step(self) -> bool:
-        """Follow the learned route. Returns False when no usable prior applies (caller explores)."""
-        led, now, m = self.pol.ledger, self.pol.now, self.d.map_id
-        route = topo.learned_route(led, m, now)
-        if not route:
+    def _view_blocked(self, a: int, b: int) -> bool:
+        """IsBlockedLeg mirror (directed). Only an experienced party has a view."""
+        if self.view is None or not self.priors_on:
             return False
-        graph = topo.known_graph(led, m, now)
-        done_kinds = {("lever", lv) for lv in self.levers}
-        done_kinds |= {("boss_kill", r.boss) for r in self.d.rooms if r.boss and self.alive_packs[r.id] == 0}
-        done_kinds |= {("door", e.door) for e in self.d.edges if e.door and self.d.lever_for[e.door] in self.levers
-                       and (e.a in self.visited and e.b in self.visited)}
-        # procedural knowledge: a known lever must come before its door
-        for wp in route:
-            if (wp["kind"], wp["entry"]) in done_kinds:
-                continue
-            target = wp
-            if wp["kind"] == "door":
-                rec = led.usable(("lever_before", m, wp["entry"], self.d.lever_for.get(wp["entry"], -1)), now)
-                lv = [w for w in route if w["kind"] == "lever"]
-                if rec is not None and lv and ("lever", lv[0]["entry"]) not in done_kinds:
-                    target = lv[0]
-            break
-        else:
-            return False
+        ra, rb = self._room(a), self._room(b)
+        return (topo.cell(ra.x, ra.y, ra.z), topo.cell(rb.x, rb.y, rb.z)) in self.view.blocked
+
+    def _stock_path(self, goal: int) -> list[int] | None:
+        """mmaps stand-in: walkable graph (drops one way, no false shortcuts), blind to door state."""
+        from collections import deque
+        prev: dict[int, int | None] = {self.pos: None}
+        q = deque([self.pos])
+        while q:
+            u = q.popleft()
+            if u == goal:
+                break
+            for n, e in self.d.neighbours(u):
+                if n in prev or not e.reachable or (e.oneway and u != e.a):
+                    continue
+                prev[n] = u
+                q.append(n)
+        if goal not in prev:
+            return None
+        path = [goal]
+        while path[-1] != self.pos:
+            path.append(prev[path[-1]])
+        path.reverse()
+        return path if len(path) - 1 <= self.pol.path_hops else None
+
+    def _satisfied(self, wp) -> bool:
+        kind, entry, x, y, z, _ = wp
+        if kind == "boss_kill":
+            return any(r.boss == entry and self.alive_packs[r.id] == 0 for r in self.d.rooms)
+        if kind == "lever":
+            return entry in self.levers
         here = self._room(self.pos)
-        start_c = topo.cell(here.x, here.y, here.z)
-        goal_c = topo.cell(target["x"], target["y"], target["z"])
-        path = topo.shortest_path(graph, start_c, goal_c)
-        if path is None or len(path) < 2:
+        return math.dist((here.x, here.y, here.z), (x, y, z)) <= ARRIVAL_YD
+
+    def prior_step(self) -> bool:
+        """Follow the exported waypoint list with stock pathing, as the native waypoint follower would.
+
+        Returns False when no usable prior applies (caller explores, i.e. stock behaviour)."""
+        if self.view is None:
             return False
-        # Follow cells until the next room is reached.
-        room_at = {topo.cell(r.x, r.y, r.z): r for r in self.d.rooms}
-        for c in path[1:]:
-            r = room_at.get(c)
-            if r is None or r.id == self.pos:
-                continue
-            if self._edge(self.pos, r.id) is None:
-                # The prior says these places connect; the world disagrees.
-                self.events.append({"t": self.t, "type": "landmark_missing", "kind": target["kind"],
-                                    "entry": target["entry"]})
-                self._prior_failed()
-                return True
-            before = self.unreachable
-            progress_before = self.last_progress
-            self.try_move(r.id)
-            if self.unreachable > before:
-                self._prior_failed()
-            if self.last_progress == progress_before:
-                self.prior_idle_steps += 1
-                if self.prior_idle_steps > PRIOR_IDLE_STEPS:
-                    self.events.append({"t": self.t, "type": "prior_no_progress"})
-                    self.prior_idle_steps = 0
-                    self._prior_failed()
-            else:
-                self.prior_idle_steps = 0
+        wps = self.view.waypoints
+        while self.wp_index < len(wps) and self._satisfied(wps[self.wp_index]):
+            self.wp_index += 1
+        if self.wp_index >= len(wps):
+            return False
+        kind, entry, x, y, z, _ = wps[self.wp_index]
+        goal = min(self.d.rooms, key=lambda r: math.dist((r.x, r.y, r.z), (x, y, z))).id
+        if goal == self.pos:
+            self.wp_index += 1  # nearest walkable place reached: count as arrival
             return True
-        # Path cells never resolved to a room: the prior does not match this world.
-        self.events.append({"t": self.t, "type": "landmark_missing", "kind": target["kind"],
-                            "entry": target["entry"]})
-        self._prior_failed()
+        path = self._stock_path(goal)
+        if path is None:
+            # Stock pathing cannot reach the next waypoint from here: the native follower stalls.
+            self.t += STALL_S
+            self.events.append({"t": self.t, "type": "path_fail", "kind": kind, "entry": entry})
+            self._prior_failed()
+            self.wp_index += 1  # the follower gives up on this waypoint
+            return True
+        before_u, before_p = self.unreachable, self.last_progress
+        moved_from = self.pos
+        self.try_move(path[1])
+        if self.pos == moved_from and self.unreachable == before_u:
+            self._prior_failed()  # locked door or similar: the prior led somewhere it could not pass
+        if self.unreachable > before_u:
+            self._prior_failed()
+        if self.last_progress == before_p:
+            self.prior_idle_steps += 1
+            if self.prior_idle_steps > PRIOR_IDLE_STEPS:
+                self.events.append({"t": self.t, "type": "prior_no_progress"})
+                self.prior_idle_steps = 0
+                self._prior_failed()
+        else:
+            self.prior_idle_steps = 0
         return True
 
     def _prior_failed(self) -> None:
@@ -465,9 +518,12 @@ class Run:
         }
 
 
-def learn(ledger: Ledger, trace: dict[str, Any], ts: float) -> None:
-    """Site knowledge from movement + general tactical knowledge from pulls."""
-    topo.observe_trace(ledger, trace, ts)
+def learn(ledger: Ledger, trace: dict[str, Any], ts: float, directed: bool = True,
+          temporal_procedures: bool = False) -> None:
+    """Site knowledge from movement + general tactical knowledge from pulls.
+
+    `directed=False` and `temporal_procedures=True` reproduce the first draft for the F3/F4 ablations."""
+    topo.observe_trace(ledger, dict(trace, directed=directed, temporal_procedures=temporal_procedures), ts)
     src = str(trace["attempt"])
     for ev in trace["events"]:
         if ev["type"] == "pull":

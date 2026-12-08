@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hearthcore.experience import experiment, extract, failures, sim, topo
+from hearthcore.experience import experiment, extract, failures, runtime_view, sim, topo
 from hearthcore.experience.export import export_priors
 from hearthcore.experience.ledger import CANDIDATE, PROMOTED, QUARANTINED, Ledger, Policy
 
@@ -279,12 +279,14 @@ class ExperimentTests(unittest.TestCase):
     def test_poisoning_does_not_promote_fake_landmarks(self):
         self.assertEqual(self.res["A1_poison_one_source"]["fake_landmarks_promoted"], 0)
         self.assertEqual(self.res["A1b_poison_three_sources"]["fake_landmarks_promoted"], 0)
-        # Six colluders promote fakes; the circuit breaker must keep them no worse than naive (bounded harm).
+        # Six colluders promote fakes. The circuit breaker bounds the harm; it does not remove it. With the
+        # runtime-view consumer (F5) the harm is measurable (about -0.02 completion in the full run), so the
+        # bound asserted is: at most maxPriorFailures contradictions and at most 0.10 below naive.
         c = self.res["A1c_poison_six_sources"]
         self.assertGreater(c["fake_landmarks_promoted"], 0)
         self.assertLessEqual(c["result"]["arms"]["poisoned6"]["prior_failures"], 2)
         self.assertGreaterEqual(c["result"]["arms"]["poisoned6"]["completion"],
-                                c["result"]["arms"]["naive"]["completion"])
+                                c["result"]["arms"]["naive"]["completion"] - 0.10)
         a = self.res["A1_poison_one_source"]["result"]["arms"]
         self.assertEqual(a["poisoned"]["completion"], a["experienced"]["completion"])
 
@@ -300,6 +302,159 @@ class ExperimentTests(unittest.TestCase):
 
     def test_results_are_labelled_synthetic(self):
         self.assertIn("SYNTHETIC", self.res["manifest"]["label"])
+
+
+def _trace(attempt, events, samples=(), m=9):
+    return {"attempt": attempt, "map": m, "samples": [list(x) for x in samples], "events": events}
+
+
+class DirectedEdgeTests(unittest.TestCase):
+    """Review finding F3: directed, time-validated, conditional edges."""
+
+    def test_edges_are_directed(self):
+        self.assertEqual(topo.edges_of([[0, 0, 0, 0], [3, 16, 0, 0]]), [((0, 0, 0), (2, 0, 0))])
+        led = Ledger()
+        for i in range(8):
+            topo.observe_trace(led, _trace(f"a{i}", [], [[0, 0, 0, 0], [3, 16, 0, 0]]), ts=0.0)
+        self.assertIsNotNone(led.usable(("edge", 9, (0, 0, 0), (2, 0, 0)), 1.0))
+        self.assertNotIn(("edge", 9, (2, 0, 0), (0, 0, 0)), led.records)  # never learned as the way back
+
+    def test_time_validation(self):
+        ok = [[0, 0, 0, 0], [3, 16, 0, 0]]
+        self.assertEqual(len(topo.edges_of(ok)), 1)
+        self.assertEqual(topo.edges_of([[0, 0, 0, 0], [60, 16, 0, 0]]), [])  # sampling gap: path unknown
+        self.assertEqual(topo.edges_of([[0, 0, 0, 0], [0.5, 20, 0, 0]]), [])  # 40 yd/s: charge or blink
+        self.assertEqual(topo.edges_of([[3, 0, 0, 0], [3, 16, 0, 0]]), [])  # dt = 0
+        self.assertEqual(topo.edges_of([[3, 0, 0, 0], [1, 16, 0, 0]]), [])  # time runs backwards
+        self.assertEqual(topo.edges_of([[0, 0, 0, 0], [float("nan"), 16, 0, 0]]), [])
+
+    def test_undirected_ablation_records_both_directions(self):
+        led = Ledger()
+        topo.observe_trace(led, dict(_trace("a", [], [[0, 0, 0, 0], [3, 16, 0, 0]]), directed=False), ts=0.0)
+        self.assertIn(("edge", 9, (2, 0, 0), (0, 0, 0)), led.records)
+
+    def test_gated_edge_is_unusable_until_its_door(self):
+        led = Ledger()
+        for i in range(8):
+            ev = [{"t": 0.0, "type": "door", "entry": 77, "x": 0.0, "y": 0.0, "z": 0.0}]
+            topo.observe_trace(led, _trace(f"a{i}", ev, [[1, 0, 0, 0], [4, 16, 0, 0]]), ts=0.0)
+        self.assertIsNotNone(led.usable(("gated", 9, (0, 0, 0), (2, 0, 0), 77), 1.0))
+        self.assertNotIn((0, 0, 0), topo.known_graph(led, 9, 1.0))
+        self.assertIn((2, 0, 0), topo.known_graph(led, 9, 1.0, open_doors={77})[(0, 0, 0)])
+
+
+class ProcedureEvidenceTests(unittest.TestCase):
+    """Review finding F4: order is association; a requirement needs a within-attempt contrast."""
+
+    LEVER = {"type": "lever", "entry": 5, "x": 0.0, "y": 0.0, "z": 0.0}
+    DOOR = {"type": "door", "entry": 7, "x": 40.0, "y": 0.0, "z": 0.0}
+
+    def _ev(self, *items):
+        return [dict(e, t=float(t)) for t, e in items]
+
+    def test_order_alone_never_promotes_a_requirement(self):
+        led = Ledger()
+        for i in range(12):
+            topo.observe_trace(led, _trace(f"a{i}", self._ev((1, self.LEVER), (2, self.DOOR))), ts=0.0)
+        self.assertIsNotNone(led.usable(("lever_precedes", 9, 7, 5), 1.0))
+        self.assertNotIn(("requires", 9, 7, 5), led.records)
+        self.assertEqual(topo.required_levers(led, 9, 1.0), {})
+
+    def test_blocked_then_lever_then_pass_supports_and_pass_without_refutes(self):
+        led = Ledger()
+        blocked = {"type": "door_blocked", "entry": 7}
+        for i in range(6):
+            topo.observe_trace(led, _trace(f"a{i}", self._ev((1, blocked), (2, self.LEVER), (3, self.DOOR))), ts=0.0)
+        self.assertEqual(topo.required_levers(led, 9, 1.0), {7: {5}})
+        for i in range(3):  # the door opens without the lever: necessity is falsified
+            topo.observe_trace(led, _trace(f"b{i}", self._ev((1, self.DOOR))), ts=3600.0)
+        self.assertEqual(topo.required_levers(led, 9, 3601.0), {})
+
+    def test_two_candidate_levers_split_the_credit(self):
+        led = Ledger()
+        other = dict(self.LEVER, entry=6)
+        blocked = {"type": "door_blocked", "entry": 7}
+        for i in range(6):
+            topo.observe_trace(led, _trace(f"a{i}", self._ev((1, blocked), (2, self.LEVER), (2.5, other),
+                                                              (3, self.DOOR))), ts=0.0)
+        # Six attempts that cannot tell the levers apart are not enough to promote either.
+        self.assertEqual(topo.required_levers(led, 9, 1.0), {})
+
+    def test_temporal_ablation_reproduces_first_draft(self):
+        led = Ledger()
+        for i in range(8):
+            topo.observe_trace(led, dict(_trace(f"a{i}", self._ev((1, self.LEVER), (2, self.DOOR))),
+                                         temporal_procedures=True), ts=0.0)
+        self.assertEqual(topo.required_levers(led, 9, 1.0), {7: {5}})
+
+
+class ExpiryTests(unittest.TestCase):
+    """Review finding F6: the file expires with the earliest record it asserts."""
+
+    def _ledger(self, blocked_ts, landmark_ts=50 * 86400.0):
+        led = Ledger()
+        for i in range(8):
+            for e, (x, y) in ((1, (0.0, 0.0)), (2, (16.0, 0.0))):
+                led.observe(("landmark", 9, "boss_kill", e, topo.cell(x, y, 0.0)), supports=True,
+                            source=f"s{i}", ts=landmark_ts, payload={"x": x, "y": y, "z": 0.0, "rank": float(e)})
+            led.observe(("blocked", 9, (5, 5, 0), (6, 5, 0)), supports=True, source=f"s{i}", ts=blocked_ts)
+        return led
+
+    def _expires(self, text):
+        return int([ln for ln in text.splitlines() if ln.startswith("M ")][0].split()[2])
+
+    def test_blocked_edge_expiry_bounds_the_file(self):
+        now = 51 * 86400.0
+        led = self._ledger(blocked_ts=1 * 86400.0)
+        text = export_priors(led, [9], now)
+        self.assertIn("B 9 5 5 0 6 5 0", text)
+        self.assertEqual(self._expires(text), int(1 * 86400.0 + led.policy.expire_after_s))
+        # After the blocked edge expires it is no longer exported, and the file then lasts as long as the landmarks.
+        later = export_priors(led, [9], 1 * 86400.0 + led.policy.expire_after_s + 1)
+        self.assertNotIn("B 9", later)
+        self.assertEqual(self._expires(later), int(50 * 86400.0 + led.policy.expire_after_s))
+
+    def test_corridor_edges_bound_the_file(self):
+        led = Ledger()
+        pts = [(0.0, 0.0), (16.0, 0.0), (32.0, 0.0), (48.0, 0.0), (64.0, 0.0), (80.0, 0.0)]
+        for i in range(8):
+            for e, (x, y) in ((1, pts[0]), (2, pts[-1])):
+                led.observe(("landmark", 9, "boss_kill", e, topo.cell(x, y, 0.0)), supports=True,
+                            source=f"s{i}", ts=40 * 86400.0, payload={"x": x, "y": y, "z": 0.0, "rank": float(e)})
+            topo.observe_trace(led, _trace(f"s{i}", [], [[3.0 * k, x, y, 0.0] for k, (x, y) in enumerate(pts)]),
+                               ts=10 * 86400.0)
+        text = export_priors(led, [9], 41 * 86400.0)
+        self.assertIn("W 9 4 0", text)  # corridor waypoints exported (F5)
+        self.assertEqual(self._expires(text), int(10 * 86400.0 + led.policy.expire_after_s))
+
+    def test_lower_bound_is_constant_after_the_last_observation(self):
+        led = Ledger()
+        for i in range(9):
+            led.observe(("x",), supports=i % 4 != 0, source=f"s{i}", ts=i * 5 * 86400.0)
+        rec = led.records[("x",)]
+        t0 = 41 * 86400.0
+        for later in (t0, t0 + 10 * 86400.0, t0 + 59 * 86400.0):
+            self.assertAlmostEqual(rec.lower_bound(later, led.policy), rec.lower_bound(t0, led.policy), places=12)
+
+
+class RuntimeViewTests(unittest.TestCase):
+    """Review finding F5: the simulated runtime reads only what the header reads."""
+
+    def test_export_round_trips_through_the_runtime_view(self):
+        led, _, now = experiment.train(experiment.TRAIN_MAPS[:2], attempts_per_map=8)
+        view = runtime_view.parse(export_priors(led, experiment.TRAIN_MAPS[:2], now))
+        self.assertIsNotNone(view)
+        mv = runtime_view.choose(view, 101, False, now)
+        self.assertIsNotNone(mv)
+        self.assertTrue(any(w[0] == "corridor" for w in mv.waypoints))
+        self.assertIsNone(runtime_view.choose(view, 101, True, now))  # stock wins
+        self.assertIsNone(runtime_view.choose(view, 101, False, mv.expires))  # expired
+
+    def test_rejects_like_the_header(self):
+        for bad in ("HCEXP 1\nEND\n", "HCEXP 2\nW 9 1 1 0 0 0 0.9\nEND\n", "HCEXP 2\nM 9 5 1\n",
+                    "HCEXP 2\nM 9 5 1\nB 9 1 1 1 1 1 1\nEND\n", "HCEXP 2\nM 9 5 1\nW 9 5 1 0 0 0 0.9\nEND\n"):
+            self.assertIsNone(runtime_view.parse(bad), bad)
+
 
 
 HARNESS = r"""
@@ -346,12 +501,16 @@ int main(int argc, char** argv)
     assert(ChooseRoute(map, false, gT, now, manySources).source == RouteSource::None);
     // circuit breaker
     AttemptGuard g; assert(g.Allows()); g.NoteFailure(cfg); assert(g.Allows()); g.NoteFailure(cfg); assert(!g.Allows());
-    // blocked legs are undirected and exact
+    // blocked legs are directed (schema 2) and exact
     if (m->blockedCount > 0) {
         BlockedEdge const& e = m->blocked[0];
         float ax = (e.a.cx + 0.5f) * kCellXY, ay = (e.a.cy + 0.5f) * kCellXY, az = (e.a.cz + 0.5f) * kCellZ;
         float bx = (e.b.cx + 0.5f) * kCellXY, by = (e.b.cy + 0.5f) * kCellXY, bz = (e.b.cz + 0.5f) * kCellZ;
-        assert(IsBlockedLeg(m, ax, ay, az, bx, by, bz) && IsBlockedLeg(m, bx, by, bz, ax, ay, az));
+        bool reverseListed = false;
+        for (std::uint32_t i = 0; i < m->blockedCount; ++i)
+            reverseListed = reverseListed || (m->blocked[i].a == e.b && m->blocked[i].b == e.a);
+        assert(IsBlockedLeg(m, ax, ay, az, bx, by, bz));
+        assert(IsBlockedLeg(m, bx, by, bz, ax, ay, az) == reverseListed);
         assert(!IsBlockedLeg(m, ax, ay, az, ax, ay, az));
     }
     assert(!IsBlockedLeg(nullptr, 0, 0, 0, 1, 1, 1));
@@ -368,11 +527,11 @@ int main(int argc, char** argv)
     assert(held.choice.learned->waypointCount >= 2);  // still alive after 5 reloads (owned snapshot)
 
     // adversarial files: every one must fail closed and leave the table invalid
-    std::string const hdr = "HCEXP 1\nM 5 9999999999 6\n";
+    std::string const hdr = "HCEXP 2\nM 5 9999999999 6\n";
     struct { char const* name; std::string text; ParseError want; } bad[] = {
         {"empty", "", ParseError::Empty},
         {"no header", "M 5 1 1\nEND\n", ParseError::BadHeader},
-        {"version", "HCEXP 2\nEND\n", ParseError::BadVersion},
+        {"version", "HCEXP 1\nEND\n", ParseError::BadVersion},
         {"truncated", hdr + "W 5 1 7 1.0 2.0 3.0 0.9\n", ParseError::MissingEnd},
         {"nan", hdr + "W 5 1 7 nan 2.0 3.0 0.9\nEND\n", ParseError::BadNumber},
         {"inf", hdr + "W 5 1 7 inf 2.0 3.0 0.9\nEND\n", ParseError::BadNumber},
@@ -382,14 +541,14 @@ int main(int argc, char** argv)
         {"kind", hdr + "W 5 9 7 1.0 2.0 3.0 0.9\nEND\n", ParseError::OutOfRange},
         {"unknown map", hdr + "W 6 1 7 1.0 2.0 3.0 0.9\nEND\n", ParseError::UnknownMap},
         {"dup map", hdr + "M 5 1 1\nEND\n", ParseError::DuplicateMap},
-        {"zero sources", "HCEXP 1\nM 5 1 0\nEND\n", ParseError::OutOfRange},
+        {"zero sources", "HCEXP 2\nM 5 1 0\nEND\n", ParseError::OutOfRange},
         {"tag", hdr + "X 5 1\nEND\n", ParseError::UnknownRecord},
         {"after end", hdr + "END\nW 5 1 7 1.0 2.0 3.0 0.9\n", ParseError::UnknownRecord},
         {"trailing", hdr + "W 5 1 7 1.0 2.0 3.0 0.9 junk\nEND\n", ParseError::BadNumber},
-        {"crlf", "HCEXP 1\r\nEND\r\n", ParseError::BadHeader},
+        {"crlf", "HCEXP 2\r\nEND\r\n", ParseError::BadHeader},
         {"long", hdr + std::string(400, 'W') + "\nEND\n", ParseError::LineTooLong},
-        {"neg map", "HCEXP 1\nM -5 1 1\nEND\n", ParseError::BadNumber},
-        {"huge int", "HCEXP 1\nM 5 99999999999999999999999 1\nEND\n", ParseError::BadNumber},
+        {"neg map", "HCEXP 2\nM -5 1 1\nEND\n", ParseError::BadNumber},
+        {"huge int", "HCEXP 2\nM 5 99999999999999999999999 1\nEND\n", ParseError::BadNumber},
         {"minus space", hdr + "B 5 - 5 1 1 2 2 2\nEND\n", ParseError::BadNumber},
         {"self edge", hdr + "B 5 1 1 1 1 1 1\nEND\n", ParseError::OutOfRange},
         {"nul", hdr + LIT("W 5 1 7 1.0 2.0 3.0 0.9\0GARBAGE\nEND\n"), ParseError::BadNumber},
@@ -399,7 +558,7 @@ int main(int argc, char** argv)
         ParseError e = P(b.text);
         if (e != b.want || gT.valid) { std::printf("FAIL %s got %d\n", b.name, (int)e); return 1; }
     }
-    std::string many = "HCEXP 1\nM 5 9999999999 6\n";
+    std::string many = "HCEXP 2\nM 5 9999999999 6\n";
     for (int i = 0; i < 33; ++i) many += "W 5 1 7 1.0 2.0 3.0 0.9\n";
     assert(P(many + "END\n") == ParseError::TooManyWaypoints && !gT.valid);
 
@@ -476,7 +635,7 @@ static PriorsStore gStore;
 
 static std::string File(int v)
 {
-    std::string s = "HCEXP 1\nM 5 9999999999 6\n";
+    std::string s = "HCEXP 2\nM 5 9999999999 6\n";
     for (int i = 0; i < 8; ++i)
         s += "W 5 1 " + std::to_string(i) + " " + std::to_string(v) + ".0 2.0 3.0 0.9\n";
     return s + "END\n";
@@ -565,12 +724,12 @@ class NativeHeaderTests(unittest.TestCase):
     def test_exported_priors_round_trip_and_adversarial_inputs(self):
         led, _curve, now = experiment.train(experiment.TRAIN_MAPS, attempts_per_map=6)
         text = export_priors(led, experiment.TRAIN_MAPS, now)
-        self.assertTrue(text.startswith("HCEXP 1\n") and text.endswith("END\n"))
+        self.assertTrue(text.startswith("HCEXP 2\n") and text.endswith("END\n"))
         mapped = [int(line.split()[1]) for line in text.splitlines() if line.startswith("M ")]
         self.assertTrue(mapped, "positive control: training must yield at least one exportable map")
         self.assertTrue(set(mapped) <= set(experiment.TRAIN_MAPS))
         # held-out maps never appear: no knowledge was learned there
-        self.assertEqual(export_priors(led, experiment.HELD_MAPS, now), "HCEXP 1\nEND\n")
+        self.assertEqual(export_priors(led, experiment.HELD_MAPS, now), "HCEXP 2\nEND\n")
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "h.cpp"
             exe = Path(tmp) / "h"

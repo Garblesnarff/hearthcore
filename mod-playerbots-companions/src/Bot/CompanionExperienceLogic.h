@@ -37,7 +37,7 @@
 
 namespace CompanionExperience
 {
-constexpr std::uint32_t kSchemaVersion = 1;
+constexpr std::uint32_t kSchemaVersion = 2;  // 2: blocked edges are directed; corridor waypoints exported
 constexpr std::uint32_t kMaxMaps = 16;
 constexpr std::uint32_t kMaxWaypoints = 32;
 constexpr std::uint32_t kMaxBlocked = 256;
@@ -252,7 +252,7 @@ inline bool AtEnd(char const* p)
 //   HCEXP <schema>
 //   M <mapId> <expiresUnix> <sources>
 //   W <mapId> <kind 1-4> <entry> <x> <y> <z> <confidence 0-1>
-//   B <mapId> <ax> <ay> <az> <bx> <by> <bz>   (blocked edge between two cells)
+//   B <mapId> <ax> <ay> <az> <bx> <by> <bz>   (blocked DIRECTED edge: moving from cell a to cell b failed)
 //   END
 // A map must be declared (M) before its W/B lines. Waypoints keep file order (the exporter writes consensus order).
 // `out` is filled in place and is only marked valid after END; on any error it is Reset() (fail closed).
@@ -454,7 +454,8 @@ inline Cell CellAt(float x, float y, float z)
     return Cell{CellOf(x, kCellXY), CellOf(y, kCellXY), CellOf(z, kCellZ)};
 }
 
-// True when the learned priors say moving between these two positions failed before (either direction).
+// True when the learned priors say moving FROM the first position TO the second failed before. Directed (schema 2,
+// review finding F3): a one-way drop that failed upward is still allowed downward.
 // Non-finite or out-of-world positions are never "blocked" (no prior -> stock behaviour).
 inline bool IsBlockedLeg(MapPriors const* m, float fx, float fy, float fz, float tx, float ty, float tz)
 {
@@ -465,7 +466,7 @@ inline bool IsBlockedLeg(MapPriors const* m, float fx, float fy, float fz, float
     for (std::uint32_t i = 0; i < m->blockedCount; ++i)
     {
         BlockedEdge const& e = m->blocked[i];
-        if ((e.a == a && e.b == b) || (e.a == b && e.b == a))
+        if (e.a == a && e.b == b)
             return true;
     }
     return false;
