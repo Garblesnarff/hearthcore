@@ -291,8 +291,9 @@ inline std::uint8_t WorkOrderStatusRank(std::string const& status)
         return 1;
     if (status == "claimed")
         return 2;
+    // 'admin_closed' = operator close from the dashboard (not a delivery); terminal so a stale local copy never revives it.
     if (status == "delivered" || status == "expired" || status == "cancelled" || status == "failed" ||
-        status == "rejected")
+        status == "rejected" || status == "admin_closed")
         return 3;
     return 0;
 }

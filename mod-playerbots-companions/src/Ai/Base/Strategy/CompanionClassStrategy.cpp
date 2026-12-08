@@ -1254,6 +1254,19 @@ void SyncStrategies(PlayerbotAI* botAI)
     sync("companion class nc", on, BOT_STATE_NON_COMBAT);
     sync("companion class cb", on, BOT_STATE_COMBAT);
 
+    // In dungeons/raids with a group, Warlock companions use Imp (Blood Pact + Fire Shield) instead of Voidwalker.
+    if (bot->getClass() == CLASS_WARLOCK)
+    {
+        bool const inGroupDungeon =
+            bot->GetMap() && (bot->GetMap()->IsDungeon() || bot->GetMap()->IsRaid()) && bot->GetGroup();
+        if (inGroupDungeon)
+        {
+            sync("voidwalker", false, BOT_STATE_NON_COMBAT);
+            sync("imp", true, BOT_STATE_NON_COMBAT);
+        }
+        return;
+    }
+
     if (bot->getClass() != CLASS_PALADIN)
         return;
     // Retribution Aura always on: the stock "baoe" strategy has the aura trigger in both states.

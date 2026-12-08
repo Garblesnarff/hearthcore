@@ -18,7 +18,18 @@ namespace CompanionCoopCorpse
 {
 inline constexpr std::int64_t kWaitForHealerRezSec = 30;
 inline constexpr std::int64_t kCorpseRunDelaySec = 20;
-inline constexpr std::int64_t kTrackerStaleGapSec = 10;
+inline constexpr std::int64_t kTrackerStaleGapSec = 45;
+inline constexpr std::uint32_t kDefaultDeathTimerMaxMs = 6u * 60u * 1000u;
+
+// Converts AzerothCore's per-death countdown Player::GetDeathTimer() (starts at 6*MINUTE*1000 ms
+// on death, resets to 0 on rez/release) into exact elapsed dead seconds when it is actively ticking
+// (< max). In instanceable dungeons where m_deathTimer stays pinned at max, falls back to fallbackSec.
+inline std::int64_t ElapsedDeadSecondsFromDeathTimer(std::uint32_t deathTimerMs, std::int64_t fallbackSec)
+{
+    if (deathTimerMs > 0 && deathTimerMs < kDefaultDeathTimerMaxMs)
+        return static_cast<std::int64_t>((kDefaultDeathTimerMaxMs - deathTimerMs) / 1000u);
+    return fallbackSec;
+}
 
 // Gap-aware elapsed-time tracker so a successful rez (which skips the dead-state cleanup path)
 // can never leave a stale start timestamp for a future death minutes later.

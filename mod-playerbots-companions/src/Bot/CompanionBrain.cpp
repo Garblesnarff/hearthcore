@@ -885,6 +885,23 @@ bool CompanionBrain::IsRequestedMat(uint32 entry, uint32* outMinCount)
     return true;
 }
 
+bool CompanionBrain::IsSingleStackEnhancement(ItemTemplate const* proto)
+{
+    if (!proto || proto->Class != ITEM_CLASS_CONSUMABLE)
+        return false;
+    if (proto->SubClass == ITEM_SUBCLASS_ITEM_ENHANCEMENT)
+        return true;
+    if (proto->SubClass != ITEM_SUBCLASS_CONSUMABLE_OTHER)
+        return false;
+    std::string lower = proto->Name1;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower.find("sharpening stone") != std::string::npos ||
+           lower.find("weightstone") != std::string::npos ||
+           lower.find("wizard oil") != std::string::npos ||
+           lower.find("mana oil") != std::string::npos;
+}
+
 bool CompanionBrain::IsBankWantedItem(ItemTemplate const* proto)
 {
     if (!proto)
@@ -904,9 +921,9 @@ bool CompanionBrain::IsBankWantedItem(ItemTemplate const* proto)
         if (proto->SubClass == ITEM_SUBCLASS_POTION || proto->SubClass == ITEM_SUBCLASS_ELIXIR ||
             proto->SubClass == ITEM_SUBCLASS_FLASK)
             return true;
-        // Weapon oils, sharpening stones and armour kits (enhancements, and "other" consumables such as mana oil).
-        if (proto->SubClass == ITEM_SUBCLASS_ITEM_ENHANCEMENT ||
-            (proto->SubClass == ITEM_SUBCLASS_CONSUMABLE_OTHER && proto->Quality > ITEM_QUALITY_POOR))
+        // Sharpening stones, weightstones, weapon oils, and armor kits only (strictly excludes
+        // healthstones, fishing lures, magic dust/candles, basilisk spines, fireworks, and novelties).
+        if (IsSingleStackEnhancement(proto))
             return true;
         return !strict && (proto->SubClass == ITEM_SUBCLASS_FOOD || proto->SubClass == ITEM_SUBCLASS_BANDAGE);
     }
@@ -1829,6 +1846,9 @@ bool CompanionBrain::TryBuildCompanionLfgJoin(Player const* bot, bool shiftEnded
         }
         break;
     }
+
+    in.allowCrossFactionRdf =
+        sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.Coop.AllowCrossFactionRdf", false, false);
 
     {
         std::lock_guard<std::mutex> llock(gLfgBridgeMutex);

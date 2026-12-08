@@ -1,0 +1,54 @@
+From 2886fb4aab9d69d818e8e149a5c674745a805027 Mon Sep 17 00:00:00 2001
+From: Redacted Author <redacted@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 23:55:59 -0600
+Subject: [PATCH 5/7] Installer patch 0012-core-bot-aura-batching (core part)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Ae3u6CsyJSQf5yha6DCrj4
+---
+ src/server/game/Entities/Unit/Unit.cpp | 16 ++++++++++++++++
+ src/server/game/Entities/Unit/Unit.h   |  1 +
+ 2 files changed, 17 insertions(+)
+
+diff --git a/src/server/game/Entities/Unit/Unit.cpp b/src/server/game/Entities/Unit/Unit.cpp
+index 5a38de66e..bbb84e53c 100644
+--- a/src/server/game/Entities/Unit/Unit.cpp
++++ b/src/server/game/Entities/Unit/Unit.cpp
+@@ -3725,6 +3725,22 @@ void Unit::_UpdateSpells(uint32 time)
+         }
+     }
+ 
++    // Playerbot aura batching: the sweeps below walk every owned/visible aura each map tick even
++    // though almost none are due — with thousands of fully-buffed bots that iteration is the
++    // largest single map-thread cost. All aura timing is diff-driven, so for bot sessions the
++    // sweeps run at ~100ms cadence with the accumulated diff instead: identical timing semantics,
++    // up to ~90ms added latency on periodic ticks/expiry. Real player sessions are untouched, as
++    // is everything above this line (current-spell bookkeeping is order-sensitive per tick).
++    if (IsPlayer() && ToPlayer()->GetSession() && ToPlayer()->GetSession()->IsBot())
++    {
++        constexpr uint32 BOT_AURA_UPDATE_INTERVAL = 100;
++        m_botAuraUpdateTimer += time;
++        if (m_botAuraUpdateTimer < BOT_AURA_UPDATE_INTERVAL)
++            return;
++        time = m_botAuraUpdateTimer;
++        m_botAuraUpdateTimer = 0;
++    }
++
+     // snapshot - UpdateOwner can mutate the map; pointers stay valid (removed auras
+     // are deleted later in _DeleteRemovedAuras)
+     m_auraUpdateSnapshot.clear();
+diff --git a/src/server/game/Entities/Unit/Unit.h b/src/server/game/Entities/Unit/Unit.h
+index ba0a98d46..8cdced969 100644
+--- a/src/server/game/Entities/Unit/Unit.h
++++ b/src/server/game/Entities/Unit/Unit.h
+@@ -2239,6 +2239,7 @@ private:
+     uint32 m_state;                                     // Even derived shouldn't modify
+     uint32 m_CombatTimer;
+     uint32 m_lastManaUse;                               // msecs
++    uint32 m_botAuraUpdateTimer = 0;                    // accumulated diff between batched bot aura sweeps
+     //TimeTrackerSmall m_movesplineTimer;
+ 
+     Diminishing m_Diminishing;
+-- 
+2.53.0
+

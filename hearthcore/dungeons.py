@@ -422,6 +422,37 @@ def enabled_dungeon_ids() -> set[str]:
     return out
 
 
+def rdf_teleport_enabled() -> bool:
+    """Return True when HEARTHCORE_COOP_RDF_TELEPORT is enabled."""
+    return (os.getenv("HEARTHCORE_COOP_RDF_TELEPORT") or "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def use_rdf_teleport_for_dungeon(dungeon: DungeonSpec) -> bool:
+    """Return True when RDF teleport mode is active and `dungeon` has a valid LFG queue ID."""
+    return rdf_teleport_enabled() and bool(getattr(dungeon, "lfg_dungeon_id", 0))
+
+
+def dungeon_allows_faction(dungeon: DungeonSpec, faction: str, *, via_rdf: bool = False) -> bool:
+    """Return True if `faction` may enter `dungeon` under the active entry mode.
+
+    Walk-in mode (`via_rdf=False`) enforces `dungeon.faction` so bots never walk into an
+    enemy capital (e.g., Alliance into Orgrimmar for Ragefire Chasm). WotLK 3.3.5a RDF
+    teleport mode (`via_rdf=True`) teleports either faction directly inside any dungeon
+    with a valid `lfg_dungeon_id`.
+    """
+    fac = str(faction or "").strip().lower()
+    if fac not in ("alliance", "horde"):
+        return False
+    if dungeon.faction == "both" or fac == dungeon.faction:
+        return True
+    return bool(via_rdf and getattr(dungeon, "lfg_dungeon_id", 0))
+
+
 def configured_schedule_tz(tz=None):
     """Resolve timezone matching worldserver schedule clock (explicit tz, HEARTHCORE_SCHEDULE_TZ, or host local)."""
     if tz is not None:
@@ -1121,6 +1152,7 @@ def check_character_eligibility(
     prep_minutes: int = 0,
     require_recommended_band: bool = False,
     required_role: str | None = None,
+    via_rdf: bool = False,
 ) -> tuple[bool, str]:
     """Strictly validate whether one character is legally eligible & available for a dungeon opportunity.
 
@@ -1178,7 +1210,7 @@ def check_character_eligibility(
     fac_clean = str(faction or "").strip().lower()
     if fac_clean not in ("alliance", "horde"):
         return False, "unknown_faction"
-    if dungeon.faction != "both" and fac_clean != dungeon.faction:
+    if not dungeon_allows_faction(dungeon, fac_clean, via_rdf=via_rdf):
         return False, f"faction_mismatch:{fac_clean}!={dungeon.faction}"
 
     if raid_stage < dungeon.raid_stage_min:

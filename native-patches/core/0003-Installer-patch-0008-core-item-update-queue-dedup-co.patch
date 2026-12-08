@@ -1,0 +1,50 @@
+From 8fa985361abc4a77bc6a310cbf6e2aadeed918f6 Mon Sep 17 00:00:00 2001
+From: Redacted Author <redacted@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 23:55:59 -0600
+Subject: [PATCH 3/7] Installer patch 0008-core-item-update-queue-dedup (core
+ part)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Ae3u6CsyJSQf5yha6DCrj4
+---
+ src/server/game/Entities/Item/Item.cpp | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/src/server/game/Entities/Item/Item.cpp b/src/server/game/Entities/Item/Item.cpp
+index b8666fa8e..cbb0f5a52 100644
+--- a/src/server/game/Entities/Item/Item.cpp
++++ b/src/server/game/Entities/Item/Item.cpp
+@@ -758,6 +758,30 @@ void Item::AddToUpdateQueueOf(Player* player)
+     if (player->m_itemUpdateQueueBlocked)
+         return;
+ 
++    // uQueuePos is NOT a reliable "am I queued?" flag, so IsInUpdateQueue() above cannot be
++    // trusted on its own: SetState()'s ITEM_UNCHANGED branch sets uQueuePos = -1 while
++    // deliberately LEAVING this item in the queue ("the item must be removed from the queue
++    // manually"). Any later SetState(ITEM_NEW/ITEM_CHANGED) therefore reached the push_back below
++    // and appended a SECOND reference to an item that was already queued. A heavy re-gearing pass
++    // repeats that many times over: measured on a live bot logout, m_itemUpdateQueue held 108
++    // entries made up of only 27 distinct items, one of them appearing 58 times.
++    //
++    // Player::_SaveInventory() then walks every entry, so the first occurrence of a duplicated
++    // item frees it and each later occurrence touches freed (and by then recycled) memory. That
++    // surfaced as SIGSEGVs scattered across unrelated victims -- Object::GetGuidValue() on a
++    // zeroed field, virtual calls jumping into libstdc++'s vtable data, and stray writes into
++    // neighbouring heap objects.
++    //
++    // Re-adopt an existing slot instead of appending a duplicate, which makes this idempotent.
++    for (std::size_t i = 0; i < player->m_itemUpdateQueue.size(); ++i)
++    {
++        if (player->m_itemUpdateQueue[i] == this)
++        {
++            uQueuePos = int32(i);
++            return;
++        }
++    }
++
+     player->m_itemUpdateQueue.push_back(this);
+     uQueuePos = player->m_itemUpdateQueue.size() - 1;
+ }
+-- 
+2.53.0
+

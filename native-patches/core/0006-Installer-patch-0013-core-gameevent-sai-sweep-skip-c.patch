@@ -1,0 +1,107 @@
+From e6b1f7b142f8bb319af2e4f37709e1f51d9052f2 Mon Sep 17 00:00:00 2001
+From: Redacted Author <redacted@users.noreply.github.com>
+Date: Thu, 19 Nov 2026 23:55:59 -0600
+Subject: [PATCH 6/7] Installer patch 0013-core-gameevent-sai-sweep-skip (core
+ part)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Ae3u6CsyJSQf5yha6DCrj4
+---
+ src/server/game/AI/SmartScripts/SmartScriptMgr.cpp |  8 ++++++++
+ src/server/game/AI/SmartScripts/SmartScriptMgr.h   | 14 ++++++++++++++
+ src/server/game/Events/GameEventMgr.cpp            |  7 +++++++
+ 3 files changed, 29 insertions(+)
+
+diff --git a/src/server/game/AI/SmartScripts/SmartScriptMgr.cpp b/src/server/game/AI/SmartScripts/SmartScriptMgr.cpp
+index c46c7f373..485d7740b 100644
+--- a/src/server/game/AI/SmartScripts/SmartScriptMgr.cpp
++++ b/src/server/game/AI/SmartScripts/SmartScriptMgr.cpp
+@@ -121,6 +121,9 @@ void SmartAIMgr::LoadSmartAIFromDB()
+     for (uint8 i = 0; i < SMART_SCRIPT_TYPE_MAX; i++)
+         mEventMap[i].clear();  //Drop Existing SmartAI List
+ 
++    mGameEventStartListeners.clear();
++    mGameEventEndListeners.clear();
++
+     WorldDatabasePreparedStatement* stmt = WorldDatabase.GetPreparedStatement(WORLD_SEL_SMART_SCRIPTS);
+     PreparedQueryResult result = WorldDatabase.Query(stmt);
+ 
+@@ -308,6 +311,11 @@ void SmartAIMgr::LoadSmartAIFromDB()
+             SmartAIEventList eventList;
+             mEventMap[source_type][temp.entryOrGuid] = eventList;
+         }
++        if (temp.GetEventType() == SMART_EVENT_GAME_EVENT_START)
++            mGameEventStartListeners.insert(temp.event.gameEvent.gameEventId);
++        else if (temp.GetEventType() == SMART_EVENT_GAME_EVENT_END)
++            mGameEventEndListeners.insert(temp.event.gameEvent.gameEventId);
++
+         // store the new event
+         mEventMap[source_type][temp.entryOrGuid].push_back(temp);
+     } while (result->NextRow());
+diff --git a/src/server/game/AI/SmartScripts/SmartScriptMgr.h b/src/server/game/AI/SmartScripts/SmartScriptMgr.h
+index fa1f94e87..30f7cd9a9 100644
+--- a/src/server/game/AI/SmartScripts/SmartScriptMgr.h
++++ b/src/server/game/AI/SmartScripts/SmartScriptMgr.h
+@@ -26,6 +26,7 @@
+ #include "Optional.h"
+ #include "SpellMgr.h"
+ #include <limits>
++#include <unordered_set>
+ #include "WaypointMgr.h"
+ 
+ typedef uint32 SAIBool;
+@@ -2117,6 +2118,14 @@ public:
+     void LoadSmartAIFromDB();
+     void CheckIfSmartAIInDatabaseExists();
+ 
++    // Whether any SmartAI script listens for this game_event transition
++    // (SMART_EVENT_GAME_EVENT_START / SMART_EVENT_GAME_EVENT_END). GameEventMgr::RunSmartAIScripts
++    // consults this to skip its whole-world object sweep when no script is listening.
++    [[nodiscard]] bool HasGameEventListener(uint32 eventId, bool activate) const
++    {
++        return (activate ? mGameEventStartListeners : mGameEventEndListeners).count(eventId) != 0;
++    }
++
+     SmartAIEventList GetScript(int32 entry, SmartScriptType type)
+     {
+         SmartAIEventList temp;
+@@ -2134,6 +2143,11 @@ private:
+     //event stores
+     SmartAIEventMap mEventMap[SMART_SCRIPT_TYPE_MAX];
+ 
++    // game_event ids with at least one GAME_EVENT_START / GAME_EVENT_END listener (see
++    // HasGameEventListener). Rebuilt by LoadSmartAIFromDB.
++    std::unordered_set<uint32> mGameEventStartListeners;
++    std::unordered_set<uint32> mGameEventEndListeners;
++
+     static bool EventHasInvoker(SMART_EVENT event);
+ 
+     bool IsEventValid(SmartScriptHolder& e);
+diff --git a/src/server/game/Events/GameEventMgr.cpp b/src/server/game/Events/GameEventMgr.cpp
+index de185926b..b940d0ccb 100644
+--- a/src/server/game/Events/GameEventMgr.cpp
++++ b/src/server/game/Events/GameEventMgr.cpp
+@@ -29,6 +29,7 @@
+ #include "Player.h"
+ #include "PoolMgr.h"
+ #include "ScriptMgr.h"
++#include "SmartScriptMgr.h"
+ #include "Transport.h"
+ #include "UnitAI.h"
+ #include "World.h"
+@@ -1916,6 +1917,12 @@ private:
+ 
+ void GameEventMgr::RunSmartAIScripts(uint16 eventId, bool activate)
+ {
++    // The sweep below visits every creature/GO in every map's object store on the world thread —
++    // with preloaded grids that is a multi-hundred-ms world-tick stall per event transition.
++    // Skip it entirely when no SmartAI script listens for this transition.
++    if (!sSmartScriptMgr->HasGameEventListener(eventId, activate))
++        return;
++
+     //! Iterate over every supported source type (creature and gameobject)
+     //! Not entirely sure how this will affect units in non-loaded grids.
+     sMapMgr->DoForAllMaps([eventId, activate](Map* map)
+-- 
+2.53.0
+

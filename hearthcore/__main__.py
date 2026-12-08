@@ -56,6 +56,9 @@ def main():
     gear.add_argument("--crafter", default="", help="Only what this character can make")
     gear.add_argument("--wearer", default="", help="Only upgrades for this character")
     gear.add_argument("--limit", type=int, default=12, help="Upgrades listed per crafter")
+    cr = commands.add_parser("coop-report", help="Run record for one native coop opportunity (read-only)")
+    cr.add_argument("--opp", type=int, required=True)
+    cr.add_argument("--log", default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log"))
     stalls = commands.add_parser("stall-report", help="Baseline of slow companion ticks from Playerbots.log (read-only)")
     stalls.add_argument("--log", default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log"))
     stalls.add_argument("--since", default="", help="Only events from this ISO date or time")
@@ -230,6 +233,11 @@ def main():
             print(adventure_recap(args.who, hours=args.hours, limit=args.sentences))
             return 0
 
+        if args.command == "coop-report":
+            from .bridge import run_sql
+            from .coop_report import coop_report
+            print(coop_report(args.opp, run_sql, Path(args.log)))
+            return 0
         if args.command == "stall-report":
             from .stall_report import stall_report
             print(stall_report(Path(args.log), since=args.since, windows=args.window))

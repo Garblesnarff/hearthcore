@@ -34,8 +34,10 @@ from .core import profile, profiles
 from .dungeons import (
     CLASS_CAPABLE_ROLES,
     DUNGEON_BY_ID,
+    dungeon_allows_faction,
     enabled_dungeon_ids,
     enumerate_schedule_windows,
+    use_rdf_teleport_for_dungeon,
 )
 from .identity import PersonaRegistry, is_protected_owner_group
 from .opportunities import (
@@ -883,7 +885,8 @@ class FutureCommitmentCoordinator:
         fac = str(faction or "").strip().lower()
         if fac not in ("alliance", "horde"):
             return {"ok": False, "reason": "unknown_faction"}
-        if spec.faction != "both" and spec.faction != fac:
+        via_rdf = use_rdf_teleport_for_dungeon(spec)
+        if not dungeon_allows_faction(spec, fac, via_rdf=via_rdf):
             return {"ok": False, "reason": f"wrong_faction:{fac}!={spec.faction}"}
 
         clean_roles = sorted({str(r).strip().lower() for r in (roles or ()) if str(r).strip().lower() in VALID_ROLES})
@@ -1455,7 +1458,10 @@ class FutureCommitmentCoordinator:
                     "adv_bounds": (adv_start, adv_end),
                 })
 
-            factions = ("alliance", "horde") if spec.faction == "both" else (spec.faction,)
+            via_rdf = use_rdf_teleport_for_dungeon(spec)
+            factions = tuple(
+                fac for fac in ("alliance", "horde") if dungeon_allows_faction(spec, fac, via_rdf=via_rdf)
+            )
             roles_req = dict(spec.roles)
             best_match: dict[str, Any] | None = None
             last_failure = "insufficient_future_intents"

@@ -881,6 +881,137 @@ private:
         return false;
     }
 
+    bool StepGatherFlight(Player* bot, uint32 low, CompanionCraft::Run& run)
+    {
+        if (run.gatherFlying)
+        {
+            if (bot->IsInFlight())
+            {
+                CompanionLease::KeepAlive(low);
+                return true;
+            }
+            run.gatherFlying = false;
+            run.gatherFlightActive = false;
+            CompanionLease::KeepAlive(low);
+            return false;
+        }
+
+        if (!run.gatherFlightChecked && run.gatherSpot.valid && run.gatherSpot.mapId == bot->GetMapId())
+        {
+            run.gatherFlightChecked = true;
+            float const directDist = bot->GetDistance(run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
+            if (directDist > 600.0f)
+            {
+                CompanionQuest::FlightPlan fp =
+                    CompanionQuest::PlanFlight(bot, run.gatherSpot.mapId, run.gatherSpot.x, run.gatherSpot.y);
+                if (fp.ok)
+                {
+                    run.gatherFlightActive = true;
+                    run.gatherFlightDeadlineSec = NowSec() + 240;
+                    run.gatherFmX = fp.fmX;
+                    run.gatherFmY = fp.fmY;
+                    run.gatherFmZ = fp.fmZ;
+                    run.gatherFlightNodes = std::move(fp.nodes);
+                    LOG_INFO("playerbots",
+                             "Companion {}: gather-farm flight planned item={} from={} to={} nodes={} dist={:.0f}",
+                             bot->GetName(), run.gatherItem, run.gatherFlightNodes.front(),
+                             run.gatherFlightNodes.back(), run.gatherFlightNodes.size(), directDist);
+                }
+            }
+        }
+
+        if (!run.gatherFlightActive)
+            return false;
+
+        if (run.gatherFlightDeadlineSec > 0 && NowSec() >= run.gatherFlightDeadlineSec)
+        {
+            LOG_INFO("playerbots", "Companion {}: gather-farm flight fallback (approach deadline reached)",
+                     bot->GetName());
+            run.gatherFlightActive = false;
+            return false;
+        }
+
+        if (bot->IsInCombat())
+            return false;   // let normal combat actions finish the fight before continuing to flight master
+
+        if (!run.gatherSpot.valid || run.gatherSpot.mapId != bot->GetMapId())
+        {
+            run.gatherFlightActive = false;
+            return false;
+        }
+
+        float const fmDist = bot->GetDistance(run.gatherFmX, run.gatherFmY, run.gatherFmZ);
+        float const rest = std::hypot(run.gatherFmX - run.gatherSpot.x, run.gatherFmY - run.gatherSpot.y);
+        CompanionLease::Progress(low, -(1000000.0f + fmDist + rest));
+
+        if (fmDist > 30.0f)
+        {
+            if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, fmDist))
+                return true;
+            float wx = run.gatherFmX, wy = run.gatherFmY, wz = run.gatherFmZ;
+            CompanionRoute::NextPoint(bot, run.gatherSpot.mapId, run.gatherFmX, run.gatherFmY, run.gatherFmZ, wx, wy,
+                                      wz);
+            MoveTo(run.gatherSpot.mapId, wx, wy, wz);
+            return true;
+        }
+
+        // Find nearest friendly flight master within 40 yd
+        std::list<Unit*> units;
+        Acore::AnyUnitInObjectRangeCheck check(bot, 40.0f);
+        Acore::UnitListSearcher<Acore::AnyUnitInObjectRangeCheck> searcher(bot, units, check);
+        Cell::VisitObjects(bot, searcher, 40.0f);
+        Creature* master = nullptr;
+        for (Unit* u : units)
+        {
+            Creature* cr = u ? u->ToCreature() : nullptr;
+            if (!cr || !cr->IsAlive() || cr->IsHostileTo(bot) || !cr->HasNpcFlag(UNIT_NPC_FLAG_FLIGHTMASTER))
+                continue;
+            if (!master || bot->GetDistance(cr) < bot->GetDistance(master))
+                master = cr;
+        }
+        if (!master)
+        {
+            if (fmDist > 8.0f)
+            {
+                MoveTo(run.gatherSpot.mapId, run.gatherFmX, run.gatherFmY, run.gatherFmZ);
+                return true;
+            }
+            LOG_INFO("playerbots", "Companion {}: gather-farm flight fallback (no flight master nearby)",
+                     bot->GetName());
+            run.gatherFlightActive = false;
+            return false;
+        }
+        if (bot->GetDistance(master) > INTERACTION_DISTANCE)
+        {
+            MoveTo(master, INTERACTION_DISTANCE - 2.0f);
+            return true;
+        }
+
+        if (bot->IsNonMeleeSpellCast(false))
+            return true;
+
+        botAI->RemoveShapeshift();
+        if (bot->IsMounted())
+        {
+            bot->Dismount();
+            bot->RemoveAurasByType(SPELL_AURA_MOUNTED);
+        }
+        bot->GetSession()->SendLearnNewTaxiNode(master);
+        bool const ok = bot->ActivateTaxiPathTo(run.gatherFlightNodes, master, 0);
+        LOG_INFO("playerbots", "Companion {}: gather-farm flight from={} to={} nodes={} result={}", bot->GetName(),
+                 run.gatherFlightNodes.empty() ? 0 : run.gatherFlightNodes.front(),
+                 run.gatherFlightNodes.empty() ? 0 : run.gatherFlightNodes.back(), run.gatherFlightNodes.size(),
+                 ok ? "ok" : "fail");
+        run.gatherFlightActive = false;
+        if (ok)
+        {
+            run.gatherFlying = true;
+            CompanionLease::KeepAlive(low);
+            return true;
+        }
+        return false;
+    }
+
     bool RunGatherFarm(Player* bot, uint32 low, CompanionCraft::Run& run)
     {
         uint32 const now = NowSec();
@@ -898,6 +1029,12 @@ private:
                      run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
         }
 
+        if (run.gatherFlying && bot->IsInFlight())
+        {
+            CompanionLease::KeepAlive(low);
+            return true;
+        }
+
         uint32 const have = bot->GetItemCount(run.gatherItem, false);
         if (have >= run.gatherTargetCount)
             return EndGatherFarm(bot, low, run, true, "done", "batch gathered");
@@ -905,6 +1042,9 @@ private:
             return EndGatherFarm(bot, low, run, have > run.gatherStartCount, "done", "bags nearly full");
         if (now >= run.endSec)
             return EndGatherFarm(bot, low, run, have > run.gatherStartCount, "done", "time cap reached");
+
+        if (StepGatherFlight(bot, low, run))
+            return true;
 
         // Skinning catch-up hunting: travel to low-level beast cluster, pull skinnable beasts, and skin corpses.
         if (run.gatherSkill == SKILL_SKINNING)

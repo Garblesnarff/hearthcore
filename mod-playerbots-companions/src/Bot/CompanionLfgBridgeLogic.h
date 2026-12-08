@@ -492,6 +492,8 @@ struct JoinEligibilityInput
     // Optional live DBC level bounds from sLFGDungeonStore (0 = use SupportedLfgDungeon fallback)
     std::uint8_t dbcMinLevel = 0;
     std::uint8_t dbcMaxLevel = 0;
+    // Opt-in cross-faction WotLK 3.3.5a RDF teleport (e.g., Alliance queueing Ragefire Chasm via RDF)
+    bool allowCrossFactionRdf = false;
 };
 
 struct JoinDecision
@@ -809,7 +811,7 @@ public:
                 dec.reason = "unsupported_dungeon";
                 return dec;
             }
-            if ((spec->faction == 1 && !in.isAlliance) || (spec->faction == 2 && in.isAlliance))
+            if (!in.allowCrossFactionRdf && ((spec->faction == 1 && !in.isAlliance) || (spec->faction == 2 && in.isAlliance)))
             {
                 dec.reason = "faction_ineligible";
                 return dec;
