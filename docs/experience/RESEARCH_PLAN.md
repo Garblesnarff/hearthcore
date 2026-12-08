@@ -151,8 +151,10 @@ Site knowledge is *meant* to be dungeon-specific: the same coordinates mean noth
   - In practice this takes **6 clean independent attempts**, because 5 give a bound of 0.649. The test `test_five_clean_sources_are_not_enough` pins this.
 - **Anti-poisoning.**
   - Each attempt contributes at most 1 unit of evidence per claim. Repeating an observation 500 times from one attempt still counts as 1.
-  - One party, or one buggy or malicious capture, cannot promote anything.
-  - Three coordinated sources still cannot (A1b).
+  - A payload (position, rank) is the **median over sources**, one vote per source. Flooding or replaying cannot move it.
+  - Rank counts distinct landmarks only. The independent review showed that the first draft let one trace with 2,000 duplicate events reverse a promoted route. Pinned by `PoisoningRegressionTests`.
+  - One party, or one buggy or malicious capture, cannot promote anything. Three colluding sources cannot either (A1b).
+  - **Six colluding sources can** (A1c). This is the designed boundary, not a hidden one. The defence beyond it is provenance: only captures certified by Crucible #214 may become sources, plus the per-attempt circuit breaker.
 - **Recency weighting, not forgetting.**
   - A 14-day half-life changes the support proportion: a new contradiction outweighs old support.
   - It does not change the sample size, so a dungeon that is rarely run keeps its confidence.
@@ -175,8 +177,10 @@ Site knowledge is *meant* to be dungeon-specific: the same coordinates mean noth
 - **`AttemptGuard`.**
   - After 2 contradictions in one attempt, the attempt stops using priors. A contradiction is an unreachable leg, a landmark not found, or 8 prior-guided moves without progress.
   - The guard is per attempt and never shared.
+- **`PriorsDoubleBuffer`.** The loader parses into the inactive table and publishes it with a release store. Readers copy the `MapPriors` of their attempt. A failed reload keeps the last good table, which still carries its own expiry. To switch priors off, use the config flag, not a broken file.
 - **`ParsePriors`.**
-  - Fail-closed: any malformed, non-finite, exponent, out-of-range, over-capacity, duplicate, truncated (no `END`), CRLF or trailing-garbage line rejects the whole file.
+  - Fail-closed: any malformed, non-finite, exponent, out-of-range, over-capacity, duplicate, truncated (no `END`), CRLF, embedded-NUL, self-edge or trailing-garbage line rejects the whole file.
+  - The exporter drops records the reader would reject: coordinates beyond ±20,000, map ids above 100,000, entries above 2^32 and self-edges. One bad record therefore cannot void the whole file.
   - Locale-independent number parsing, bounded line length.
   - Fills a caller-owned table of about 110 KB in place, so there is no large stack temporary.
   - Tested with 20 targeted adversarial files and 20,000 byte-mutation fuzz cases under ASan/UBSan.
@@ -219,6 +223,8 @@ The output manifest records the code sha256 and the git head.
 - **E2:** **held-out** maps 201–206 with unseen compositions.
 - Each test has 10 seeds × 6 maps × 2 compositions = 120 paired cases per arm.
 
+**Pairing.** Each test case uses one fight-roll seed for all arms. The rolls stay aligned only while the arms take the same path, so pairing reduces luck but does not remove it.
+
 **Arms.**
 - `naive`
 - `experienced` (site + tactical)
@@ -250,9 +256,10 @@ The output manifest records the code sha256 and the git head.
 
 **Adversarial and stale cases:**
 - **A1 (one poisoning source):** 0 fake landmarks promoted. Completion is identical to the clean ledger.
-- **A1b (three coordinated sources):** 0 fake landmarks promoted. The fake "all safe" statistics dilute the real ones: completion 0.93 vs 0.98 clean, still above naive at 0.59. This sets the bound on what a minority of colluding sources can do.
+- **A1b (three colluding sources):** 0 fake landmarks promoted. The fake "all safe" statistics dilute the real ones: completion 0.93 vs 0.98 clean, still above naive at 0.59. This sets the bound on what a minority of colluding sources can do.
+- **A1c (six colluding sources):** 36 fake landmarks promoted. The party loses all of its learned gain and falls exactly to naive (completion 0.59, 928 s), but not below. In the simulator this happens because the fake first landmark has no known path, so priors silently stop applying. Natively, a waypoint would be walked to directly, so the bound would have to come from `AttemptGuard`. That is untested natively (X4).
 - **A2 (stale):** on the first attempt after the change, the old landmarks lose confidence and the guard stops priors after 2 failures. That attempt still completes, at 930 s vs 1105 s naive, helped by tactical knowledge. The new layout is promoted after 6 attempts, and the old places are quarantined by attempt 8. No attempt in the series completed worse than naive.
-- **A3 (one lucky run):** 91 candidate records, 0 promoted, no route.
+- **A3 (one lucky run):** 91 candidate records, 0 promoted, no route. This is a check of the policy constant (`min_sources`), not an empirical control.
 - **Learning curve (training):** unreachable attempts stay at 0.33 per run for parties 1–6, then drop to 0 from party 7, when the blocked-edge evidence crosses the 6-source promotion bar.
 
 ### 5.3 What these results mean, and what they do not
@@ -329,5 +336,25 @@ Off-policy evaluation from existing logs (inverse propensity weighting) is **not
 | `hearthcore/experience/experiment.py` | Splits, arms, controls, adversarial cases, manifest |
 | `hearthcore/experience/export.py` | Ledger → `HCEXP 1` priors text |
 | `mod-playerbots-companions/src/Bot/CompanionExperienceLogic.h` | Pure C++17 reader and decisions; **not included anywhere** |
-| `tests/test_experience.py` | 29 tests, including g++ `-Werror` with ASan/UBSan, 20 adversarial files and 20k-case fuzz |
+| `tests/test_experience.py` | 33 tests, including g++ `-Werror` with ASan/UBSan, 24 adversarial files, 20k-case fuzz and the review regressions |
 | `experiments/experience/results-synthetic.json` | Reproducible SYNTHETIC results with manifest |
+
+## 12. Independent review (same day) and what changed
+
+An independent reviewer read the code, not this document, and reproduced each finding with programs.
+
+| Severity | Finding | Status |
+|---|---|---|
+| P1 | One source could reorder a promoted route: duplicate events inflated the rank, and the payload was a running mean not capped per source. | Fixed: rank over distinct landmarks, per-source median payload. Regression tests added. |
+| P1 | The poisoning control could not fail: each colluder invented different fake positions. | Fixed: colluders now agree. Added A1c (six sources), which does defeat the ledger. Reported in 5.2. |
+| P2 | Parse-in-place raced with readers if reloads ran off the world thread. | Fixed: `PriorsDoubleBuffer` publishes with release/acquire; readers copy. |
+| P2 | The exporter could write records the reader rejects, voiding the whole file. | Fixed: out-of-range records dropped at export. Test added. |
+| P2 | Log extraction emitted `unreachable_target` (unclassified) and labelled levers as doors. | Fixed: classified as `nav_unreachable`; lever names map to `lever`. Without a target position it still cannot become a blocked edge (section 6, ask 3). |
+| P3 | `"- 5"` accepted; embedded NUL truncated a line; self-edges accepted; NaN or huge float→int cast in `CellOf`; `parse_positions` crashed on non-object rows and passed NaN; the shuffle dropped `ever_promoted`; common-random-numbers claim overstated; A3 tautological. | All fixed or relabelled. `-0.0` confidence, `HCEXP 0001` and `expires 0` stay accepted as harmless. |
+
+The reviewer checked and found correct:
+- float parsing matches `strtof` for every 3-decimal value used;
+- Python and C++ cell math agree over ±20,000;
+- `Reset()` behaves on reuse;
+- train and test seeds are disjoint;
+- held-out maps export nothing.
