@@ -71,7 +71,22 @@ class RouteParseTests(unittest.TestCase):
         routes = collector.load_coop_routes(str(REAL_HEADER))
         self.assertIn(36, routes)
         names = [w["name"] for w in routes[36]["waypoints"]]
-        self.assertEqual(names, ["Rhahk'Zor", "Sneed", "Gilnid", "Mr. Smite", "Captain Greenskin", "Edwin VanCleef"])
+        self.assertEqual(
+            names,
+            [
+                "Rhahk'Zor",
+                "Sneed",
+                "Foundry Door",
+                "Foundry Ramp",
+                "Gilnid",
+                "Defias Gunpowder",
+                "Defias Cannon",
+                "Mr. Smite",
+                "Cookie",
+                "Captain Greenskin",
+                "Edwin VanCleef",
+            ],
+        )
 
 
 def _line(ts, text):
