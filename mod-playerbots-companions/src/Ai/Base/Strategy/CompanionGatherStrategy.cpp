@@ -119,10 +119,10 @@ bool Eligible(Player* bot)
     CompanionBotMgr& mgr = sCompanionBotMgr;
     if (!mgr.IsCompanion(bot) || !CompanionCraft::AreaEnabled("Gather"))
         return false;
+    if (bot->GetMap()->IsDungeon())
+        return (mgr.IsGroupedWithOwner(bot) || mgr.IsInAuthorizedCoopGroup(bot)) && !GroupInCombat(bot);
     if (!bot->HasSkill(SKILL_MINING) && !bot->HasSkill(SKILL_HERBALISM) && !bot->HasSkill(SKILL_SKINNING))
         return false;
-    if (bot->GetMap()->IsDungeon())
-        return mgr.IsGroupedWithOwner(bot) && !GroupInCombat(bot);
     return NeedsGather(bot) && !GroupInCombat(bot);
 }
 
@@ -249,7 +249,9 @@ ObjectGuid Scan(PlayerbotAI* botAI)
 
     if (needAny && !need)
         return best;
-    if (!bot->HasSkill(SKILL_MINING) && !bot->HasSkill(SKILL_HERBALISM))
+    bool const inDungeon = bot->GetMap() && bot->GetMap()->IsDungeon();
+    bool const hasNodeSkill = bot->HasSkill(SKILL_MINING) || bot->HasSkill(SKILL_HERBALISM);
+    if (!hasNodeSkill && !inDungeon)
         return best;
 
     float const range =
@@ -262,18 +264,36 @@ ObjectGuid Scan(PlayerbotAI* botAI)
     Guard guard;
     for (GameObject* go : gos)
     {
-        // Herb and ore nodes are locked chests; everything else is skipped before the loot-table read.
-        if (!go || go->GetGoType() != GAMEOBJECT_TYPE_CHEST || !go->GetGOInfo()->GetLockId() ||
+        if (!go || go->GetGoType() != GAMEOBJECT_TYPE_CHEST ||
             go->GetGoState() != GO_STATE_READY || go->HasGameObjectFlag(GO_FLAG_NOT_SELECTABLE) ||
             skipped(go->GetGUID()))
             continue;
+        GameObjectTemplate const* info = go->GetGOInfo();
+        if (!info)
+            continue;
+        uint32 const lockId = info->GetLockId();
+        bool const isDungeonTreasureChest = inDungeon && !need && (lockId == 0 || lockId == 57) &&
+                                            info->chest.questId == 0 &&
+                                            info->name.find("Chest") != std::string::npos;
+        if (!isDungeonTreasureChest && (!hasNodeSkill || !lockId))
+            continue;
         LootObject loot(bot, go->GetGUID());
-        if (loot.IsEmpty() || (loot.skillId != SKILL_MINING && loot.skillId != SKILL_HERBALISM))
+        if (loot.IsEmpty())
             continue;
-        if (need && loot.skillId != SKILL_MINING)
-            continue;
-        if (!bot->HasSkill(loot.skillId) || bot->GetSkillValue(loot.skillId) < loot.reqSkillValue)
-            continue;
+        if (isDungeonTreasureChest)
+        {
+            if (loot.skillId != SKILL_NONE || loot.reqSkillValue != 0 || !loot.IsLootPossible(bot))
+                continue;
+        }
+        else
+        {
+            if (loot.skillId != SKILL_MINING && loot.skillId != SKILL_HERBALISM)
+                continue;
+            if (need && loot.skillId != SKILL_MINING)
+                continue;
+            if (!bot->HasSkill(loot.skillId) || bot->GetSkillValue(loot.skillId) < loot.reqSkillValue)
+                continue;
+        }
         float guardDist = 0.0f;
         float aggro = 0.0f;
         if (Creature* holder = NodeGuard(bot, go, &guardDist, &aggro))
