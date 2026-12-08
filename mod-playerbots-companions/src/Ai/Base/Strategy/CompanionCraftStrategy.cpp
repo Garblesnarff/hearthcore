@@ -898,8 +898,33 @@ private:
 
         if (!run.gatherFlightChecked && run.gatherSpot.valid && run.gatherSpot.mapId == bot->GetMapId())
         {
-            run.gatherFlightChecked = true;
             float const directDist = bot->GetDistance(run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
+            // Hearthstone shortcut: when a gather/skinning spot is far (>1200 yd) and the bot's homebind is on
+            // the same map and >= 600 yd closer (e.g. Stormwind -> Elwynn from STV), Hearth safely instead of
+            // walking through high-level hostile zones to reach a flight master.
+            if (!bot->IsInCombat() && !bot->IsNonMeleeSpellCast(false) && directDist > 1200.0f &&
+                bot->m_homebindMapId == run.gatherSpot.mapId && bot->HasItemCount(6948, 1) &&
+                !bot->HasSpellCooldown(8690))
+            {
+                float const homeToSpot =
+                    std::hypot(bot->m_homebindX - run.gatherSpot.x, bot->m_homebindY - run.gatherSpot.y);
+                if (homeToSpot + 600.0f < directDist)
+                {
+                    if (bot->IsMounted())
+                    {
+                        bot->Dismount();
+                        bot->RemoveAurasByType(SPELL_AURA_MOUNTED);
+                    }
+                    bot->StopMoving();
+                    bot->CastSpell(bot, 8690, false);
+                    CompanionLease::KeepAlive(low);
+                    LOG_INFO("playerbots",
+                             "Companion {}: gather-farm hearthstone shortcut item={} dist={:.0f} homeToSpot={:.0f}",
+                             bot->GetName(), run.gatherItem, directDist, homeToSpot);
+                    return true;
+                }
+            }
+            run.gatherFlightChecked = true;
             if (directDist > 600.0f)
             {
                 CompanionQuest::FlightPlan fp =
