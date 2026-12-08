@@ -1,0 +1,291 @@
+"""Controlled naive vs experience-informed experiments (SYNTHETIC, offline).
+
+Every arm uses common random numbers: for a given test case the fight rolls
+are identical across arms, so differences come from decisions, not luck.
+
+Splits (no test dungeon or test composition is ever used for learning):
+* TRAIN maps 101-106 with compositions std/low.
+* E1 cross-party: TRAIN maps, unseen compositions two_heal/no_healer.
+* E2 cross-dungeon: HELD-OUT maps 201-206, unseen compositions. Site knowledge
+  is keyed by map, so only general tactical knowledge can transfer.
+Controls:
+* N1 shuffled evidence (labels permuted, site evidence moved to wrong maps).
+* N2 memorizer (replays the best training room sequence) on seen vs held-out maps.
+* A1 poisoning by one source; A1b coordinated poisoning by three sources.
+* A2 stale knowledge after the dungeon changes.
+* A3 one lucky run must not promote anything.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import subprocess
+import sys
+from pathlib import Path
+from statistics import mean
+from typing import Any
+
+from . import sim, topo
+from .ledger import Ledger, PROMOTED, QUARANTINED
+
+TRAIN_MAPS = [101, 102, 103, 104, 105, 106]
+HELD_MAPS = [201, 202, 203, 204, 205, 206]
+TRAIN_COMPS = ["std", "low"]
+TEST_COMPS = ["two_heal", "no_healer"]
+HOUR = 3600.0
+
+
+def paired_ci(diffs: list[float], seed: int = 20261208, iters: int = 2000) -> dict[str, float]:
+    rng = random.Random(seed)
+    n = len(diffs)
+    boots = sorted(mean(rng.choice(diffs) for _ in range(n)) for _ in range(iters))
+    return {"mean": round(mean(diffs), 4), "lo95": round(boots[int(0.025 * iters)], 4),
+            "hi95": round(boots[int(0.975 * iters) - 1], 4), "n": n}
+
+
+def run_case(d: sim.Dungeon, comp: str, pol: sim.Policy, seed: int, attempt: str) -> dict[str, Any]:
+    return sim.Run(d, sim.default_comps()[comp], pol, seed, attempt).play()
+
+
+def train(maps: list[int], attempts_per_map: int = 6, seed: int = 1) -> tuple[Ledger, list[dict], float]:
+    """Parties take turns; each later party uses what earlier parties learned (online)."""
+    led = Ledger()
+    curve: list[dict] = []
+    clock = 0.0
+    for k in range(attempts_per_map):
+        for m in maps:
+            clock += HOUR
+            d = sim.generate(m, seed)
+            comp = TRAIN_COMPS[k % len(TRAIN_COMPS)]
+            pol = sim.Policy("experienced", ledger=led, now=clock)
+            tr = run_case(d, comp, pol, seed * 1000 + k * 37 + m, f"train-{m}-{k}")
+            sim.learn(led, tr, clock)
+            curve.append({"k": k, "map": m, "ok": tr["ok"], "time_s": tr["time_s"], "wipes": tr["wipes"],
+                          "unreachable": tr["unreachable"]})
+    return led, curve, clock
+
+
+def compare(arms: dict[str, sim.Policy], maps: list[int], comps: list[str], seeds: range,
+            dungeon_seed: int = 1, mutate: bool = False) -> dict[str, Any]:
+    rows: dict[str, list[dict]] = {a: [] for a in arms}
+    for m in maps:
+        d = sim.generate(m, dungeon_seed + (17 if mutate else 0)) if mutate else sim.generate(m, dungeon_seed)
+        if mutate:
+            d.map_id = m
+        for comp in comps:
+            for s in seeds:
+                for name, pol in arms.items():
+                    tr = run_case(d, comp, pol, 900000 + s * 7 + m, f"test-{name}-{m}-{comp}-{s}")
+                    rows[name].append({"ok": tr["ok"], "time_s": tr["time_s"], "wipes": tr["wipes"],
+                                       "unreachable": tr["unreachable"], "outcome": tr["outcome"],
+                                       "prior_failures": tr["prior_failures"]})
+    out: dict[str, Any] = {"arms": {}}
+    for name, rs in rows.items():
+        out["arms"][name] = {
+            "n": len(rs), "completion": round(mean(r["ok"] for r in rs), 4),
+            "wipes": round(mean(r["wipes"] for r in rs), 4),
+            "unreachable": round(mean(r["unreachable"] for r in rs), 4),
+            "time_s_all": round(mean(r["time_s"] for r in rs), 1),
+            "prior_failures": round(mean(r["prior_failures"] for r in rs), 4),
+        }
+    base = rows.get("naive")
+    if base:
+        for name, rs in rows.items():
+            if name == "naive":
+                continue
+            out["arms"][name]["vs_naive"] = {
+                "completion": paired_ci([float(a["ok"]) - float(b["ok"]) for a, b in zip(rs, base)]),
+                "time_s": paired_ci([a["time_s"] - b["time_s"] for a, b in zip(rs, base)]),
+                "wipes": paired_ci([a["wipes"] - b["wipes"] for a, b in zip(rs, base)]),
+                "unreachable": paired_ci([a["unreachable"] - b["unreachable"] for a, b in zip(rs, base)]),
+            }
+    return out
+
+
+SITE_KINDS = ("landmark", "edge", "blocked", "lever_before")
+
+
+def shuffled_ledger(src: Ledger, seed: int = 7) -> Ledger:
+    """Negative control N1: identical records and statistics, keys permuted.
+
+    Site records are moved to a different map (a derangement of map ids), and
+    pull statistics are moved to a different risk bucket. Marginal evidence is
+    unchanged; only the relation between knowledge and the world is broken.
+    """
+    rng = random.Random(seed)
+    led = Ledger(src.policy)
+    recs = sorted(src.records.values(), key=lambda r: repr(r.key))
+    maps = sorted({r.key[1] for r in recs if r.key[0] in SITE_KINDS})
+    perm = maps[1:] + maps[:1]  # derangement: no map keeps its own knowledge
+    map_to = dict(zip(maps, perm))
+    buckets = sorted({r.key[1] for r in recs if r.key[0].startswith("pull")})
+    shuffled = buckets[:]
+    while len(buckets) > 1 and any(a == b for a, b in zip(buckets, shuffled)):
+        rng.shuffle(shuffled)
+    bucket_to = dict(zip(buckets, shuffled))
+    for r in recs:
+        key = r.key
+        if key[0] in SITE_KINDS:
+            key = (key[0], map_to[key[1]]) + key[2:]
+        elif key[0].startswith("pull"):
+            key = (key[0], bucket_to[key[1]])
+        led.records[key] = type(r)(key=key, payload=dict(r.payload), support=dict(r.support),
+                                   against=dict(r.against), first_seen=r.first_seen,
+                                   last_seen=r.last_seen, status=r.status)
+    return led
+
+
+def poison(led: Ledger, maps: list[int], sources: list[str], now: float, seed: int = 11) -> Ledger:
+    """Adversarial A1: fake landmarks far from anything real, fake edges, 'everything is safe'."""
+    rng = random.Random(seed)
+    out = Ledger.from_json(led.to_json(), led.policy)
+    for m in maps:
+        for src in sources:
+            for i in range(6):
+                fx, fy = rng.uniform(-400, 400), rng.uniform(-400, 400)
+                out.observe(("landmark", m, "boss_kill", 999000 + i, topo.cell(fx, fy, 0.0)), supports=True,
+                            source=src, ts=now, payload={"x": fx, "y": fy, "z": 0.0, "rank": -1.0 + i * 0.01})
+            for _ in range(20):
+                a = topo.cell(rng.uniform(-300, 300), rng.uniform(-300, 300), 0)
+                b = (a[0] + 1, a[1], a[2])
+                out.observe(("edge", m, a, b), supports=True, source=src, ts=now)
+    for b in range(0, 31):
+        for src in sources:
+            out.observe(("pull_unsafe", b), supports=False, source=src, ts=now)
+    return out
+
+
+def memorizer(curve_traces: dict[int, dict[str, Any]], map_id: int, fallback_map: int) -> list[int]:
+    tr = curve_traces.get(map_id) or curve_traces[fallback_map]
+    return tr["room_path"][1:]
+
+
+def lucky_run_check() -> dict[str, Any]:
+    led = Ledger()
+    d = sim.generate(301, 1)
+    tr = run_case(d, "std", sim.Policy("naive"), 5, "lucky-1")
+    sim.learn(led, tr, HOUR)
+    promoted = [k for k, r in led.records.items() if r.status == PROMOTED]
+    return {"outcome": tr["outcome"], "records": len(led.records), "promoted": len(promoted),
+            "route_after_one_run": len(topo.learned_route(led, 301, HOUR))}
+
+
+def stale_check(led: Ledger, now: float, map_id: int = 101, attempts: int = 8) -> dict[str, Any]:
+    """A2: the dungeon changes after learning. Learning stays on; count attempts until quarantine."""
+    work = Ledger.from_json(led.to_json(), led.policy)
+    d_new = sim.generate(map_id, 18)  # different layout, same map id
+    d_new.map_id = map_id
+    series = []
+    t = now
+    for k in range(attempts):
+        t += HOUR
+        exp = run_case(d_new, "std", sim.Policy("experienced", ledger=work, now=t), 700 + k, f"stale-{k}")
+        nai = run_case(d_new, "std", sim.Policy("naive"), 700 + k, f"stale-naive-{k}")
+        sim.learn(work, exp, t)
+        quarantined = sum(1 for r in work.records.values() if r.key[:2] == ("landmark", map_id)
+                          and r.status == QUARANTINED)
+        live = len(topo.learned_route(work, map_id, t))
+        series.append({"k": k, "exp_ok": exp["ok"], "naive_ok": nai["ok"], "exp_time": exp["time_s"],
+                       "naive_time": nai["time_s"], "prior_failures": exp["prior_failures"],
+                       "landmarks_quarantined": quarantined, "landmarks_usable": live})
+    return {"map": map_id, "series": series}
+
+
+def manifest() -> dict[str, Any]:
+    root = Path(__file__).resolve().parent
+    h = hashlib.sha256()
+    for p in sorted(root.glob("*.py")):
+        h.update(p.name.encode())
+        h.update(p.read_bytes())
+    try:
+        rev = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True,
+                             timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        rev = None
+    return {"label": "SYNTHETIC - not native gameplay evidence", "code_sha256": h.hexdigest(),
+            "git_head": rev, "python": sys.version.split()[0]}
+
+
+def run_all(quick: bool = False) -> dict[str, Any]:
+    seeds = range(4) if quick else range(10)
+    led, curve, now = train(TRAIN_MAPS, attempts_per_map=6 if quick else 8)
+    naive = sim.Policy("naive")
+    exp = sim.Policy("experienced", ledger=led, now=now)
+    site_only = sim.Policy("site_only", ledger=led, now=now, use_general=False)
+    general_only = sim.Policy("general_only", ledger=led, now=now, use_site=False)
+    fixed = sim.Policy("always_careful", always_careful=True)
+    res: dict[str, Any] = {"manifest": manifest(), "ledger_stats": led.stats()}
+    res["learning_curve"] = [
+        {"k": k, "completion": round(mean(c["ok"] for c in curve if c["k"] == k), 3),
+         "unreachable": round(mean(c["unreachable"] for c in curve if c["k"] == k), 3),
+         "time_s": round(mean(c["time_s"] for c in curve if c["k"] == k), 1)}
+        for k in sorted({c["k"] for c in curve})]
+    res["E1_cross_party_seen_maps"] = compare(
+        {"naive": naive, "always_careful": fixed, "experienced": exp, "site_only": site_only,
+         "general_only": general_only},
+        TRAIN_MAPS, TEST_COMPS, seeds)
+    res["E2_cross_dungeon_heldout_maps"] = compare(
+        {"naive": naive, "always_careful": fixed, "experienced": exp, "general_only": general_only}, HELD_MAPS, TEST_COMPS, seeds)
+    res["N1_shuffled_evidence"] = compare(
+        {"naive": naive, "shuffled": sim.Policy("shuffled", ledger=shuffled_ledger(led), now=now)},
+        TRAIN_MAPS, TEST_COMPS, seeds)
+    # N2 memorizer: replay the last training room path for the same map; on held-out maps reuse map 101's.
+    traces = {}
+    for m in TRAIN_MAPS:
+        d = sim.generate(m, 1)
+        traces[m] = run_case(d, "std", sim.Policy("experienced", ledger=led, now=now), 4242 + m, f"mem-{m}")
+    mem_seen = {}
+    mem_held = {}
+    for m in TRAIN_MAPS:
+        mem_seen[m] = compare({"naive": naive, "memorizer": sim.Policy("mem", replay=memorizer(traces, m, 101)),
+                               "experienced": exp}, [m], TEST_COMPS, seeds)
+    for m in HELD_MAPS:
+        mem_held[m] = compare({"naive": naive, "memorizer": sim.Policy("mem", replay=memorizer(traces, m, 101)),
+                               "experienced": exp}, [m], TEST_COMPS, seeds)
+    res["N2_memorizer"] = {"seen": _pool(mem_seen), "heldout": _pool(mem_held)}
+    poisoned1 = poison(led, TRAIN_MAPS, ["evil-1"], now)
+    poisoned3 = poison(led, TRAIN_MAPS, ["evil-1", "evil-2", "evil-3"], now)
+    res["A1_poison_one_source"] = {
+        "fake_landmarks_promoted": _count_fake(poisoned1),
+        "result": compare({"naive": naive, "experienced": exp,
+                           "poisoned": sim.Policy("poisoned", ledger=poisoned1, now=now)},
+                          TRAIN_MAPS, TEST_COMPS, seeds)}
+    res["A1b_poison_three_sources"] = {
+        "fake_landmarks_promoted": _count_fake(poisoned3),
+        "result": compare({"naive": naive, "poisoned3": sim.Policy("poisoned3", ledger=poisoned3, now=now)},
+                          TRAIN_MAPS, TEST_COMPS, seeds)}
+    res["A2_stale_after_change"] = stale_check(led, now)
+    res["A3_one_lucky_run"] = lucky_run_check()
+    return res
+
+
+def _count_fake(led: Ledger) -> int:
+    return sum(1 for k, r in led.records.items() if k[0] == "landmark" and k[3] >= 999000
+               and r.status == PROMOTED)
+
+
+def _pool(per_map: dict[int, dict]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for arm in ("naive", "memorizer", "experienced"):
+        vals = [v["arms"][arm] for v in per_map.values()]
+        out[arm] = {"completion": round(mean(v["completion"] for v in vals), 4),
+                    "time_s_all": round(mean(v["time_s_all"] for v in vals), 1),
+                    "unreachable": round(mean(v["unreachable"] for v in vals), 4)}
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="python3 -m hearthcore.experience")
+    ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--out", default="-")
+    a = ap.parse_args(argv)
+    res = run_all(quick=a.quick)
+    text = json.dumps(res, indent=1, sort_keys=True, default=str)
+    if a.out == "-":
+        print(text)
+    else:
+        Path(a.out).write_text(text + "\n")
+    return 0

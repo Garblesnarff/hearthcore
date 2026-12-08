@@ -1,0 +1,407 @@
+"""Collective experiential learning prototype (offline, SYNTHETIC simulator + pure C++ header)."""
+
+import math
+import random
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from hearthcore.experience import experiment, extract, failures, sim, topo
+from hearthcore.experience.export import export_priors
+from hearthcore.experience.ledger import CANDIDATE, PROMOTED, QUARANTINED, Ledger, Policy
+
+BOT_DIR = Path(__file__).resolve().parents[1] / "mod-playerbots-companions" / "src" / "Bot"
+DAY = 86400.0
+
+
+class LedgerTests(unittest.TestCase):
+    def test_positive_control_promotes_with_enough_independent_sources(self):
+        led = Ledger()
+        for i in range(6):
+            led.observe(("k",), supports=True, source=f"a{i}", ts=100.0 + i)
+        self.assertEqual(led.records[("k",)].status, PROMOTED)
+        self.assertIsNotNone(led.usable(("k",), 200.0))
+
+    def test_one_source_cannot_promote_however_often_it_repeats(self):
+        led = Ledger()
+        for i in range(500):
+            led.observe(("k",), supports=True, source="same-attempt", ts=100.0 + i)
+        rec = led.records[("k",)]
+        self.assertEqual(rec.support["same-attempt"][0], 1.0)  # capped
+        self.assertEqual(rec.status, CANDIDATE)
+        self.assertIsNone(led.usable(("k",), 1000.0))
+
+    def test_five_clean_sources_are_not_enough(self):
+        led = Ledger()
+        for i in range(5):
+            led.observe(("k",), supports=True, source=f"a{i}", ts=100.0)
+        self.assertIsNone(led.usable(("k",), 100.0))
+
+    def test_old_unrefreshed_claim_keeps_confidence_until_expiry(self):
+        led = Ledger()
+        for i in range(6):
+            led.observe(("k",), supports=True, source=f"a{i}", ts=0.0)
+        self.assertIsNotNone(led.usable(("k",), 59 * DAY))  # rare dungeons are not forgotten early
+
+    def test_new_contradiction_outweighs_old_support(self):
+        led = Ledger()
+        for i in range(6):
+            led.observe(("k",), supports=True, source=f"a{i}", ts=0.0)
+        led.observe(("k",), supports=False, source="b1", ts=40 * DAY)
+        s, a = led.records[("k",)].counts(40 * DAY, led.policy)
+        self.assertAlmostEqual(s + a, 7.0)
+        self.assertGreater(a, 1.0)  # one recent observation weighs more than one old one
+        self.assertIsNone(led.usable(("k",), 40 * DAY))
+
+    def test_unobserved_claim_expires_to_unknown(self):
+        led = Ledger()
+        for i in range(6):
+            led.observe(("k",), supports=True, source=f"a{i}", ts=0.0)
+        self.assertIsNotNone(led.usable(("k",), 10 * DAY))
+        self.assertIsNone(led.usable(("k",), 61 * DAY))
+        self.assertIsNone(led.rate(("k",), 61 * DAY))
+
+    def test_recent_contradiction_from_two_sources_quarantines(self):
+        led = Ledger()
+        for i in range(6):
+            led.observe(("k",), supports=True, source=f"a{i}", ts=0.0)
+        led.observe(("k",), supports=False, source="b1", ts=30 * DAY)
+        led.observe(("k",), supports=False, source="b2", ts=30 * DAY + 1)
+        self.assertEqual(led.records[("k",)].status, QUARANTINED)
+        self.assertIsNone(led.usable(("k",), 30 * DAY + 2))
+        self.assertIsNone(led.rate(("k",), 30 * DAY + 2))
+        # one fresh supporter is not enough to leave quarantine
+        led.observe(("k",), supports=True, source="c1", ts=30 * DAY + 3)
+        self.assertEqual(led.records[("k",)].status, QUARANTINED)
+
+    def test_rate_needs_min_sources_and_bounds_contain_truth(self):
+        led = Ledger()
+        self.assertIsNone(led.rate(("r",), 0.0))
+        rng = random.Random(3)
+        for i in range(200):
+            led.observe(("r",), supports=rng.random() < 0.3, source=f"s{i}", ts=0.0)
+        lo, hi, n = led.rate(("r",), 0.0)
+        self.assertTrue(lo < 0.3 < hi)
+        self.assertEqual(n, 200)
+
+    def test_rejects_bad_observations(self):
+        led = Ledger()
+        with self.assertRaises(ValueError):
+            led.observe(("k",), supports=True, source="", ts=0.0)
+        with self.assertRaises(ValueError):
+            led.observe(("k",), supports=True, source="a", ts=math.nan)
+        with self.assertRaises(ValueError):
+            led.observe("k", supports=True, source="a", ts=0.0)
+
+    def test_json_round_trip_preserves_decisions(self):
+        led = Ledger()
+        for i in range(6):
+            led.observe(("landmark", 1, "boss_kill", 7, (1, 2, 3)), supports=True, source=f"a{i}", ts=0.0,
+                        payload={"x": 1.0, "y": 2.0, "z": 3.0, "rank": 0.0})
+        back = Ledger.from_json(led.to_json())
+        self.assertEqual(back.stats(), led.stats())
+        self.assertIsNotNone(back.usable(("landmark", 1, "boss_kill", 7, (1, 2, 3)), 1.0))
+
+
+class TopoTests(unittest.TestCase):
+    def test_large_jumps_are_not_edges(self):
+        samples = [[0, 0, 0, 0], [3, 20, 0, 0], [6, 300, 300, 0]]  # release/graveyard jump
+        self.assertEqual(len(topo.edges_of(samples)), 1)
+
+    def test_floors_are_separate_cells(self):
+        self.assertNotEqual(topo.cell(-215, -595, 36), topo.cell(-215, -595, 19))
+
+    def test_moved_landmark_is_contradiction_not_average(self):
+        led = Ledger()
+        for i in range(6):
+            topo.observe_trace(led, {"attempt": f"a{i}", "map": 9, "samples": [],
+                                     "events": [{"t": 1, "type": "boss_kill", "entry": 5, "x": 0, "y": 0, "z": 0}]},
+                               ts=0.0)
+        self.assertEqual(len(topo.learned_route(led, 9, 1.0)), 1)
+        recs = led.usable_prefix(("landmark", 9), 1.0)
+        self.assertEqual(len(recs), 1)
+        for i in range(3):
+            topo.observe_trace(led, {"attempt": f"b{i}", "map": 9, "samples": [],
+                                     "events": [{"t": 1, "type": "boss_kill", "entry": 5, "x": 200, "y": 0, "z": 0}]},
+                               ts=1.0)
+        old = led.records[recs[0].key]
+        self.assertEqual(old.payload["x"], 0)  # never averaged with the new place
+        self.assertIsNone(led.usable(old.key, 2.0))
+
+    def test_shortest_path_avoids_unknown_cells(self):
+        g = {(0, 0, 0): {(1, 0, 0)}, (1, 0, 0): {(0, 0, 0), (2, 0, 0)}, (2, 0, 0): {(1, 0, 0)}}
+        self.assertEqual(topo.shortest_path(g, (0, 0, 0), (2, 0, 0)), [(0, 0, 0), (1, 0, 0), (2, 0, 0)])
+        self.assertIsNone(topo.shortest_path(g, (0, 0, 0), (9, 0, 0)))
+
+
+class FailureTests(unittest.TestCase):
+    def test_classification(self):
+        self.assertEqual(failures.classify({"type": "unreachable"}), failures.UNREACHABLE)
+        self.assertEqual(failures.classify({"type": "wipe", "boss": True}), failures.WIPE_BOSS)
+        self.assertEqual(failures.classify({"type": "wipe", "attackers": 6}), failures.WIPE_PACK)
+        self.assertEqual(failures.classify({"type": "outcome", "reason": "run_stalled"}), failures.STALL)
+        self.assertEqual(failures.classify({"type": "outcome", "reason": "boss_killed:e639:b6:l67"}),
+                         failures.UNKNOWN)
+
+    def test_budget_is_bounded_and_backs_off(self):
+        b = failures.RecoveryBudget()
+        self.assertTrue(b.allow(failures.WIPE_PACK, 0))
+        self.assertFalse(b.allow(failures.WIPE_PACK, 10))  # backoff 30 s
+        self.assertTrue(b.allow(failures.WIPE_PACK, 31))
+        self.assertFalse(b.allow(failures.WIPE_PACK, 1000))  # budget of 2 spent
+        self.assertFalse(b.allow(failures.ENTRY, 0))
+        for cls, rec in failures.RECOVERY.items():
+            self.assertNotIn("teleport", rec.primitive, cls)
+
+
+class ExtractTests(unittest.TestCase):
+    LOG = [
+        "2026-12-07 00:20:00 [Companion] Proofwarden lead decision: target=Defias Miner targetDist=26.0 lead=true "
+        "ownerGrouped=false peek=true wp=(-192.9,-448.2,54.4) pos=(-16.4,-383.1,61.8) combat=false",
+        "2026-12-07 00:20:15 [Companion] Proofwarden lead decision: target=none targetDist=0.0 lead=true "
+        "ownerGrouped=false peek=true wp=(-192.9,-448.2,54.4) pos=(-40.0,-390.0,60.0) combat=false",
+        "2026-12-07 00:20:16 [Companion] Proofhex lead decision: target=none targetDist=0.0 lead=false "
+        "ownerGrouped=false peek=false wp=(0.0,0.0,0.0) pos=(999.0,999.0,0.0) combat=false",
+        "2026-12-07 00:21:00 [Companion] Proofwarden opened unlocked dungeon door/lever 'Door Lever' (entry 101831)",
+        "2026-12-07 00:22:00 [Companion] Proofwarden pull target Defias Miner unreachable, set aside for 120 s",
+        "2026-12-07 00:23:00 [Companion] wipe in instance 77 (last death: Proofmend)",
+        "2026-12-07 01:10:00 [CompanionCoop] Group 5 defeated final boss Edwin VanCleef (entry 639) on map 36 "
+        "— starting loot grace",
+        "2026-12-07 01:11:02 [CompanionCoop] Opportunity #58 finalized as 'completed' (boss_killed:e639:b6:l67)",
+    ]
+
+    def test_parses_master_format_strings_for_one_tank(self):
+        tr = extract.parse_log(self.LOG, "Proofwarden")
+        self.assertEqual(len(tr["samples"]), 2)  # Proofhex line ignored
+        types = [e["type"] for e in tr["events"]]
+        self.assertEqual(types, ["door", "unreachable_target", "wipe", "boss_kill", "outcome"])
+        self.assertEqual(tr["events"][0]["entry"], 101831)
+        self.assertEqual(tr["events"][2]["instance"], 77)
+        self.assertEqual(tr["attribution"], "time_window")
+
+    def test_log_positions_are_too_sparse_for_topology(self):
+        # 15 s lead-decision cadence at ~7 yd/s is ~100 yd between samples: no edges. The 3 s sampler is needed.
+        samples = [[i * 15.0, i * 100.0, 0.0, 0.0] for i in range(6)]
+        self.assertEqual(topo.edges_of(samples), [])
+
+    def test_positions_jsonl_skips_malformed_rows(self):
+        rows = ['{"t": 1, "bots": [{"g": 7, "m": 36, "x": 1, "y": 2, "z": 3}]}', "not json",
+                '{"t": 2, "bots": [{"g": 7, "m": 36, "x": "bad"}]}', '{"t": 3, "bots": [{"g": 7, "m": 0, "x": 1, '
+                '"y": 1, "z": 1}]}']
+        self.assertEqual(extract.parse_positions(rows, 7, 36), [[1.0, 1.0, 2.0, 3.0]])
+
+
+class ExperimentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.res = experiment.run_all(quick=True)
+
+    def test_deterministic(self):
+        d = sim.generate(101, 1)
+        a = experiment.run_case(d, "std", sim.Policy("naive"), 5, "x")
+        b = experiment.run_case(d, "std", sim.Policy("naive"), 5, "x")
+        self.assertEqual((a["time_s"], a["outcome"], a["room_path"]), (b["time_s"], b["outcome"], b["room_path"]))
+
+    def test_learning_reduces_unreachable_attempts_on_seen_maps(self):
+        arms = self.res["E1_cross_party_seen_maps"]["arms"]
+        self.assertLess(arms["site_only"]["unreachable"], arms["naive"]["unreachable"])
+        self.assertLess(arms["experienced"]["vs_naive"]["time_s"]["hi95"], 0)
+
+    def test_memorizer_fails_to_generalize_but_learner_does_not(self):
+        n2 = self.res["N2_memorizer"]
+        self.assertLess(n2["heldout"]["memorizer"]["completion"], n2["heldout"]["naive"]["completion"])
+        self.assertGreaterEqual(n2["heldout"]["experienced"]["completion"], n2["heldout"]["naive"]["completion"])
+
+    def test_heldout_maps_get_no_site_priors(self):
+        arms = self.res["E2_cross_dungeon_heldout_maps"]["arms"]
+        self.assertEqual(arms["experienced"], {**arms["general_only"], "vs_naive": arms["experienced"]["vs_naive"]})
+        self.assertEqual(arms["experienced"]["prior_failures"], 0)
+
+    def test_shuffled_control_gives_no_time_benefit_and_is_bounded(self):
+        arms = self.res["N1_shuffled_evidence"]["arms"]
+        self.assertGreater(arms["shuffled"]["vs_naive"]["time_s"]["mean"], 0)  # worse, not better
+        self.assertLessEqual(arms["shuffled"]["prior_failures"], 2)  # circuit breaker
+
+    def test_poisoning_does_not_promote_fake_landmarks(self):
+        self.assertEqual(self.res["A1_poison_one_source"]["fake_landmarks_promoted"], 0)
+        self.assertEqual(self.res["A1b_poison_three_sources"]["fake_landmarks_promoted"], 0)
+        a = self.res["A1_poison_one_source"]["result"]["arms"]
+        self.assertEqual(a["poisoned"]["completion"], a["experienced"]["completion"])
+
+    def test_one_lucky_run_promotes_nothing(self):
+        self.assertEqual(self.res["A3_one_lucky_run"]["promoted"], 0)
+        self.assertEqual(self.res["A3_one_lucky_run"]["route_after_one_run"], 0)
+
+    def test_stale_priors_are_dropped_within_one_attempt(self):
+        s = self.res["A2_stale_after_change"]["series"]
+        self.assertLessEqual(s[0]["prior_failures"], 2)
+        self.assertEqual(s[0]["landmarks_usable"], 0)
+        self.assertTrue(all(x["exp_ok"] or not x["naive_ok"] for x in s))
+
+    def test_results_are_labelled_synthetic(self):
+        self.assertIn("SYNTHETIC", self.res["manifest"]["label"])
+
+
+HARNESS = r"""
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <random>
+#include "CompanionExperienceLogic.h"
+using namespace CompanionExperience;
+
+static PriorsTable gT;  // ~110 KB: static, as the header asks
+
+static ParseError P(std::string const& s) { return ParsePriors(s.data(), s.size(), gT).error; }
+
+int main(int argc, char** argv)
+{
+    if (argc < 4) return 2;
+    std::ifstream f(argv[1]);
+    std::stringstream ss; ss << f.rdbuf();
+    std::string const good = ss.str();
+    std::uint64_t const now = std::strtoull(argv[2], nullptr, 10);
+    std::uint32_t const map = std::strtoul(argv[3], nullptr, 10);
+    assert(P(good) == ParseError::None);
+    assert(gT.valid && gT.Find(map) != nullptr);
+    MapPriors const* m = gT.Find(map);
+    assert(m->waypointCount >= 2);
+    Config cfg;
+    // default OFF and stock-route equivalence
+    assert(ChooseRoute(map, false, gT, now, cfg).source == RouteSource::None);
+    assert(ChooseRoute(36, true, gT, now, cfg).source == RouteSource::Stock);
+    cfg.enable = true;
+    assert(ChooseRoute(map, false, gT, now, cfg).source == RouteSource::Learned);
+    assert(ChooseRoute(map, true, gT, now, cfg).source == RouteSource::Stock);  // hand-authored wins
+    assert(ChooseRoute(map, false, gT, m->expiresUnix, cfg).source == RouteSource::None);  // expired
+    assert(ChooseRoute(999, false, gT, now, cfg).source == RouteSource::None);
+    Config strict = cfg; strict.minConfidence = 1.01f;
+    assert(ChooseRoute(map, false, gT, now, strict).source == RouteSource::None);
+    Config manySources = cfg; manySources.minSources = 100000;
+    assert(ChooseRoute(map, false, gT, now, manySources).source == RouteSource::None);
+    // circuit breaker
+    AttemptGuard g; assert(g.Allows()); g.NoteFailure(cfg); assert(g.Allows()); g.NoteFailure(cfg); assert(!g.Allows());
+    // blocked legs are undirected and exact
+    if (m->blockedCount > 0) {
+        BlockedEdge const& e = m->blocked[0];
+        float ax = (e.a.cx + 0.5f) * kCellXY, ay = (e.a.cy + 0.5f) * kCellXY, az = (e.a.cz + 0.5f) * kCellZ;
+        float bx = (e.b.cx + 0.5f) * kCellXY, by = (e.b.cy + 0.5f) * kCellXY, bz = (e.b.cz + 0.5f) * kCellZ;
+        assert(IsBlockedLeg(m, ax, ay, az, bx, by, bz) && IsBlockedLeg(m, bx, by, bz, ax, ay, az));
+        assert(!IsBlockedLeg(m, ax, ay, az, ax, ay, az));
+    }
+    assert(!IsBlockedLeg(nullptr, 0, 0, 0, 1, 1, 1));
+
+    // adversarial files: every one must fail closed and leave the table invalid
+    std::string const hdr = "HCEXP 1\nM 5 9999999999 6\n";
+    struct { char const* name; std::string text; ParseError want; } bad[] = {
+        {"empty", "", ParseError::Empty},
+        {"no header", "M 5 1 1\nEND\n", ParseError::BadHeader},
+        {"version", "HCEXP 2\nEND\n", ParseError::BadVersion},
+        {"truncated", hdr + "W 5 1 7 1.0 2.0 3.0 0.9\n", ParseError::MissingEnd},
+        {"nan", hdr + "W 5 1 7 nan 2.0 3.0 0.9\nEND\n", ParseError::BadNumber},
+        {"inf", hdr + "W 5 1 7 inf 2.0 3.0 0.9\nEND\n", ParseError::BadNumber},
+        {"exponent", hdr + "W 5 1 7 1e9 2.0 3.0 0.9\nEND\n", ParseError::BadNumber},
+        {"far", hdr + "W 5 1 7 99999.0 2.0 3.0 0.9\nEND\n", ParseError::OutOfRange},
+        {"conf", hdr + "W 5 1 7 1.0 2.0 3.0 1.5\nEND\n", ParseError::OutOfRange},
+        {"kind", hdr + "W 5 9 7 1.0 2.0 3.0 0.9\nEND\n", ParseError::OutOfRange},
+        {"unknown map", hdr + "W 6 1 7 1.0 2.0 3.0 0.9\nEND\n", ParseError::UnknownMap},
+        {"dup map", hdr + "M 5 1 1\nEND\n", ParseError::DuplicateMap},
+        {"zero sources", "HCEXP 1\nM 5 1 0\nEND\n", ParseError::OutOfRange},
+        {"tag", hdr + "X 5 1\nEND\n", ParseError::UnknownRecord},
+        {"after end", hdr + "END\nW 5 1 7 1.0 2.0 3.0 0.9\n", ParseError::UnknownRecord},
+        {"trailing", hdr + "W 5 1 7 1.0 2.0 3.0 0.9 junk\nEND\n", ParseError::BadNumber},
+        {"crlf", "HCEXP 1\r\nEND\r\n", ParseError::BadHeader},
+        {"long", hdr + std::string(400, 'W') + "\nEND\n", ParseError::LineTooLong},
+        {"neg map", "HCEXP 1\nM -5 1 1\nEND\n", ParseError::BadNumber},
+        {"huge int", "HCEXP 1\nM 5 99999999999999999999999 1\nEND\n", ParseError::BadNumber},
+    };
+    for (auto const& b : bad) {
+        ParseError e = P(b.text);
+        if (e != b.want || gT.valid) { std::printf("FAIL %s got %d\n", b.name, (int)e); return 1; }
+    }
+    std::string many = "HCEXP 1\nM 5 9999999999 6\n";
+    for (int i = 0; i < 33; ++i) many += "W 5 1 7 1.0 2.0 3.0 0.9\n";
+    assert(P(many + "END\n") == ParseError::TooManyWaypoints && !gT.valid);
+
+    // byte-mutation fuzz: never crash; success implies invariants
+    std::mt19937_64 rng(20261208);
+    int ok = 0;
+    for (int i = 0; i < 20000; ++i) {
+        std::string s = good;
+        int edits = 1 + (int)(rng() % 4);
+        for (int k = 0; k < edits && !s.empty(); ++k) {
+            std::size_t at = rng() % s.size();
+            switch (rng() % 3) {
+                case 0: s[at] = (char)(rng() % 256); break;
+                case 1: s.erase(at, 1 + rng() % 8); break;
+                default: s.insert(at, 1, " -.0123456789\nWMBE"[rng() % 18]);
+            }
+        }
+        if (P(s) == ParseError::None) {
+            ++ok;
+            assert(gT.valid && gT.mapCount <= kMaxMaps);
+            for (std::uint32_t j = 0; j < gT.mapCount; ++j) {
+                assert(gT.maps[j].waypointCount <= kMaxWaypoints && gT.maps[j].blockedCount <= kMaxBlocked);
+                for (std::uint32_t w = 0; w < gT.maps[j].waypointCount; ++w) {
+                    PriorWaypoint const& p = gT.maps[j].waypoints[w];
+                    assert(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z));
+                    assert(p.confidence >= 0.0f && p.confidence <= 1.0f);
+                }
+            }
+        } else {
+            assert(!gT.valid);
+        }
+    }
+
+    // held-out route-recovery grading against hand-authored stock points
+    MapPriors lp; lp.mapId = 36; lp.waypointCount = 2;
+    lp.waypoints[0] = PriorWaypoint{-190.0f, -450.0f, 54.0f, WaypointKind::BossKill, 644, 0.8f};
+    lp.waypoints[1] = PriorWaypoint{-80.0f, -820.0f, 39.0f, WaypointKind::BossKill, 639, 0.8f};
+    StockPoint st[] = {{-192.915f, -448.211f, 54.4339f, 644}, {-243.0f, -578.6f, 51.1f, 0},
+                       {-289.453f, -513.009f, 49.6785f, 643}, {-87.369f, -819.895f, 39.3004f, 639}};
+    float d[4];
+    std::uint32_t n = RouteDisagreement(st, 4, lp, d, 4);
+    assert(n == 3 && d[0] > 0.0f && d[0] < 5.0f && d[1] < 0.0f && d[2] > 7.0f && d[2] < 8.0f);
+    std::printf("ALL_EXPERIENCE_CPP_TESTS_PASSED fuzz_ok=%d\n", ok);
+    return 0;
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("g++"), "g++ not installed")
+class NativeHeaderTests(unittest.TestCase):
+    def test_exported_priors_round_trip_and_adversarial_inputs(self):
+        led, _curve, now = experiment.train(experiment.TRAIN_MAPS, attempts_per_map=6)
+        text = export_priors(led, experiment.TRAIN_MAPS, now)
+        self.assertTrue(text.startswith("HCEXP 1\n") and text.endswith("END\n"))
+        mapped = [int(line.split()[1]) for line in text.splitlines() if line.startswith("M ")]
+        self.assertTrue(mapped, "positive control: training must yield at least one exportable map")
+        self.assertTrue(set(mapped) <= set(experiment.TRAIN_MAPS))
+        # held-out maps never appear: no knowledge was learned there
+        self.assertEqual(export_priors(led, experiment.HELD_MAPS, now), "HCEXP 1\nEND\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "h.cpp"
+            exe = Path(tmp) / "h"
+            pri = Path(tmp) / "priors.txt"
+            src.write_text(HARNESS)
+            pri.write_text(text)
+            flags = ["-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Werror", f"-I{BOT_DIR}"]
+            san = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+            build = subprocess.run(["g++", *flags, *san, str(src), "-o", str(exe)], capture_output=True, text=True)
+            if build.returncode != 0:  # sanitizer runtime missing: still compile strictly
+                build = subprocess.run(["g++", *flags, str(src), "-o", str(exe)], capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(exe), str(pri), str(int(now) + 3600), str(mapped[0])], capture_output=True,
+                                 text=True, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("ALL_EXPERIENCE_CPP_TESTS_PASSED", run.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
