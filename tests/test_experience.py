@@ -356,12 +356,16 @@ int main(int argc, char** argv)
     }
     assert(!IsBlockedLeg(nullptr, 0, 0, 0, 1, 1, 1));
     assert(!IsBlockedLeg(m, NAN, 0, 0, 1, 1, 1) && !IsBlockedLeg(m, 3.75e9f, 0, 0, 1, 1, 1));
-    // double buffer: a bad reload keeps the last good table in force; a good one swaps
-    static PriorsDoubleBuffer db;
-    assert(!db.Active().valid);
-    assert(db.Reload(good.data(), good.size()).error == ParseError::None && db.Active().valid);
-    assert(db.Reload("garbage", 7).error != ParseError::None && db.Active().valid && db.generation == 1);
-    assert(db.Active().Find(map) != nullptr);
+    // store: empty -> no priors; a bad reload keeps the last good snapshot; a good one publishes
+    static PriorsStore store;
+    assert(store.Snapshot() == nullptr && Decide(store, map, false, now, cfg).choice.source == RouteSource::None);
+    assert(Decide(store, 36, true, now, cfg).choice.source == RouteSource::Stock);
+    assert(store.Reload(good.data(), good.size()).error == ParseError::None && store.Generation() == 1);
+    RouteDecision held = Decide(store, map, false, now, cfg);
+    assert(held.choice.source == RouteSource::Learned);
+    assert(store.Reload("garbage", 7).error != ParseError::None && store.Generation() == 1);
+    for (int i = 0; i < 5; ++i) assert(store.Reload(good.data(), good.size()).error == ParseError::None);
+    assert(held.choice.learned->waypointCount >= 2);  // still alive after 5 reloads (owned snapshot)
 
     // adversarial files: every one must fail closed and leave the table invalid
     std::string const hdr = "HCEXP 1\nM 5 9999999999 6\n";
@@ -442,6 +446,118 @@ int main(int argc, char** argv)
     return 0;
 }
 """
+
+
+CONCURRENCY_HARNESS = r"""
+#include <atomic>
+#include <cstdio>
+#include <string>
+#include <thread>
+#include <vector>
+#include "CompanionExperienceLogic.h"
+using namespace CompanionExperience;
+
+// NEGATIVE CONTROL: the first draft's two-slot double buffer, kept here verbatim so the test proves the
+// checker can see the race it is meant to exclude.
+struct OldDoubleBuffer
+{
+    PriorsTable tables[2];
+    std::atomic<std::uint32_t> active{0};
+    PriorsTable const& Active() const { return tables[active.load(std::memory_order_acquire) & 1u]; }
+    void Reload(char const* t, std::size_t n)
+    {
+        std::uint32_t const next = (active.load(std::memory_order_relaxed) + 1u) & 1u;
+        if (ParsePriors(t, n, tables[next]).error == ParseError::None)
+            active.store(next, std::memory_order_release);
+    }
+};
+static OldDoubleBuffer gOld;
+static PriorsStore gStore;
+
+static std::string File(int v)
+{
+    std::string s = "HCEXP 1\nM 5 9999999999 6\n";
+    for (int i = 0; i < 8; ++i)
+        s += "W 5 1 " + std::to_string(i) + " " + std::to_string(v) + ".0 2.0 3.0 0.9\n";
+    return s + "END\n";
+}
+
+int main(int argc, char** argv)
+{
+    bool const old = argc > 1 && std::string(argv[1]) == "old";
+    std::string const a = File(1), b = File(2);
+    std::atomic<bool> stop{false};
+    std::atomic<long> torn{0}, reads{0};
+    if (old) gOld.Reload(a.data(), a.size()); else gStore.Reload(a.data(), a.size());
+    std::vector<std::thread> readers;
+    for (int k = 0; k < 3; ++k)
+        readers.emplace_back([&] {
+            Config c; c.enable = true;
+            while (!stop)
+            {
+                MapPriors const* m = nullptr;
+                RouteDecision d;
+                if (old) m = gOld.Active().Find(5);
+                else { d = Decide(gStore, 5, false, 1, c); m = d.choice.learned; }
+                if (m == nullptr) { ++torn; continue; }
+                for (int spin = 0; spin < 50; ++spin)  // hold the table across reloads on purpose
+                    for (std::uint32_t i = 1; i < m->waypointCount; ++i)
+                        if (m->waypoints[i].x != m->waypoints[0].x) ++torn;
+                ++reads;
+            }
+        });
+    std::thread second([&] {
+        if (old) return;  // the old design only ever supported one loader
+        for (int i = 0; i < 800; ++i) { auto const& f = (i & 1) ? b : a; gStore.Reload(f.data(), f.size()); }
+    });
+    for (int i = 0; i < 1600; ++i)
+    {
+        auto const& f = (i & 1) ? a : b;
+        if (old) gOld.Reload(f.data(), f.size()); else gStore.Reload(f.data(), f.size());
+        if (!old && i % 100 == 0) gStore.Reload("bad", 3);
+    }
+    second.join();
+    stop = true;
+    for (auto& t : readers) t.join();
+    std::printf("CONCURRENCY torn=%ld reads=%ld\n", torn.load(), reads.load());
+    return torn.load() == 0 ? 0 : 3;
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("g++"), "g++ not installed")
+class PublicationConcurrencyTests(unittest.TestCase):
+    """Review finding F1: reader lifetime across reloads, checked by ThreadSanitizer and by content."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        src = Path(cls.tmp.name) / "c.cpp"
+        src.write_text(CONCURRENCY_HARNESS)
+        cls.exe = Path(cls.tmp.name) / "c"
+        b = subprocess.run(["g++", "-std=c++17", "-O1", "-g", "-pthread", "-fsanitize=thread", "-Wall", "-Wextra",
+                            "-Werror", f"-I{BOT_DIR}", str(src), "-o", str(cls.exe)], capture_output=True, text=True)
+        cls.build = b
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _run(self, *args):
+        if self.build.returncode != 0:
+            self.skipTest("ThreadSanitizer runtime unavailable: " + self.build.stderr[-300:])
+        return subprocess.run([str(self.exe), *args], capture_output=True, text=True, timeout=600,
+                              env={"TSAN_OPTIONS": "halt_on_error=0 exitcode=66"})
+
+    def test_negative_control_old_double_buffer_races(self):
+        r = self._run("old")
+        self.assertIn("ThreadSanitizer: data race", r.stderr)
+
+    def test_snapshot_store_is_race_free_and_never_torn(self):
+        r = self._run()
+        self.assertNotIn("ThreadSanitizer", r.stderr, r.stderr[-2000:])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-2000:])
+        self.assertIn("CONCURRENCY torn=0", r.stdout)
 
 
 @unittest.skipUnless(shutil.which("g++"), "g++ not installed")

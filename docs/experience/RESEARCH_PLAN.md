@@ -177,7 +177,7 @@ Site knowledge is *meant* to be dungeon-specific: the same coordinates mean noth
 - **`AttemptGuard`.**
   - After 2 contradictions in one attempt, the attempt stops using priors. A contradiction is an unreachable leg, a landmark not found, or 8 prior-guided moves without progress.
   - The guard is per attempt and never shared.
-- **`PriorsDoubleBuffer`.** The loader parses into the inactive table and publishes it with a release store. Readers copy the `MapPriors` of their attempt. A failed reload keeps the last good table, which still carries its own expiry. To switch priors off, use the config flag, not a broken file.
+- **`PriorsStore`.** The loader parses into a new heap table, freezes it as `shared_ptr<PriorsTable const>`, and publishes it under a mutex. A reader takes one snapshot per attempt (`Decide` returns the snapshot with the choice), so the table lives as long as any reader holds it, across any number of reloads. A failed reload publishes nothing and keeps the last good table, which still carries its own expiry. To switch priors off, use the config flag, not a broken file. Review finding F1 replaced the first-draft double buffer; see §13.
 - **`ParsePriors`.**
   - Fail-closed: any malformed, non-finite, exponent, out-of-range, over-capacity, duplicate, truncated (no `END`), CRLF, embedded-NUL, self-edge or trailing-garbage line rejects the whole file.
   - The exporter drops records the reader would reject: coordinates beyond ±20,000, map ids above 100,000, entries above 2^32 and self-edges. One bad record therefore cannot void the whole file.
@@ -347,7 +347,7 @@ An independent reviewer read the code, not this document, and reproduced each fi
 |---|---|---|
 | P1 | One source could reorder a promoted route: duplicate events inflated the rank, and the payload was a running mean not capped per source. | Fixed: rank over distinct landmarks, per-source median payload. Regression tests added. |
 | P1 | The poisoning control could not fail: each colluder invented different fake positions. | Fixed: colluders now agree. Added A1c (six sources), which does defeat the ledger. Reported in 5.2. |
-| P2 | Parse-in-place raced with readers if reloads ran off the world thread. | Fixed: `PriorsDoubleBuffer` publishes with release/acquire; readers copy. |
+| P2 | Parse-in-place raced with readers if reloads ran off the world thread. | Superseded: the double buffer was still unsafe across two reloads (F1, §13). Now `PriorsStore`. |
 | P2 | The exporter could write records the reader rejects, voiding the whole file. | Fixed: out-of-range records dropped at export. Test added. |
 | P2 | Log extraction emitted `unreachable_target` (unclassified) and labelled levers as doors. | Fixed: classified as `nav_unreachable`; lever names map to `lever`. Without a target position it still cannot become a blocked edge (section 6, ask 3). |
 | P3 | `"- 5"` accepted; embedded NUL truncated a line; self-edges accepted; NaN or huge float→int cast in `CellOf`; `parse_positions` crashed on non-object rows and passed NaN; the shuffle dropped `ever_promoted`; common-random-numbers claim overstated; A3 tautological. | All fixed or relabelled. `-0.0` confidence, `HCEXP 0001` and `expires 0` stay accepted as harmless. |
