@@ -691,12 +691,9 @@ void TryBuyStarterBags(Player* bot, Creature* vendor)
 }
 
 // True when `vendor` actually sells projectile ammo matching `wantSub` (arrows/bullets) usable by `bot`.
-bool VendorSellsHunterAmmo(Player* bot, Creature* vendor, uint32 wantSub)
+bool VendorItemListSellsHunterAmmo(Player* bot, VendorItemData const* vItems, uint32 wantSub)
 {
-    if (!bot || !vendor || !wantSub)
-        return false;
-    VendorItemData const* vItems = vendor->GetVendorItems();
-    if (!vItems || vItems->Empty())
+    if (!bot || !vItems || vItems->Empty() || !wantSub)
         return false;
     uint8 const lvl = bot->GetLevel();
     for (uint32 i = 0; i < vItems->GetItemCount(); ++i)
@@ -710,6 +707,16 @@ bool VendorSellsHunterAmmo(Player* bot, Creature* vendor, uint32 wantSub)
             return true;
     }
     return false;
+}
+
+bool VendorSellsHunterAmmo(Player* bot, Creature* vendor, uint32 wantSub)
+{
+    return vendor && VendorItemListSellsHunterAmmo(bot, vendor->GetVendorItems(), wantSub);
+}
+
+bool VendorEntrySellsHunterAmmo(Player* bot, uint32 vendorEntry, uint32 wantSub)
+{
+    return vendorEntry && VendorItemListSellsHunterAmmo(bot, sObjectMgr->GetNpcVendorItemList(vendorEntry), wantSub);
 }
 
 // Restocks Hunter bullets/arrows at any vendor that carries them whenever ammo is below 400.
@@ -1197,6 +1204,14 @@ CompanionDuty::DutyPoint FarPoint(Player* bot, uint32 low, DutyKind kind, float 
     return spots.empty() ? CompanionDuty::DutyPoint() : PointAt(bot, *spots.front());
 }
 
+CompanionDuty::DutyPoint FarAmmoVendor(Player* bot, uint32 low, uint32 wantSub, float minDist)
+{
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawns(bot, low, DutyKind::Vendor, minDist))
+        if (VendorEntrySellsHunterAmmo(bot, spot->entry, wantSub))
+            return PointAt(bot, *spot);
+    return CompanionDuty::DutyPoint();
+}
+
 // Far TRAIN candidate. The search runs only while a train duty is active, or when the bot's level is above the level
 // of the last check (an arrival at a trainer, or a search that found nothing). Among the nearest FAR_TRAINER_CHECKS
 // far trainers, the first that teaches a spell the bot can learn now at full price is the candidate.
@@ -1668,6 +1683,18 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
             chosenVendor = FirstAllowed(low, vendors);
         if (chosenVendor)
             Fill(sell, "sell", sellNeed, sellW, travelW, chosenVendor, bot);
+        else if (hunterNeedsAmmo)
+        {
+            // When out of ammo and no nearby vendor carries it, travel to the nearest far vendor that does
+            // (falling back to a general vendor only if there are also items to sell).
+            CompanionDuty::DutyPoint const ammoSpot = FarAmmoVendor(bot, low, wantAmmoSub, range);
+            if (ammoSpot.valid)
+                FillFar(sell, "sell", sellNeed, sellW, travelW, ammoSpot, bot);
+            else if (sellCount > 0)
+                FillFar(sell, "sell", sellNeed, sellW, travelW, FarPoint(bot, low, DutyKind::Vendor, range), bot);
+            else
+                Fill(sell, "sell", 0.0f, sellW, travelW, nullptr, bot);
+        }
         else if (sellCount > 0)
             FillFar(sell, "sell", sellNeed, sellW, travelW, FarPoint(bot, low, DutyKind::Vendor, range), bot);
         else
