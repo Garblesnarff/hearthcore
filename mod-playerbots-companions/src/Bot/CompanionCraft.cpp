@@ -2748,17 +2748,17 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
         return offer;
     }
 
-    // Skinning catch-up / leather farming: when a Skinner's skill lags behind their level (or Light/Medium Leather is
-    // requested for Leatherworking), hunt level-appropriate Alliance beasts on the current continent instead of fighting
-    // high-level mobs whose hides require Skinning 150+.
+    // Skinning catch-up / leather farming: when a Skinner's skill lags behind their level (or Light/Medium/Heavy
+    // Leather is requested for Leatherworking), hunt level-appropriate beasts on the current continent instead of
+    // fighting high-level mobs whose hides require higher Skinning.
     if (bot->HasSkill(SKILL_SKINNING) && bot->GetTeamId() == TEAM_ALLIANCE)
     {
         uint32 const curSkin = bot->GetPureSkillValue(SKILL_SKINNING);
         uint32 const maxSkin = bot->GetPureMaxSkillValue(SKILL_SKINNING);
-        if (curSkin < 140)
+        if (curSkin < 205)
         {
-        uint32 const targetLeather = curSkin < 75 ? 2318u : 2319u;
-        bool const laggingSkin = curSkin < maxSkin && (curSkin < std::min<uint32>(140, bot->GetLevel() * 4));
+        uint32 const targetLeather = curSkin < 75 ? 2318u : (curSkin < 125 ? 2319u : 4234u);
+        bool const laggingSkin = curSkin < maxSkin && (curSkin < std::min<uint32>(205, bot->GetLevel() * 5));
         bool const wantLeather = laggingSkin || CompanionBrain::IsRequestedMat(targetLeather);
         if (wantLeather && bot->GetItemCount(targetLeather, false) < targetCount)
         {
@@ -2771,22 +2771,39 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
                 {
                     if (curSkin < 75)
                     {
-                        spots.push_back({0, -9460.0f, -670.0f, 56.0f});   // Elwynn Forest (Lv 5-9 wolves/bears/boars)
-                        spots.push_back({0, -5620.0f, -490.0f, 396.0f});  // Dun Morogh (Lv 6-10 wolves/boars/bears)
+                        spots.push_back({0, -9460.0f, -670.0f, 56.0f});    // Elwynn Forest (Lv 5-9 wolves/bears/boars)
+                        spots.push_back({0, -5620.0f, -490.0f, 396.0f});   // Dun Morogh (Lv 6-10 wolves/boars/bears)
+                    }
+                    else if (curSkin < 125)
+                    {
+                        spots.push_back({0, -5230.0f, -2950.0f, 323.0f});  // Loch Modan (Lv 12-16 bears/boars/crocs)
+                        spots.push_back({0, -10420.0f, 1080.0f, 35.0f});   // Westfall (Lv 12-17 boars/vultures)
+                        spots.push_back({0, -3540.0f, -2580.0f, 12.0f});   // Wetlands (Lv 21-26 crocs/raptors, Medium Leather)
                     }
                     else
                     {
-                        spots.push_back({0, -5230.0f, -2950.0f, 323.0f}); // Loch Modan (Lv 12-16 bears/boars/crocs)
-                        spots.push_back({0, -10420.0f, 1080.0f, 35.0f});  // Westfall (Lv 12-17 boars/vultures)
-                        spots.push_back({0, -3540.0f, -2580.0f, 12.0f});  // Wetlands (Lv 21-26 crocs/raptors, Medium Leather)
+                        spots.push_back({0, -11900.0f, -400.0f, 35.0f});   // Stranglethorn Vale (Lv 30-36 tigers/panthers/raptors, Heavy Leather)
+                        spots.push_back({0, -1550.0f, -2450.0f, 55.0f});   // Arathi Highlands (Lv 32-36 raptors, Heavy Leather)
                     }
                 }
                 else if (bot->GetMapId() == 1)
                 {
                     if (curSkin < 75)
-                        spots.push_back({1, 9860.0f, 1020.0f, 1308.0f});  // Teldrassil (Lv 5-9 sabers/spiders/owls)
+                    {
+                        spots.push_back({1, -1080.0f, -3080.0f, 92.0f});   // The Barrens (Lv 12-16 plainstriders/lions/zhevras, mainland Kalimdor)
+                        spots.push_back({1, 6160.0f, 380.0f, 20.0f});      // Darkshore (Lv 12-16 bears/crawlers, mainland Kalimdor)
+                        spots.push_back({1, 9860.0f, 1020.0f, 1308.0f});   // Teldrassil (Lv 5-9 sabers/spiders/owls)
+                    }
+                    else if (curSkin < 125)
+                    {
+                        spots.push_back({1, 6160.0f, 380.0f, 20.0f});      // Darkshore (Lv 12-18 bears/crawlers/moonstalkers)
+                        spots.push_back({1, 2750.0f, -1500.0f, 95.0f});    // Ashenvale (Lv 19-24 bears/wolves, Medium Leather)
+                    }
                     else
-                        spots.push_back({1, 6160.0f, 380.0f, 20.0f});     // Darkshore (Lv 12-18 bears/crawlers/moonstalkers)
+                    {
+                        spots.push_back({1, -3620.0f, -3800.0f, 35.0f});   // Dustwallow Marsh (Lv 35-38 crocs/raptors, Heavy Leather)
+                        spots.push_back({1, -4400.0f, 1100.0f, 35.0f});    // Feralas (Lv 40-44 bears/wolves, Heavy Leather)
+                    }
                 }
 
                 Place bestSpot;

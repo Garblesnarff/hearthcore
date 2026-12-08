@@ -6,6 +6,7 @@
 
 #include "CompanionBotMgr.h"
 #include "AiFactory.h"
+#include "PlayerbotFactory.h"
 
 #include "CompanionBrain.h"
 #include "CompanionDangerLogic.h"
@@ -2597,6 +2598,52 @@ void CompanionBotMgr::EnsureClassSpells(Player* player)
                 player->RemoveActiveQuest(entry.questId, false);
             player->SetRewardedQuest(entry.questId);
             LOG_INFO("playerbots", "Companion {} class quest {} marked rewarded", player->GetName(), entry.questId);
+        }
+    }
+
+    // Class-quest item/pet essentials that EnsureClassSpells' spell-only loop does not grant:
+    // 1. All Companion Shamans: stock WotLK elemental totem relics at their class-quest level milestones.
+    if (player->getClass() == CLASS_SHAMAN)
+    {
+        struct TotemMilestone { uint8 minLevel; uint32 itemId; };
+        static constexpr TotemMilestone kTotems[] = {
+            {4, 5175},   // Earth Totem (Call of Earth)
+            {10, 5176},  // Fire Totem (Call of Fire)
+            {20, 5177},  // Water Totem (Call of Water)
+            {30, 5178},  // Air Totem (Call of Air)
+        };
+        for (auto const& t : kTotems)
+        {
+            if (player->GetLevel() >= t.minLevel && !player->HasItemCount(t.itemId, 1, true))
+            {
+                if (player->StoreNewItemInBestSlots(t.itemId, 1))
+                {
+                    LOG_INFO("playerbots", "Companion {} class totem provisioned: item={} (lvl={})",
+                             player->GetName(), t.itemId, player->GetLevel());
+                }
+            }
+        }
+    }
+
+    // 2. All Companion Hunters (lvl >= 10): if Call Pet (883) is known and no active/stabled/DB pet exists,
+    // provision a level-appropriate tameable beast via stock PlayerbotFactory::InitPet().
+    if (player->getClass() == CLASS_HUNTER && player->GetLevel() >= 10 && player->HasSpell(883) &&
+        !player->GetPet() && player->GetTemporaryUnsummonedPetNumber() == 0 &&
+        !(player->GetPetStable() && player->GetPetStable()->CurrentPet))
+    {
+        // Guard against replacing a dead/dismissed pet on level-up: only provision if character_pet has 0 rows.
+        QueryResult petCheck = CharacterDatabase.Query("SELECT 1 FROM character_pet WHERE owner = {} LIMIT 1",
+                                                       player->GetGUID().GetCounter());
+        if (!petCheck)
+        {
+            PlayerbotFactory factory(player, player->GetLevel());
+            factory.InitPet();
+            factory.InitPetTalents();
+            if (player->GetPet() || (player->GetPetStable() && player->GetPetStable()->CurrentPet))
+            {
+                LOG_INFO("playerbots", "Companion {} starter Hunter pet provisioned (lvl={})",
+                         player->GetName(), player->GetLevel());
+            }
         }
     }
 }
