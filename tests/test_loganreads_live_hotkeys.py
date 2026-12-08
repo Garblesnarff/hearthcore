@@ -170,6 +170,9 @@ learn("Battle Stance", "Rend", "Heroic Strike"); cmd("keys on")
 sim.drag = "spell"; put(62, nil); step(0.25); cmd("bars"); assert(sim.actionSlots[62] == nil, "cursor is busy")
 sim.drag = nil; put(77, "Rend"); show("Rend", "5")
 local n = sim.setCalls
+sim.drag = "spell"; put(77, nil); step(0.25); step(0.25)
+assert(sim.setCalls == n, "no key changes while a spell is on the cursor")
+sim.drag = nil; put(77, "Rend"); show("Rend", "5")
 for i = 1, 20 do step(0.25) end
 assert(sim.setCalls == n, "the coach must settle, " .. (sim.setCalls - n) .. " extra SetBinding calls")""")
 
@@ -194,6 +197,36 @@ cmd("layout compact"); step(0.25)
 assert(bound("4") and btn("4"):GetAttribute("macrotext") == "/cast Serpent Sting", "our own leftover icon does not win")
 put(4, nil); step(0.25); put(4, "Kill Shot"); step(0.25)
 assert(not bound("4") and sim.bindings["4"] == "ACTIONBUTTON4", "a real move does")""", "HUNTER")
+
+    UPGRADE = r"""
+fire("PLAYER_ENTERING_WORLD"); cmd("keys on"); step(0.25)
+LoganReadsPC.coach.placed = nil                    -- saved data from before live hotkeys
+local before, macros, n = snapshot(), {}, 0
+for k in pairs(before) do macros[k] = btn(k) and btn(k):GetAttribute("macrotext") end
+for k, v in pairs(before) do if bound(k) then n = n + 1 end end
+assert(n >= 4)
+fire("PLAYER_ENTERING_WORLD")
+for i = 1, 20 do step(0.25) end
+local ok, k = same(before, sim.bindings); assert(ok, "learned key moved on upgrade: " .. tostring(k))
+for key, m in pairs(macros) do assert(btn(key):GetAttribute("macrotext") == m, key) end
+"""
+
+    def test_upgrade_moves_no_key_on_the_warrior_and_hunter_starter_bars(self) -> None:
+        # Warrior: Heroic Strike on button 1 of the Battle Stance bar. Hunter: Attack 1, Raptor Strike 2, Auto Shot 3.
+        self.lua(r"""
+sim.knownSpells = { "Battle Stance", "Heroic Strike", "Rend", "Charge", "Thunder Clap", "Mortal Strike" }
+sim.actionSlots = { [73] = 2, [1] = 2, [5] = 6 }   -- the old version also filled the hidden slots 1-6
+""" + self.UPGRADE)
+        self.lua(r"""
+sim.knownSpells = { "Attack", "Raptor Strike", "Auto Shot", "Serpent Sting", "Arcane Shot", "Hunter's Mark" }
+sim.actionSlots = { [1] = 1, [2] = 2, [3] = 3 }
+""" + self.UPGRADE, "HUNTER")
+
+    def test_key_of_a_hidden_home_bar_is_not_shown(self) -> None:
+        self.lua(r"""
+learn("Battle Stance", "Rend", "Heroic Strike"); cmd("keys on"); LoganReadsPC.coach.stage = "A"
+put(62, nil); put(77, "Rend"); show("Rend", "5")
+sim.offset = 2; fire("UPDATE_BONUS_ACTIONBAR"); show("Rend", nil, "5 does nothing on this bar and R was given back")""")
 
     def test_fresh_rogue_default_bar(self) -> None:
         # the game starts a rogue with Attack 1, Sinister Strike 2, Eviscerate 3

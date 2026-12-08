@@ -1218,12 +1218,9 @@ local keyWorks -- forward declaration: is a key really usable for this ability r
 local function displayKey(entry)
 	if entry.liveKey then return entry.liveKey end
 	local key = entry.shownKey or entry.key
-	if key then
-		local owner = st.liveOwner[key]
-		if owner == nil or owner == entry then return key end
-		return nil
-	end
-	return entry.claimKey
+	local owner = key and st.liveOwner[key]
+	if owner and owner ~= entry then return nil end
+	return key
 end
 
 local function voiceFor(entry)
@@ -1963,6 +1960,8 @@ local function resolveKeys(commit)
 		end
 		if ab.claimKey then ab.shownKey = nil end
 	end
+	local call, revive = BY_NAME["Call Pet"], BY_NAME["Revive Pet"]
+	if revive and not (call and call.key) then revive.shownKey = nil end   -- the shared V macro is not bound
 	BY_KEY = {}
 	for _, ab in ipairs(ABILITIES) do
 		if ab.key then BY_KEY[ab.key] = ab end
