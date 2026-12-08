@@ -1,6 +1,6 @@
 # Opt-in idle grid unload (core patch 0008)
 
-Status: VERIFIED (opt-in, default off). Patch 0008 has been compiled (exit code 0), applied cleanly to base `94c6c2265` (including alongside patch 0009), and live-tested on `ac-worldserver` (`0` bytes `Errors.log`, 3 idle grids unloaded cleanly on Map 1; see Verification below).
+Status: COMPILED & PARTIALLY AUDITED (opt-in, default off). Patch 0008 compiled cleanly (exit code 0), applied cleanly to base `94c6c2265` alongside patch 0009, passed a short live scan/unload test (`0` bytes `Errors.log`, 3 idle grids unloaded on Map 1), and passed a static raw-pointer cache audit for `mod-playerbots`, `mod-playerbots-companions`, and Maps 0/1 `OutdoorPvP`. Core world scripts and far-visible objects remain unaudited; keep `GridUnload.IdleTimeout = 0` in production until a dedicated soak is approved.
 
 ## Why upstream has no runtime unload
 
@@ -59,48 +59,42 @@ Core changes beyond the scan (all strictly gated on `sWorld->getIntConfig(CONFIG
 - `Map::UnloadGrid` (`Map.cpp:1048–1055`) calls `_mapGridManager.UnloadGrid(grid.GetX(), grid.GetY())` (`:1050`) and then asserts `ASSERT(i_objectsToRemove.empty())` (`:1052`).
 - During `Map::Update` (`Map.cpp:436–537`), despawning/expiring objects call `Map::AddObjectToRemoveList` (`Map.cpp:1824–1832`), which populates `i_objectsToRemove`. That list is not flushed until `Map::DelayedUpdate` (`Map.cpp:1808–1822`) calls `RemoveAllObjectsInRemoveList()` (`:1821`).
 - Therefore, calling `UnloadIdleGrids` inside `Map::Update` could fire `ASSERT(i_objectsToRemove.empty())`. Moving `UnloadIdleGrids(t_diff)` into `Map::DelayedUpdate` immediately after `RemoveAllObjectsInRemoveList()` (`Map.cpp:1821`) — plus flushing `RemoveAllObjectsInRemoveList()` before each `UnloadGrid(*grid)` in Pass 5 — guarantees `i_objectsToRemove` is empty before every unload.
+- **Within `UnloadGrid` itself (`MapGridManager.cpp:56–68`):** `GridObjectCleaner` (`CleanupsBeforeDelete`) runs at `:56–60`, followed immediately by `_map->RemoveAllObjectsInRemoveList()` at `:62`, and only then `GridObjectUnloader` (`:64–68`) deletes the grid's objects. Thus any removals queued by `CleanupsBeforeDelete` during a grid's own unload are flushed at `MapGridManager.cpp:62` **before** `Map::UnloadGrid` reaches `ASSERT(i_objectsToRemove.empty())` at `Map.cpp:1052`.
 
 ## Interaction with transports (MotionTransport)
 
-Transports are anchors (`_transports`), so grids around a moving transport are kept. Transport route loading
-(`MotionTransport::UpdatePosition` -> `LoadGrid`) is unchanged. A grid a transport is in is never a candidate.
-A transport being loaded into a grid that is currently being unloaded cannot happen, because both run on the
-same thread and the scan runs once per tick between the transport and grid updates. This file makes no
-transport changes, and a separate PR can still change the route logic.
+Transports are anchors (`_transports`), so grids around a moving transport are kept. In addition, `GridUnloadScanner` blocks any grid holding a creature or gameobject with `GetTransport() != nullptr`, which prevents patch 0009's unobserved-transport crew deletion hazard when both patches are enabled. Because `UnloadIdleGrids` runs serially in `Map::DelayedUpdate` (after `Map::Update` and `transport->DelayedUpdate` finish, via `MapMgr.cpp:276–288`), a transport cannot be loaded into a grid concurrently while that grid is being unloaded.
 
 ## Thread-safety and pointer-holder analysis
 
-Scan and unload run only on the owning map's update thread, after the player, object and transport updates for
-that tick. Maps 0 and 1 are not instanced, so no child map creates their grids from another thread. The
-`_gridLock` added around the counter update is defensive.
+Scan and unload run serially in `Map::DelayedUpdate` (`Map.cpp:1808–1822`, invoked from `MapMgr.cpp:276–288` after `m_updater.wait()`), after all parallel `Map::Update` threads and `RemoveAllObjectsInRemoveList()` have completed for that tick. The `_gridLock` around the counter update is defensive.
 
 | Holder | Risk | Handling |
 |---|---|---|
 | Player / bot `WorldSession`, `Player*` | Players are in the grid, so it is kept. | Anchor. |
 | Creature `Unit` attackers/victims across grids | Deleting a creature that is in combat would dangle `Unit` refs. | In-combat creatures block their grid. Victim refs to deleted creatures are cleared by `CleanupsBeforeDelete`, as in `UnloadAll`. |
-| mod-playerbots AI caches of `Creature*`/`GameObject*` | A cached raw pointer to a deleted object is a use-after-free. | **Not verified.** Needs a grep of mod-playerbots for raw pointer caches. Currently mitigated only because such caches are usually for nearby targets in kept grids. |
+| `mod-playerbots` AI caches of `Creature*`/`GameObject*`/`Unit*` | A cached raw pointer to a deleted object is a use-after-free. | **Audited (2026-12-08, no Maps 0/1 UAF found):** `CurrentTargetValue` (`CurrentTargetValue.h:15-28`, `.cpp:10-22`) stores `ObjectGuid`. `UnitCalculatedValue` (`Value.h:302`, `Value.cpp:122-149`) recalculates every call unless `checkInterval >= 2`; the only 6 subclasses with `checkInterval >= 2` are `BossTargetValue` (instanced raids), `EnemyPlayerValue` / `PartyMemberMainTankValue` / `BgKillTargetValue` / `BgPeelTargetValue` (`Player*`), and `PartyMemberToDispel` (party `Player*`/`Pet*` in kept grids). `LastMovement::lastFollow` (`LastMovementValue.h:56`) is write-only/unread; `CastVehicleSpellAction::spellTarget` (`GenericSpellActions.h:408`) is unused; boss helper caches (`NaxxBossHelper.h`, `UldBossHelper.h`, etc.) are instanced-only. **`mod-playerbots-companions`** stores zero persistent raw entity pointers (all cross-tick state is `ObjectGuid`-keyed). |
 | `Map::_creatureRespawnScheduler` / `_respawnQueue` | Respawn of an unloaded spawn could double-create. | `ProcessCreatureRespawn` already requeues when `!IsGridLoaded`, and skips spawns that are alive in `_creatureBySpawnIdStore`. |
 | Corpses (`_corpsesByGrid`) | `GridObjectUnloader` does not delete corpses; their grid reference would dangle. | Grids with corpses are blocked. |
-| Transports (`_transports`) | Unloader deletes grid-resident GOs, leaving dangling `_transports` entries. | Transport grids are anchors. |
+| Transports (`_transports`) & passengers | Unloader deletes grid-resident GOs or unobserved crew. | Transport grids are anchors, and any creature/GO with `GetTransport() != nullptr` blocks its grid. |
 | Static transports | Not stored in the grid. Reload would duplicate them. | Grids with static-transport spawns are blocked. |
 | Pools / spawn groups | Keyed by spawn id, not pointer. | Unchanged. |
 | Dynamic objects / far-visible objects | Short-lived or not visited by the unloader. | Dynamic objects block. Far-visible storage is not visited and is not checked: **open item**. |
 | LFG, weather, MapMgr | Keyed by GUID or map-wide. | Unchanged. |
-| OutdoorPvP capture-point GOs (map 0/1) | May hold `GameObject*`. | **Not verified.** Those GOs are spawned by the script, so they may not be in the grid store. Needs review before rollout. |
+| OutdoorPvP capture-point GOs (Maps 0 & 1) | May hold `GameObject*` / `Creature*`. | **Audited (2026-12-08, no UAF):** Only `OutdoorPvPEP` (Map 0) and `OutdoorPvPSI` (Map 1) exist on Maps 0/1. Base `OPvPCapturePoint::_capturePoint` (`OutdoorPvP.h:126`), `_goScriptStore` (`:276`), and `_creatureScriptStore` (`:277`) are all nulled/erased in `OnGameObjectRemove` / `OnCreatureRemove` (`OutdoorPvP.cpp:695,704,716`), which `GameObject::RemoveFromWorld` (`GameObject.cpp:191-192,211-212`) and `Creature::RemoveFromWorld` (`Creature.cpp:348-349,359-360`) always call on grid unload. Minor non-UAF cosmetic caveat: `OutdoorPvPEP` runtime artKit/faction changes (`OutdoorPvPEP.cpp:91,309`) revert on unload+reload until next tower state change. |
 | Battlefield objects (map 571) | Not in scope, map 571 is not enabled. | Out of scope. |
-| Scripts holding `Creature*` | Scripts that cache raw pointers would dangle. | **Not audited.** Mitigated by in-combat and anchor rules. |
+| Scripts holding `Creature*` | Scripts that cache raw pointers would dangle. | **Not exhaustively audited.** Mitigated by in-combat, charmed, transport, and anchor rules. |
 
 ## Risks
 
-1. Scripts or playerbot code that cache raw object pointers across ticks may dangle. The audit above is incomplete.
-3. Object state on reload is reconstructed from DB. Anything not in the DB (scripted state, loot on live
+1. Core world scripts that cache raw object pointers across ticks may dangle (not exhaustively audited; `mod-playerbots`, `mod-playerbots-companions`, and Maps 0/1 `OutdoorPvP` are audited clean).
+2. Object state on reload is reconstructed from DB. Anything not in the DB (scripted state, loot on live
    creatures, runtime-spawned GOs that are not DB spawns) is lost. The blockers reduce this but do not remove it.
-4. Dead creatures get `SaveRespawnTime()`. Dead GOs are not handled, so a GO that was on cooldown can come back
+3. Dead creatures get `SaveRespawnTime()`. Dead GOs are not handled, so a GO that was on cooldown can come back
    early after a reload.
-5. Thrash: a player walking along a grid edge keeps its neighbours loaded, so the margin is what keeps it stable.
+4. Thrash: a player walking along a grid edge keeps its neighbours loaded, so the margin is what keeps it stable.
    Re-entry cost is grid terrain plus DB object reload.
-6. Memory saving depends on how many idle grids exist. Only measurement can say whether 1000-bot capacity
-   improves.
+5. Memory saving depends on how many idle grids exist. Only controlled long-run measurement can say whether 1000-bot capacity improves.
 
 ## Test and rollout plan
 

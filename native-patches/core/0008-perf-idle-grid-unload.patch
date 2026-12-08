@@ -98,7 +98,7 @@ index 7821bfe2d..4f627a6f9 100644
  
  bool MapGridManager::IsGridCreated(uint16 const x, uint16 const y) const
 diff --git a/src/server/game/Maps/Map.cpp b/src/server/game/Maps/Map.cpp
-index 5018bc442..b67995d46 100644
+index 5018bc442..9ad27a49c 100644
 --- a/src/server/game/Maps/Map.cpp
 +++ b/src/server/game/Maps/Map.cpp
 @@ -433,6 +433,250 @@ void Map::UpdatePlayerZoneStats(uint32 oldZone, uint32 newZone)
@@ -345,7 +345,7 @@ index 5018bc442..b67995d46 100644
 +
 +    auto const elapsedUs =
 +        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - scanStart).count();
-+    LOG_INFO("maps", "Map {} idle grid scan: loaded={} candidates={} unloaded={} elapsed_us={}",
++    LOG_DEBUG("maps", "Map {} idle grid scan: loaded={} candidates={} unloaded={} elapsed_us={}",
 +             GetId(), loadedCount, toUnload.size(), unloadedCount, elapsedUs);
 +}
 +
@@ -361,7 +361,7 @@ index 5018bc442..b67995d46 100644
  
  void Map::AddObjectToRemoveList(WorldObject* obj)
 diff --git a/src/server/game/Maps/Map.h b/src/server/game/Maps/Map.h
-index 6eb3d4de6..c00f1ec92 100644
+index 6eb3d4de6..5efbe62e7 100644
 --- a/src/server/game/Maps/Map.h
 +++ b/src/server/game/Maps/Map.h
 @@ -225,6 +225,7 @@ public:
@@ -377,7 +377,7 @@ index 6eb3d4de6..c00f1ec92 100644
      GameObjectBySpawnIdContainer _gameobjectBySpawnIdStore;
      std::unordered_map<uint32/*gridId*/, std::unordered_set<Corpse*>> _corpsesByGrid;
 +
-+    // Idle grid unloading (GridUnload.IdleTimeout); only touched from this map's update thread
++    // Idle grid unloading (GridUnload.IdleTimeout); only touched from Map::DelayedUpdate (serial after Map::Update)
 +    uint32 _gridUnloadScanTimer = 30000;
 +    std::unordered_map<uint32/*gridId*/, uint32/*idle ms*/> _gridIdleMs;
      std::unordered_map<ObjectGuid, Corpse*> _corpsesByPlayer;
