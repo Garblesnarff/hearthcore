@@ -389,27 +389,37 @@ def gap_scheduling(budget: int = 48, reps: int = 10, n_parties: int = 8) -> dict
     Arms: uniform random choice; random choice weighted by the bounded gap multiplier (<= 1.10, what
     PERSISTENT_MEMORY section 8 allows); greedy choice of the largest gap (an unbounded reference, not a
     proposal). Party choice: the bounded and greedy arms prefer a party not yet seen on that map.
+
+    Dose arms (owner decision, 2026-12-08: test a medium cap in shadow): weighted random choice with the
+    multiplier capped at 1.5 and at 3.0. Variety cost: the effective number of distinct dungeons run
+    (1 / sum of squared run shares; 12 = perfectly even) and the largest single-dungeon share.
     """
     from . import gaps
     maps = TRAIN_MAPS + HELD_MAPS
     # Factorial (review cycle 2, P2-1): map choice x party choice, so each factor is measured on its own.
     arms = {"uniform": ("uniform", False), "uniform_fresh_party": ("uniform", True),
             "bounded_gap_random_party": ("bounded", False), "bounded_gap": ("bounded", True),
-            "greedy_gap_random_party": ("greedy", False), "greedy_gap": ("greedy", True)}
+            "greedy_gap_random_party": ("greedy", False), "greedy_gap": ("greedy", True),
+            "medium_gap_random_party": ("medium", False), "medium_gap": ("medium", True),
+            "strong_gap": ("strong", True)}
+    caps = {"bounded": gaps.GapPolicy(), "medium": gaps.GapPolicy(max_mult=1.5),
+            "strong": gaps.GapPolicy(max_mult=3.0), "greedy": gaps.GapPolicy()}
     out: dict[str, list[int]] = {a: [] for a in arms}
+    variety: dict[str, list[tuple[float, float]]] = {a: [] for a in arms}
     for rep in range(reps):
         for arm in out:
             rng = random.Random(f"g1:{rep}")
             led = Ledger()
             seen: dict[int, set[str]] = {}
             clock = 0.0
+            runs: dict[int, int] = {}
             for k in range(budget):
                 clock += HOUR
                 mode, fresh_party = arms[arm]
                 if mode == "uniform":
                     m = rng.choice(maps)
                 else:
-                    sug = {x["map"]: x for x in gaps.suggest(led, maps, clock, seen)}
+                    sug = {x["map"]: x for x in gaps.suggest(led, maps, clock, seen, caps[mode])}
                     w = [sug[m]["multiplier"] if m in sug else 1.0 for m in maps]
                     m = maps[max(range(len(maps)), key=lambda i: (w[i], -i))] if mode == "greedy" \
                         else rng.choices(maps, w)[0]
@@ -422,14 +432,21 @@ def gap_scheduling(budget: int = 48, reps: int = 10, n_parties: int = 8) -> dict
                 tr.update(party=party, revision="r1")
                 sim.learn(led, tr, clock)
                 seen.setdefault(m, set()).add(f"{party}|r1")
+                runs[m] = runs.get(m, 0) + 1
+            shares = [c / budget for c in runs.values()]
+            variety[arm].append((1.0 / sum(x * x for x in shares), max(shares)))
             out[arm].append(sum(1 for m in maps if sim.Run(sim.generate(m, 1), sim.default_comps()["std"],
                                                            sim.Policy("x", ledger=led, now=clock), 0, "probe").view))
     res: dict[str, Any] = {"budget_runs": budget, "maps": len(maps), "reps": reps}
     for arm, v in out.items():
-        res[arm] = {"maps_with_route_mean": round(mean(v), 2), "per_rep": v}
+        res[arm] = {"maps_with_route_mean": round(mean(v), 2), "per_rep": v,
+                    "effective_dungeons_mean": round(mean(e for e, _ in variety[arm]), 2),
+                    "max_dungeon_share_mean": round(mean(x for _, x in variety[arm]), 3)}
     for arm in arms:
         if arm != "uniform":
             res[f"{arm}_minus_uniform"] = paired_ci([float(a - b) for a, b in zip(out[arm], out["uniform"])])
+            res[f"{arm}_variety_minus_uniform"] = paired_ci([a[0] - b[0] for a, b in
+                                                             zip(variety[arm], variety["uniform"])])
     return res
 
 
