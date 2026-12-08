@@ -17,6 +17,7 @@ trace built from logs is labelled ``attribution: time_window``.
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import datetime
 from typing import Any, Iterable
@@ -59,7 +60,8 @@ def parse_log(lines: Iterable[str], tank: str) -> dict[str, Any]:
                 samples.append([_ts(m.group(1)), *last_pos])
         elif m := UNREACH.match(line):
             if m.group(2) == tank and last_pos is not None:
-                # The line has no target position; the pair is (tank position, same cell).
+                # The line has no target position, so it cannot become a blocked edge (topo ignores it);
+                # it still counts as a nav_unreachable failure. Telemetry ask: target x/y/z.
                 events.append({"t": _ts(m.group(1)), "type": "unreachable_target",
                                "target": m.group(3), "x": last_pos[0], "y": last_pos[1], "z": last_pos[2]})
         elif m := WIPE.match(line):
@@ -69,7 +71,8 @@ def parse_log(lines: Iterable[str], tank: str) -> dict[str, Any]:
             events.append(ev)
         elif m := DOOR.match(line):
             if last_pos is not None:
-                events.append({"t": _ts(m.group(1)), "type": "door", "entry": int(m.group(4)),
+                kind = "lever" if "lever" in m.group(3).lower() else "door"
+                events.append({"t": _ts(m.group(1)), "type": kind, "entry": int(m.group(4)),
                                "name": m.group(3), "x": last_pos[0], "y": last_pos[1], "z": last_pos[2]})
         elif m := BRAKE.match(line):
             events.append({"t": _ts(m.group(1)), "type": "brake", "attackers": int(m.group(3))})
@@ -96,11 +99,18 @@ def parse_positions(jsonl_lines: Iterable[str], guid: int, map_id: int) -> list[
             snap = json.loads(raw)
         except json.JSONDecodeError:
             continue
-        t = snap.get("t") or snap.get("ts")
-        for b in snap.get("bots", snap.get("players", [])):
-            if b.get("g") == guid and b.get("m") == map_id and t is not None:
+        if not isinstance(snap, dict):
+            continue
+        t = snap.get("t", snap.get("ts"))
+        bots = snap.get("bots", snap.get("players", []))
+        if not isinstance(bots, list):
+            continue
+        for b in bots:
+            if isinstance(b, dict) and b.get("g") == guid and b.get("m") == map_id and t is not None:
                 try:
-                    out.append([float(t), float(b["x"]), float(b["y"]), float(b["z"])])
+                    row = [float(t), float(b["x"]), float(b["y"]), float(b["z"])]
                 except (KeyError, TypeError, ValueError):
                     continue
+                if all(math.isfinite(v) for v in row):
+                    out.append(row)
     return out

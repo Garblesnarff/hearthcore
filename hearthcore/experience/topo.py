@@ -69,12 +69,14 @@ def observe_trace(ledger: Ledger, trace: dict[str, Any], ts: float) -> None:
         ledger.observe(("edge", m, a, b), supports=True, source=src, ts=ts)
         ledger.observe(("blocked", m, a, b), supports=False, source=src, ts=ts)
     lms = [e for e in trace["events"] if e["type"] in LANDMARK_KINDS]
+    first: list[dict[str, Any]] = []
     seen = set()
-    for rank, ev in enumerate(sorted(lms, key=lambda e: e["t"])):
+    for ev in sorted(lms, key=lambda e: e["t"]):
+        if landmark_id(ev) not in seen:  # rank counts distinct landmarks only: duplicates cannot inflate it
+            seen.add(landmark_id(ev))
+            first.append(ev)
+    for rank, ev in enumerate(first):
         lid = landmark_id(ev)
-        if lid in seen:
-            continue
-        seen.add(lid)
         here = cell(ev["x"], ev["y"], ev["z"])
         # A landmark is keyed by where it happened. The same boss seen somewhere else is
         # evidence AGAINST the old place, never an average of two places.

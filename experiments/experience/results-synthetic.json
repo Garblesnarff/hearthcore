@@ -131,6 +131,89 @@
    }
   }
  },
+ "A1c_poison_six_sources": {
+  "fake_landmarks_promoted": 36,
+  "result": {
+   "arms": {
+    "experienced": {
+     "completion": 0.975,
+     "n": 120,
+     "prior_failures": 0,
+     "time_s_all": 738.8,
+     "unreachable": 0.05,
+     "vs_naive": {
+      "completion": {
+       "hi95": 0.475,
+       "lo95": 0.2917,
+       "mean": 0.3833,
+       "n": 120
+      },
+      "time_s": {
+       "hi95": -150.0292,
+       "lo95": -229.3458,
+       "mean": -189.2208,
+       "n": 120
+      },
+      "unreachable": {
+       "hi95": -0.125,
+       "lo95": -0.4083,
+       "mean": -0.2667,
+       "n": 120
+      },
+      "wipes": {
+       "hi95": -1.5333,
+       "lo95": -1.9583,
+       "mean": -1.7417,
+       "n": 120
+      }
+     },
+     "wipes": 0.825
+    },
+    "naive": {
+     "completion": 0.5917,
+     "n": 120,
+     "prior_failures": 0,
+     "time_s_all": 928.0,
+     "unreachable": 0.3167,
+     "wipes": 2.5667
+    },
+    "poisoned6": {
+     "completion": 0.5917,
+     "n": 120,
+     "prior_failures": 0,
+     "time_s_all": 928.0,
+     "unreachable": 0.3167,
+     "vs_naive": {
+      "completion": {
+       "hi95": 0.0,
+       "lo95": 0.0,
+       "mean": 0.0,
+       "n": 120
+      },
+      "time_s": {
+       "hi95": 0.0,
+       "lo95": 0.0,
+       "mean": 0.0,
+       "n": 120
+      },
+      "unreachable": {
+       "hi95": 0,
+       "lo95": 0,
+       "mean": 0,
+       "n": 120
+      },
+      "wipes": {
+       "hi95": 0,
+       "lo95": 0,
+       "mean": 0,
+       "n": 120
+      }
+     },
+     "wipes": 2.5667
+    }
+   }
+  }
+ },
  "A2_stale_after_change": {
   "map": 101,
   "series": [
@@ -621,8 +704,8 @@
   "promoted": 280
  },
  "manifest": {
-  "code_sha256": "990c1cc18914e1b25bb2bf0f290f00d0567164a47e15958a0aa758cfafcdf8e5",
-  "git_head": "ea00dc0ec09fdfde3addd6695f2ec46f3000e879",
+  "code_sha256": "f34ff93f929228ab20599c7d539064d5f41ed2c14e7f21e0fa6b99e7cc0dcf75",
+  "git_head": "96b58afcf0ec0eb1efc4780fcc4b0d050f537acf",
   "label": "SYNTHETIC - not native gameplay evidence",
   "python": "3.13.18"
  }

@@ -136,9 +136,60 @@ class TopoTests(unittest.TestCase):
         self.assertIsNone(topo.shortest_path(g, (0, 0, 0), (9, 0, 0)))
 
 
+class PoisoningRegressionTests(unittest.TestCase):
+    """Review findings P1-1 / P1-2: one source must not move a promoted route."""
+
+    @staticmethod
+    def _honest(led, n):
+        for i in range(n):
+            topo.observe_trace(led, {"attempt": f"h{i}", "map": 9, "samples": [], "events": [
+                {"t": 1, "type": "boss_kill", "entry": 1, "x": 0, "y": 0, "z": 0},
+                {"t": 2, "type": "boss_kill", "entry": 2, "x": 100, "y": 0, "z": 0}]}, ts=0.0)
+
+    def test_duplicate_flood_cannot_reorder_route(self):
+        led = Ledger()
+        self._honest(led, 6)
+        before = [w["entry"] for w in topo.learned_route(led, 9, 1.0)]
+        self.assertEqual(before, [1, 2])  # positive control
+        evil = [{"t": 0, "type": "boss_kill", "entry": 2, "x": 100, "y": 0, "z": 0}]
+        evil += [{"t": 1 + i * 1e-4, "type": "lever", "entry": 77, "x": 50, "y": 50, "z": 0} for i in range(2000)]
+        evil += [{"t": 5, "type": "boss_kill", "entry": 1, "x": 0, "y": 0, "z": 0}]
+        topo.observe_trace(led, {"attempt": "evil", "map": 9, "samples": [], "events": evil}, ts=0.5)
+        self.assertEqual([w["entry"] for w in topo.learned_route(led, 9, 1.0)], [1, 2])
+
+    def test_same_source_replay_cannot_move_payload(self):
+        led = Ledger()
+        self._honest(led, 6)
+        key = next(k for k in led.records if k[:4] == ("landmark", 9, "boss_kill", 1))
+        for _ in range(100):
+            led.observe(key, supports=True, source="replayer", ts=0.5, payload={"x": 0, "y": 0, "z": 0, "rank": 50.0})
+        self.assertEqual(led.records[key].payload["rank"], 0.0)  # median over 7 sources
+
+    def test_collusion_boundary_is_measured_not_hidden(self):
+        r3 = experiment.poison(Ledger(), [5], ["e1", "e2", "e3"], 0.0)
+        r6 = experiment.poison(Ledger(), [5], [f"e{i}" for i in range(6)], 0.0)
+        self.assertEqual(experiment._count_fake(r3), 0)
+        self.assertGreater(experiment._count_fake(r6), 0)  # 6 agreeing sources defeat the ledger by design
+
+
+class ExportTests(unittest.TestCase):
+    def test_out_of_range_records_are_skipped_not_fatal(self):
+        led = Ledger()
+        for i in range(6):
+            topo.observe_trace(led, {"attempt": f"a{i}", "map": 7, "samples": [], "events": [
+                {"t": 1, "type": "boss_kill", "entry": 1, "x": 0, "y": 0, "z": 0},
+                {"t": 2, "type": "boss_kill", "entry": 2, "x": 100, "y": 0, "z": 0},
+                {"t": 3, "type": "boss_kill", "entry": 3, "x": 25000, "y": 0, "z": 0}]}, ts=0.0)
+        text = export_priors(led, [7, 200001], 1.0)
+        self.assertNotIn("25000", text)
+        self.assertEqual(sum(1 for line in text.splitlines() if line.startswith("W 7 ")), 2)
+        self.assertNotIn("M 200001", text)
+
+
 class FailureTests(unittest.TestCase):
     def test_classification(self):
         self.assertEqual(failures.classify({"type": "unreachable"}), failures.UNREACHABLE)
+        self.assertEqual(failures.classify({"type": "unreachable_target"}), failures.UNREACHABLE)
         self.assertEqual(failures.classify({"type": "wipe", "boss": True}), failures.WIPE_BOSS)
         self.assertEqual(failures.classify({"type": "wipe", "attackers": 6}), failures.WIPE_PACK)
         self.assertEqual(failures.classify({"type": "outcome", "reason": "run_stalled"}), failures.STALL)
@@ -176,7 +227,7 @@ class ExtractTests(unittest.TestCase):
         tr = extract.parse_log(self.LOG, "Proofwarden")
         self.assertEqual(len(tr["samples"]), 2)  # Proofhex line ignored
         types = [e["type"] for e in tr["events"]]
-        self.assertEqual(types, ["door", "unreachable_target", "wipe", "boss_kill", "outcome"])
+        self.assertEqual(types, ["lever", "unreachable_target", "wipe", "boss_kill", "outcome"])
         self.assertEqual(tr["events"][0]["entry"], 101831)
         self.assertEqual(tr["events"][2]["instance"], 77)
         self.assertEqual(tr["attribution"], "time_window")
@@ -189,7 +240,8 @@ class ExtractTests(unittest.TestCase):
     def test_positions_jsonl_skips_malformed_rows(self):
         rows = ['{"t": 1, "bots": [{"g": 7, "m": 36, "x": 1, "y": 2, "z": 3}]}', "not json",
                 '{"t": 2, "bots": [{"g": 7, "m": 36, "x": "bad"}]}', '{"t": 3, "bots": [{"g": 7, "m": 0, "x": 1, '
-                '"y": 1, "z": 1}]}']
+                '"y": 1, "z": 1}]}', "[1, 2]", '{"t": 4, "bots": "x"}',
+                '{"t": 5, "bots": [{"g": 7, "m": 36, "x": NaN, "y": 1, "z": 1}]}']
         self.assertEqual(extract.parse_positions(rows, 7, 36), [[1.0, 1.0, 2.0, 3.0]])
 
 
@@ -227,6 +279,12 @@ class ExperimentTests(unittest.TestCase):
     def test_poisoning_does_not_promote_fake_landmarks(self):
         self.assertEqual(self.res["A1_poison_one_source"]["fake_landmarks_promoted"], 0)
         self.assertEqual(self.res["A1b_poison_three_sources"]["fake_landmarks_promoted"], 0)
+        # Six colluders promote fakes; the circuit breaker must keep them no worse than naive (bounded harm).
+        c = self.res["A1c_poison_six_sources"]
+        self.assertGreater(c["fake_landmarks_promoted"], 0)
+        self.assertLessEqual(c["result"]["arms"]["poisoned6"]["prior_failures"], 2)
+        self.assertGreaterEqual(c["result"]["arms"]["poisoned6"]["completion"],
+                                c["result"]["arms"]["naive"]["completion"])
         a = self.res["A1_poison_one_source"]["result"]["arms"]
         self.assertEqual(a["poisoned"]["completion"], a["experienced"]["completion"])
 
@@ -256,6 +314,7 @@ HARNESS = r"""
 #include "CompanionExperienceLogic.h"
 using namespace CompanionExperience;
 
+#define LIT(x) std::string(x, sizeof(x) - 1)
 static PriorsTable gT;  // ~110 KB: static, as the header asks
 
 static ParseError P(std::string const& s) { return ParsePriors(s.data(), s.size(), gT).error; }
@@ -296,6 +355,13 @@ int main(int argc, char** argv)
         assert(!IsBlockedLeg(m, ax, ay, az, ax, ay, az));
     }
     assert(!IsBlockedLeg(nullptr, 0, 0, 0, 1, 1, 1));
+    assert(!IsBlockedLeg(m, NAN, 0, 0, 1, 1, 1) && !IsBlockedLeg(m, 3.75e9f, 0, 0, 1, 1, 1));
+    // double buffer: a bad reload keeps the last good table in force; a good one swaps
+    static PriorsDoubleBuffer db;
+    assert(!db.Active().valid);
+    assert(db.Reload(good.data(), good.size()).error == ParseError::None && db.Active().valid);
+    assert(db.Reload("garbage", 7).error != ParseError::None && db.Active().valid && db.generation == 1);
+    assert(db.Active().Find(map) != nullptr);
 
     // adversarial files: every one must fail closed and leave the table invalid
     std::string const hdr = "HCEXP 1\nM 5 9999999999 6\n";
@@ -320,6 +386,10 @@ int main(int argc, char** argv)
         {"long", hdr + std::string(400, 'W') + "\nEND\n", ParseError::LineTooLong},
         {"neg map", "HCEXP 1\nM -5 1 1\nEND\n", ParseError::BadNumber},
         {"huge int", "HCEXP 1\nM 5 99999999999999999999999 1\nEND\n", ParseError::BadNumber},
+        {"minus space", hdr + "B 5 - 5 1 1 2 2 2\nEND\n", ParseError::BadNumber},
+        {"self edge", hdr + "B 5 1 1 1 1 1 1\nEND\n", ParseError::OutOfRange},
+        {"nul", hdr + LIT("W 5 1 7 1.0 2.0 3.0 0.9\0GARBAGE\nEND\n"), ParseError::BadNumber},
+        {"nul end", hdr + LIT("END\0XYZ\n"), ParseError::BadNumber},
     };
     for (auto const& b : bad) {
         ParseError e = P(b.text);

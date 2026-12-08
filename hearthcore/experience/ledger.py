@@ -59,6 +59,7 @@ class Record:
     status: str = CANDIDATE
     rule_version: int = 1
     ever_promoted: bool = False
+    source_payload: dict[str, dict] = field(default_factory=dict)  # latest payload per source
 
     def _decayed(self, side: dict[str, list], now: float, policy: Policy) -> float:
         total = 0.0
@@ -71,7 +72,7 @@ class Record:
         """Recency-weighted (support, against), rescaled to the raw evidence total."""
         s, a = self._decayed(self.support, now, policy), self._decayed(self.against, now, policy)
         raw = sum(w for w, _ in self.support.values()) + sum(w for w, _ in self.against.values())
-        if s + a <= 0:
+        if s + a <= 0 or not math.isfinite(raw / (s + a)):
             return 0.0, 0.0
         k = raw / (s + a)
         return s * k, a * k
@@ -111,8 +112,10 @@ class Ledger:
         if rec is None:
             rec = Record(key=key, payload=dict(payload or {}), first_seen=ts, last_seen=ts)
             self.records[key] = rec
-        elif payload:
-            rec.payload = merge_payload(rec.payload, payload)
+        if payload and supports:
+            # One source = one vote on the payload too: replaying or flooding cannot move it.
+            rec.source_payload[source] = dict(payload)
+            rec.payload = mean_payload(rec.source_payload)
         side = rec.support if supports else rec.against
         prev_w, prev_ts = side.get(source, [0.0, ts])
         side[source] = [min(self.policy.per_source_cap, prev_w + weight), max(prev_ts, ts)]
@@ -191,6 +194,7 @@ class Ledger:
                 "key": list(r.key), "payload": r.payload, "support": r.support, "against": r.against,
                 "first_seen": r.first_seen, "last_seen": r.last_seen, "status": r.status,
                 "rule_version": r.rule_version, "ever_promoted": r.ever_promoted,
+                "source_payload": r.source_payload,
             })
         return json.dumps({"schema": 1, "records": rows}, sort_keys=True)
 
@@ -205,23 +209,20 @@ class Ledger:
             led.records[key] = Record(
                 key=key, payload=row["payload"], support=row["support"], against=row["against"],
                 first_seen=row["first_seen"], last_seen=row["last_seen"], status=row["status"],
-                rule_version=row.get("rule_version", 1), ever_promoted=row.get("ever_promoted", False))
+                rule_version=row.get("rule_version", 1), ever_promoted=row.get("ever_promoted", False),
+                source_payload=row.get("source_payload", {}))
         return led
 
 
-def merge_payload(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
-    """Running mean for numeric fields seen in both payloads; first value wins otherwise."""
-    out = dict(old)
-    n = int(old.get("_n", 1))
-    for k, v in new.items():
-        if k == "_n":
-            continue
-        if k in old and isinstance(v, (int, float)) and isinstance(old[k], (int, float)) \
-                and not isinstance(v, bool):
-            out[k] = (old[k] * n + v) / (n + 1)
-        elif k not in old:
-            out[k] = v
-    out["_n"] = n + 1
+def mean_payload(per_source: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Median over sources for numeric fields (robust to a minority of outliers); first value otherwise."""
+    from statistics import median
+    out: dict[str, Any] = {}
+    keys = sorted({k for p in per_source.values() for k in p})
+    for k in keys:
+        vals = [p[k] for _, p in sorted(per_source.items()) if k in p]
+        nums = [v for v in vals if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)]
+        out[k] = float(median(nums)) if nums and len(nums) == len(vals) else vals[0]
     return out
 
 

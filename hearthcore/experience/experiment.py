@@ -1,7 +1,8 @@
 """Controlled naive vs experience-informed experiments (SYNTHETIC, offline).
 
-Every arm uses common random numbers: for a given test case the fight rolls
-are identical across arms, so differences come from decisions, not luck.
+Every arm of a test case uses the same fight-roll seed. Rolls are drawn once per
+fight, so they stay aligned only while two arms take the same path; after paths
+diverge the arms see different rolls. Pairing reduces, but does not remove, luck.
 
 Splits (no test dungeon or test composition is ever used for learning):
 * TRAIN maps 101-106 with compositions std/low.
@@ -11,7 +12,10 @@ Splits (no test dungeon or test composition is ever used for learning):
 Controls:
 * N1 shuffled evidence (labels permuted, site evidence moved to wrong maps).
 * N2 memorizer (replays the best training room sequence) on seen vs held-out maps.
-* A1 poisoning by one source; A1b coordinated poisoning by three sources.
+* A1 poisoning by one source; A1b three colluding sources; A1c six colluding
+  sources (a majority of the evidence for that claim: expected to defeat the
+  ledger; measures how far the circuit breaker bounds the damage).
+* A3 is a policy-constant check (min_sources), not an empirical control.
 * A2 stale knowledge after the dungeon changes.
 * A3 one lucky run must not promote anything.
 """
@@ -133,22 +137,25 @@ def shuffled_ledger(src: Ledger, seed: int = 7) -> Ledger:
             key = (key[0], bucket_to[key[1]])
         led.records[key] = type(r)(key=key, payload=dict(r.payload), support=dict(r.support),
                                    against=dict(r.against), first_seen=r.first_seen,
-                                   last_seen=r.last_seen, status=r.status)
+                                   last_seen=r.last_seen, status=r.status, rule_version=r.rule_version,
+                                   ever_promoted=r.ever_promoted, source_payload=dict(r.source_payload))
     return led
 
 
 def poison(led: Ledger, maps: list[int], sources: list[str], now: float, seed: int = 11) -> Ledger:
-    """Adversarial A1: fake landmarks far from anything real, fake edges, 'everything is safe'."""
+    """Adversarial A1: colluding sources agree on the SAME fake landmarks, edges and 'everything is safe'."""
     rng = random.Random(seed)
     out = Ledger.from_json(led.to_json(), led.policy)
+    fakes = {m: [(rng.uniform(-400, 400), rng.uniform(-400, 400)) for _ in range(6)] for m in maps}
     for m in maps:
         for src in sources:
             for i in range(6):
-                fx, fy = rng.uniform(-400, 400), rng.uniform(-400, 400)
+                fx, fy = fakes[m][i]
                 out.observe(("landmark", m, "boss_kill", 999000 + i, topo.cell(fx, fy, 0.0)), supports=True,
                             source=src, ts=now, payload={"x": fx, "y": fy, "z": 0.0, "rank": -1.0 + i * 0.01})
+            erng = random.Random(f"edges:{m}")  # same fake edges for every colluder
             for _ in range(20):
-                a = topo.cell(rng.uniform(-300, 300), rng.uniform(-300, 300), 0)
+                a = topo.cell(erng.uniform(-300, 300), erng.uniform(-300, 300), 0)
                 b = (a[0] + 1, a[1], a[2])
                 out.observe(("edge", m, a, b), supports=True, source=src, ts=now)
     for b in range(0, 31):
@@ -247,6 +254,7 @@ def run_all(quick: bool = False) -> dict[str, Any]:
     res["N2_memorizer"] = {"seen": _pool(mem_seen), "heldout": _pool(mem_held)}
     poisoned1 = poison(led, TRAIN_MAPS, ["evil-1"], now)
     poisoned3 = poison(led, TRAIN_MAPS, ["evil-1", "evil-2", "evil-3"], now)
+    poisoned6 = poison(led, TRAIN_MAPS, [f"evil-{i}" for i in range(1, 7)], now)
     res["A1_poison_one_source"] = {
         "fake_landmarks_promoted": _count_fake(poisoned1),
         "result": compare({"naive": naive, "experienced": exp,
@@ -255,6 +263,11 @@ def run_all(quick: bool = False) -> dict[str, Any]:
     res["A1b_poison_three_sources"] = {
         "fake_landmarks_promoted": _count_fake(poisoned3),
         "result": compare({"naive": naive, "poisoned3": sim.Policy("poisoned3", ledger=poisoned3, now=now)},
+                          TRAIN_MAPS, TEST_COMPS, seeds)}
+    res["A1c_poison_six_sources"] = {
+        "fake_landmarks_promoted": _count_fake(poisoned6),
+        "result": compare({"naive": naive, "experienced": exp,
+                           "poisoned6": sim.Policy("poisoned6", ledger=poisoned6, now=now)},
                           TRAIN_MAPS, TEST_COMPS, seeds)}
     res["A2_stale_after_change"] = stale_check(led, now)
     res["A3_one_lucky_run"] = lucky_run_check()

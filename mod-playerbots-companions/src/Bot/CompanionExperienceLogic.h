@@ -26,6 +26,7 @@
 #ifndef MOD_PLAYERBOTS_COMPANION_EXPERIENCE_LOGIC_H
 #define MOD_PLAYERBOTS_COMPANION_EXPERIENCE_LOGIC_H
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -182,6 +183,8 @@ inline bool ParseI32(char const*& p, std::int32_t& out)
     {
         neg = true;
         ++p;
+        if (*p < '0' || *p > '9')
+            return false;  // "- 5" is not a number
     }
     std::uint64_t v = 0;
     if (!ParseU64(p, v) || v > 2147483647ull)
@@ -275,6 +278,11 @@ inline ParseResult ParsePriors(char const* text, std::size_t len, PriorsTable& o
         std::size_t n = 0;
         while (pos < len && text[pos] != '\n')
         {
+            if (text[pos] == '\0')
+            {
+                ++lineNo;
+                return fail(ParseError::BadNumber);  // embedded NUL: never silently truncate a line
+            }
             if (n >= kMaxLine)
             {
                 ++lineNo;
@@ -364,6 +372,8 @@ inline ParseResult ParsePriors(char const* text, std::size_t len, PriorsTable& o
                 !detail::ParseI32(p, c.b.cx) || !detail::ParseI32(p, c.b.cy) || !detail::ParseI32(p, c.b.cz) ||
                 !detail::AtEnd(p))
                 return fail(ParseError::BadNumber);
+            if (c.a == c.b)
+                return fail(ParseError::OutOfRange);
             if (m->blockedCount >= kMaxBlocked)
                 return fail(ParseError::TooManyBlocked);
             m->blocked[m->blockedCount++] = c;
@@ -429,15 +439,22 @@ inline std::int32_t CellOf(float v, float size)
     return static_cast<std::int32_t>(std::floor(v / size));
 }
 
+inline bool InWorld(float v)
+{
+    return std::isfinite(v) && std::fabs(v) <= kCoordLimit;  // guards the float->int cast in CellOf
+}
+
 inline Cell CellAt(float x, float y, float z)
 {
     return Cell{CellOf(x, kCellXY), CellOf(y, kCellXY), CellOf(z, kCellZ)};
 }
 
 // True when the learned priors say moving between these two positions failed before (either direction).
+// Non-finite or out-of-world positions are never "blocked" (no prior -> stock behaviour).
 inline bool IsBlockedLeg(MapPriors const* m, float fx, float fy, float fz, float tx, float ty, float tz)
 {
-    if (m == nullptr)
+    if (m == nullptr || !InWorld(fx) || !InWorld(fy) || !InWorld(fz) || !InWorld(tx) || !InWorld(ty) ||
+        !InWorld(tz))
         return false;
     Cell const a = CellAt(fx, fy, fz), b = CellAt(tx, ty, tz);
     for (std::uint32_t i = 0; i < m->blockedCount; ++i)
@@ -448,6 +465,32 @@ inline bool IsBlockedLeg(MapPriors const* m, float fx, float fy, float fz, float
     }
     return false;
 }
+
+// Reload without a reader/writer race. The loader (one thread) parses into the inactive table and publishes it
+// with a release store; readers take Active() once per decision and COPY what they need (e.g. the MapPriors of
+// their attempt, ~7 KB) instead of holding a pointer across reloads. A reload must not be more frequent than
+// the longest reader critical section (one ChooseRoute call), which is trivially true for minute-scale reloads.
+struct PriorsDoubleBuffer
+{
+    PriorsTable tables[2];
+    std::atomic<std::uint32_t> active{0};
+    std::uint32_t generation = 0;  // loader-only
+
+    PriorsTable const& Active() const { return tables[active.load(std::memory_order_acquire) & 1u]; }
+
+    // Loader thread only. On failure the active table is untouched (last good file stays in force).
+    ParseResult Reload(char const* text, std::size_t len)
+    {
+        std::uint32_t const next = (active.load(std::memory_order_relaxed) + 1u) & 1u;
+        ParseResult r = ParsePriors(text, len, tables[next]);
+        if (r.error == ParseError::None)
+        {
+            active.store(next, std::memory_order_release);
+            ++generation;
+        }
+        return r;
+    }
+};
 
 // Per-attempt circuit breaker. Owned by the attempt (opportunity id); never shared across attempts.
 struct AttemptGuard

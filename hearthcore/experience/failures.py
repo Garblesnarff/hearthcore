@@ -57,7 +57,7 @@ LIFECYCLE_REASONS = {
 
 def classify(ev: dict[str, Any]) -> str:
     t = ev.get("type")
-    if t == "unreachable":
+    if t in ("unreachable", "unreachable_target"):
         return UNREACHABLE
     if t == "landmark_missing":
         return PRIOR_CONTRADICTED
