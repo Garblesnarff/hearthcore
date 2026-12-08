@@ -54,8 +54,14 @@ def run_case(d: sim.Dungeon, comp: str, pol: sim.Policy, seed: int, attempt: str
 
 
 def train(maps: list[int], attempts_per_map: int = 6, seed: int = 1, directed: bool = True,
-          temporal_procedures: bool = False) -> tuple[Ledger, list[dict], float]:
-    """Parties take turns; each later party uses what earlier parties learned (online)."""
+          temporal_procedures: bool = False, parties: int | None = None, clustered: bool = True,
+          defect_runs: int = 0, revision: str = "r1") -> tuple[Ledger, list[dict], float]:
+    """Parties take turns; each later party uses what earlier parties learned (online).
+
+    `parties` None: every attempt is a different party (the first draft's implicit assumption).
+    An integer: that many fixed parties rotate. `clustered` False ignores party identity in the
+    ledger (first-draft counting). `defect_runs` adds that many runs per map by one party whose
+    defect reports two valid spine edges as unreachable every time (correlated failure, F2)."""
     led = Ledger()
     curve: list[dict] = []
     clock = 0.0
@@ -66,10 +72,42 @@ def train(maps: list[int], attempts_per_map: int = 6, seed: int = 1, directed: b
             comp = TRAIN_COMPS[k % len(TRAIN_COMPS)]
             pol = sim.Policy("experienced", ledger=led, now=clock)
             tr = run_case(d, comp, pol, seed * 1000 + k * 37 + m, f"train-{m}-{k}")
+            if clustered:
+                tr.update(party=f"p{k % parties}" if parties else f"solo-{m}-{k}", revision=revision)
             sim.learn(led, tr, clock, directed=directed, temporal_procedures=temporal_procedures)
             curve.append({"k": k, "map": m, "ok": tr["ok"], "time_s": tr["time_s"], "wipes": tr["wipes"],
                           "unreachable": tr["unreachable"]})
+    for j in range(defect_runs):
+        for m in maps:
+            clock += HOUR
+            d = sim.generate(m, seed)
+            tr = run_case(d, "std", sim.Policy("naive"), seed * 5000 + j * 31 + m, f"defect-{m}-{j}")
+            tr["events"] = tr["events"] + defect_events(d, tr["time_s"])
+            if clustered:
+                tr.update(party="defective", revision=revision)
+            sim.learn(led, tr, clock, directed=directed, temporal_procedures=temporal_procedures)
     return led, curve, clock
+
+
+def defect_events(d: sim.Dungeon, t: float) -> list[dict[str, Any]]:
+    """The same two valid spine edges reported unreachable (a party-specific bug, not the world)."""
+    rng = random.Random(f"defect:{d.map_id}")
+    out = []
+    for i in rng.sample(range(1, 7), 2):
+        a, b = d.rooms[i], d.rooms[i + 1]
+        out.append({"t": t, "type": "unreachable", "from": (a.x, a.y, a.z), "to": (b.x, b.y, b.z)})
+    return out
+
+
+def false_blocks(led: Ledger, maps: list[int], now: float) -> int:
+    """Promoted blocked edges that are valid spine legs (ground truth from the generator)."""
+    n = 0
+    for m in maps:
+        d = sim.generate(m, 1)
+        valid = {(topo.cell(d.rooms[e.a].x, d.rooms[e.a].y, d.rooms[e.a].z),
+                  topo.cell(d.rooms[e.b].x, d.rooms[e.b].y, d.rooms[e.b].z)) for e in d.edges if e.reachable}
+        n += sum(1 for r in led.usable_prefix(("blocked", m), now) if (r.key[2], r.key[3]) in valid)
+    return n
 
 
 def compare(arms: dict[str, sim.Policy], maps: list[int], comps: list[str], seeds: range,
@@ -139,7 +177,8 @@ def shuffled_ledger(src: Ledger, seed: int = 7) -> Ledger:
         led.records[key] = type(r)(key=key, payload=dict(r.payload), support=dict(r.support),
                                    against=dict(r.against), first_seen=r.first_seen,
                                    last_seen=r.last_seen, status=r.status, rule_version=r.rule_version,
-                                   ever_promoted=r.ever_promoted, source_payload=dict(r.source_payload))
+                                   ever_promoted=r.ever_promoted, source_payload=dict(r.source_payload),
+                                   source_cluster=dict(r.source_cluster))
     return led
 
 
@@ -317,6 +356,26 @@ def review_findings(led: Ledger, now: float, seeds: range, quick: bool) -> dict[
                                                              corridors=False)},
                                TRAIN_MAPS, TEST_COMPS, seeds)
     out["F5_runtime_view_hops"] = hops
+    # F2: correlated evidence. One defective party repeats a dungeon; attempt ids are all distinct.
+    blind, _, blind_now = train(TRAIN_MAPS, attempts_per_map=n_train, parties=4, clustered=False, defect_runs=6)
+    clus, _, clus_now = train(TRAIN_MAPS, attempts_per_map=n_train, parties=4, clustered=True, defect_runs=6)
+    out["F2_correlated_defect"] = {
+        "false_blocks_promoted": {"attempt_counting": false_blocks(blind, TRAIN_MAPS, blind_now),
+                                  "cluster_counting": false_blocks(clus, TRAIN_MAPS, clus_now)},
+        "result": compare({"naive": naive,
+                           "attempt_counting": sim.Policy("attempt_counting", ledger=blind, now=blind_now),
+                           "cluster_counting": sim.Policy("cluster_counting", ledger=clus, now=clus_now)},
+                          TRAIN_MAPS, TEST_COMPS, seeds)}
+    # F2 cost: how many distinct parties does a guild need before anything is learned?
+    eff = {}
+    for parties in (1, 2, 3, 4, None):
+        lp, _, lp_now = train(TRAIN_MAPS, attempts_per_map=n_train, parties=parties)
+        eff[str(parties or "all_distinct")] = {
+            "maps_with_route": sum(1 for m in TRAIN_MAPS
+                                   if sim.Run(sim.generate(m, 1), sim.default_comps()["std"],
+                                              sim.Policy("x", ledger=lp, now=lp_now), 0, "probe").view is not None),
+            "promoted": lp.stats().get(PROMOTED, 0)}
+    out["F2_party_diversity_cost"] = eff
     return out
 
 

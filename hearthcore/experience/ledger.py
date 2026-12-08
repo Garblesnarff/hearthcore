@@ -16,9 +16,19 @@ Design rules (see docs/experience/RESEARCH_PLAN.md section 4):
 * One source cannot carry a claim. Each attempt contributes at most
   ``per_source_cap`` units of evidence, and promotion needs ``min_sources``
   distinct attempts. One lucky, buggy or poisoned party cannot promote a claim.
+* Distinct attempts are not independent evidence (review finding F2). Each
+  observation carries a *cluster*: the party (its member set) and the software
+  revision that produced it. One cluster contributes at most
+  ``per_cluster_cap`` units however many attempts it runs, and promotion needs
+  ``min_clusters`` distinct clusters. Without a cluster, each attempt is its own
+  cluster (first-draft behaviour). This is a design-effect bound with an
+  intra-cluster correlation of 1 beyond the cap: conservative and cheap.
 * Recent contradicting evidence quarantines a promoted claim. Quarantine is
   checked before use, so stale knowledge stops being used within a bounded
-  number of attempts.
+  number of attempts. Quarantine counts recent distinct *sources*, not
+  clusters, on purpose: stopping use is the safe direction, so it may act on
+  weaker evidence than promotion (one faulty party can at most switch priors
+  off, which is stock behaviour).
 * Unknown, expired, quarantined or low-confidence knowledge means "no prior":
   callers must fall back to stock behaviour, never to a default value.
 """
@@ -47,6 +57,8 @@ class Policy:
     quarantine_recent: int = 2  # this many recent distinct contradicting sources...
     quarantine_window_s: float = 3 * 24 * 3600.0  # ...within this window quarantines
     z: float = 1.645  # one-sided 95% Wilson bound
+    per_cluster_cap: float = 2.0  # max evidence units one party+revision cluster adds per claim
+    min_clusters: int = 3  # distinct clusters before a CLAIM is promoted (rates use a design effect instead)
 
 
 @dataclass
@@ -61,6 +73,13 @@ class Record:
     rule_version: int = 1
     ever_promoted: bool = False
     source_payload: dict[str, dict] = field(default_factory=dict)  # latest payload per source
+    source_cluster: dict[str, str] = field(default_factory=dict)  # source -> cluster (absent = own cluster)
+
+    def cluster_of(self, source: str) -> str:
+        return self.source_cluster.get(source, "src:" + source)
+
+    def clusters(self) -> set[str]:
+        return {self.cluster_of(s) for s in (*self.support, *self.against)}
 
     def _decayed(self, side: dict[str, list], now: float, policy: Policy) -> float:
         total = 0.0
@@ -70,13 +89,61 @@ class Record:
         return total
 
     def counts(self, now: float, policy: Policy) -> tuple[float, float]:
-        """Recency-weighted (support, against), rescaled to the raw evidence total."""
-        s, a = self._decayed(self.support, now, policy), self._decayed(self.against, now, policy)
-        raw = sum(w for w, _ in self.support.values()) + sum(w for w, _ in self.against.values())
+        """Recency-weighted (support, against), cluster-capped, rescaled to the capped raw total."""
+        per: dict[str, list[float]] = {}  # cluster -> [s_raw, a_raw, s_dec, a_dec]
+        for side, i in ((self.support, 0), (self.against, 1)):
+            for src, (weight, ts) in side.items():
+                c = per.setdefault(self.cluster_of(src), [0.0, 0.0, 0.0, 0.0])
+                c[i] += weight
+                c[i + 2] += weight * 0.5 ** (max(0.0, now - ts) / policy.half_life_s)
+        raw = s = a = 0.0
+        for s_raw, a_raw, s_dec, a_dec in per.values():
+            f = min(1.0, policy.per_cluster_cap / (s_raw + a_raw)) if s_raw + a_raw > 0 else 0.0
+            raw += f * (s_raw + a_raw)
+            s += f * s_dec
+            a += f * a_dec
         if s + a <= 0 or not math.isfinite(raw / (s + a)):
             return 0.0, 0.0
         k = raw / (s + a)
         return s * k, a * k
+
+    def rate_counts(self, now: float, policy: Policy) -> tuple[float, float, float]:
+        """(support, against, icc) for a STATISTIC, shrunk by an estimated design effect.
+
+        A claim is one fact, so a party repeating it adds little: counts() caps each cluster. A rate
+        pools many partly independent events (different packs, maps, days), so a hard cap throws away
+        real information. Here the intra-cluster correlation is estimated (one-way ANOVA estimator on
+        the per-cluster proportions, clamped to [0, 1]) and the sample size is divided by the Kish
+        design effect 1 + (m - 1) * icc, m = mean cluster size. Agreement between clusters gives icc 0
+        (no shrinkage); one cluster that disagrees with the rest gives a large icc.
+        """
+        per: dict[str, list[float]] = {}
+        for side, i in ((self.support, 0), (self.against, 1)):
+            for src, (weight, ts) in side.items():
+                c = per.setdefault(self.cluster_of(src), [0.0, 0.0, 0.0, 0.0])
+                c[i] += weight
+                c[i + 2] += weight * 0.5 ** (max(0.0, now - ts) / policy.half_life_s)
+        sizes = [c[0] + c[1] for c in per.values() if c[0] + c[1] > 0]
+        s_dec = sum(c[2] for c in per.values())
+        a_dec = sum(c[3] for c in per.values())
+        n, k = sum(sizes), len(sizes)
+        if n <= 0 or s_dec + a_dec <= 0:
+            return 0.0, 0.0, 0.0
+        icc = 0.0
+        if k >= 2 and n > k:
+            props = [(c[0] / (c[0] + c[1]), c[0] + c[1]) for c in per.values() if c[0] + c[1] > 0]
+            pbar = sum(p * m for p, m in props) / n
+            msb = sum(m * (p - pbar) ** 2 for p, m in props) / (k - 1)
+            msw = sum(m * p * (1 - p) for p, m in props) / (n - k)
+            n0 = (n - sum(m * m for _, m in props) / n) / (k - 1)
+            denom = msb + (n0 - 1) * msw
+            icc = min(1.0, max(0.0, (msb - msw) / denom)) if denom > 0 else 0.0
+        elif k == 1:
+            icc = 1.0  # one cluster: nothing shows its runs are independent
+        deff = 1.0 + (n / k - 1.0) * icc
+        n_eff = n / deff
+        scale = n_eff / (s_dec + a_dec)
+        return s_dec * scale, a_dec * scale, icc
 
     def lower_bound(self, now: float, policy: Policy) -> float:
         s, a = self.counts(now, policy)
@@ -102,7 +169,8 @@ class Ledger:
 
     # --- writing -----------------------------------------------------------------
     def observe(self, key: tuple, *, supports: bool, source: str, ts: float,
-                payload: dict[str, Any] | None = None, weight: float = 1.0) -> Record:
+                payload: dict[str, Any] | None = None, weight: float = 1.0,
+                cluster: str | None = None) -> Record:
         if not isinstance(key, tuple) or not key:
             raise ValueError("key must be a non-empty tuple")
         if not source:
@@ -117,6 +185,8 @@ class Ledger:
             # One source = one vote on the payload too: replaying or flooding cannot move it.
             rec.source_payload[source] = dict(payload)
             rec.payload = mean_payload(rec.source_payload)
+        if cluster:
+            rec.source_cluster[source] = "c:" + str(cluster)
         side = rec.support if supports else rec.against
         prev_w, prev_ts = side.get(source, [0.0, ts])
         side[source] = [min(self.policy.per_source_cap, prev_w + weight), max(prev_ts, ts)]
@@ -141,6 +211,7 @@ class Ledger:
             else:
                 return
         if (len(rec.support) >= p.min_sources
+                and len({rec.cluster_of(s) for s in rec.support}) >= p.min_clusters
                 and rec.lower_bound(now, p) >= p.promote_lower_bound):
             rec.status = PROMOTED
             rec.ever_promoted = True
@@ -168,9 +239,12 @@ class Ledger:
         if rec is None or rec.status in (QUARANTINED, RETIRED):
             return None
         sources = set(rec.support) | set(rec.against)
+        # No cluster minimum here: the design effect in rate_counts already shrinks evidence from few
+        # clusters (one cluster -> icc 1 -> one effective observation). A hard minimum discarded rare,
+        # high-risk buckets that only two parties had met (measured: experiment F2).
         if len(sources) < self.policy.min_sources or now - rec.last_seen > self.policy.expire_after_s:
             return None
-        s, a = rec.counts(now, self.policy)
+        s, a, _icc = rec.rate_counts(now, self.policy)
         lo = wilson_lower(s, s + a, self.policy.z)
         hi = 1.0 - wilson_lower(a, s + a, self.policy.z)
         return lo, hi, len(sources)
@@ -195,7 +269,7 @@ class Ledger:
                 "key": list(r.key), "payload": r.payload, "support": r.support, "against": r.against,
                 "first_seen": r.first_seen, "last_seen": r.last_seen, "status": r.status,
                 "rule_version": r.rule_version, "ever_promoted": r.ever_promoted,
-                "source_payload": r.source_payload,
+                "source_payload": r.source_payload, "source_cluster": r.source_cluster,
             })
         return json.dumps({"schema": LEDGER_SCHEMA, "records": rows}, sort_keys=True)
 
@@ -212,7 +286,7 @@ class Ledger:
                 key=key, payload=row["payload"], support=row["support"], against=row["against"],
                 first_seen=row["first_seen"], last_seen=row["last_seen"], status=row["status"],
                 rule_version=row.get("rule_version", 1), ever_promoted=row.get("ever_promoted", False),
-                source_payload=row.get("source_payload", {}))
+                source_payload=row.get("source_payload", {}), source_cluster=row.get("source_cluster", {}))
         return led
 
 
@@ -233,3 +307,15 @@ def sources_of(records: Iterable[Record]) -> set[str]:
     for r in records:
         out |= set(r.support)
     return out
+
+
+def diversity(rec: Record) -> dict[str, int]:
+    """Provenance summary for review and export decisions (F2): how varied is the evidence?"""
+    parties, revisions = set(), set()
+    for c in rec.clusters():
+        if c.startswith("c:") and "|" in c:
+            party, rev = c[2:].rsplit("|", 1)
+            parties.add(party)
+            revisions.add(rev)
+    return {"sources": len(set(rec.support) | set(rec.against)), "clusters": len(rec.clusters()),
+            "parties": len(parties), "revisions": len(revisions)}

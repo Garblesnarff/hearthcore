@@ -290,6 +290,20 @@ class ExperimentTests(unittest.TestCase):
         a = self.res["A1_poison_one_source"]["result"]["arms"]
         self.assertEqual(a["poisoned"]["completion"], a["experienced"]["completion"])
 
+    def test_review_finding_experiments(self):
+        f2 = self.res["F2_correlated_defect"]["false_blocks_promoted"]
+        self.assertGreater(f2["attempt_counting"], 0)
+        self.assertEqual(f2["cluster_counting"], 0)
+        cost = self.res["F2_party_diversity_cost"]
+        self.assertEqual(cost["1"]["promoted"], 0)  # one party alone learns nothing it can share
+        self.assertEqual(cost["2"]["promoted"], 0)
+        self.assertEqual(cost["3"]["maps_with_route"], len(experiment.TRAIN_MAPS))
+        p1 = self.res["P1_procedure_temporal_vs_causal"]
+        self.assertEqual(p1["causal"]["false_promoted"], 0)
+        self.assertGreater(p1["temporal"]["false_promoted"], 0)  # the decoy lever fools the first draft
+        self.assertGreater(self.res["F3_directed_vs_undirected"]["undirected_edges_promoted"],
+                           self.res["F3_directed_vs_undirected"]["directed_edges_promoted"])
+
     def test_one_lucky_run_promotes_nothing(self):
         self.assertEqual(self.res["A3_one_lucky_run"]["promoted"], 0)
         self.assertEqual(self.res["A3_one_lucky_run"]["route_after_one_run"], 0)
@@ -306,6 +320,69 @@ class ExperimentTests(unittest.TestCase):
 
 def _trace(attempt, events, samples=(), m=9):
     return {"attempt": attempt, "map": m, "samples": [list(x) for x in samples], "events": events}
+
+
+class EvidenceIndependenceTests(unittest.TestCase):
+    """Review finding F2: distinct attempt ids are not independent evidence."""
+
+    KEY = ("landmark", 9, "boss_kill", 1, (0, 0, 0))
+
+    def test_one_party_repeating_cannot_promote(self):
+        led = Ledger()
+        for i in range(20):
+            led.observe(self.KEY, supports=True, source=f"a{i}", ts=0.0, cluster="partyA|r1")
+        self.assertNotEqual(led.records[self.KEY].status, PROMOTED)
+        led2 = Ledger()
+        for i in range(20):  # the same evidence without cluster labels: the first draft promoted it
+            led2.observe(self.KEY, supports=True, source=f"a{i}", ts=0.0)
+        self.assertEqual(led2.records[self.KEY].status, PROMOTED)
+
+    def test_three_parties_with_two_runs_each_promote(self):
+        led = Ledger()
+        for p in "ABC":
+            for i in range(2):
+                led.observe(self.KEY, supports=True, source=f"{p}{i}", ts=0.0, cluster=f"{p}|r1")
+        self.assertEqual(led.records[self.KEY].status, PROMOTED)
+
+    def test_rate_design_effect(self):
+        agree, odd = Ledger(), Ledger()
+        for p in "ABCD":
+            for i in range(10):
+                agree.observe(("r",), supports=i % 5 == 0, source=f"{p}{i}", ts=0.0, cluster=p)
+                # cluster D always "fails": a party-specific defect
+                odd.observe(("r",), supports=(p == "D") or i % 5 == 0, source=f"{p}{i}", ts=0.0, cluster=p)
+        _, _, icc_agree = agree.records[("r",)].rate_counts(0.0, agree.policy)
+        _, _, icc_odd = odd.records[("r",)].rate_counts(0.0, odd.policy)
+        self.assertEqual(icc_agree, 0.0)
+        self.assertGreater(icc_odd, 0.3)
+        lo, hi, _ = odd.rate(("r",), 0.0)
+        lo_blind, hi_blind, _ = Ledger.rate(_relabel(odd), ("r",), 0.0)
+        self.assertGreater(hi - lo, hi_blind - lo_blind)  # correlated evidence -> wider interval
+
+    def test_single_cluster_rate_is_one_effective_observation(self):
+        led = Ledger()
+        for i in range(30):
+            led.observe(("r",), supports=True, source=f"a{i}", ts=0.0, cluster="A")
+        s, a, icc = led.records[("r",)].rate_counts(0.0, led.policy)
+        self.assertEqual(icc, 1.0)
+        self.assertAlmostEqual(s + a, 1.0)
+
+    def test_clusters_survive_json(self):
+        led = Ledger()
+        led.observe(self.KEY, supports=True, source="a", ts=0.0, cluster="A|r1")
+        back = Ledger.from_json(led.to_json())
+        self.assertEqual(back.records[self.KEY].cluster_of("a"), "c:A|r1")
+
+    def test_trace_cluster_is_party_and_revision(self):
+        self.assertEqual(topo.trace_cluster({"party": "p1", "revision": "abc"}), "p1|abc")
+        self.assertIsNone(topo.trace_cluster({}))
+
+
+def _relabel(led):
+    out = Ledger.from_json(led.to_json(), led.policy)
+    for r in out.records.values():
+        r.source_cluster = {}
+    return out
 
 
 class DirectedEdgeTests(unittest.TestCase):

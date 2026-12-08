@@ -525,10 +525,11 @@ def learn(ledger: Ledger, trace: dict[str, Any], ts: float, directed: bool = Tru
     `directed=False` and `temporal_procedures=True` reproduce the first draft for the F3/F4 ablations."""
     topo.observe_trace(ledger, dict(trace, directed=directed, temporal_procedures=temporal_procedures), ts)
     src = str(trace["attempt"])
+    cl = topo.trace_cluster(trace)
     for ev in trace["events"]:
         if ev["type"] == "pull":
             key = ("pull_careful_unsafe", ev["bucket"]) if ev["careful"] else ("pull_unsafe", ev["bucket"])
-            ledger.observe(key, supports=ev["wiped"], source=src, ts=ts)
+            ledger.observe(key, supports=ev["wiped"], source=src, ts=ts, cluster=cl)
 
 
 def default_comps() -> dict[str, list[tuple[str, float]]]:

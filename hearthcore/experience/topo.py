@@ -91,6 +91,25 @@ def _timed_edges(samples, max_dt=MAX_DT_S, max_speed=MAX_SPEED):
             yield prev[0], cell(*prev[1:4]), cell(*cur[1:4]), prev[1:4]
 
 
+def trace_cluster(trace: dict[str, Any]) -> str | None:
+    """Correlation cluster of an attempt (F2): party member set + software revision. None = attempt alone."""
+    if trace.get("party") is None:
+        return None
+    return f"{trace['party']}|{trace.get('revision', 'unknown')}"
+
+
+class _Clustered:
+    """Ledger view that stamps every observation with the attempt's cluster."""
+
+    def __init__(self, ledger: Any, cluster: str | None):
+        self.inner = ledger.inner if isinstance(ledger, _Clustered) else ledger
+        self.cluster = cluster
+        self.records = self.inner.records
+
+    def observe(self, key, **kw):
+        return self.inner.observe(key, cluster=self.cluster, **kw)
+
+
 def landmark_id(ev: dict[str, Any]) -> tuple[str, int]:
     return (ev["type"], int(ev.get("entry", 0)))
 
@@ -99,6 +118,8 @@ def observe_trace(ledger: Ledger, trace: dict[str, Any], ts: float) -> None:
     """Turn one attempt into supporting/contradicting observations (site knowledge)."""
     src = str(trace["attempt"])
     m = int(trace["map"])
+    cl = trace_cluster(trace)
+    ledger = _Clustered(ledger, cl)
     directed = trace.get("directed", True)  # False only for the F3 ablation (first-draft behaviour)
     doors_passed = [e for e in trace["events"] if e["type"] == "door"]
     seen_edges = set()
@@ -142,7 +163,7 @@ def observe_trace(ledger: Ledger, trace: dict[str, Any], ts: float) -> None:
             for key in [k for k in ledger.records
                         if k[:4] == ("landmark", m, ev["kind"], int(ev["entry"]))]:
                 ledger.observe(key, supports=False, source=src, ts=ts)
-    observe_procedures(ledger, trace, ts, temporal_only=trace.get("temporal_procedures", False))
+    observe_procedures(ledger.inner, trace, ts, temporal_only=trace.get("temporal_procedures", False))
 
 
 def observe_procedures(ledger: Ledger, trace: dict[str, Any], ts: float, temporal_only: bool = False) -> None:
@@ -164,6 +185,7 @@ def observe_procedures(ledger: Ledger, trace: dict[str, Any], ts: float, tempora
     """
     src = str(trace["attempt"])
     m = int(trace["map"])
+    ledger = _Clustered(ledger, trace_cluster(trace))
     evs = sorted(trace["events"], key=lambda e: e["t"])
     lever_first: dict[int, float] = {}
     for e in evs:
