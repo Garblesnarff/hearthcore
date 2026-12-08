@@ -1083,7 +1083,9 @@
  },
  "G1_gap_scheduling": {
   "bounded_gap": {
+   "effective_dungeons_mean": 9.35,
    "maps_with_route_mean": 2.7,
+   "max_dungeon_share_mean": 0.179,
    "per_rep": [
     2,
     1,
@@ -1104,7 +1106,9 @@
    "n": 10
   },
   "bounded_gap_random_party": {
+   "effective_dungeons_mean": 9.85,
    "maps_with_route_mean": 1.9,
+   "max_dungeon_share_mean": 0.169,
    "per_rep": [
     2,
     3,
@@ -1124,9 +1128,23 @@
    "mean": -0.2,
    "n": 10
   },
+  "bounded_gap_random_party_variety_minus_uniform": {
+   "hi95": 0.9917,
+   "lo95": -0.5374,
+   "mean": 0.1679,
+   "n": 10
+  },
+  "bounded_gap_variety_minus_uniform": {
+   "hi95": 0.5113,
+   "lo95": -1.265,
+   "mean": -0.3396,
+   "n": 10
+  },
   "budget_runs": 48,
   "greedy_gap": {
+   "effective_dungeons_mean": 8.69,
    "maps_with_route_mean": 6.9,
+   "max_dungeon_share_mean": 0.135,
    "per_rep": [
     7,
     7,
@@ -1147,7 +1165,9 @@
    "n": 10
   },
   "greedy_gap_random_party": {
+   "effective_dungeons_mean": 8.36,
    "maps_with_route_mean": 6.3,
+   "max_dungeon_share_mean": 0.15,
    "per_rep": [
     6,
     7,
@@ -1167,10 +1187,111 @@
    "mean": 4.2,
    "n": 10
   },
+  "greedy_gap_random_party_variety_minus_uniform": {
+   "hi95": -0.6481,
+   "lo95": -1.9897,
+   "mean": -1.3318,
+   "n": 10
+  },
+  "greedy_gap_variety_minus_uniform": {
+   "hi95": -0.367,
+   "lo95": -1.5757,
+   "mean": -0.9957,
+   "n": 10
+  },
   "maps": 12,
-  "reps": 10,
-  "uniform": {
+  "medium_gap": {
+   "effective_dungeons_mean": 9.95,
+   "maps_with_route_mean": 2.2,
+   "max_dungeon_share_mean": 0.158,
+   "per_rep": [
+    3,
+    2,
+    2,
+    3,
+    2,
+    2,
+    2,
+    3,
+    1,
+    2
+   ]
+  },
+  "medium_gap_minus_uniform": {
+   "hi95": 0.8,
+   "lo95": -0.7,
+   "mean": 0.1,
+   "n": 10
+  },
+  "medium_gap_random_party": {
+   "effective_dungeons_mean": 10.11,
    "maps_with_route_mean": 2.1,
+   "max_dungeon_share_mean": 0.152,
+   "per_rep": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    3,
+    3,
+    1,
+    2,
+    2
+   ]
+  },
+  "medium_gap_random_party_minus_uniform": {
+   "hi95": 1.0,
+   "lo95": -1.0,
+   "mean": 0.0,
+   "n": 10
+  },
+  "medium_gap_random_party_variety_minus_uniform": {
+   "hi95": 1.1479,
+   "lo95": -0.1666,
+   "mean": 0.4216,
+   "n": 10
+  },
+  "medium_gap_variety_minus_uniform": {
+   "hi95": 0.9834,
+   "lo95": -0.3864,
+   "mean": 0.2651,
+   "n": 10
+  },
+  "reps": 10,
+  "strong_gap": {
+   "effective_dungeons_mean": 10.01,
+   "maps_with_route_mean": 2.1,
+   "max_dungeon_share_mean": 0.152,
+   "per_rep": [
+    3,
+    2,
+    3,
+    2,
+    1,
+    2,
+    3,
+    1,
+    1,
+    3
+   ]
+  },
+  "strong_gap_minus_uniform": {
+   "hi95": 1.0,
+   "lo95": -1.1,
+   "mean": 0.0,
+   "n": 10
+  },
+  "strong_gap_variety_minus_uniform": {
+   "hi95": 0.9648,
+   "lo95": -0.2823,
+   "mean": 0.3196,
+   "n": 10
+  },
+  "uniform": {
+   "effective_dungeons_mean": 9.69,
+   "maps_with_route_mean": 2.1,
+   "max_dungeon_share_mean": 0.158,
    "per_rep": [
     2,
     0,
@@ -1185,7 +1306,9 @@
    ]
   },
   "uniform_fresh_party": {
+   "effective_dungeons_mean": 9.3,
    "maps_with_route_mean": 2.8,
+   "max_dungeon_share_mean": 0.177,
    "per_rep": [
     2,
     2,
@@ -1203,6 +1326,12 @@
    "hi95": 1.5,
    "lo95": -0.1,
    "mean": 0.7,
+   "n": 10
+  },
+  "uniform_fresh_party_variety_minus_uniform": {
+   "hi95": 0.0274,
+   "lo95": -0.7484,
+   "mean": -0.3912,
    "n": 10
   }
  },
@@ -1435,8 +1564,8 @@
   "promoted": 361
  },
  "manifest": {
-  "code_sha256": "b27fe688e4f9c6fa7826833a95a14cefb4c6eecb13c0c944ba6c116cb56caf89",
-  "git_head": "9f545ecb43b64f94cc3d982a4fa531509e88b627",
+  "code_sha256": "75b750d977fa1ae80f1a31d553109a147e19c10cd23a44864eca28418016bae3",
+  "git_head": "c2f1f8f6f8ec5470e3ba260a9173d4d92d1c066f",
   "label": "SYNTHETIC - not native gameplay evidence",
   "python": "3.13.18",
   "tree_dirty": false

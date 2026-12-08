@@ -469,6 +469,19 @@ A party fact can become guild knowledge only through the ledger. Guild knowledge
 | greedy largest gap (unbounded reference) | random | 6.3 | **+4.2 [+3.4, +5.0]** |
 | greedy largest gap | fresh party | 6.9 | **+4.8 [+4.1, +5.5]** |
 
+**Dose arms (owner decision 2026-12-08: test a medium cap in shadow).** Weighted random choice, fresh party unless stated. Variety = effective number of distinct dungeons run (1 / Σ share²; 12 = perfectly even; uniform gives 9.7).
+
+| Arm | Dungeons with a route | vs uniform | Effective dungeons | vs uniform |
+|---|---:|---|---:|---|
+| cap ×1.10 | 2.7 | +0.6 [−0.2, +1.5] | 9.4 | −0.3 [−1.3, +0.5] |
+| cap ×1.5 | 2.2 | +0.1 [−0.7, +0.8] | 10.0 | +0.3 [−0.4, +1.0] |
+| cap ×1.5, random party | 2.1 | 0.0 [−1.0, +1.0] | 10.1 | +0.4 [−0.2, +1.1] |
+| cap ×3.0 | 2.1 | 0.0 [−1.1, +1.0] | 10.0 | +0.3 [−0.3, +1.0] |
+| greedy (argmax) | 6.9 | +4.8 [+4.1, +5.5] | 8.7 | **−1.0 [−1.6, −0.4]** |
+| greedy, random party | 6.3 | +4.2 [+3.4, +5.0] | 8.4 | **−1.3 [−2.0, −0.6]** |
+
+**The medium cap does not work.** Even ×3.0 weighting has no effect. The gain comes from the *selection rule*, not the size of the weight: a route needs about 6 independent runs on one dungeon, and greedy choice keeps running the same gap until it closes, then moves on. Weighted random choice spreads runs and rarely closes any gap within the budget. The argmax rule does not depend on the cap at all. Its variety cost is about 1 effective dungeon of 12 (8.7 vs 9.7), and it does not raise the largest single-dungeon share (0.135 vs 0.158). A sequencing rule ("finish the closest gap first", among eligible dungeons, shadow only) is the design worth a native shadow test, not a larger multiplier.
+
 Interpretation (corrected): the bounded ×1.10 multiplier has **no measurable effect on its own** (−0.2). The earlier "+0.6" came from the party rule, not the multiplier. Party choice alone adds about +0.7 (not significant at n = 10). Strong dungeon steering adds about +4 whatever the party rule. So the memory-system ceiling is too weak to speed up guild learning. A stronger lever exists, and it trades against variety and player-facing behaviour. That is an owner decision, not a technical one.
 
 ### 15.4 Learning topology and procedures without hand-authored routes, preserving encounter requirements
