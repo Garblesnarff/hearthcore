@@ -114,6 +114,7 @@ public:
     static bool IsRequestedMat(uint32 entry, uint32* outMinCount = nullptr);
     // Any thread. True when an item belongs in the guild bank under the active policy (strict or legacy).
     static bool IsBankWantedItem(ItemTemplate const* proto);
+    static bool IsSingleStackEnhancement(ItemTemplate const* proto);
     // Preferred tab (0 = mats/gems/requested, 1 = consumables/recipes/gear) when tabCount >= 2.
     static uint8 PreferredBankTab(ItemTemplate const* proto, uint8 tabCount);
     // World or map thread. Reloads acore_characters.companion_bank_requests immediately (e.g. after GM command).
