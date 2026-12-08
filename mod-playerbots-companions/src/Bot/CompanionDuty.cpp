@@ -1017,51 +1017,71 @@ bool CoolingDown(DutyState const& st, uint64 key, uint32 now)
     return it != st.cooldownUntil.end() && now < it->second;
 }
 
-// Spawns of a kind on the bot's map that a far walk may target, nearest first. Excludes spawns closer than minDist
-// (the in-range search covers those), zones outside the bot's level window or team, creatures hostile to the bot's
-// team, and spawns on cooldown.
-std::vector<CompanionBotMgr::DutySpot const*> FarSpawns(Player* bot, uint32 low, DutyKind kind, float minDist)
+// Cheap, distance-sorted far-spawn candidates on the bot's map. Runs O(1) filters (hostileMask, zoneTeam,
+// minDist, ZoneFitsLevel, IsZoneTooDangerous, and legacy cooldown when lease is off) WITHOUT holding gStateMutex
+// during expensive path/danger checks. Callers evaluate FarSpawnAllowed() lazily in distance order and stop on
+// the first valid match (eliminating hundreds of wasted IsPathTooDangerous calls and global gStateMutex contention).
+std::vector<CompanionBotMgr::DutySpot const*> FarSpawnsCheap(Player* bot, uint32 low, DutyKind kind, float minDist)
 {
-    std::vector<CompanionBotMgr::DutySpot const*> spots;
     uint32 const now = NowSec();
     bool const horde = bot->GetTeamId() == TEAM_HORDE;
     uint32 const hostileBit = horde ? 4u : 2u;   // FactionTemplate hostileMask bit for the bot's team
     uint32 const team = horde ? AREATEAM_HORDE : AREATEAM_ALLY;
     bool const leaseOn = CompanionLease::Enabled();
 
+    std::unordered_map<uint64, uint32> legacyCooldowns;
+    if (!leaseOn)
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
         auto it = gStates.find(low);
-        DutyState const* st = it != gStates.end() ? &it->second : nullptr;
-        for (CompanionBotMgr::DutySpot const& spot : sCompanionBotMgr.DutySpots(bot->GetMapId(), kind))
-        {
-            if (bot->GetDistance(spot.x, spot.y, spot.z) < minDist)
-                continue;
-            if (!sCompanionBotMgr.ZoneFitsLevel(spot.zoneId, bot->GetLevel()))
-                continue;
-            if (sCompanionBotMgr.IsZoneTooDangerous(bot, spot.zoneId))
-                continue;
-            if (!CompanionTransport::NeedsLegs(bot, bot->GetMapId(), spot.x, spot.y, spot.z, spot.zoneId) &&
-                sCompanionBotMgr.IsPathTooDangerous(bot, bot->GetMapId(), spot.x, spot.y, spot.z))
-                continue;
-            if ((spot.zoneTeam == AREATEAM_ALLY || spot.zoneTeam == AREATEAM_HORDE) && spot.zoneTeam != team)
-                continue;
-            if (spot.hostileMask & hostileBit)
-                continue;
-            // Lease on: the lease's cooldown and session skip. Lease off: the legacy far cooldown.
-            bool const blocked = leaseOn
-                                     ? !CompanionLease::MayTry(low, CompanionLease::SpawnKey(spot.isGo, spot.spawnId))
-                                     : (st && CoolingDown(*st, spot.key, now));
-            if (blocked)
-                continue;
-            spots.push_back(&spot);
-        }
+        if (it != gStates.end() && !it->second.cooldownUntil.empty())
+            legacyCooldowns = it->second.cooldownUntil;
     }
 
-    std::sort(spots.begin(), spots.end(),
-              [bot](CompanionBotMgr::DutySpot const* a, CompanionBotMgr::DutySpot const* b)
-              { return bot->GetDistance(a->x, a->y, a->z) < bot->GetDistance(b->x, b->y, b->z); });
+    std::vector<std::pair<float, CompanionBotMgr::DutySpot const*>> ranked;
+    auto const& allSpots = sCompanionBotMgr.DutySpots(bot->GetMapId(), kind);
+    ranked.reserve(allSpots.size());
+    for (CompanionBotMgr::DutySpot const& spot : allSpots)
+    {
+        if (spot.hostileMask & hostileBit)
+            continue;
+        if ((spot.zoneTeam == AREATEAM_ALLY || spot.zoneTeam == AREATEAM_HORDE) && spot.zoneTeam != team)
+            continue;
+        float const dist = bot->GetDistance(spot.x, spot.y, spot.z);
+        if (dist < minDist)
+            continue;
+        if (!sCompanionBotMgr.ZoneFitsLevel(spot.zoneId, bot->GetLevel()))
+            continue;
+        if (sCompanionBotMgr.IsZoneTooDangerous(bot, spot.zoneId))
+            continue;
+        if (!leaseOn && !legacyCooldowns.empty())
+        {
+            auto cit = legacyCooldowns.find(spot.key);
+            if (cit != legacyCooldowns.end() && now < cit->second)
+                continue;
+        }
+        ranked.emplace_back(dist, &spot);
+    }
+
+    std::sort(ranked.begin(), ranked.end(),
+              [](auto const& a, auto const& b) { return a.first < b.first; });
+
+    std::vector<CompanionBotMgr::DutySpot const*> spots;
+    spots.reserve(ranked.size());
+    for (auto const& [dist, spot] : ranked)
+        spots.push_back(spot);
     return spots;
+}
+
+// Expensive per-candidate far-spawn gate (lease cooldown/skip + path danger), evaluated lazily outside gStateMutex.
+bool FarSpawnAllowed(Player* bot, uint32 low, CompanionBotMgr::DutySpot const& spot, bool leaseOn)
+{
+    if (leaseOn && !CompanionLease::MayTry(low, CompanionLease::SpawnKey(spot.isGo, spot.spawnId)))
+        return false;
+    if (!CompanionTransport::NeedsLegs(bot, bot->GetMapId(), spot.x, spot.y, spot.z, spot.zoneId) &&
+        sCompanionBotMgr.IsPathTooDangerous(bot, bot->GetMapId(), spot.x, spot.y, spot.z))
+        return false;
+    return true;
 }
 
 CompanionDuty::DutyPoint PointAt(Player* bot, CompanionBotMgr::DutySpot const& spot)
@@ -1147,10 +1167,21 @@ CompanionDuty::DutyPoint PoisonPoint(Player* bot, uint32 low)
     std::vector<std::string_view> const wanted = WantedPoisons(bot);
     if (wanted.empty())
         return CompanionDuty::DutyPoint();
-    for (CompanionBotMgr::DutySpot const* spot : FarSpawns(bot, low, DutyKind::Vendor, 0.0f))
+    bool const leaseOn = CompanionLease::Enabled();
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawnsCheap(bot, low, DutyKind::Vendor, 0.0f))
+    {
+        bool sells = false;
         for (std::string_view family : wanted)
+        {
             if (BestPoisonSlot(bot, sObjectMgr->GetNpcVendorItemList(spot->entry), family, 1.0f) >= 0)
-                return PointAt(bot, *spot);
+            {
+                sells = true;
+                break;
+            }
+        }
+        if (sells && FarSpawnAllowed(bot, low, *spot, leaseOn))
+            return PointAt(bot, *spot);
+    }
     // No seller in reach: do not search again on every evaluation.
     std::lock_guard<std::mutex> lock(gPoisonMutex);
     gNextPoisonSec[low] = NowSec() + POISON_RETRY_SECONDS;
@@ -1200,21 +1231,25 @@ bool BuyPoisons(Player* bot, Creature* vendor)
 // Nearest far spawn of a kind, as a point. Invalid when none.
 CompanionDuty::DutyPoint FarPoint(Player* bot, uint32 low, DutyKind kind, float minDist)
 {
-    std::vector<CompanionBotMgr::DutySpot const*> spots = FarSpawns(bot, low, kind, minDist);
-    return spots.empty() ? CompanionDuty::DutyPoint() : PointAt(bot, *spots.front());
+    bool const leaseOn = CompanionLease::Enabled();
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawnsCheap(bot, low, kind, minDist))
+        if (FarSpawnAllowed(bot, low, *spot, leaseOn))
+            return PointAt(bot, *spot);
+    return CompanionDuty::DutyPoint();
 }
 
 CompanionDuty::DutyPoint FarAmmoVendor(Player* bot, uint32 low, uint32 wantSub, float minDist)
 {
-    for (CompanionBotMgr::DutySpot const* spot : FarSpawns(bot, low, DutyKind::Vendor, minDist))
-        if (VendorEntrySellsHunterAmmo(bot, spot->entry, wantSub))
+    bool const leaseOn = CompanionLease::Enabled();
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawnsCheap(bot, low, DutyKind::Vendor, minDist))
+        if (VendorEntrySellsHunterAmmo(bot, spot->entry, wantSub) && FarSpawnAllowed(bot, low, *spot, leaseOn))
             return PointAt(bot, *spot);
     return CompanionDuty::DutyPoint();
 }
 
 // Far TRAIN candidate. The search runs only while a train duty is active, or when the bot's level is above the level
 // of the last check (an arrival at a trainer, or a search that found nothing). Among the nearest FAR_TRAINER_CHECKS
-// far trainers, the first that teaches a spell the bot can learn now at full price is the candidate.
+// allowed far trainers, the first that teaches a spell the bot can learn now at full price is the candidate.
 CompanionDuty::DutyPoint FarTrainer(Player* bot, uint32 low, bool trainActive, float minDist)
 {
     // Phase 2: the signature also changes when a profession reaches its rank cap or a secondary skill is missing, so
@@ -1228,20 +1263,39 @@ CompanionDuty::DutyPoint FarTrainer(Player* bot, uint32 low, bool trainActive, f
     }
 
     CompanionDuty::DutyPoint point;
-    std::vector<CompanionBotMgr::DutySpot const*> spots = FarSpawns(bot, low, DutyKind::Trainer, minDist);
-    for (size_t i = 0; i < spots.size() && i < FAR_TRAINER_CHECKS && !point.valid; ++i)
-        if (TrainerCanTeach(bot, spots[i]->entry, 1.0f))   // full price: never cheaper than the real visit
-            point = PointAt(bot, *spots[i]);
-    // B12: class spells are learned only at a class trainer, which may lie beyond the nearest FAR_TRAINER_CHECKS
-    // trainers: while one is learnable, every further class trainer of the map is checked too.
-    if (!point.valid && CompanionCraft::AreaEnabled("Train") && CompanionCraft::ClassSpellsPending(bot) > 0)
-        for (size_t i = FAR_TRAINER_CHECKS; i < spots.size() && !point.valid; ++i)
+    bool const leaseOn = CompanionLease::Enabled();
+    bool const checkFurtherClass =
+        CompanionCraft::AreaEnabled("Train") && CompanionCraft::ClassSpellsPending(bot) > 0;
+    size_t allowedChecked = 0;
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawnsCheap(bot, low, DutyKind::Trainer, minDist))
+    {
+        if (allowedChecked < FAR_TRAINER_CHECKS)
         {
-            Trainer::Trainer const* trainer = sObjectMgr->GetTrainer(spots[i]->entry);
-            if (trainer && trainer->GetTrainerType() == Trainer::Type::Class &&
-                TrainerCanTeach(bot, spots[i]->entry, 1.0f))
-                point = PointAt(bot, *spots[i]);
+            if (!FarSpawnAllowed(bot, low, *spot, leaseOn))
+                continue;
+            ++allowedChecked;
+            if (TrainerCanTeach(bot, spot->entry, 1.0f))   // full price: never cheaper than the real visit
+            {
+                point = PointAt(bot, *spot);
+                break;
+            }
         }
+        else if (checkFurtherClass)
+        {
+            // B12: class spells are learned only at a class trainer, which may lie beyond the nearest
+            // FAR_TRAINER_CHECKS trainers. Check cheap class-trainer + TrainerCanTeach predicates BEFORE
+            // expensive path danger so non-matching trainers never trigger IsPathTooDangerous.
+            Trainer::Trainer const* trainer = sObjectMgr->GetTrainer(spot->entry);
+            if (trainer && trainer->GetTrainerType() == Trainer::Type::Class &&
+                TrainerCanTeach(bot, spot->entry, 1.0f) && FarSpawnAllowed(bot, low, *spot, leaseOn))
+            {
+                point = PointAt(bot, *spot);
+                break;
+            }
+        }
+        else
+            break;
+    }
 
     if (!point.valid && !trainActive)
     {
