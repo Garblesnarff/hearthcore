@@ -429,14 +429,14 @@ elseif CLASS_TOKEN == "WARRIOR" then
 
 	print("WARRIOR_OK")
 
-elseif CLASS_TOKEN == "MAGE" then
+elseif CLASS_TOKEN == "MONK" then
 	sim.knownSpells = { "Fireball" }
 	fire("PLAYER_ENTERING_WORLD")
 	sim.hasTarget = true
 	sim.canAttack = true
 	step(0.25)
 	assert(shownSuggestion() == nil, "Unsupported class should suggest nothing")
-	print("MAGE_OK")
+	print("MONK_OK")
 end
 """
 
@@ -476,7 +476,7 @@ class TestLoganReadsHunterCoach(unittest.TestCase):
 
     @unittest.skipUnless(LUA_BIN, "lua5.1/lua not installed on runner")
     def test_unsupported_class_graceful(self) -> None:
-        self.assertEqual(self._run_lua("MAGE"), "MAGE_OK")
+        self.assertEqual(self._run_lua("MONK"), "MONK_OK")
 
     def test_audio_manifest_covers_all_hunter_and_warrior_slugs(self) -> None:
         audio_src = AUDIO_LUA.read_text(encoding="utf-8")

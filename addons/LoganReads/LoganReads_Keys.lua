@@ -39,6 +39,8 @@ K.PRACTICE_TIMEOUT = 45    -- seconds; the practice window closes itself
 
 -- Compact layouts (key -> ability). Hunter pet commands are macro entries, not spells.
 -- Rogue: keys 1-6 and R C match the legacy rogue keys, so the recorded "Press <key>!" clips stay true.
+-- The other classes follow the same pattern (1-6, R and C as in legacy; legacy T V H become F Z X). Where a spell is
+-- replaced by a better one on the same key (Claw -> Mangle), only the last one is listed here.
 K.COMPACT = {
 	HUNTER = {
 		["1"] = "Arcane Shot",
@@ -70,6 +72,94 @@ K.COMPACT = {
 		X = "Blade Flurry",
 		C = "Cheap Shot",
 		V = "Sprint",   -- no Q for the rogue, even if approved: Killing Spree stays clicked on slot 71
+	},
+	PALADIN = {
+		["1"] = "Judgement of Light",
+		["2"] = "Crusader Strike",
+		["3"] = "Divine Storm",
+		["4"] = "Hammer of Wrath",
+		["5"] = "Consecration",
+		["6"] = "Exorcism",
+		R = "Hammer of Justice",
+		F = "Flash of Light",
+		Z = "Lay on Hands",
+		X = "Judgement of Wisdom",
+		C = "Seal of Command",
+	},
+	DRUID = {
+		["1"] = "Mangle (Cat)",
+		["2"] = "Ferocious Bite",
+		["3"] = "Rake",
+		["4"] = "Rip",
+		["5"] = "Savage Roar",
+		["6"] = "Tiger's Fury",
+		R = "Faerie Fire (Feral)",
+		F = "Rejuvenation",
+		Z = "Barkskin",
+		X = "Swipe (Cat)",
+		C = "Cat Form",
+	},
+	MAGE = {
+		["1"] = "Frostbolt",
+		["2"] = "Fire Blast",
+		["3"] = "Ice Lance",
+		["4"] = "Cone of Cold",
+		["5"] = "Frost Nova",
+		["6"] = "Icy Veins",
+		R = "Counterspell",
+		F = "Ice Barrier",
+		Z = "Blink",
+		X = "Polymorph",
+		C = "Summon Water Elemental",
+	},
+	WARLOCK = {
+		["1"] = "Shadow Bolt",
+		["2"] = "Corruption",
+		["3"] = "Curse of Agony",
+		["4"] = "Immolate",
+		["5"] = "Drain Life",
+		["6"] = "Death Coil",
+		R = "Drain Soul",
+		F = "Fear",
+		Z = "Life Tap",
+		X = "Incinerate",
+		C = "Soul Fire",
+	},
+	PRIEST = {
+		["1"] = "Mind Flay",
+		["2"] = "Shadow Word: Pain",
+		["3"] = "Mind Blast",
+		["4"] = "Vampiric Touch",
+		["5"] = "Devouring Plague",
+		["6"] = "Shadow Word: Death",
+		R = "Psychic Scream",
+		F = "Flash Heal",
+		Z = "Renew",
+		C = "Power Word: Shield",
+	},
+	SHAMAN = {
+		["1"] = "Lightning Bolt",
+		["2"] = "Stormstrike",
+		["3"] = "Lava Lash",
+		["4"] = "Earth Shock",
+		["5"] = "Flame Shock",
+		["6"] = "Feral Spirit",
+		R = "Wind Shear",
+		F = "Lesser Healing Wave",
+		C = "Shamanistic Rage",
+	},
+	DEATHKNIGHT = {
+		["1"] = "Death Strike",
+		["2"] = "Death Grip",
+		["3"] = "Icy Touch",
+		["4"] = "Plague Strike",
+		["5"] = "Heart Strike",
+		["6"] = "Death Coil",
+		R = "Mind Freeze",
+		F = "Rune Strike",
+		Z = "Icebound Fortitude",
+		X = "Vampiric Blood",
+		C = "Pestilence",
 	},
 }
 
@@ -335,6 +425,29 @@ function K.staleBindings(s, desired)
 		if not desired[key] then stale[#stale + 1] = key end
 	end
 	return stale
+end
+
+-- ============ live action-bar hotkeys: short text for the screen ============
+-- "5" stays "5"; modifiers and mouse buttons become short: SHIFT-1 -> S-1, CTRL-R -> C-R, BUTTON4 -> M4.
+local SHORT_KEY = { MOUSEWHEELUP = "MWU", MOUSEWHEELDOWN = "MWD", SPACE = "SP", ESCAPE = "ESC", BACKSPACE = "BS",
+	INSERT = "INS", DELETE = "DEL", PAGEUP = "PU", PAGEDOWN = "PD", CAPSLOCK = "CAP" }
+function K.formatKey(raw)
+	if not raw or raw == "" then return nil end
+	local mods, key = "", string.upper(raw)
+	for _, m in ipairs({ { "ALT-", "A-" }, { "CTRL-", "C-" }, { "SHIFT-", "S-" } }) do
+		if string.sub(key, 1, #m[1]) == m[1] and #key > #m[1] then
+			mods = mods .. m[2]
+			key = string.sub(key, #m[1] + 1)
+		end
+	end
+	key = SHORT_KEY[key] or key
+	key = string.gsub(key, "^BUTTON(%d+)$", "M%1")
+	key = string.gsub(key, "^NUMPAD", "N")
+	return mods .. key
+end
+
+function K.isPlainKey(key)
+	return key ~= nil and string.find(key, "^[%w]$") ~= nil
 end
 
 -- ============ voice truthfulness ============

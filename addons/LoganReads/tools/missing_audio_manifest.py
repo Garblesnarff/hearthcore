@@ -34,13 +34,16 @@ def manifest_names() -> set[str]:
 
 
 def compact_layouts() -> dict[str, str]:
-    """ability -> compact key, for every class in K.COMPACT (ability names are unique across classes)."""
+    """ability -> compact key, for every class in K.COMPACT. Form suffixes are not spoken ("Mangle (Cat)" -> "Mangle").
+    Death Coil is in two classes (warlock, death knight) and must have the same key in both: they share one clip."""
     text = (ADDON / "LoganReads_Keys.lua").read_text(encoding="utf-8")
     block = text[text.index("K.COMPACT"):]
     block = block[: block.index("\n}\n")]
     out = {}
     for key, name in re.findall(r'\[?"?([A-Za-z0-9])"?\]?\s*=\s*"([^"]+)"', block):
-        out[name] = key
+        name = re.sub(r" \((Cat|Feral)\)$", "", name)
+        if out.setdefault(name, key) != key:
+            raise SystemExit(f"{name} has two compact keys but only one clip: {out[name]} and {key}")
     return out
 
 

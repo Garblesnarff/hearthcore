@@ -1,5 +1,6 @@
--- LoganReads coach (version 2 — Multi-Class: Arms Warrior, Beast Mastery Hunter & Combat Rogue Lv 1-80):
--- Teaches Logan (Warrior), Kaleb (Hunter) and a Rogue to play their class and find keys.
+-- LoganReads coach (version 3 — all ten 3.3.5a classes, Lv 1-80; Death Knight Lv 55-80):
+-- Teaches Logan (Warrior), Kaleb (Hunter) and every other class to play and find keys.
+-- The key on the screen follows the real action bar: move a spell and the coach shows its new key.
 -- Works only while LoganReads is ON (/lr on). Commands: /lr coach ...
 -- The coach never auto-casts and never presses a key for them. It shows, speaks, binds optional keys, and counts.
 -- Target: WoW 3.3.5a (interface 30300, Lua 5.1).
@@ -12,6 +13,7 @@ local TEX_WHITE = "Interface\\Buttons\\WHITE8X8"
 local TEX_STAR = "Interface\\Cooldown\\star4"
 local TEX_TAB = "Interface\\Icons\\Ability_Tracking"
 local TEX_FOOD = "Interface\\Icons\\INV_Misc_Food_15"
+local TEX_DRINK = "Interface\\Icons\\INV_Drink_07"
 local TEX_CLOSER = "Interface\\Icons\\Ability_Rogue_Sprint"
 local TEX_STANCE = "Interface\\Icons\\Ability_Warrior_OffensiveStance"
 local TEX_POISON = "Interface\\Icons\\Ability_Poisons"
@@ -32,11 +34,19 @@ local PET_MANUAL_QUIET = 10   -- seconds a pet prompt stays quiet after the chil
 local POISON_LEVEL = 20       -- rogues can buy and apply weapon poisons from level 20
 local MAIN_HAND_SLOT = 16     -- INVSLOT_MAINHAND
 
--- ============ PART 1: Class profiles (Arms Warrior, Hunter & Combat Rogue Lv 1-80) ============
+-- 3.3.5a reads "Mangle (Cat)" as spell "Mangle", rank "Cat". An empty rank at the end keeps the full name.
+local function apiName(name)
+	if name and string.sub(name, -1) == ")" then return name .. "()" end
+	return name
+end
+
+-- ============ PART 1: Class profiles (one leveling spec per class) ============
 -- Uses 1-6 number row + C/R/T/V/H letters.
 -- NEVER touches W A S D Q E (movement), B (Bags), or M (World Map).
 -- Warrior also reserves 3 (Logan's Shoot key).
 -- barButton = ActionButtonN (main bar); fixedSlot = MultiBarBottomLeft slot (61-72).
+-- upgradeTo = a better spell that takes over the same key once learned (Claw -> Mangle). selfCast = always on the player.
+-- form = "cat" / "caster": which druid Bar 1 the spell belongs on. label = short on-screen name.
 -- Keys and bar slots are only applied once the character actually learns the ability in their spellbook.
 
 local TAB_ENTRY    = { name = "Find a foe!",  key = "TAB", color = { 1.00, 1.00, 1.00 }, icon = TEX_TAB,    voice = "tab" }
@@ -44,6 +54,7 @@ local EAT_ENTRY    = { name = "Eat!",         key = nil,   color = { 0.40, 1.00,
 local CLOSER_ENTRY = { name = "Move closer!", key = nil,   color = { 1.00, 0.78, 0.25 }, icon = TEX_CLOSER, voice = "closer" }
 local STANCE_ENTRY = { name = "Battle Stance!", key = nil, color = { 0.95, 0.65, 0.25 }, icon = TEX_STANCE, voice = "stance" }
 local POISON_ENTRY = { name = "Poison your weapon!", key = nil, color = { 0.35, 0.95, 0.35 }, icon = TEX_POISON, voice = "poison" }
+local DRINK_ENTRY  = { name = "Drink!",       key = nil,   color = { 0.35, 0.65, 1.00 }, icon = TEX_DRINK,  voice = "drink" }
 
 local STAGE_RANK = { A = 1, B = 2, C = 3, D = 4 }
 
@@ -171,6 +182,7 @@ local PROFILES = {
 		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
 		-- Only true 5-yd targeted melee spells (NEVER Raptor Strike, which is on-next-melee and has no target range check!)
 		meleeProbes = { "Wing Clip", "Mongoose Bite" },
+		rangedHasMinRange = true,       -- shots need 5 yd: "in shot range" means "not in melee"
 		rangedProbes = { "Auto Shot", "Arcane Shot", "Serpent Sting", "Concussive Shot", "Steady Shot" },
 		queuedSpell = "Raptor Strike",
 		abilities = {
@@ -338,6 +350,546 @@ local PROFILES = {
 				if IsCurrentSpell("Raptor Strike") then return false end
 				return true
 			  end },
+		},
+	},
+
+	PALADIN = {
+		label = "Retribution Paladin",
+		usesStanceBar = false,
+		stageBDesc = " (keys + Tab + Eat + Drink + Move Closer)",
+		barsNote = "",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
+		meleeProbes = { "Crusader Strike" },
+		rangedProbes = { "Judgement of Light", "Exorcism", "Hammer of Justice" },
+		queuedSpell = nil,
+		abilities = {
+			{ name = "Judgement of Light", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "judgementoflight", melee = true, barButton = 1 },
+			{ name = "Crusader Strike", key = "2", color = { 1.00, 0.45, 0.20 }, slug = "crusaderstrike", melee = true, barButton = 2 },
+			{ name = "Divine Storm", key = "3", color = { 0.95, 0.65, 0.15 }, slug = "divinestorm", melee = true, barButton = 3 },
+			{ name = "Hammer of Wrath", key = "4", color = { 1.00, 0.20, 0.20 }, slug = "hammerofwrath", melee = false, barButton = 4 },
+			{ name = "Consecration", key = "5", color = { 0.75, 0.45, 1.00 }, slug = "consecration", melee = true, barButton = 5 },
+			{ name = "Exorcism", key = "6", color = { 0.25, 0.88, 1.00 }, slug = "exorcism", melee = false, barButton = 6 },
+			{ name = "Seal of Righteousness", key = "C", color = { 0.95, 0.75, 0.20 }, slug = "sealofrighteousness", melee = false, fixedSlot = 61, upgradeTo = "Seal of Command" },
+			{ name = "Seal of Command", key = "C", color = { 0.30, 0.75, 1.00 }, slug = "sealofcommand", melee = false, fixedSlot = 61 },
+			{ name = "Hammer of Justice", key = "R", color = { 0.40, 0.95, 0.55 }, slug = "hammerofjustice", melee = false, fixedSlot = 62 },
+			{ name = "Holy Light", key = "T", color = { 0.35, 0.95, 0.85 }, slug = "holylight", melee = false, fixedSlot = 63, selfCast = true, upgradeTo = "Flash of Light" },
+			{ name = "Flash of Light", key = "T", color = { 0.95, 0.55, 0.85 }, slug = "flashoflight", melee = false, fixedSlot = 63, selfCast = true },
+			{ name = "Lay on Hands", key = "V", color = { 0.55, 0.70, 1.00 }, slug = "layonhands", melee = false, fixedSlot = 64, selfCast = true },
+			{ name = "Judgement of Wisdom", key = "H", color = { 1.00, 0.90, 0.25 }, slug = "judgementofwisdom", melee = true, fixedSlot = 65 },
+			{ name = "Blessing of Might", key = nil, color = { 1.00, 0.45, 0.20 }, slug = "blessingofmight", melee = false, fixedSlot = 72, selfCast = true }, -- clicked
+		},
+		rules = {
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			-- Stay alive first
+			{ id = "layonhands", stage = 1, needTarget = false, ab = "Lay on Hands",
+			  test = function(x) return x.inCombat and x.pHealth < 0.20 and x.can("Lay on Hands") end },
+			{ id = "flashoflight", stage = 1, needTarget = false, ab = "Flash of Light",
+			  test = function(x) return x.inCombat and x.pHealth < 0.45 and x.can("Flash of Light") end },
+			-- Lv 1-19: Holy Light on the same key
+			{ id = "holylight", stage = 1, needTarget = false, ab = "Holy Light",
+			  test = function(x) return x.inCombat and x.pHealth < 0.45 and x.can("Holy Light") end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+			{ id = "drink", stage = 2, needTarget = false, entry = DRINK_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.manaPct < 0.30 and (not x.eating) end },
+			-- Buff and seal before the fight (a seal is needed for every Judgement)
+			{ id = "blessingofmight", stage = 1, needTarget = true, ab = "Blessing of Might",
+			  test = function(x) return x.hostile and not (x.hasBuffPlayer("Blessing of Might") or x.hasBuffPlayer("Greater Blessing of Might") or x.hasBuffPlayer("Battle Shout")) and x.can("Blessing of Might") end },
+			{ id = "sealofcommand", stage = 1, needTarget = true, ab = "Seal of Command",
+			  test = function(x) return x.hostile and (not x.hasBuffPlayer("Seal of Command")) and x.can("Seal of Command") end },
+			{ id = "sealofrighteousness", stage = 1, needTarget = true, ab = "Seal of Righteousness",
+			  test = function(x) return x.hostile and (not x.hasBuffPlayer("Seal of Righteousness")) and x.can("Seal of Righteousness") end },
+			-- Stun a caster, or any enemy when badly hurt (10 yd)
+			{ id = "hammerofjustice", stage = 1, needTarget = true, ab = "Hammer of Justice",
+			  test = function(x) return x.hostile and x.inRanged and x.inCombat and (x.targetCasting or x.pHealth < 0.35) and IsSpellInRange("Hammer of Justice", "target") == 1 and x.can("Hammer of Justice") end },
+			-- Lv 44 finisher (30 yd)
+			{ id = "hammerofwrath", stage = 1, needTarget = true, ab = "Hammer of Wrath",
+			  test = function(x) return x.hostile and IsSpellInRange("Hammer of Wrath", "target") == 1 and x.tHealth <= 0.20 and x.can("Hammer of Wrath") end },
+			-- Low mana: Wisdom. Otherwise Light. (10 yd, shared cooldown)
+			{ id = "judgementofwisdom", stage = 1, needTarget = true, ab = "Judgement of Wisdom",
+			  test = function(x) return x.hostile and x.manaPct < 0.40 and IsSpellInRange("Judgement of Wisdom", "target") == 1 and x.can("Judgement of Wisdom") end },
+			{ id = "judgementoflight", stage = 1, needTarget = true, ab = "Judgement of Light",
+			  test = function(x) return x.hostile and IsSpellInRange("Judgement of Light", "target") == 1 and x.can("Judgement of Light") end },
+			-- Art of War makes Exorcism instant
+			{ id = "exorcism", stage = 1, needTarget = true, ab = "Exorcism",
+			  test = function(x) return x.hostile and x.hasBuffPlayer("The Art of War") and IsSpellInRange("Exorcism", "target") == 1 and x.can("Exorcism") end },
+			-- Exorcism also pulls from far away
+			{ id = "exorcismpull", stage = 1, needTarget = true, ab = "Exorcism",
+			  test = function(x) return x.hostile and (not x.inMelee) and (not x.inCombat) and IsSpellInRange("Exorcism", "target") == 1 and x.can("Exorcism") end },
+			-- Too far away: never suggest something that cannot reach
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and (not x.inMelee) end },
+			{ id = "divinestormaoe", stage = 1, needTarget = true, ab = "Divine Storm",
+			  test = function(x) return x.hostile and x.inMelee and x.attackers >= 2 and x.can("Divine Storm") end },
+			{ id = "crusaderstrike", stage = 1, needTarget = true, ab = "Crusader Strike",
+			  test = function(x) return x.hostile and x.inMelee and x.can("Crusader Strike") end },
+			{ id = "divinestorm", stage = 1, needTarget = true, ab = "Divine Storm",
+			  test = function(x) return x.hostile and x.inMelee and x.can("Divine Storm") end },
+			{ id = "consecration", stage = 1, needTarget = true, ab = "Consecration",
+			  test = function(x) return x.hostile and x.inMelee and x.inCombat and x.manaPct > 0.40 and (x.attackers >= 2 or x.tHealth > 0.50) and x.can("Consecration") end },
+		},
+	},
+
+	DRUID = {
+		label = "Feral Druid",
+		usesStanceBar = false,
+		fillFormBar = true,             -- Cat Form shows its own Bar 1 (slots 73-84): fill its empty slots after a shift
+		stageBDesc = " (keys + Tab + Eat + Drink + Move Closer)",
+		barsNote = "",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
+		meleeProbes = { "Claw", "Mangle (Cat)", "Rake", "Rip", "Ferocious Bite" },
+		rangedProbes = { "Wrath", "Moonfire" },
+		queuedSpell = nil,
+		abilities = {
+			{ name = "Wrath", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "wrath", melee = false, barButton = 1, form = "caster", upgradeTo = "Claw" },
+			{ name = "Claw", key = "1", color = { 1.00, 0.45, 0.20 }, slug = "claw", melee = true, barButton = 1, form = "cat", upgradeTo = "Mangle (Cat)" },
+			{ name = "Mangle (Cat)", key = "1", color = { 0.95, 0.65, 0.15 }, slug = "mangle", melee = true, barButton = 1, label = "Mangle", form = "cat" },
+			{ name = "Ferocious Bite", key = "2", color = { 1.00, 0.20, 0.20 }, slug = "ferociousbite", melee = true, barButton = 2, form = "cat" },
+			{ name = "Moonfire", key = "3", color = { 0.75, 0.45, 1.00 }, slug = "moonfire", melee = false, barButton = 3, form = "caster", upgradeTo = "Rake" },
+			{ name = "Rake", key = "3", color = { 0.25, 0.88, 1.00 }, slug = "rake", melee = true, barButton = 3, form = "cat" },
+			{ name = "Rip", key = "4", color = { 0.95, 0.75, 0.20 }, slug = "rip", melee = true, barButton = 4, form = "cat" },
+			{ name = "Savage Roar", key = "5", color = { 0.30, 0.75, 1.00 }, slug = "savageroar", melee = false, barButton = 5, form = "cat" },
+			{ name = "Tiger's Fury", key = "6", color = { 0.40, 0.95, 0.55 }, slug = "tigersfury", melee = false, barButton = 6, form = "cat" },
+			{ name = "Cat Form", key = "C", color = { 0.35, 0.95, 0.85 }, slug = "catform", melee = false, fixedSlot = 61, macro = "/cast !Cat Form" },
+			{ name = "Faerie Fire (Feral)", key = "R", color = { 0.95, 0.55, 0.85 }, slug = "faeriefire", melee = false, fixedSlot = 62, label = "Faerie Fire" },
+			{ name = "Rejuvenation", key = "T", color = { 0.55, 0.70, 1.00 }, slug = "rejuvenation", melee = false, fixedSlot = 63, selfCast = true },
+			{ name = "Barkskin", key = "V", color = { 1.00, 0.90, 0.25 }, slug = "barkskin", melee = false, fixedSlot = 64 },
+			{ name = "Swipe (Cat)", key = "H", color = { 1.00, 0.45, 0.20 }, slug = "swipe", melee = true, fixedSlot = 65, label = "Swipe" },
+			{ name = "Mark of the Wild", key = nil, color = { 0.95, 0.65, 0.15 }, slug = "markofthewild", melee = false, fixedSlot = 72, selfCast = true }, -- clicked
+		},
+		rules = {
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			-- Stay alive first. Barkskin works in every form
+			{ id = "barkskin", stage = 1, needTarget = false, ab = "Barkskin",
+			  test = function(x) return x.inCombat and x.pHealth < 0.50 and x.can("Barkskin") end },
+			-- From Cat Form the client shifts out by itself
+			{ id = "rejuvenation", stage = 1, needTarget = false, ab = "Rejuvenation",
+			  test = function(x) return x.inCombat and x.pHealth < 0.40 and (not x.hasBuffPlayer("Rejuvenation")) and x.canUnshifted("Rejuvenation") end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+			{ id = "drink", stage = 2, needTarget = false, entry = DRINK_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.manaPct < 0.30 and (not x.eating) end },
+			{ id = "markofthewild", stage = 1, needTarget = true, ab = "Mark of the Wild",
+			  test = function(x) return x.hostile and (not x.inCombat) and (not x.formed) and not (x.hasBuffPlayer("Mark of the Wild") or x.hasBuffPlayer("Gift of the Wild")) and x.can("Mark of the Wild") end },
+			-- Lv 20+: fight as a cat
+			{ id = "catform", stage = 1, needTarget = true, ab = "Cat Form",
+			  test = function(x) return x.hostile and x.canCat and (not x.cat) and x.can("Cat Form") end },
+			-- Lv 1-19: Moonfire, then Wrath
+			{ id = "moonfire", stage = 1, needTarget = true, ab = "Moonfire",
+			  test = function(x) return (not x.canCat) and x.hostile and x.inRanged and x.tHealth > 0.30 and (not x.myDebuffTarget("Moonfire")) and x.canUnshifted("Moonfire") end },
+			{ id = "wrath", stage = 1, needTarget = true, ab = "Wrath",
+			  test = function(x) return (not x.canCat) and x.hostile and x.inRanged and x.canUnshifted("Wrath") end },
+			-- Costs nothing and pulls from far away
+			{ id = "faeriefire", stage = 1, needTarget = true, ab = "Faerie Fire (Feral)",
+			  test = function(x) return x.hostile and x.cat and x.tHealth > 0.50 and IsSpellInRange(apiName("Faerie Fire (Feral)"), "target") == 1 and not (x.targetHasDebuff("Faerie Fire (Feral)") or x.targetHasDebuff("Faerie Fire")) and x.can("Faerie Fire (Feral)") end },
+			-- Too far away: never suggest something that cannot reach
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and ((x.canCat and not x.inMelee) or ((not x.canCat) and not x.inRanged)) end },
+			{ id = "tigersfury", stage = 1, needTarget = true, ab = "Tiger's Fury",
+			  test = function(x) return x.hostile and x.inMelee and x.cat and x.inCombat and x.power < 40 and x.can("Tiger's Fury") end },
+			{ id = "swipe", stage = 1, needTarget = true, ab = "Swipe (Cat)",
+			  test = function(x) return x.hostile and x.inMelee and x.cat and x.attackers >= 3 and x.can("Swipe (Cat)") end },
+			{ id = "savageroar", stage = 1, needTarget = true, ab = "Savage Roar",
+			  test = function(x) return x.hostile and x.inMelee and x.cat and x.cp >= 1 and x.tHealth > 0.35 and (not x.hasBuffPlayer("Savage Roar")) and x.can("Savage Roar") end },
+			{ id = "rake", stage = 1, needTarget = true, ab = "Rake",
+			  test = function(x) return x.hostile and x.inMelee and x.cat and x.cp < 5 and x.tHealth > 0.30 and (not x.myDebuffTarget("Rake")) and x.can("Rake") end },
+			-- Long fights: Rip. Otherwise Ferocious Bite
+			{ id = "rip", stage = 1, needTarget = true, ab = "Rip",
+			  test = function(x) return x.hostile and x.inMelee and x.cat and x.cp >= 4 and x.tHealth > 0.50 and (not x.myDebuffTarget("Rip")) and x.can("Rip") end },
+			{ id = "ferociousbite", stage = 1, needTarget = true, ab = "Ferocious Bite",
+			  test = function(x) return x.hostile and x.inMelee and x.cat and (x.cp >= 4 or (x.cp >= 2 and x.tHealth < 0.35)) and x.can("Ferocious Bite") end },
+			-- Lv 20-31: Rip is the only finisher
+			{ id = "ripearly", stage = 1, needTarget = true, ab = "Rip",
+			  test = function(x) return x.hostile and x.inMelee and x.cat and x.cp >= 4 and (not x.knowsBite) and (not x.myDebuffTarget("Rip")) and x.can("Rip") end },
+			{ id = "mangle", stage = 1, needTarget = true, ab = "Mangle (Cat)",
+			  test = function(x) return x.hostile and x.inMelee and x.cat and (x.cp < 5 or not x.knowsBite) and x.can("Mangle (Cat)") end },
+			{ id = "claw", stage = 1, needTarget = true, ab = "Claw",
+			  test = function(x) return x.hostile and x.inMelee and x.cat and (x.cp < 5 or not x.knowsBite) and x.can("Claw") end },
+		},
+	},
+
+	MAGE = {
+		label = "Frost Mage",
+		usesStanceBar = false,
+		stageBDesc = " (keys + Tab + Eat + Drink + Move Closer)",
+		barsNote = "",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
+		meleeProbes = {},
+		rangedProbes = { "Frostbolt", "Fireball" },
+		queuedSpell = nil,
+		abilities = {
+			{ name = "Fireball", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "fireball", melee = false, barButton = 1, upgradeTo = "Frostbolt" },
+			{ name = "Frostbolt", key = "1", color = { 1.00, 0.45, 0.20 }, slug = "frostbolt", melee = false, barButton = 1 },
+			{ name = "Fire Blast", key = "2", color = { 0.95, 0.65, 0.15 }, slug = "fireblast", melee = false, barButton = 2 },
+			{ name = "Ice Lance", key = "3", color = { 1.00, 0.20, 0.20 }, slug = "icelance", melee = false, barButton = 3 },
+			{ name = "Cone of Cold", key = "4", color = { 0.75, 0.45, 1.00 }, slug = "coneofcold", melee = false, barButton = 4 },
+			{ name = "Frost Nova", key = "5", color = { 0.25, 0.88, 1.00 }, slug = "frostnova", melee = false, barButton = 5 },
+			{ name = "Icy Veins", key = "6", color = { 0.95, 0.75, 0.20 }, slug = "icyveins", melee = false, barButton = 6 },
+			{ name = "Summon Water Elemental", key = "C", color = { 0.30, 0.75, 1.00 }, slug = "summonwaterelemental", melee = false, fixedSlot = 61 },
+			{ name = "Counterspell", key = "R", color = { 0.40, 0.95, 0.55 }, slug = "counterspell", melee = false, fixedSlot = 62 },
+			{ name = "Ice Barrier", key = "T", color = { 0.35, 0.95, 0.85 }, slug = "icebarrier", melee = false, fixedSlot = 63 },
+			{ name = "Blink", key = "V", color = { 0.95, 0.55, 0.85 }, slug = "blink", melee = false, fixedSlot = 64 },
+			{ name = "Polymorph", key = "H", color = { 0.55, 0.70, 1.00 }, slug = "polymorph", melee = false, fixedSlot = 65 },
+			{ name = "Evocation", key = nil, color = { 1.00, 0.90, 0.25 }, slug = "evocation", melee = false, fixedSlot = 68 }, -- clicked
+			{ name = "Frost Armor", key = nil, color = { 1.00, 0.45, 0.20 }, slug = "frostarmor", melee = false, fixedSlot = 69, upgradeTo = "Ice Armor" }, -- clicked
+			{ name = "Ice Armor", key = nil, color = { 0.95, 0.65, 0.15 }, slug = "icearmor", melee = false, fixedSlot = 70 }, -- clicked
+			{ name = "Arcane Intellect", key = nil, color = { 1.00, 0.20, 0.20 }, slug = "arcaneintellect", melee = false, fixedSlot = 72, selfCast = true }, -- clicked
+		},
+		rules = {
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+			{ id = "drink", stage = 2, needTarget = false, entry = DRINK_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.manaPct < 0.30 and (not x.eating) end },
+			{ id = "arcaneintellect", stage = 1, needTarget = true, ab = "Arcane Intellect",
+			  test = function(x) return x.hostile and not (x.hasBuffPlayer("Arcane Intellect") or x.hasBuffPlayer("Arcane Brilliance") or x.hasBuffPlayer("Dalaran Intellect") or x.hasBuffPlayer("Dalaran Brilliance")) and x.can("Arcane Intellect") end },
+			{ id = "icearmor", stage = 1, needTarget = true, ab = "Ice Armor",
+			  test = function(x) return x.hostile and (not x.hasArmor) and x.can("Ice Armor") end },
+			{ id = "frostarmor", stage = 1, needTarget = true, ab = "Frost Armor",
+			  test = function(x) return x.hostile and (not x.hasArmor) and x.can("Frost Armor") end },
+			{ id = "counterspell", stage = 1, needTarget = true, ab = "Counterspell",
+			  test = function(x) return x.hostile and x.inRanged and x.targetCasting and x.can("Counterspell") end },
+			-- Do not hit the sheep: find the other enemy
+			{ id = "sheep", stage = 2, needTarget = true, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and x.attackers >= 2 and x.targetHasDebuff("Polymorph") end },
+			-- Two enemies: turn the fresh one into a sheep
+			{ id = "polymorph", stage = 1, needTarget = true, ab = "Polymorph",
+			  test = function(x) return x.hostile and x.inRanged and x.inCombat and x.attackers >= 2 and x.tHealth > 0.95 and (x.creatureType == "Beast" or x.creatureType == "Humanoid") and (not x.targetHasDebuff("Polymorph")) and x.can("Polymorph") end },
+			{ id = "icebarrier", stage = 1, needTarget = true, ab = "Ice Barrier",
+			  test = function(x) return x.hostile and x.inCombat and (not x.hasBuffPlayer("Ice Barrier")) and x.can("Ice Barrier") end },
+			-- Enemy too close: freeze it, then Blink away
+			{ id = "frostnova", stage = 1, needTarget = true, ab = "Frost Nova",
+			  test = function(x) return x.hostile and x.inMelee and x.inCombat and x.targetTargetingPlayer and (not x.frozen) and x.can("Frost Nova") end },
+			{ id = "blink", stage = 1, needTarget = true, ab = "Blink",
+			  test = function(x) return x.hostile and x.inMelee and x.inCombat and x.frozen and x.targetTargetingPlayer and x.can("Blink") end },
+			{ id = "evocation", stage = 1, needTarget = false, ab = "Evocation",
+			  test = function(x) return x.inCombat and x.manaPct < 0.15 and (x.frozen or not x.inMelee) and x.can("Evocation") end },
+			-- Too far away: never suggest something that cannot reach
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and (not x.inRanged) end },
+			{ id = "summonwaterelemental", stage = 1, needTarget = true, ab = "Summon Water Elemental",
+			  test = function(x) return x.hostile and x.inRanged and x.inCombat and (not x.petAlive) and (x.attackers >= 2 or x.tHealth > 0.50) and x.can("Summon Water Elemental") end },
+			{ id = "icyveins", stage = 1, needTarget = true, ab = "Icy Veins",
+			  test = function(x) return x.hostile and x.inRanged and x.inCombat and (x.attackers >= 2 or x.tHealth > 0.65) and x.can("Icy Veins") end },
+			-- Triple damage on a frozen enemy
+			{ id = "icelance", stage = 1, needTarget = true, ab = "Ice Lance",
+			  test = function(x) return x.hostile and x.inRanged and (x.frozen or x.hasBuffPlayer("Fingers of Frost")) and x.can("Ice Lance") end },
+			{ id = "coneofcold", stage = 1, needTarget = true, ab = "Cone of Cold",
+			  test = function(x) return x.hostile and x.inMelee and x.inCombat and x.can("Cone of Cold") end },
+			{ id = "fireblast", stage = 1, needTarget = true, ab = "Fire Blast",
+			  test = function(x) return x.hostile and x.inRanged and x.inCombat and (x.tHealth < 0.25 or x.inMelee) and IsSpellInRange("Fire Blast", "target") == 1 and x.can("Fire Blast") end },
+			{ id = "frostbolt", stage = 1, needTarget = true, ab = "Frostbolt",
+			  test = function(x) return x.hostile and x.inRanged and x.can("Frostbolt") end },
+			-- Lv 1-3: Fireball on the same key
+			{ id = "fireball", stage = 1, needTarget = true, ab = "Fireball",
+			  test = function(x) return x.hostile and x.inRanged and x.can("Fireball") end },
+		},
+	},
+
+	WARLOCK = {
+		label = "Demonology Warlock",
+		usesStanceBar = false,
+		stageBDesc = " (keys + Tab + Eat + Drink + Move Closer)",
+		barsNote = "",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
+		meleeProbes = {},
+		rangedProbes = { "Shadow Bolt", "Corruption", "Immolate" },
+		queuedSpell = nil,
+		abilities = {
+			{ name = "Shadow Bolt", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "shadowbolt", melee = false, barButton = 1 },
+			{ name = "Corruption", key = "2", color = { 1.00, 0.45, 0.20 }, slug = "corruption", melee = false, barButton = 2 },
+			{ name = "Curse of Agony", key = "3", color = { 0.95, 0.65, 0.15 }, slug = "curseofagony", melee = false, barButton = 3 },
+			{ name = "Immolate", key = "4", color = { 1.00, 0.20, 0.20 }, slug = "immolate", melee = false, barButton = 4 },
+			{ name = "Drain Life", key = "5", color = { 0.75, 0.45, 1.00 }, slug = "drainlife", melee = false, barButton = 5 },
+			{ name = "Death Coil", key = "6", color = { 0.25, 0.88, 1.00 }, slug = "deathcoil", melee = false, barButton = 6 },
+			{ name = "Soul Fire", key = "C", color = { 0.95, 0.75, 0.20 }, slug = "soulfire", melee = false, fixedSlot = 61 },
+			{ name = "Drain Soul", key = "R", color = { 0.30, 0.75, 1.00 }, slug = "drainsoul", melee = false, fixedSlot = 62 },
+			{ name = "Fear", key = "T", color = { 0.40, 0.95, 0.55 }, slug = "fear", melee = false, fixedSlot = 63 },
+			{ name = "Life Tap", key = "V", color = { 0.35, 0.95, 0.85 }, slug = "lifetap", melee = false, fixedSlot = 64 },
+			{ name = "Incinerate", key = "H", color = { 0.95, 0.55, 0.85 }, slug = "incinerate", melee = false, fixedSlot = 65 },
+			{ name = "Summon Felguard", key = nil, color = { 0.55, 0.70, 1.00 }, slug = "summonfelguard", melee = false, fixedSlot = 68 }, -- clicked
+			{ name = "Summon Voidwalker", key = nil, color = { 1.00, 0.90, 0.25 }, slug = "summonvoidwalker", melee = false, fixedSlot = 69 }, -- clicked
+			{ name = "Summon Imp", key = nil, color = { 1.00, 0.45, 0.20 }, slug = "summonimp", melee = false, fixedSlot = 70 }, -- clicked
+			{ name = "Demon Armor", key = nil, color = { 0.95, 0.65, 0.15 }, slug = "demonarmor", melee = false, fixedSlot = 71, upgradeTo = "Fel Armor" }, -- clicked
+			{ name = "Fel Armor", key = nil, color = { 1.00, 0.20, 0.20 }, slug = "felarmor", melee = false, fixedSlot = 72 }, -- clicked
+		},
+		rules = {
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+			{ id = "drink", stage = 2, needTarget = false, entry = DRINK_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.manaPct < 0.30 and (not x.eating) end },
+			-- Bring a pet (the big ones need a Soul Shard)
+			{ id = "summonfelguard", stage = 1, needTarget = false, ab = "Summon Felguard",
+			  test = function(x) return (not x.inCombat) and (not x.petAlive) and (not x.mounted) and x.shards > 0 and x.can("Summon Felguard") end },
+			{ id = "summonvoidwalker", stage = 1, needTarget = false, ab = "Summon Voidwalker",
+			  test = function(x) return (not x.inCombat) and (not x.petAlive) and (not x.mounted) and x.shards > 0 and x.can("Summon Voidwalker") end },
+			{ id = "summonimp", stage = 1, needTarget = false, ab = "Summon Imp",
+			  test = function(x) return (not x.inCombat) and (not x.petAlive) and (not x.mounted) and x.can("Summon Imp") end },
+			{ id = "felarmor", stage = 1, needTarget = true, ab = "Fel Armor",
+			  test = function(x) return x.hostile and not (x.hasBuffPlayer("Fel Armor") or x.hasBuffPlayer("Demon Armor")) and x.can("Fel Armor") end },
+			{ id = "demonarmor", stage = 1, needTarget = true, ab = "Demon Armor",
+			  test = function(x) return x.hostile and (not x.hasBuffPlayer("Demon Armor")) and x.can("Demon Armor") end },
+			-- Stay alive: Death Coil, Fear, Drain Life
+			{ id = "deathcoil", stage = 1, needTarget = true, ab = "Death Coil",
+			  test = function(x) return x.hostile and x.inRanged and x.inCombat and x.pHealth < 0.45 and x.can("Death Coil") end },
+			{ id = "fear", stage = 1, needTarget = true, ab = "Fear",
+			  test = function(x) return x.hostile and x.inRanged and x.inCombat and x.pHealth < 0.35 and x.targetTargetingPlayer and (not x.targetHasDebuff("Fear")) and IsSpellInRange("Fear", "target") == 1 and x.can("Fear") end },
+			{ id = "drainlife", stage = 1, needTarget = true, ab = "Drain Life",
+			  test = function(x) return x.hostile and x.inRanged and x.inCombat and x.pHealth < 0.55 and IsSpellInRange("Drain Life", "target") == 1 and x.can("Drain Life") end },
+			{ id = "lifetap", stage = 1, needTarget = true, ab = "Life Tap",
+			  test = function(x) return x.hostile and x.manaPct < 0.30 and x.pHealth > 0.60 and x.can("Life Tap") end },
+			-- Too far away: never suggest something that cannot reach
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and (not x.inRanged) end },
+			-- Keep three Soul Shards
+			{ id = "drainsoul", stage = 1, needTarget = true, ab = "Drain Soul",
+			  test = function(x) return x.hostile and x.inRanged and x.inCombat and x.tHealth < 0.25 and x.shards < 3 and IsSpellInRange("Drain Soul", "target") == 1 and x.can("Drain Soul") end },
+			-- Demonology procs: Decimation and Molten Core
+			{ id = "soulfire", stage = 1, needTarget = true, ab = "Soul Fire",
+			  test = function(x) return x.hostile and x.inRanged and x.hasBuffPlayer("Decimation") and x.can("Soul Fire") end },
+			{ id = "incinerate", stage = 1, needTarget = true, ab = "Incinerate",
+			  test = function(x) return x.hostile and x.inRanged and x.hasBuffPlayer("Molten Core") and x.can("Incinerate") end },
+			{ id = "corruption", stage = 1, needTarget = true, ab = "Corruption",
+			  test = function(x) return x.hostile and x.inRanged and x.tHealth > 0.30 and (not x.myDebuffTarget("Corruption")) and x.can("Corruption") end },
+			{ id = "curseofagony", stage = 1, needTarget = true, ab = "Curse of Agony",
+			  test = function(x) return x.hostile and x.inRanged and x.tHealth > 0.40 and (not x.myDebuffTarget("Curse of Agony")) and x.can("Curse of Agony") end },
+			{ id = "immolate", stage = 1, needTarget = true, ab = "Immolate",
+			  test = function(x) return x.hostile and x.inRanged and x.tHealth > 0.40 and (not x.myDebuffTarget("Immolate")) and x.can("Immolate") end },
+			{ id = "shadowbolt", stage = 1, needTarget = true, ab = "Shadow Bolt",
+			  test = function(x) return x.hostile and x.inRanged and x.can("Shadow Bolt") end },
+		},
+	},
+
+	PRIEST = {
+		label = "Shadow Priest",
+		usesStanceBar = false,
+		fillFormBar = true,             -- Shadowform may show its own Bar 1
+		stageBDesc = " (keys + Tab + Eat + Drink + Move Closer)",
+		barsNote = "",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "V", "1", "2", "3", "4", "5", "6" },
+		meleeProbes = {},
+		rangedProbes = { "Shadow Word: Pain", "Mind Blast", "Smite" },
+		queuedSpell = nil,
+		abilities = {
+			{ name = "Smite", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "smite", melee = false, barButton = 1, upgradeTo = "Mind Flay" },
+			{ name = "Mind Flay", key = "1", color = { 1.00, 0.45, 0.20 }, slug = "mindflay", melee = false, barButton = 1 },
+			{ name = "Shadow Word: Pain", key = "2", color = { 0.95, 0.65, 0.15 }, slug = "shadowwordpain", melee = false, barButton = 2 },
+			{ name = "Mind Blast", key = "3", color = { 1.00, 0.20, 0.20 }, slug = "mindblast", melee = false, barButton = 3 },
+			{ name = "Vampiric Touch", key = "4", color = { 0.75, 0.45, 1.00 }, slug = "vampirictouch", melee = false, barButton = 4 },
+			{ name = "Devouring Plague", key = "5", color = { 0.25, 0.88, 1.00 }, slug = "devouringplague", melee = false, barButton = 5 },
+			{ name = "Shadow Word: Death", key = "6", color = { 0.95, 0.75, 0.20 }, slug = "shadowworddeath", melee = false, barButton = 6 },
+			{ name = "Power Word: Shield", key = "C", color = { 0.30, 0.75, 1.00 }, slug = "powerwordshield", melee = false, fixedSlot = 61, selfCast = true },
+			{ name = "Psychic Scream", key = "R", color = { 0.40, 0.95, 0.55 }, slug = "psychicscream", melee = false, fixedSlot = 62 },
+			{ name = "Lesser Heal", key = "T", color = { 0.35, 0.95, 0.85 }, slug = "lesserheal", melee = false, fixedSlot = 63, selfCast = true, upgradeTo = "Flash Heal" },
+			{ name = "Flash Heal", key = "T", color = { 0.95, 0.55, 0.85 }, slug = "flashheal", melee = false, fixedSlot = 63, selfCast = true },
+			{ name = "Renew", key = "V", color = { 0.55, 0.70, 1.00 }, slug = "renew", melee = false, fixedSlot = 64, selfCast = true },
+			{ name = "Shadowform", key = nil, color = { 1.00, 0.90, 0.25 }, slug = "shadowform", melee = false, fixedSlot = 71 }, -- clicked
+			{ name = "Power Word: Fortitude", key = nil, color = { 1.00, 0.45, 0.20 }, slug = "powerwordfortitude", melee = false, fixedSlot = 72, selfCast = true }, -- clicked
+		},
+		rules = {
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			-- Stay alive. Shadowform cannot cast the holy heals
+			{ id = "powerwordshield", stage = 1, needTarget = false, ab = "Power Word: Shield",
+			  test = function(x) return x.inCombat and x.pHealth < 0.80 and (not x.hasBuffPlayer("Power Word: Shield")) and (not x.weakenedSoul) and x.can("Power Word: Shield") end },
+			{ id = "psychicscream", stage = 1, needTarget = true, ab = "Psychic Scream",
+			  test = function(x) return x.hostile and x.inMelee and x.inCombat and (x.pHealth < 0.35 or x.attackers >= 3) and x.can("Psychic Scream") end },
+			{ id = "flashheal", stage = 1, needTarget = false, ab = "Flash Heal",
+			  test = function(x) return x.inCombat and x.pHealth < 0.40 and (not x.shadow) and x.can("Flash Heal") end },
+			{ id = "lesserheal", stage = 1, needTarget = false, ab = "Lesser Heal",
+			  test = function(x) return x.inCombat and x.pHealth < 0.40 and (not x.shadow) and x.can("Lesser Heal") end },
+			{ id = "renew", stage = 1, needTarget = false, ab = "Renew",
+			  test = function(x) return x.inCombat and x.pHealth < 0.60 and (not x.shadow) and (not x.hasBuffPlayer("Renew")) and x.can("Renew") end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+			{ id = "drink", stage = 2, needTarget = false, entry = DRINK_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.manaPct < 0.30 and (not x.eating) end },
+			{ id = "powerwordfortitude", stage = 1, needTarget = true, ab = "Power Word: Fortitude",
+			  test = function(x) return x.hostile and not (x.hasBuffPlayer("Power Word: Fortitude") or x.hasBuffPlayer("Prayer of Fortitude")) and x.can("Power Word: Fortitude") end },
+			{ id = "shadowform", stage = 1, needTarget = true, ab = "Shadowform",
+			  test = function(x) return x.hostile and (not x.shadow) and x.can("Shadowform") end },
+			-- Too far away: never suggest something that cannot reach
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and (not x.inRanged) end },
+			-- Finisher: hurts the priest too, so only when healthy
+			{ id = "shadowworddeath", stage = 1, needTarget = true, ab = "Shadow Word: Death",
+			  test = function(x) return x.hostile and x.inRanged and x.tHealth < 0.20 and x.pHealth > 0.50 and x.can("Shadow Word: Death") end },
+			{ id = "vampirictouch", stage = 1, needTarget = true, ab = "Vampiric Touch",
+			  test = function(x) return x.hostile and x.inRanged and x.tHealth > 0.40 and (not x.myDebuffTarget("Vampiric Touch")) and x.can("Vampiric Touch") end },
+			{ id = "shadowwordpain", stage = 1, needTarget = true, ab = "Shadow Word: Pain",
+			  test = function(x) return x.hostile and x.inRanged and x.tHealth > 0.30 and (not x.myDebuffTarget("Shadow Word: Pain")) and x.can("Shadow Word: Pain") end },
+			{ id = "devouringplague", stage = 1, needTarget = true, ab = "Devouring Plague",
+			  test = function(x) return x.hostile and x.inRanged and x.tHealth > 0.50 and (not x.myDebuffTarget("Devouring Plague")) and x.can("Devouring Plague") end },
+			{ id = "mindblast", stage = 1, needTarget = true, ab = "Mind Blast",
+			  test = function(x) return x.hostile and x.inRanged and x.can("Mind Blast") end },
+			{ id = "mindflay", stage = 1, needTarget = true, ab = "Mind Flay",
+			  test = function(x) return x.hostile and x.inRanged and IsSpellInRange("Mind Flay", "target") ~= 0 and x.can("Mind Flay") end },
+			-- Before Mind Flay: Smite on the same key
+			{ id = "smite", stage = 1, needTarget = true, ab = "Smite",
+			  test = function(x) return x.hostile and x.inRanged and (not x.shadow) and x.can("Smite") end },
+		},
+	},
+
+	SHAMAN = {
+		label = "Enhancement Shaman",
+		usesStanceBar = false,
+		stageBDesc = " (keys + Tab + Eat + Drink + Move Closer)",
+		barsNote = "",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "1", "2", "3", "4", "5", "6" },
+		meleeProbes = { "Stormstrike", "Lava Lash" },
+		rangedProbes = { "Lightning Bolt" },
+		queuedSpell = nil,
+		abilities = {
+			{ name = "Lightning Bolt", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "lightningbolt", melee = false, barButton = 1 },
+			{ name = "Stormstrike", key = "2", color = { 1.00, 0.45, 0.20 }, slug = "stormstrike", melee = true, barButton = 2 },
+			{ name = "Lava Lash", key = "3", color = { 0.95, 0.65, 0.15 }, slug = "lavalash", melee = true, barButton = 3 },
+			{ name = "Earth Shock", key = "4", color = { 1.00, 0.20, 0.20 }, slug = "earthshock", melee = true, barButton = 4 },
+			{ name = "Flame Shock", key = "5", color = { 0.75, 0.45, 1.00 }, slug = "flameshock", melee = true, barButton = 5 },
+			{ name = "Feral Spirit", key = "6", color = { 0.25, 0.88, 1.00 }, slug = "feralspirit", melee = false, barButton = 6 },
+			{ name = "Shamanistic Rage", key = "C", color = { 0.95, 0.75, 0.20 }, slug = "shamanisticrage", melee = false, fixedSlot = 61 },
+			{ name = "Wind Shear", key = "R", color = { 0.30, 0.75, 1.00 }, slug = "windshear", melee = false, fixedSlot = 62 },
+			{ name = "Healing Wave", key = "T", color = { 0.40, 0.95, 0.55 }, slug = "healingwave", melee = false, fixedSlot = 63, selfCast = true, upgradeTo = "Lesser Healing Wave" },
+			{ name = "Lesser Healing Wave", key = "T", color = { 0.35, 0.95, 0.85 }, slug = "lesserhealingwave", melee = false, fixedSlot = 63, selfCast = true },
+			{ name = "Rockbiter Weapon", key = nil, color = { 0.95, 0.55, 0.85 }, slug = "rockbiterweapon", melee = false, fixedSlot = 68, upgradeTo = "Flametongue Weapon" }, -- clicked
+			{ name = "Flametongue Weapon", key = nil, color = { 0.55, 0.70, 1.00 }, slug = "flametongueweapon", melee = false, fixedSlot = 69, upgradeTo = "Windfury Weapon" }, -- clicked
+			{ name = "Windfury Weapon", key = nil, color = { 1.00, 0.90, 0.25 }, slug = "windfuryweapon", melee = false, fixedSlot = 70 }, -- clicked
+			{ name = "Water Shield", key = nil, color = { 1.00, 0.45, 0.20 }, slug = "watershield", melee = false, fixedSlot = 71 }, -- clicked
+			{ name = "Lightning Shield", key = nil, color = { 0.95, 0.65, 0.15 }, slug = "lightningshield", melee = false, fixedSlot = 72 }, -- clicked
+		},
+		rules = {
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			-- Stay alive first
+			{ id = "lesserhealingwave", stage = 1, needTarget = false, ab = "Lesser Healing Wave",
+			  test = function(x) return x.inCombat and x.pHealth < 0.40 and x.can("Lesser Healing Wave") end },
+			{ id = "healingwave", stage = 1, needTarget = false, ab = "Healing Wave",
+			  test = function(x) return x.inCombat and x.pHealth < 0.40 and x.can("Healing Wave") end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+			{ id = "drink", stage = 2, needTarget = false, entry = DRINK_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.manaPct < 0.30 and (not x.eating) end },
+			-- Weapon magic: Windfury, or the best one learned so far
+			{ id = "windfuryweapon", stage = 1, needTarget = true, ab = "Windfury Weapon",
+			  test = function(x) return x.hostile and (not x.inCombat) and x.hasMainHandWeapon and (not x.hasMainHandEnchant) and x.can("Windfury Weapon") end },
+			{ id = "flametongueweapon", stage = 1, needTarget = true, ab = "Flametongue Weapon",
+			  test = function(x) return x.hostile and (not x.inCombat) and x.hasMainHandWeapon and (not x.hasMainHandEnchant) and x.can("Flametongue Weapon") end },
+			{ id = "rockbiterweapon", stage = 1, needTarget = true, ab = "Rockbiter Weapon",
+			  test = function(x) return x.hostile and (not x.inCombat) and x.hasMainHandWeapon and (not x.hasMainHandEnchant) and x.can("Rockbiter Weapon") end },
+			-- Low mana: Water Shield until mana is back. Otherwise Lightning Shield
+			{ id = "watershield", stage = 1, needTarget = true, ab = "Water Shield",
+			  test = function(x) return x.hostile and x.manaPct < 0.35 and (not x.hasBuffPlayer("Water Shield")) and x.can("Water Shield") end },
+			{ id = "lightningshield", stage = 1, needTarget = true, ab = "Lightning Shield",
+			  test = function(x) return x.hostile and (not x.hasBuffPlayer("Lightning Shield")) and not (x.hasBuffPlayer("Water Shield") and x.manaPct < 0.80) and x.can("Lightning Shield") end },
+			{ id = "windshear", stage = 1, needTarget = true, ab = "Wind Shear",
+			  test = function(x) return x.hostile and x.targetCasting and IsSpellInRange("Wind Shear", "target") == 1 and x.can("Wind Shear") end },
+			-- Five Maelstrom Weapon stacks: instant Lightning Bolt
+			{ id = "maelstrombolt", stage = 1, needTarget = true, ab = "Lightning Bolt",
+			  test = function(x) return x.hostile and x.inRanged and x.maelstrom >= 5 and x.can("Lightning Bolt") end },
+			-- Pull from far away
+			{ id = "boltpull", stage = 1, needTarget = true, ab = "Lightning Bolt",
+			  test = function(x) return x.hostile and x.inRanged and (not x.inCombat) and (not x.inMelee) and x.can("Lightning Bolt") end },
+			-- Too far away: never suggest something that cannot reach
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and (not x.inMelee) end },
+			{ id = "shamanisticrage", stage = 1, needTarget = true, ab = "Shamanistic Rage",
+			  test = function(x) return x.hostile and x.inMelee and x.inCombat and (x.manaPct < 0.40 or x.pHealth < 0.50) and x.can("Shamanistic Rage") end },
+			{ id = "feralspirit", stage = 1, needTarget = true, ab = "Feral Spirit",
+			  test = function(x) return x.hostile and x.inMelee and x.inCombat and (x.attackers >= 2 or x.tHealth > 0.65) and x.can("Feral Spirit") end },
+			{ id = "stormstrike", stage = 1, needTarget = true, ab = "Stormstrike",
+			  test = function(x) return x.hostile and x.inMelee and x.can("Stormstrike") end },
+			{ id = "flameshock", stage = 1, needTarget = true, ab = "Flame Shock",
+			  test = function(x) return x.hostile and x.inMelee and x.tHealth > 0.50 and (not x.myDebuffTarget("Flame Shock")) and x.can("Flame Shock") end },
+			{ id = "earthshock", stage = 1, needTarget = true, ab = "Earth Shock",
+			  test = function(x) return x.hostile and x.inMelee and x.can("Earth Shock") end },
+			{ id = "lavalash", stage = 1, needTarget = true, ab = "Lava Lash",
+			  test = function(x) return x.hostile and x.inMelee and x.hasOffHandWeapon and x.can("Lava Lash") end },
+			-- Lv 1-3: the only spell
+			{ id = "lightningbolt", stage = 1, needTarget = true, ab = "Lightning Bolt",
+			  test = function(x) return x.hostile and x.inMelee and (not x.knowsEarthShock) and x.can("Lightning Bolt") end },
+		},
+	},
+
+	DEATHKNIGHT = {
+		label = "Blood Death Knight",
+		usesStanceBar = false,
+		stageBDesc = " (keys + Tab + Eat + Move Closer)",
+		barsNote = "",
+		forbiddenKeys = { W = true, A = true, S = true, D = true, Q = true, E = true, B = true, M = true },
+		bindAll = { "C", "R", "T", "V", "H", "1", "2", "3", "4", "5", "6" },
+		meleeProbes = { "Plague Strike", "Blood Strike", "Death Strike", "Heart Strike" },
+		rangedProbes = { "Death Grip", "Death Coil" },
+		queuedSpell = "Rune Strike",
+		abilities = {
+			{ name = "Death Strike", key = "1", color = { 1.00, 0.90, 0.25 }, slug = "deathstrike", melee = true, barButton = 1 },
+			{ name = "Death Grip", key = "2", color = { 1.00, 0.45, 0.20 }, slug = "deathgrip", melee = false, barButton = 2 },
+			{ name = "Icy Touch", key = "3", color = { 0.95, 0.65, 0.15 }, slug = "icytouch", melee = true, barButton = 3 },
+			{ name = "Plague Strike", key = "4", color = { 1.00, 0.20, 0.20 }, slug = "plaguestrike", melee = true, barButton = 4 },
+			{ name = "Blood Strike", key = "5", color = { 0.75, 0.45, 1.00 }, slug = "bloodstrike", melee = true, barButton = 5, upgradeTo = "Heart Strike" },
+			{ name = "Heart Strike", key = "5", color = { 0.25, 0.88, 1.00 }, slug = "heartstrike", melee = true, barButton = 5 },
+			{ name = "Death Coil", key = "6", color = { 0.95, 0.75, 0.20 }, slug = "deathcoil", melee = false, barButton = 6 },
+			{ name = "Pestilence", key = "C", color = { 0.30, 0.75, 1.00 }, slug = "pestilence", melee = true, fixedSlot = 61 },
+			{ name = "Mind Freeze", key = "R", color = { 0.40, 0.95, 0.55 }, slug = "mindfreeze", melee = false, fixedSlot = 62 },
+			{ name = "Rune Strike", key = "T", color = { 0.35, 0.95, 0.85 }, slug = "runestrike", melee = true, fixedSlot = 63, queued = true },
+			{ name = "Icebound Fortitude", key = "V", color = { 0.95, 0.55, 0.85 }, slug = "iceboundfortitude", melee = false, fixedSlot = 64 },
+			{ name = "Vampiric Blood", key = "H", color = { 0.55, 0.70, 1.00 }, slug = "vampiricblood", melee = false, fixedSlot = 65 },
+			{ name = "Horn of Winter", key = nil, color = { 1.00, 0.90, 0.25 }, slug = "hornofwinter", melee = false, fixedSlot = 71 }, -- clicked
+			{ name = "Blood Presence", key = nil, color = { 1.00, 0.45, 0.20 }, slug = "bloodpresence", melee = false, fixedSlot = 72 }, -- clicked
+		},
+		rules = {
+			{ id = "tab", stage = 2, needTarget = false, entry = TAB_ENTRY,
+			  test = function(x) return x.inCombat and not x.hasTarget end },
+			{ id = "eat", stage = 2, needTarget = false, entry = EAT_ENTRY,
+			  test = function(x) return (not x.inCombat) and x.pHealth < 0.55 and (not x.eating) end },
+			{ id = "bloodpresence", stage = 1, needTarget = true, ab = "Blood Presence",
+			  test = function(x) return x.hostile and x.stance ~= 1 and (not x.hasBuffPlayer("Blood Presence")) and x.can("Blood Presence") end },
+			{ id = "hornofwinter", stage = 1, needTarget = true, ab = "Horn of Winter",
+			  test = function(x) return x.hostile and not (x.hasBuffPlayer("Horn of Winter") or x.hasBuffPlayer("Strength of Earth")) and x.can("Horn of Winter") end },
+			-- Stay alive first
+			{ id = "iceboundfortitude", stage = 1, needTarget = false, ab = "Icebound Fortitude",
+			  test = function(x) return x.inCombat and x.pHealth < 0.40 and x.can("Icebound Fortitude") end },
+			{ id = "vampiricblood", stage = 1, needTarget = false, ab = "Vampiric Blood",
+			  test = function(x) return x.inCombat and x.pHealth < 0.50 and x.can("Vampiric Blood") end },
+			{ id = "mindfreeze", stage = 1, needTarget = true, ab = "Mind Freeze",
+			  test = function(x) return x.hostile and x.inMelee and x.targetCasting and x.can("Mind Freeze") end },
+			-- Pull the enemy here (it is on the starting bar)
+			{ id = "deathgrip", stage = 1, needTarget = true, ab = "Death Grip",
+			  test = function(x) return x.hostile and (not x.inMelee) and IsSpellInRange("Death Grip", "target") == 1 and x.can("Death Grip") end },
+			-- Too far away: never suggest something that cannot reach
+			{ id = "closer", stage = 2, needTarget = true, entry = CLOSER_ENTRY,
+			  test = function(x) return x.hostile and (not x.inMelee) end },
+			-- Usable only after a dodge or parry; queued on the next swing
+			{ id = "runestrike", stage = 1, needTarget = true, ab = "Rune Strike",
+			  test = function(x) return x.hostile and x.inMelee and (not IsCurrentSpell("Rune Strike")) and x.can("Rune Strike") end },
+			{ id = "deathstrikeheal", stage = 1, needTarget = true, ab = "Death Strike",
+			  test = function(x) return x.hostile and x.inMelee and x.pHealth < 0.50 and x.targetHasDebuff("Frost Fever") and x.can("Death Strike") end },
+			-- Two diseases first
+			{ id = "icytouch", stage = 1, needTarget = true, ab = "Icy Touch",
+			  test = function(x) return x.hostile and x.inMelee and (not x.myDebuffTarget("Frost Fever")) and x.can("Icy Touch") end },
+			{ id = "plaguestrike", stage = 1, needTarget = true, ab = "Plague Strike",
+			  test = function(x) return x.hostile and x.inMelee and (not x.myDebuffTarget("Blood Plague")) and x.can("Plague Strike") end },
+			-- Spread both diseases to the other enemies, once per disease
+			{ id = "pestilence", stage = 1, needTarget = true, ab = "Pestilence",
+			  test = function(x) return x.hostile and x.inMelee and x.attackers >= 2 and x.myDebuffTarget("Frost Fever") and x.myDebuffTarget("Blood Plague") and x.sinceCast("Pestilence") > 12 and x.can("Pestilence") end },
+			{ id = "deathstrike", stage = 1, needTarget = true, ab = "Death Strike",
+			  test = function(x) return x.hostile and x.inMelee and x.can("Death Strike") end },
+			{ id = "heartstrike", stage = 1, needTarget = true, ab = "Heart Strike",
+			  test = function(x) return x.hostile and x.inMelee and x.can("Heart Strike") end },
+			{ id = "bloodstrike", stage = 1, needTarget = true, ab = "Blood Strike",
+			  test = function(x) return x.hostile and x.inMelee and x.can("Blood Strike") end },
+			-- Spend Runic Power
+			{ id = "deathcoil", stage = 1, needTarget = true, ab = "Death Coil",
+			  test = function(x) return x.hostile and IsSpellInRange("Death Coil", "target") == 1 and x.can("Death Coil") end },
 		},
 	},
 
@@ -532,7 +1084,51 @@ local st = {
 	petDied = false,       -- true if pet died and hasn't been revived yet
 	petCmdAt = { attack = -100, follow = -100 }, -- last time a MANUAL pet command was observed (key/macro hook)
 	practice = nil,        -- active keyboard practice, if any
+	lastCast = {},         -- spell name -> GetTime() of our last successful cast
+	liveOwner = {},        -- key -> ability that this key really casts through the action bar right now
+	hotkeysDirty = false,  -- bars or bindings changed: rescan on the next frame
+	rebindWanted = false,  -- the player's bar asks for other coach bindings (applied when it is safe)
+	fillBars = false,      -- a form change showed another Bar 1 (druid, priest)
+	claimSig = "",         -- the bar arrangement the current coach bindings were made for
 }
+
+-- ============ spells that replace each other on one key (Wrath -> Claw -> Mangle) ============
+local function chainEnd(ab)
+	while ab.upgradeTo and BY_NAME[ab.upgradeTo] do ab = BY_NAME[ab.upgradeTo] end
+	return ab
+end
+
+-- A better spell of the same chain is known.
+local function superseded(ab)
+	local up = ab.upgradeTo and BY_NAME[ab.upgradeTo]
+	while up do
+		if st.known[up.name] then return true end
+		up = up.upgradeTo and BY_NAME[up.upgradeTo]
+	end
+	return false
+end
+
+-- Exactly one spell of a chain owns the key: the best known one (or the last one when none is known yet).
+local function ownsChain(ab)
+	if superseded(ab) then return false end
+	if st.known[ab.name] then return true end
+	if ab.upgradeTo then return false end
+	for _, other in ipairs(ABILITIES) do
+		if other ~= ab and st.known[other.name] and chainEnd(other) == ab then return false end
+	end
+	return true
+end
+
+-- The compact layout lists only the last spell of a chain. Any known spell of the chain makes that key available.
+local function knownForKeys()
+	local out = {}
+	for name in pairs(st.known) do out[name] = true end
+	for _, ab in ipairs(ABILITIES) do
+		if ab.upgradeTo and st.known[ab.name] then out[chainEnd(ab).name] = true end
+	end
+	return out
+end
+
 local big, kb, tg, sumText, newPanel, arrows = {}, {}, {}, nil, nil, {}
 local driver
 
@@ -617,13 +1213,29 @@ end
 
 local keyWorks -- forward declaration: is a key really usable for this ability right now?
 
+-- The key the child should press, everywhere on the screen. The live action-bar key always wins. A coach key that the
+-- bar uses for another ability is never shown.
+local function displayKey(entry)
+	if entry.liveKey then return entry.liveKey end
+	local key = entry.shownKey or entry.key
+	if key then
+		local owner = st.liveOwner[key]
+		if owner == nil or owner == entry then return key end
+		return nil
+	end
+	return entry.claimKey
+end
+
 local function voiceFor(entry)
 	if entry.voice then return entry.voice end
 	if not entry.slug then return nil end              -- no recorded clip (e.g. pet commands): visual prompt only
 	local lvl = effectiveLevel(entry.name)
 	if lvl == 1 then
 		-- Recorded level-1 clips say a fixed key ("Press H! Wing Clip!"). Say it only when that is the real binding.
-		if KEYS and not KEYS.spokenKeyValid(LEGACY_BY_KEY, entry.name, entry.key, keyWorks and keyWorks(entry) or false) then
+		-- A "Click ...!" clip is wrong too once the spell has a live bar key.
+		local spoken = entry.legacyKey and { [entry.legacyKey] = entry.name } or {}
+		if (entry.liveKey and entry.liveKey ~= entry.legacyKey)
+			or (KEYS and not KEYS.spokenKeyValid(spoken, entry.name, displayKey(entry), keyWorks(entry))) then
 			return "L2_" .. entry.slug                -- "Wing Clip!" (the screen shows the real key)
 		end
 		return "L1_" .. entry.slug                      -- "Press C! Charge!"
@@ -681,7 +1293,7 @@ local function pct(unit)
 end
 
 local function readyNow(name)
-	local start, dur = GetSpellCooldown(name)
+	local start, dur = GetSpellCooldown(apiName(name))
 	if not start or start == 0 then return true end
 	if dur and dur <= 1.5 then return true end     -- only the global cooldown is running
 	return (start + dur - GetTime()) <= 0
@@ -689,7 +1301,7 @@ end
 
 -- In 3.3.5a, IsUsableSpell returns (1, nil) when usable (including procs like Overpower/Victory Rush/Execute).
 local function haveRage(name)
-	local usable, noMana = IsUsableSpell(name)
+	local usable, noMana = IsUsableSpell(apiName(name))
 	return (usable and not noMana) and true or false
 end
 
@@ -732,7 +1344,7 @@ end
 local function inRangedRange()
 	for _, sp in ipairs(RANGED_PROBES) do
 		if st.known[sp] then
-			local r = IsSpellInRange(sp, "target")
+			local r = IsSpellInRange(apiName(sp), "target")
 			if r == 1 then return true end
 			if r == 0 then return false end
 		end
@@ -743,12 +1355,12 @@ end
 local function inMeleeRange()
 	-- For ranged classes (Hunter), ranged shots have a 5-yd minimum range in 3.3.5a:
 	-- if a ranged probe reports in-range (1), the target is >= 5 yd away and NOT in melee!
-	if #RANGED_PROBES > 0 and inRangedRange() then
+	if ACTIVE_PROFILE.rangedHasMinRange and inRangedRange() then
 		return false
 	end
 	for _, sp in ipairs(MELEE_PROBES) do
 		if st.known[sp] then
-			local r = IsSpellInRange(sp, "target")
+			local r = IsSpellInRange(apiName(sp), "target")
 			if r == 1 then return true end
 			if r == 0 then return false end
 		end
@@ -818,6 +1430,62 @@ local function hasPoisonItem()
 	return false
 end
 
+local function playerHasDebuff(name)
+	for i = 1, 40 do
+		local n = UnitDebuff("player", i)
+		if not n then return false end
+		if n == name then return true end
+	end
+	return false
+end
+
+-- ============ state for paladin, druid, mage, warlock, priest, shaman and death knight ============
+local SOUL_SHARD = 6265
+local POWER_ENERGY = 3
+local MAGE_ARMORS = { "Frost Armor", "Ice Armor", "Mage Armor", "Molten Armor" }
+local FROZEN = { "Frost Nova", "Frostbite", "Freeze", "Deep Freeze" }
+local CLASS_CTX = {
+	DRUID = function(x)
+		-- energy = Cat Form. The form NUMBER depends on which forms are learned, so it is not used.
+		x.cat = UnitPowerType ~= nil and UnitPowerType("player") == POWER_ENERGY
+		x.formed = x.stance ~= 0
+		x.canCat = st.known["Cat Form"] == true and (st.known["Claw"] or st.known["Mangle (Cat)"]) and true or false
+		x.knowsBite = st.known["Ferocious Bite"] == true
+		x.cp = (GetComboPoints and x.hasTarget) and (GetComboPoints("player", "target") or 0) or 0
+		-- Caster spells in a form: the client may report "not usable" although casting shifts out first. Check mana instead.
+		x.canUnshifted = function(name)
+			if x.formed then return readyNow(name) and x.manaPct > 0.25 end
+			return x.can(name)
+		end
+	end,
+	MAGE = function(x)
+		x.hasArmor = false
+		for _, n in ipairs(MAGE_ARMORS) do x.hasArmor = x.hasArmor or playerHasBuff(n) end
+		x.frozen = false
+		for _, n in ipairs(FROZEN) do x.frozen = x.frozen or (x.hasTarget and targetHasDebuff(n)) end
+	end,
+	WARLOCK = function(x)
+		x.shards = GetItemCount and GetItemCount(SOUL_SHARD) or 0
+	end,
+	PRIEST = function(x)
+		x.shadow = x.stance ~= 0 or playerHasBuff("Shadowform")
+		x.weakenedSoul = playerHasDebuff("Weakened Soul")
+	end,
+	SHAMAN = function(x)
+		x.knowsEarthShock = st.known["Earth Shock"] == true
+		x.hasMainHandEnchant = (GetWeaponEnchantInfo and GetWeaponEnchantInfo()) and true or false
+		x.hasMainHandWeapon = (GetInventoryItemLink and GetInventoryItemLink("player", MAIN_HAND_SLOT)) and true or false
+		-- Lava Lash needs a real off-hand weapon: OffhandHasWeapon() is false for a shield
+		x.hasOffHandWeapon = (OffhandHasWeapon and OffhandHasWeapon()) and true or false
+		x.maelstrom = 0
+		for i = 1, 40 do
+			local n, _, _, count = UnitBuff("player", i)
+			if not n then break end
+			if n == "Maelstrom Weapon" then x.maelstrom = count or 0 end
+		end
+	end,
+}
+
 local function addRogueCtx(x)
 	x.level = (UnitLevel and UnitLevel("player")) or 1
 	x.cp = (GetComboPoints and x.hasTarget) and (GetComboPoints("player", "target") or 0) or 0
@@ -881,7 +1549,15 @@ local function buildCtx()
 	x.myDebuffTarget = myDebuffOnTarget
 	x.targetHasDebuff = targetHasDebuff
 	x.targetExists = UnitExists("target") and true or false   -- also true for a corpse (hasTarget is not)
-	if PLAYER_CLASS == "ROGUE" then addRogueCtx(x) end
+	x.power = x.rage
+	x.can = function(name) return readyNow(name) and haveRage(name) end
+	x.sinceCast = function(name) return GetTime() - (st.lastCast[name] or -100) end
+	if PLAYER_CLASS == "ROGUE" then
+		addRogueCtx(x)
+	else
+		x.targetCasting = x.hostile and targetCastingInterruptible() or false
+		if CLASS_CTX[PLAYER_CLASS] then CLASS_CTX[PLAYER_CLASS](x) end
+	end
 	return x
 end
 
@@ -892,7 +1568,7 @@ local function chooseSuggestion()
 	-- Shared prompt arbiter: immediate safety & combat rules ALWAYS outrank optional gathering/professions.
 	for _, r in ipairs(RULES) do
 		local ok = r.enabled ~= false and stage >= r.stage and (not r.needTarget or x.hasTarget)
-		if ok and r.ab and not st.known[r.ab] then ok = false end
+		if ok and r.ab and (not st.known[r.ab] or superseded(BY_NAME[r.ab])) then ok = false end
 		if ok and r.test(x) then
 			return r.entry or BY_NAME[r.ab]
 		end
@@ -913,7 +1589,28 @@ local function compactLayoutActive()
 	return (KEYS and c and c.kbd and c.kbd.layout == "compact" and KEYS.COMPACT[PLAYER_CLASS] ~= nil) and true or false
 end
 
-local function mainBarSlot(n)
+-- Which action slot does main button n show? 3.3.5a (ActionButton_CalculateAction): the bonus bar of a stance or form
+-- replaces page 1 only; ACTIONBUTTONn then presses BonusActionButtonn.
+local function pagedSlot(n, offset, page)
+	if page == 1 and offset > 0 then return (6 + offset - 1) * 12 + n end
+	return (page - 1) * 12 + n
+end
+
+local function barState()
+	return GetBonusBarOffset and GetBonusBarOffset() or 0, GetActionBarPage and GetActionBarPage() or 1
+end
+
+-- Main-bar slot to FILL for this ability, or nil while another page or the wrong form's bar is showing.
+local function fillableMainSlot(ab, n)
+	local offset, page = barState()
+	if page ~= 1 then return nil end
+	if ab.form == "cat" and offset ~= 1 then return nil end
+	if ab.form == "caster" and offset ~= 0 then return nil end
+	return pagedSlot(n, offset, page)
+end
+
+local function mainBarSlot(n, ab)
+	if GetBonusBarOffset or ab.form then return fillableMainSlot(ab, n) end
 	local btn = _G["ActionButton" .. n]
 	if btn and btn.action and btn.action > 0 then return btn.action end
 	return n
@@ -933,13 +1630,13 @@ local function resolveActionSlot(ab)
 			local d = tonumber(ab.key)
 			if d then
 				if mainBarPaged() then return nil end
-				return mainBarSlot(d)
+				return mainBarSlot(d, ab)
 			end
 			return COMPACT_LETTER_SLOT[ab.key]
 		end
 		if ab.compactBarButton then
 			if mainBarPaged() then return nil end
-			return mainBarSlot(ab.compactBarButton)
+			return mainBarSlot(ab.compactBarButton, ab)
 		end
 		if ab.fixedSlot and ab.fixedSlot >= 68 and ab.fixedSlot <= 72 then return ab.fixedSlot end
 		return nil
@@ -949,6 +1646,7 @@ local function resolveActionSlot(ab)
 			-- Warrior: only touch main Bar 1 slots when in Battle Stance (form 1) or unstanced (0)
 			local form = GetShapeshiftForm() or 0
 			if form ~= 0 and form ~= 1 then return nil end
+			if GetBonusBarOffset then return fillableMainSlot(ab, ab.barButton) end
 			local btn = _G["ActionButton" .. ab.barButton]
 			if btn and btn.action and btn.action > 0 then
 				return btn.action
@@ -957,11 +1655,7 @@ local function resolveActionSlot(ab)
 		end
 		-- Non-stance classes (e.g. Hunter, where Aspects are shapeshift forms that do NOT page Bar 1)
 		if mainBarPaged() then return nil end
-		local btn = _G["ActionButton" .. ab.barButton]
-		if btn and btn.action and btn.action > 0 then
-			return btn.action
-		end
-		return ab.barButton
+		return mainBarSlot(ab.barButton, ab)
 	end
 	return ab.fixedSlot
 end
@@ -977,6 +1671,168 @@ local function slotAlreadyHasSpell(slot, wantName)
 	return nm2 == wantName
 end
 
+-- ============ live action-bar hotkeys ============
+-- Two questions, two answers:
+--   liveKey  = which key casts this ability through the bar RIGHT NOW (screen and voice; also refreshed in combat).
+--   claimKey = which key the player's bar arrangement gives this ability once the coach lets go of that key. The coach
+--              has usually taken 1-6 itself, so GetBindingKey("ACTIONBUTTON5") is empty although the child sees "5" there.
+local MULTI_BARS = { { 60, "MULTIACTIONBAR1BUTTON" }, { 48, "MULTIACTIONBAR2BUTTON" }, { 24, "MULTIACTIONBAR3BUTTON" }, { 36, "MULTIACTIONBAR4BUTTON" } }
+
+-- Is this key still the coach's own binding (and not changed by the player since)?
+local function coachHolds(key)
+	local c = cfg()
+	if not (c and c.kbd and c.kbd.bound and c.kbd.bound[key]) then return false end
+	return string.find(GetBindingAction(key) or "", "^CLICK LoganReadsCoachKey") ~= nil
+end
+
+local function slotSpell(slot)
+	local aType, aId = GetActionInfo(slot)
+	if not aId then return nil end
+	local name
+	if aType == "spell" then
+		local ok, n = pcall(GetSpellName, aId, BOOKTYPE_SPELL)   -- errors on an index outside the spellbook
+		name = ok and n or (GetSpellInfo and GetSpellInfo(aId)) or nil
+	elseif aType == "macro" and GetMacroSpell then
+		name = GetMacroSpell(aId)
+	end
+	return type(name) == "string" and name or nil
+end
+
+-- binding command -> keys. Keys the coach took come first (they are what the child reads on that button).
+local function keysOf(command, heldBy)
+	local out = {}
+	for _, key in ipairs(heldBy[command] or {}) do out[#out + 1] = { key = key, held = true } end
+	local first = GetBindingKey(command)
+	if first and first ~= "" then
+		out[#out + 1] = { key = KEYS and KEYS.formatKey(first) or first, plain = string.find(first, "^%w$") ~= nil }
+	end
+	return out
+end
+
+local function heldCommands()
+	local c, out = cfg(), {}
+	if not (c and c.savedBindings and c.kbd) then return out end
+	for _, key in ipairs(KEYS and KEYS.sortedKeys(c.kbd.bound) or {}) do
+		local command = c.savedBindings[key]
+		if command and command ~= "" and coachHolds(key) then
+			out[command] = out[command] or {}
+			table.insert(out[command], key)
+		end
+	end
+	return out
+end
+
+-- Which Bar 1 decides about a key for this ability? It must not flip with every stance or form change, because keys
+-- cannot be changed in combat. nil = only the extra bars count.
+local function homeOffset(ab)
+	if ab.form == "cat" then return 1 end
+	if ab.form == "caster" then return 0 end
+	if PLAYER_CLASS == "WARRIOR" then return 1 end   -- Battle Stance
+	if PLAYER_CLASS == "ROGUE" then return 0 end
+	if PLAYER_CLASS == "DRUID" then
+		if st.known["Cat Form"] then return nil end  -- used in and out of forms
+		return 0
+	end
+	local offset = barState()
+	if PLAYER_CLASS == "PRIEST" then
+		local c = cfg()
+		if c and offset == 1 then c.shadowBar = true end
+		if c and c.shadowBar and st.known["Shadowform"] then return 1 end
+	end
+	return offset
+end
+
+-- Best key for an ability among the slots it sits on: the coach's own key, then a plain key, then bar order.
+local function bestKey(list, own)
+	local best, bestScore
+	for i, cand in ipairs(list) do
+		local score = i + (cand.key == own and 0 or (cand.held or cand.plain) and 1000 or 2000)
+		if not best or score < bestScore then best, bestScore = cand.key, score end
+	end
+	return best
+end
+
+local function eachBarSlot(offset, page, fn)
+	if offset then
+		for n = 1, 12 do fn(pagedSlot(n, offset, page), "ACTIONBUTTON" .. n) end
+	end
+	for _, bar in ipairs(MULTI_BARS) do
+		for n = 1, 12 do fn(bar[1] + n, bar[2] .. n) end
+	end
+end
+
+-- What the keys do right now. Returns true when any shown key changed.
+local function scanLive()
+	if not GetBindingKey then return false end
+	local lists, heldBy = {}, heldCommands()
+	local offset, page = barState()
+	eachBarSlot(offset, page, function(slot, command)
+		local ab = BY_NAME[slotSpell(slot) or ""]
+		if not ab then return end
+		for _, cand in ipairs(keysOf(command, heldBy)) do
+			if not cand.held or BY_KEY[cand.key] == ab then   -- a key the coach uses for another spell does not cast this one
+				lists[ab] = lists[ab] or {}
+				table.insert(lists[ab], cand)
+			end
+		end
+	end)
+	local changed = false
+	st.liveOwner = {}
+	for _, ab in ipairs(ABILITIES) do
+		local key = lists[ab] and bestKey(lists[ab], ab.key or ab.legacyKey) or nil
+		if ab.liveKey ~= key then changed = true end
+		ab.liveKey = key
+		for _, cand in ipairs(lists[ab] or {}) do st.liveOwner[cand.key] = ab end
+	end
+	return changed
+end
+
+-- The coach remembers the main-bar slots it filled itself. After a layout change those leftovers are not "the player
+-- moved a spell". Characters from before this version: a spell on its old standard button counts as ours, once.
+local function coachPlaced(c)
+	if not c.placed then
+		c.placed = {}
+		for _, ab in ipairs(ABILITIES) do
+			local offset = ab.barButton and homeOffset(ab)
+			if offset then
+				local slot = pagedSlot(ab.barButton, offset, 1)
+				if slotSpell(slot) == ab.name then c.placed[slot] = ab.name end
+			end
+		end
+	end
+	for slot, name in pairs(c.placed) do
+		if slotSpell(slot) ~= name then c.placed[slot] = nil end
+	end
+	return c.placed
+end
+
+-- What the player's bars ask for. base: key -> ability from the coach layout. Returns ability -> key, and a signature.
+local function scanClaims(base)
+	local claims, sig = {}, {}
+	local c = cfg()
+	if not (GetBindingKey and c and next(st.known)) then return claims, "" end
+	local placed, heldBy, ownKey = coachPlaced(c), heldCommands(), {}
+	for key, ab in pairs(base) do ownKey[ab] = key end
+	for _, ab in ipairs(ABILITIES) do
+		if st.known[ab.name] and ownsChain(ab) then
+			local list = {}
+			eachBarSlot(homeOffset(ab), 1, function(slot, command)
+				if slotSpell(slot) ~= ab.name then return end
+				for _, cand in ipairs(keysOf(command, heldBy)) do
+					local other = base[cand.key]
+					if not (placed[slot] == ab.name and other and other ~= ab) then list[#list + 1] = cand end
+				end
+			end)
+			local key = bestKey(list, ownKey[ab])
+			if key then
+				claims[ab] = key
+				sig[#sig + 1] = ab.name .. "=" .. key
+			end
+		end
+	end
+	return claims, table.concat(sig, ";")
+end
+
 -- Is anything (spell, item, macro, ...) on this action slot? HasAction exists in 3.3.5a; the fallback is GetActionInfo.
 local function slotOccupied(slot)
 	if HasAction then return HasAction(slot) and true or false end
@@ -986,7 +1842,8 @@ end
 -- The addon only ever fills EMPTY slots. Something the player (or the default UI) already put on a slot is never
 -- replaced, even by the same ability's older rank. A skipped ability is still reachable through its key binding.
 local function syncActionBars()
-	if InCombatLockdown() then
+	-- never touch the cursor while the child is dragging a spell
+	if InCombatLockdown() or (GetCursorInfo and GetCursorInfo()) then
 		st.pendingBars = true
 		return 0
 	end
@@ -994,18 +1851,42 @@ local function syncActionBars()
 	if not (PickupSpell and PlaceAction and ClearCursor) then return 0 end
 	local moved = 0
 	st.barConflicts = {}
+	local c = cfg()
+	local function place(sIdx, slot)
+		ClearCursor()
+		PickupSpell(sIdx, BOOKTYPE_SPELL)
+		PlaceAction(slot)
+		ClearCursor()
+		moved = moved + 1
+	end
 	for _, ab in ipairs(ABILITIES) do
-		local sIdx = st.knownIndex[ab.name]
-		local slot = sIdx and resolveActionSlot(ab) or nil
+		local sIdx = ownsChain(ab) and st.knownIndex[ab.name] or nil
+		-- a spell the player keeps on another key is not copied back to its old slot
+		local slot = sIdx and not ab.claimKey and not ab.displaced and resolveActionSlot(ab) or nil
 		if sIdx and slot and not slotAlreadyHasSpell(slot, ab.name) then
 			if slotOccupied(slot) then
 				st.barConflicts[#st.barConflicts + 1] = ab.name .. " (slot " .. tostring(slot) .. ")"
 			else
-				ClearCursor()
-				PickupSpell(sIdx, BOOKTYPE_SPELL)
-				PlaceAction(slot)
-				ClearCursor()
-				moved = moved + 1
+				place(sIdx, slot)
+				if c and c.placed then c.placed[slot] = ab.name end
+			end
+		end
+	end
+	-- An ability whose coach key now belongs to another spell on the bar gets the first EMPTY main button with a plain,
+	-- unused key. From then on that button is its live key like any other.
+	if GetBindingKey then
+		for _, ab in ipairs(ABILITIES) do
+			local sIdx = ab.displaced and st.knownIndex[ab.name]
+			for n = 1, sIdx and 12 or 0 do
+				local slot = not mainBarPaged() and fillableMainSlot(ab, n)
+				local key = GetBindingKey("ACTIONBUTTON" .. n)
+				if slot and homeOffset(ab) == (barState()) and not slotOccupied(slot)
+					and key and string.find(key, "^%w$") and not FORBIDDEN_KEYS[key] then
+					place(sIdx, slot)
+					ab.displaced = nil
+					st.hotkeysDirty = true
+					break
+				end
 			end
 		end
 	end
@@ -1014,10 +1895,11 @@ end
 
 -- keyWorks: can the child really press this key for this ability right now?
 local function keyWorksImpl(ab)
+	if ab.liveKey then return true end
 	local key = ab.key
 	if not key then return false end
-	local c = cfg()
-	if c and c.kbd and c.kbd.bound and c.kbd.bound[key] then return true end
+	if coachHolds(key) then return true end
+	if GetBindingKey then return false end   -- the live scan already looked at every bar key
 	-- number keys also work through the real action bar when the spell sits on that button
 	local d = tonumber(key)
 	if d and ab.barButton == d then
@@ -1030,25 +1912,56 @@ keyWorks = keyWorksImpl
 
 -- Decide which key each known ability uses and update ab.key. Returns key -> ability.
 -- commit=true remembers the choice (frozen: a learned binding is never rearranged by a later change).
-local function resolveKeys(commit)
+local function layoutKeys(commit, assign)
 	local c = cfg()
 	local desired = {}
 	if compactLayoutActive() then
-		local map = KEYS.desired(c.kbd, PLAYER_CLASS, LEGACY_BY_KEY, st.known)
+		local map = KEYS.desired(c.kbd, PLAYER_CLASS, LEGACY_BY_KEY, knownForKeys())
 		if commit then KEYS.commit(c.kbd, map) end
-		for _, ab in ipairs(ABILITIES) do ab.key = nil; ab.shownKey = nil end
+		if assign then for _, ab in ipairs(ABILITIES) do ab.key = nil; ab.shownKey = nil end end
 		for key, name in pairs(map) do
-			local ab = BY_NAME[name]
-			if ab then ab.key = key; desired[key] = ab end
+			for _, ab in ipairs(ABILITIES) do
+				if chainEnd(ab).name == name and ownsChain(ab) then
+					desired[key] = ab
+					if assign then ab.key = key end
+				end
+			end
 		end
 		local call, revive = BY_NAME["Call Pet"], BY_NAME["Revive Pet"]
-		if call and revive and call.key then revive.shownKey = call.key end -- V also revives (macro)
+		if assign and call and revive and call.key then revive.shownKey = call.key end -- V also revives (macro)
 	else
 		for _, ab in ipairs(ABILITIES) do
-			ab.key = ab.legacyKey
-			ab.shownKey = nil
-			if ab.key and st.known[ab.name] then desired[ab.key] = ab end
+			local key = ownsChain(ab) and ab.legacyKey or nil
+			if assign then ab.key = key; ab.shownKey = nil end
+			if key and st.known[ab.name] then desired[key] = ab end
 		end
+	end
+	return desired
+end
+
+local function resolveKeys(commit)
+	local desired = layoutKeys(commit, true)
+	-- The player's bar wins: let go of the old key of a spell that was moved, and of the key it now uses.
+	local claims, sig = scanClaims(desired)
+	st.claimSig = sig
+	for _, ab in ipairs(ABILITIES) do ab.claimKey = nil; ab.displaced = nil end
+	local taken = {}
+	for ab, key in pairs(claims) do
+		if desired[key] ~= ab then
+			ab.claimKey = key
+			taken[key] = ab
+		end
+	end
+	for _, ab in ipairs(ABILITIES) do
+		local key = ab.key
+		if key and (ab.claimKey or taken[key]) then
+			if desired[key] == ab then
+				desired[key] = nil
+				if not ab.claimKey then ab.displaced = true end
+			end
+			ab.key = nil
+		end
+		if ab.claimKey then ab.shownKey = nil end
 	end
 	BY_KEY = {}
 	for _, ab in ipairs(ABILITIES) do
@@ -1060,9 +1973,10 @@ end
 local function macroFor(ab)
 	if ab.macro then return ab.macro end
 	if ab.autoRepeat then return "/cast !" .. ab.name end
-	if ab.melee then return "/startattack\n/cast " .. ab.name end
+	if ab.selfCast then return "/cast [target=player] " .. ab.name end
+	if ab.melee then return "/startattack\n/cast " .. apiName(ab.name) end
 	if ab.startAttackAfter then return "/cast " .. ab.name .. "\n/startattack" end
-	return "/cast " .. ab.name
+	return "/cast " .. apiName(ab.name)
 end
 
 local function updateKeyButtons()
@@ -1114,7 +2028,8 @@ local function applyKeys()
 			c.origSet = GetCurrentBindingSet()
 		end
 		local function save(k)
-			if c.savedBindings[k] == nil then c.savedBindings[k] = GetBindingAction(k) or "" end
+			-- a key we do not hold now: what it does today is what must come back later
+			if c.savedBindings[k] == nil or not isOurBinding(k) then c.savedBindings[k] = GetBindingAction(k) or "" end
 		end
 		if not compactLayoutActive() then
 			for _, k in ipairs(BIND_ALL) do save(k) end
@@ -1149,6 +2064,7 @@ local function applyKeys()
 		SaveBindings(CHARACTER_SET)
 		-- 5. place known abilities visually onto their matching bar slots
 		syncActionBars()
+		scanLive()
 		return
 	end
 
@@ -1164,6 +2080,7 @@ local function applyKeys()
 		c.origSet = nil
 	end
 	if kbd then kbd.bound = {} end
+	scanLive()
 end
 
 -- A key press is evidence only when the BINDING ran (secure button PreClick). Never inferred from spellcasts.
@@ -1278,7 +2195,7 @@ end
 
 local function updateKeyboard(entry)
 	if not kb.keys then return end
-	local lit = entry and (entry.shownKey or entry.key)
+	local lit = entry and displayKey(entry)
 	for letter, k in pairs(kb.keys) do
 		if letter == lit then
 			local col = entry.color
@@ -1363,15 +2280,15 @@ local function showBig(entry)
 		return
 	end
 	big.icon:SetVertexColor(1, 1, 1, 1)
-	big.icon:SetTexture(entry.icon or GetSpellTexture(entry.name) or TEX_WHITE)
-	local shown = entry.shownKey or entry.key
-	if shown == "TAB" then
+	big.icon:SetTexture(entry.icon or GetSpellTexture(apiName(entry.name)) or TEX_WHITE)
+	local shown = displayKey(entry)
+	if shown and #shown >= 2 then   -- TAB, or a live key such as S-1 or M4
 		big.letter:SetFont(FONT_PATH, 40, "OUTLINE")
 	else
 		big.letter:SetFont(FONT_PATH, 72, "OUTLINE")
 	end
 	big.letter:SetText(shown or "")
-	big.name:SetText(entry.name)
+	big.name:SetText(entry.label or entry.name)
 	setEdgeColor(big.edge, entry.color[1], entry.color[2], entry.color[3], 1)
 	updateKeyboard(entry)
 end
@@ -1425,11 +2342,19 @@ local function buildNewPanel()
 	f:Hide()
 end
 
+local function setNewPanelText()
+	local ab = newPanel and newPanel.ab
+	if not ab then return end
+	local key, name = displayKey(ab), ab.label or ab.name
+	newPanel.letter:SetText(key and ("Press " .. key .. " for " .. name) or ("Click " .. name))
+end
+
 local function showNewPanel(ab)
 	if not newPanel then return end
-	newPanel.icon:SetTexture(GetSpellTexture(ab.name) or TEX_WHITE)
+	newPanel.icon:SetTexture(GetSpellTexture(apiName(ab.name)) or TEX_WHITE)
 	setEdgeColor(newPanel.edge, ab.color[1], ab.color[2], ab.color[3], 1)
-	newPanel.letter:SetText(ab.key and ("Press " .. ab.key .. " for " .. ab.name) or ("Click " .. ab.name))
+	newPanel.ab = ab
+	setNewPanelText()
 	newPanel.letter:SetTextColor(ab.color[1], ab.color[2], ab.color[3], 1)
 	newPanel:Show()
 	st.newLeft = 8
@@ -1464,13 +2389,53 @@ local function refreshKnown(silent)
 		end
 		return
 	end
+	local announce = {}
 	for _, ab in ipairs(learned) do
 		if not c.seen[ab.name] then
 			c.seen[ab.name] = true
-			if coachOn() then showNewPanel(ab) end
+			if coachOn() and not superseded(ab) then announce[#announce + 1] = ab end
 		end
 	end
 	if #learned > 0 then applyKeys() end
+	for _, ab in ipairs(announce) do showNewPanel(ab) end   -- after applyKeys: the panel names the real key
+end
+
+-- ============ live hotkeys: one rescan per frame after any bar or binding event ============
+-- Events only set a flag. Our own SetBinding/PlaceAction calls fire the same events, so nothing here may loop:
+-- keys are re-applied only when the player's arrangement (claimSig) really changed.
+local function updateHotkeys()
+	if st.hotkeysDirty then
+		st.hotkeysDirty = false
+		if scanLive() then
+			if st.suggestion then showBig(st.suggestion) end
+			setNewPanelText()
+		end
+		st.rebindWanted = true
+	end
+	if not (st.rebindWanted or st.fillBars) then return end
+	local c = cfg()
+	if not (c and c.keys == true and coachOn()) then
+		st.rebindWanted, st.fillBars = false, false
+		return
+	end
+	if InCombatLockdown() then
+		st.pendingKeys = true                  -- PLAYER_REGEN_ENABLED applies it
+		st.rebindWanted = false
+		return
+	end
+	-- wait until a dragged spell is dropped and the Key Bindings window is closed
+	if GetCursorInfo and GetCursorInfo() then return end
+	if KeyBindingFrame and KeyBindingFrame:IsShown() then return end
+	local fill = st.fillBars and ACTIVE_PROFILE.fillFormBar
+	st.rebindWanted, st.fillBars = false, false
+	local _, sig = scanClaims(layoutKeys(false))
+	if sig ~= st.claimSig then
+		applyKeys()
+		if st.suggestion then showBig(st.suggestion) end
+		setNewPanelText()
+	elseif fill or st.pendingBars then
+		syncActionBars()
+	end
 end
 
 -- ============ PART 4a: target frame glow (taint-free) & optional scale ============
@@ -1665,7 +2630,7 @@ local function refreshSuggestion()
 			st.pending = { name = new.name, t0 = GetTime() }
 		end
 		local kc = cfg()
-		if KEYS and kc and kc.kbd then KEYS.recordShown(kc.kbd, new.shownKey or new.key) end
+		if KEYS and kc and kc.kbd then KEYS.recordShown(kc.kbd, displayKey(new)) end
 		local line = voiceFor(new)
 		say(line, false)
 	end
@@ -1695,6 +2660,7 @@ end
 
 local function onSpellSucceeded(unit, spellName)
 	if unit ~= "player" or not spellName then return end
+	st.lastCast[spellName] = GetTime()
 	if spellName == "Revive Pet" then st.petDied = false end
 	if not coachOn() then return end
 	creditSuggestion(spellName)
@@ -1743,10 +2709,10 @@ local function maybeIntroduceKey()
 	local c = cfg()
 	if not (KEYS and c and c.kbd and c.keys == true and coachOn()) then return end
 	if InCombatLockdown() or UnitAffectingCombat("player") then return end
-	local key = KEYS.nextIntroduction(c.kbd, PLAYER_CLASS, st.known)
+	local key = KEYS.nextIntroduction(c.kbd, PLAYER_CLASS, knownForKeys())
 	if not key then
 		-- Default (manual): a new key is only PROPOSED to the parent, once, in chat. Nothing is unlocked or rebound.
-		local prop = KEYS.proposal(c.kbd, PLAYER_CLASS, st.known)
+		local prop = KEYS.proposal(c.kbd, PLAYER_CLASS, knownForKeys())
 		if prop and st.proposedKey ~= prop then
 			st.proposedKey = prop
 			local ab0 = BY_NAME[KEYS.COMPACT[PLAYER_CLASS][prop]]
@@ -1938,9 +2904,16 @@ local EVENTS = {
 	"PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
 	"UNIT_SPELLCAST_SUCCEEDED", "CURRENT_SPELL_CAST_CHANGED", "START_AUTOREPEAT_SPELL",
 	"COMBAT_LOG_EVENT_UNFILTERED", "PET_ATTACK_START", "UNIT_PET",
+	"ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR", "UPDATE_BINDINGS",
+}
+local HOTKEY_EVENTS = {
+	ACTIONBAR_SLOT_CHANGED = true, ACTIONBAR_PAGE_CHANGED = true, UPDATE_BONUS_ACTIONBAR = true, UPDATE_BINDINGS = true,
+	SPELLS_CHANGED = true, PLAYER_ENTERING_WORLD = true,
 }
 
 ev:SetScript("OnEvent", function(self, event, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)
+	if HOTKEY_EVENTS[event] then st.hotkeysDirty = true end
+	if event == "UPDATE_BONUS_ACTIONBAR" then st.fillBars = true end
 	local ok, err = pcall(function()
 		if event == "ADDON_LOADED" then
 			if a1 ~= "LoganReads" then return end
@@ -2010,6 +2983,13 @@ for _, e in ipairs(EVENTS) do ev:RegisterEvent(e) end
 driver = CreateFrame("Frame", "LoganReadsCoachDriver", UIParent)
 driver:SetScript("OnUpdate", function(self, elapsed)
 	timers(elapsed)
+	if st.hotkeysDirty or st.rebindWanted or st.fillBars then
+		local okKeys, errKeys = pcall(updateHotkeys)
+		if not okKeys and not st.errShown then
+			st.errShown = true
+			DEFAULT_CHAT_FRAME:AddMessage("LR coach: ERROR: " .. tostring(errKeys))
+		end
+	end
 	st.tickT = st.tickT + elapsed
 	if st.tickT >= 0.2 then
 		st.tickT = 0
@@ -2056,7 +3036,7 @@ local function levelLine()
 		if st.known[ab.name] then
 			local L = cfg().levels[ab.name]
 			local presses = L and L.presses or 0
-			local kLabel = ab.key or "click"
+			local kLabel = displayKey(ab) or "click"
 			table.insert(parts, ab.name .. "(" .. kLabel .. ") L" .. effectiveLevel(ab.name) .. " " .. presses .. "/" .. LEVEL_UP_PRESSES)
 		end
 	end
