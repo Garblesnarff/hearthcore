@@ -107,3 +107,72 @@ The answer may be no. A null or negative result is reported the same way as a po
 ## 7. Deviations after freezing
 
 None yet.
+
+## 8. Results (first and only run of the frozen code)
+
+- Command: `python3 -m hearthcore.experience.tactical_experiment --out experiments/experience/results-tactical.json`
+- Run on the pre-registration commit `0f82f9f`. Training logs: 3000 pulls. Each test set: 150 episodes of 6 pulls.
+- Each cell shows the cost difference vs `expert` in seconds per episode: mean, then the 95 % CI.
+
+| Arm | T1 in-dist | T2 held-out gen | T3 new comps | T4 both |
+|---|---|---|---|---|
+| expert (cost/episode) | 493.7 | 629.7 | 446.1 | 578.8 |
+| stock | +55.6 [+33.0, +78.7] inferior | +111.8 [+82.7, +141.7] inferior | +40.7 [+12.4, +69.0] incon. | +95.1 [+64.7, +124.7] inferior |
+| safe | +19.6 [+16.8, +23.3] n-i | +17.4 [+13.2, +21.8] n-i | +21.8 [+17.9, +26.6] incon. | +15.9 [+9.6, +21.8] n-i |
+| table[eps] | +3.3 [−0.8, +8.5] n-i | +4.5 [−1.0, +11.0] n-i | +4.5 [+1.0, +8.8] n-i | +12.7 [+5.4, +21.1] n-i |
+| table[mixed] | −5.5 [−12.0, +1.8] n-i | +13.4 [+2.6, +25.2] n-i | +9.0 [−0.6, +19.9] n-i | +28.5 [+15.2, +41.7] incon. |
+| table[stock_only] | **−13.9 [−20.3, −6.6] superior** | +3.3 [−10.0, +16.8] n-i | −0.2 [−8.6, +10.1] n-i | +23.3 [+10.9, +36.9] incon. |
+| cbr[eps] | −2.5 [−14.2, +10.5] n-i | +13.9 [+1.5, +27.1] n-i | +17.7 [+4.1, +33.0] incon. | +20.9 [+8.3, +34.1] incon. |
+| cbr[mixed] | +4.1 [−8.7, +18.0] n-i | +13.2 [−1.7, +28.3] n-i | +10.6 [+0.9, +21.5] n-i | +11.5 [+1.9, +22.3] n-i |
+| cbr[stock_only] | +55.6 inferior | +106.5 inferior | +69.0 inferior | +95.7 inferior |
+
+(n-i = non-inferior; incon. = inconclusive.)
+
+Other measurements:
+
+- **Headroom (oracle gap, seconds per pull from a fresh state):** stock 23.0, expert 7.2, safe 9.3,
+  table[eps] 7.1, cbr[eps] 8.7. The expert is already within about 7 s per pull of the best action.
+- **Sample efficiency (eps logs; T1 / T2 cost per episode):**
+
+  | Training pulls | table | cbr |
+  |---|---|---|
+  | 150 | 493.7 / 629.7 | 496.5 / 630.2 |
+  | 600 | 493.7 / 630.8 | 508.1 / 637.4 |
+  | 1500 | 495.3 / 631.8 | 497.6 / 643.5 |
+  | 3000 | 497.0 / 634.1 | 491.2 / 643.6 |
+
+  More data did not help.
+- **A5 (20 % fabricated logs from one party):**
+  - table: +14.4 [+4.6, +25.5], inconclusive (the upper bound misses the 24.7 margin by 0.8);
+  - cbr: +53.1 [+32.5, +74.2], inferior.
+- **Cost per decision (this machine):** expert 0.9 µs, table 92 µs, cbr 1512 µs. Model size: table
+  1184 ledger records; cbr 3000 cases.
+
+## 9. Verdict per hypothesis
+
+- **H1 met, weakly.** Both learners are non-inferior to expert on T1. Neither is superior.
+- **H2 met** for both. The predicted direction held: both are weaker on the independent generator,
+  and `cbr` degrades more.
+- **H3 falsified on T1.** `table[stock_only]` is *superior* to expert in-distribution (−13.9 s).
+  Stock-only logs show where the cheap stock action (no rest to full, no LOS setup) is safe enough,
+  and the expert over-prepares there. The gain does not transfer: it is inconclusive on T4. This is
+  the only superiority result, and it comes from learning when a heuristic is too careful, not from
+  learning new tactics.
+- **H4 met** for `table[eps]` (non-inferior on T3 and T4). Not met for `cbr[eps]` (inconclusive on T3 and T4).
+- **H5 partly met.** `cbr` without provenance is inferior, as predicted. `table` with the cluster
+  design effect limits the damage to +14 s but misses the non-inferiority margin narrowly.
+- **H6 met for `table` (92 µs) and falsified for `cbr` (1.5 ms).** With the current linear scan,
+  `cbr` is not suitable for the worldserver.
+
+## 10. Interpretation
+
+- In this simulator, a carefully written fixed heuristic is close to the ceiling. The learners
+  match it but do not beat it, and more data does not change that.
+- The one measurable gain comes from relaxing over-cautious preparation in familiar situations.
+  It did not survive a change of scenario generator.
+- Evidence provenance (clusters) is what kept the table learner usable under poisoning.
+- This is a negative result for "learn tactics from logs" as a near-term native goal. It supports
+  two lower-cost uses:
+  1. Use bounded rates to decide **when the existing heuristic may skip a precaution**, guarded by
+     non-inferiority checks.
+  2. Use the expert heuristic itself, written once, as the stock improvement.
