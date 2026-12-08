@@ -71,6 +71,20 @@ Setup: install the branch's `addons/LoganReads` folder, `/reload`, then `/lr on`
 - [ ] R9 `/lr coach bars` while in Stealth leaves Bar 1 alone (stealth page); out of Stealth it fills 1-6.
 - [ ] R10 `layout compact`: 1-6 as legacy; `keys unlock R/F/Z/X/C` give Kick/Evasion/Gouge/Blade Flurry/Cheap Shot; `layout restore` and `keys off` return every binding.
 
+## L. Live action-bar hotkeys (MOCKED only until these pass)
+- [ ] L1 Warrior, `keys on`: drag Rend onto button 5. Big letter, small keyboard and voice change at once (voice says only "Rend!"); R does its old job again.
+- [ ] L2 Drag it back to the bottom-left bar: R again, "Press R! Rend!".
+- [ ] L3 Key Bindings window: bind a key to a bottom-left button that holds a coached spell. After closing the window that key is shown.
+- [ ] L4 Change stance with Rend on a different button of each stance bar (keys off): the letter follows. Also page 2 (confirm page 2 hides the stance bar).
+- [ ] L5 A macro with one `/cast` shows its key (`GetMacroSpell`). Pick up a spell and hold it: the coach does not drop it or refill the slot.
+- [ ] L6 Log in on each existing character once with `keys on` and look at every key: the bar now decides.
+
+## K. Seven new classes (MOCKED only until these pass)
+- [ ] K1 Each class at a low level: first prompts can be cast; self heals work with an enemy targeted.
+- [ ] K2 Druid: `Mangle (Cat)()`, `Swipe (Cat)()`, `Faerie Fire (Feral)()` work in macros, `IsUsableSpell`, `IsSpellInRange`. T in Cat Form shifts out and casts Rejuvenation. C in Cat Form does not shift out.
+- [ ] K3 Priest: does Shadowform page Bar 1? Either way the shown keys must work.
+- [ ] K4 Death Knight: prompts respect runes; Rune Strike only after a dodge or parry. Warlock: no Voidwalker or Felguard prompt without a shard.
+
 ## G. Gathering (design only, nothing to test yet)
 - [ ] G1 Confirm whether any client API can list nearby gatherable nodes (source inspection says no). Record the answer.
 
