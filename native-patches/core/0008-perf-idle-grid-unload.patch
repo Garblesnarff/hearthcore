@@ -1,0 +1,411 @@
+diff --git a/src/server/apps/worldserver/worldserver.conf.dist b/src/server/apps/worldserver/worldserver.conf.dist
+index a2a3cc4c2..9e9190d60 100644
+--- a/src/server/apps/worldserver/worldserver.conf.dist
++++ b/src/server/apps/worldserver/worldserver.conf.dist
+@@ -3374,6 +3374,27 @@ Rate.InstanceResetTime = 1
+ 
+ Instance.UnloadDelay = 1800000
+ 
++#
++#    GridUnload.IdleTimeout
++#        Description: Time (in milliseconds) a loaded map grid may stay without any player,
++#                     active object or transport in or next to it before the grid is unloaded.
++#                     Only non-instanced maps selected by GridUnload.MapMask are affected.
++#                     Checked every 30 seconds on the map's DelayedUpdate pass.
++#                     Any non-zero value below 30000 acts as 30 seconds.
++#        Default:     0       - (Disabled, grids stay loaded until shutdown as in upstream)
++#                     600000  - (Example: 10 minutes)
++
++GridUnload.IdleTimeout = 0
++
++#
++#    GridUnload.MapMask
++#        Description: Bitmask of non-instanced map ids that may unload idle grids.
++#                     Bit N enables map N, e.g. 1 = map 0 (Eastern Kingdoms), 2 = map 1 (Kalimdor),
++#                     3 = both. Has no effect while GridUnload.IdleTimeout is 0.
++#        Default:     0 - (No map enabled)
++
++GridUnload.MapMask = 0
++
+ #
+ #   AccountInstancesPerHour
+ #        Description: Controls the max amount of different instances player can enter within hour
+diff --git a/src/server/game/Grids/GridObjectLoader.cpp b/src/server/game/Grids/GridObjectLoader.cpp
+index bb479ecc0..0042be6dd 100644
+--- a/src/server/game/Grids/GridObjectLoader.cpp
++++ b/src/server/game/Grids/GridObjectLoader.cpp
+@@ -26,6 +26,7 @@
+ #include "PoolMgr.h"
+ #include "Transport.h"
+ #include "Vehicle.h"
++#include "World.h"
+ 
+ template <class T>
+ void GridObjectLoader::AddObjectHelper(Map* map, T* obj)
+@@ -50,6 +51,10 @@ void GridObjectLoader::LoadCreatures(CellGuidSet const& guid_set, Map* map)
+         if (cData && cData->poolId && !map->GetPoolData().IsSpawnedObject<Creature>(guid))
+             continue;
+ 
++        // After an idle grid unload a spawn may still be alive in another loaded grid (it wandered there)
++        if (sWorld->getIntConfig(CONFIG_GRID_UNLOAD_IDLE_TIMEOUT) && map->GetCreatureBySpawnIdStore().count(guid))
++            continue;
++
+         Creature* obj = new Creature();
+         if (!obj->LoadFromDB(guid, map))
+         {
+@@ -89,6 +94,10 @@ void GridObjectLoader::LoadGameObjects(CellGuidSet const& guid_set, Map* map)
+         if (data && data->poolId && !map->GetPoolData().IsSpawnedObject<GameObject>(guid))
+             continue;
+ 
++        // After an idle grid unload a spawn may still be alive in another loaded grid (it wandered there)
++        if (sWorld->getIntConfig(CONFIG_GRID_UNLOAD_IDLE_TIMEOUT) && map->GetGameObjectBySpawnIdStore().count(guid))
++            continue;
++
+         if (data && sObjectMgr->IsGameObjectStaticTransport(data->id))
+         {
+             StaticTransport* transport = new StaticTransport();
+diff --git a/src/server/game/Grids/MapGridManager.cpp b/src/server/game/Grids/MapGridManager.cpp
+index 7821bfe2d..4f627a6f9 100644
+--- a/src/server/game/Grids/MapGridManager.cpp
++++ b/src/server/game/Grids/MapGridManager.cpp
+@@ -1,6 +1,7 @@
+ #include "MapGridManager.h"
+ #include "GridObjectLoader.h"
+ #include "GridTerrainLoader.h"
++#include "World.h"
+ 
+ void MapGridManager::CreateGrid(uint16 const x, uint16 const y)
+ {
+@@ -66,7 +67,19 @@ void MapGridManager::UnloadGrid(uint16 const x, uint16 const y)
+         grid->VisitAllCells(visitor);
+     }
+ 
+-    _mapGrid[x][y] = nullptr;
++    if (sWorld->getIntConfig(CONFIG_GRID_UNLOAD_IDLE_TIMEOUT))
++    {
++        // Keep the counters in step with the grid array, they feed IsGridsFullyLoaded() and the MemCoverage log
++        std::lock_guard<std::mutex> guard(_gridLock);
++        if (grid->IsObjectDataLoaded())
++            --_loadedGridsCount;
++        --_createdGridsCount;
++        _mapGrid[x][y] = nullptr;
++    }
++    else
++    {
++        _mapGrid[x][y] = nullptr;
++    }
+ }
+ 
+ bool MapGridManager::IsGridCreated(uint16 const x, uint16 const y) const
+diff --git a/src/server/game/Maps/Map.cpp b/src/server/game/Maps/Map.cpp
+index 5018bc442..b67995d46 100644
+--- a/src/server/game/Maps/Map.cpp
++++ b/src/server/game/Maps/Map.cpp
+@@ -433,6 +433,250 @@ void Map::UpdatePlayerZoneStats(uint32 oldZone, uint32 newZone)
+         ++_zonePlayerCountMap[newZone];
+ }
+ 
++namespace
++{
++    // Interval between idle grid scans; idle time is accumulated in steps of this size
++    constexpr uint32 GRID_UNLOAD_SCAN_INTERVAL = 30000;
++
++    // Walks the objects of one loaded grid and records what has to keep that grid loaded.
++    // With saveRespawn set it instead stores respawn times of dead spawned creatures before the grid goes away.
++    struct GridUnloadScanner
++    {
++        GridUnloadScanner(uint32 gridId, bool saveRespawn) : _gridId(gridId), _saveRespawn(saveRespawn) { }
++
++        template<class T>
++        void Visit(GridRefMgr<T>& m)
++        {
++            for (auto itr = m.begin(); itr != m.end(); ++itr)
++                Inspect(itr->GetSource());
++        }
++
++        void Visit(PlayerMapType&) { }
++        void Visit(CorpseMapType&) { }    // corpses are tracked per grid by Map::_corpsesByGrid
++
++        void Inspect(Creature* creature)
++        {
++            if (creature->isActiveObject())
++                Active = true;
++
++            ObjectGuid::LowType const spawnId = creature->GetSpawnId();
++            if (!spawnId || creature->IsInCombat() || creature->GetTransport() != nullptr || creature->IsCharmed())
++            {
++                Block = true;   // not restorable from the DB, fighting, transport passenger, or charmed
++                return;
++            }
++
++            CreatureData const* data = sObjectMgr->GetCreatureData(spawnId);
++            if (!data || Acore::ComputeGridCoord(data->posX, data->posY).GetId() != _gridId)
++            {
++                Block = true;   // wandered out of its home grid: reloading home would duplicate it
++                return;
++            }
++
++            if (_saveRespawn && !creature->IsAlive())
++                creature->SaveRespawnTime();
++        }
++
++        void Inspect(GameObject* go)
++        {
++            if (go->isActiveObject())
++                Active = true;
++
++            ObjectGuid::LowType const spawnId = go->GetSpawnId();
++            if (!spawnId || go->GetTransport() != nullptr)
++            {
++                Block = true;
++                return;
++            }
++
++            GameObjectData const* data = sObjectMgr->GetGameObjectData(spawnId);
++            if (!data || Acore::ComputeGridCoord(data->posX, data->posY).GetId() != _gridId)
++                Block = true;
++        }
++
++        void Inspect(DynamicObject* dyn)
++        {
++            if (dyn->isActiveObject())
++                Active = true;
++            Block = true;       // short-lived spell objects, never worth cutting mid-life
++        }
++
++        bool Active = false;
++        bool Block = false;
++
++    private:
++        uint32 _gridId;
++        bool _saveRespawn;
++    };
++}
++
++void Map::UnloadIdleGrids(uint32 const diff)
++{
++    uint32 const timeout = sWorld->getIntConfig(CONFIG_GRID_UNLOAD_IDLE_TIMEOUT);
++    uint32 const mapMask = sWorld->getIntConfig(CONFIG_GRID_UNLOAD_MAP_MASK);
++    bool const enabled = timeout && !Instanceable() && GetId() < 32 && (mapMask & (1u << GetId()));
++    if (!enabled)
++    {
++        if (!_gridIdleMs.empty())
++            _gridIdleMs.clear();
++        return;
++    }
++
++    if (_gridUnloadScanTimer > diff)
++    {
++        _gridUnloadScanTimer -= diff;
++        return;
++    }
++    _gridUnloadScanTimer = GRID_UNLOAD_SCAN_INTERVAL;
++    auto const scanStart = std::chrono::steady_clock::now();
++    uint32 loadedCount = 0;
++
++    struct Flags
++    {
++        bool loaded = false;
++        bool active = false;   // an active non-player object or transport is inside
++        bool block = false;    // cannot be cut right now
++        bool keep = false;     // a player, active object or transport is in or next to it
++    };
++
++    constexpr int gridCount = MAX_NUMBER_OF_GRIDS;
++    std::vector<Flags> flags(gridCount * gridCount);
++    auto at = [&flags](int x, int y) -> Flags& { return flags[y * gridCount + x]; };
++
++    // Pass 1: what each loaded grid contains
++    for (int x = 0; x < gridCount; ++x)
++    {
++        for (int y = 0; y < gridCount; ++y)
++        {
++            MapGridType* grid = GetMapGrid(x, y);
++            if (!grid || !grid->IsObjectDataLoaded())
++                continue;
++
++            Flags& f = at(x, y);
++            f.loaded = true;
++            ++loadedCount;
++
++            if (auto const* corpses = GetCorpsesInGrid(grid->GetId()))
++                f.block = !corpses->empty();
++
++            GridUnloadScanner scanner(grid->GetId(), false);
++            TypeContainerVisitor<GridUnloadScanner, GridTypeMapContainer> visitor(scanner);
++            grid->VisitAllCells(visitor);
++            f.active = scanner.Active;
++            f.block = f.block || scanner.Block;
++        }
++    }
++
++    // Pass 2: anchors keep their own grid and every grid within visibility range of it (plus one margin grid)
++    float const range = std::max(GetVisibilityRange(), MAX_VISIBILITY_DISTANCE);
++    int const span = static_cast<int>(std::ceil(range / SIZE_OF_GRIDS)) + 1;
++    auto keepAround = [&](GridCoord const& center)
++    {
++        for (int dx = -span; dx <= span; ++dx)
++        {
++            for (int dy = -span; dy <= span; ++dy)
++            {
++                int const nx = static_cast<int>(center.x_coord) + dx;
++                int const ny = static_cast<int>(center.y_coord) + dy;
++                if (nx >= 0 && ny >= 0 && nx < gridCount && ny < gridCount)
++                    at(nx, ny).keep = true;
++            }
++        }
++    };
++
++    for (MapRefMgr::iterator itr = m_mapRefMgr.begin(); itr != m_mapRefMgr.end(); ++itr)
++    {
++        Player* player = itr->GetSource();
++        if (player && player->IsInWorld())
++            keepAround(Acore::ComputeGridCoord(player->GetPositionX(), player->GetPositionY()));
++    }
++
++    for (Transport* transport : _transports)
++    {
++        if (transport->IsInWorld())
++            keepAround(Acore::ComputeGridCoord(transport->GetPositionX(), transport->GetPositionY()));
++    }
++
++    for (int x = 0; x < gridCount; ++x)
++        for (int y = 0; y < gridCount; ++y)
++            if (at(x, y).active)
++                keepAround(GridCoord(x, y));
++
++    // Pass 3: candidates accumulate idle time, anything else resets
++    std::vector<std::pair<uint32, uint32>> toUnload;   // grid coordinates
++    for (int x = 0; x < gridCount; ++x)
++    {
++        for (int y = 0; y < gridCount; ++y)
++        {
++            Flags const& f = at(x, y);
++            if (!f.loaded)
++                continue;
++
++            uint32 const gridId = static_cast<uint32>(y * gridCount + x);
++            if (f.keep || f.block)
++            {
++                _gridIdleMs.erase(gridId);
++                continue;
++            }
++
++            // Static transports are created by the grid loader outside the grid, reloading would duplicate them
++            bool hasStaticTransport = false;
++            CellObjectGuids const& guids = sObjectMgr->GetGridObjectGuids(GetId(), GetSpawnMode(), gridId);
++            for (ObjectGuid::LowType guid : guids.gameobjects)
++            {
++                GameObjectData const* data = sObjectMgr->GetGameObjectData(guid);
++                if (data && sObjectMgr->IsGameObjectStaticTransport(data->id))
++                {
++                    hasStaticTransport = true;
++                    break;
++                }
++            }
++            if (hasStaticTransport)
++            {
++                _gridIdleMs.erase(gridId);
++                continue;
++            }
++
++            uint32& idle = _gridIdleMs[gridId];
++            idle += GRID_UNLOAD_SCAN_INTERVAL;
++            if (idle >= timeout)
++                toUnload.emplace_back(static_cast<uint32>(x), static_cast<uint32>(y));
++        }
++    }
++
++    // Pass 4: store respawn times of dead spawns before their objects are deleted
++    for (auto const& [x, y] : toUnload)
++    {
++        if (MapGridType* grid = GetMapGrid(x, y))
++        {
++            GridUnloadScanner scanner(grid->GetId(), true);
++            TypeContainerVisitor<GridUnloadScanner, GridTypeMapContainer> visitor(scanner);
++            grid->VisitAllCells(visitor);
++        }
++    }
++
++    // Pass 5: unload. Re-fetch by coordinates, deleting objects can summon into other grids.
++    // Flush i_objectsToRemove before each UnloadGrid so ASSERT(i_objectsToRemove.empty()) cannot fire.
++    uint32 unloadedCount = 0;
++    for (auto const& [x, y] : toUnload)
++    {
++        MapGridType* grid = GetMapGrid(x, y);
++        if (!grid || !grid->IsObjectDataLoaded())
++            continue;
++
++        LOG_DEBUG("maps", "Map {} unloading idle grid [{}, {}]", GetId(), x, y);
++        _gridIdleMs.erase(grid->GetId());
++        RemoveAllObjectsInRemoveList();
++        UnloadGrid(*grid);
++        ++unloadedCount;
++    }
++
++    auto const elapsedUs =
++        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - scanStart).count();
++    LOG_INFO("maps", "Map {} idle grid scan: loaded={} candidates={} unloaded={} elapsed_us={}",
++             GetId(), loadedCount, toUnload.size(), unloadedCount, elapsedUs);
++}
++
+ void Map::Update(const uint32 t_diff, const uint32 s_diff, bool  /*thread*/)
+ {
+     if (t_diff)
+@@ -1819,6 +2063,7 @@ void Map::DelayedUpdate(const uint32 t_diff)
+     }
+ 
+     RemoveAllObjectsInRemoveList();
++    UnloadIdleGrids(t_diff);
+ }
+ 
+ void Map::AddObjectToRemoveList(WorldObject* obj)
+diff --git a/src/server/game/Maps/Map.h b/src/server/game/Maps/Map.h
+index 6eb3d4de6..c00f1ec92 100644
+--- a/src/server/game/Maps/Map.h
++++ b/src/server/game/Maps/Map.h
+@@ -225,6 +225,7 @@ public:
+     void LoadAllGrids();
+     void LoadGridsInRange(Position const& center, float radius);
+     bool UnloadGrid(MapGridType& grid);
++    void UnloadIdleGrids(uint32 const diff);
+     virtual void UnloadAll();
+ 
+     std::shared_ptr<GridTerrainData> GetGridTerrainDataSharedPtr(GridCoord const& gridCoord);
+@@ -697,6 +698,10 @@ private:
+     CreatureBySpawnIdContainer _creatureBySpawnIdStore;
+     GameObjectBySpawnIdContainer _gameobjectBySpawnIdStore;
+     std::unordered_map<uint32/*gridId*/, std::unordered_set<Corpse*>> _corpsesByGrid;
++
++    // Idle grid unloading (GridUnload.IdleTimeout); only touched from this map's update thread
++    uint32 _gridUnloadScanTimer = 30000;
++    std::unordered_map<uint32/*gridId*/, uint32/*idle ms*/> _gridIdleMs;
+     std::unordered_map<ObjectGuid, Corpse*> _corpsesByPlayer;
+     std::unordered_set<Corpse*> _corpseBones;
+ 
+diff --git a/src/server/game/World/WorldConfig.cpp b/src/server/game/World/WorldConfig.cpp
+index 749b1e3a4..566739e9b 100644
+--- a/src/server/game/World/WorldConfig.cpp
++++ b/src/server/game/World/WorldConfig.cpp
+@@ -274,6 +274,8 @@ void WorldConfig::BuildConfigCache()
+     SetConfigValue<uint32>(CONFIG_INSTANCE_RESET_TIME_HOUR, "Instance.ResetTimeHour", 4);
+     SetConfigValue<uint32>(CONFIG_INSTANCE_RESET_TIME_RELATIVE_TIMESTAMP, "Instance.ResetTimeRelativeTimestamp", 1135814400);
+     SetConfigValue<uint32>(CONFIG_INSTANCE_UNLOAD_DELAY, "Instance.UnloadDelay", 1800000);
++    SetConfigValue<uint32>(CONFIG_GRID_UNLOAD_IDLE_TIMEOUT, "GridUnload.IdleTimeout", 0);
++    SetConfigValue<uint32>(CONFIG_GRID_UNLOAD_MAP_MASK, "GridUnload.MapMask", 0);
+ 
+     SetConfigValue<uint32>(CONFIG_MAX_PRIMARY_TRADE_SKILL, "MaxPrimaryTradeSkill", 2);
+     SetConfigValue<uint32>(CONFIG_MIN_PETITION_SIGNS, "MinPetitionSigns", 9, ConfigValueCache::Reloadable::Yes, [](uint32 const& value) { return value <= 9; }, "<= 9");
+diff --git a/src/server/game/World/WorldConfig.h b/src/server/game/World/WorldConfig.h
+index 4b6bf0075..d0d108c2d 100644
+--- a/src/server/game/World/WorldConfig.h
++++ b/src/server/game/World/WorldConfig.h
+@@ -207,6 +207,8 @@ enum ServerConfigs
+     CONFIG_INSTANCE_RESET_TIME_HOUR,
+     CONFIG_INSTANCE_RESET_TIME_RELATIVE_TIMESTAMP,
+     CONFIG_INSTANCE_UNLOAD_DELAY,
++    CONFIG_GRID_UNLOAD_IDLE_TIMEOUT,
++    CONFIG_GRID_UNLOAD_MAP_MASK,
+     CONFIG_MAX_PRIMARY_TRADE_SKILL,
+     CONFIG_MIN_PETITION_SIGNS,
+     CONFIG_GM_LOGIN_STATE,
