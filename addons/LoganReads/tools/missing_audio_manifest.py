@@ -33,20 +33,24 @@ def manifest_names() -> set[str]:
     return set(re.findall(r'\["([^"]+)"\]\s*=\s*true', text))
 
 
-def compact_hunter() -> dict[str, str]:
+def compact_layouts() -> dict[str, str]:
+    """ability -> compact key, for every class in K.COMPACT. Form suffixes are not spoken ("Mangle (Cat)" -> "Mangle").
+    Death Coil is in two classes (warlock, death knight) and must have the same key in both: they share one clip."""
     text = (ADDON / "LoganReads_Keys.lua").read_text(encoding="utf-8")
     block = text[text.index("K.COMPACT"):]
     block = block[: block.index("\n}\n")]
     out = {}
     for key, name in re.findall(r'\[?"?([A-Za-z0-9])"?\]?\s*=\s*"([^"]+)"', block):
-        out[name] = key
+        name = re.sub(r" \((Cat|Feral)\)$", "", name)
+        if out.setdefault(name, key) != key:
+            raise SystemExit(f"{name} has two compact keys but only one clip: {out[name]} and {key}")
     return out
 
 
 def build() -> dict:
     lines = generator_lines()
     manifest = manifest_names()
-    compact = compact_hunter()
+    compact = compact_layouts()
     spoken = {}  # ability -> (clip id, key spoken by the recorded level-1 clip)
     for clip, text in lines.items():
         m = re.match(r"^Press (\w)! (.+)!$", text)

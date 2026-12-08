@@ -50,7 +50,8 @@ Only recipes that can still raise skill are suggested. Skill-up messages are cou
 
 ## What your child will notice
 
-- A big key letter and ability name for the next good action. The letter is always correct, even when a recorded voice line
+- A big key letter and ability name for the next good action. Move a spell to another bar button, or give that button
+  another key, and the letter follows (details: [KEYBOARD_PROGRESSION.md](KEYBOARD_PROGRESSION.md)). The letter is correct, even when a recorded voice line
   would name a different key: the addon then plays the shorter name-only line instead.
 - Pet helpers for hunters (compact layout): call the pet, feed it when it is unhappy, send it at a safe enemy, call it back
   when it is hurt. These are on-screen only; no voice recordings exist for them yet.

@@ -14,7 +14,7 @@ The owner asked for compact, progressive keyboard learning. Nothing in the code 
 | Layout | Who | Notes |
 |---|---|---|
 | `legacy` | Everyone by default. Warrior always. | Exactly today's keys. Nothing changes until a parent migrates. |
-| `compact` | Hunter, by explicit parent command | Number row first, then single keys one at a time. |
+| `compact` | Every class except Warrior, by explicit parent command | Number row first, then single keys one at a time. |
 
 Compact hunter layout (`K.COMPACT.HUNTER`):
 
@@ -29,6 +29,53 @@ Compact hunter layout (`K.COMPACT.HUNTER`):
 Abilities are bound only after the character has learned them. Wing Clip is no longer on H.
 Aspects stay clicked (bar slots 69-72). Bars mirror keys: number key N is main bar button N; letters use
 bottom-left bar slots 61-67; Feed Pet sits on main bar button 12.
+
+Compact rogue layout (`K.COMPACT.ROGUE`). Keys 1-6, R and C match the legacy rogue keys, so their recorded
+"Press <key>!" clips stay true; Evasion (V to F) and Gouge (T to Z) play the name-only clip in compact:
+
+| Stage | Key | Ability | Introduced |
+|---|---|---|---|
+| 1 | 1 2 3 4 | Sinister Strike, Eviscerate, Slice and Dice, Rupture | At migration (once learned) |
+| 1 | 5 6 | Riposte, Adrenaline Rush | At migration (once learned: talents, Lv 20 / Lv 40) |
+| 2 | R F Z X C | Kick, Evasion, Gouge, Blade Flurry, Cheap Shot | One at a time (unlearned ones are skipped) |
+| 3 | V | Sprint | After three stage-2 keys |
+
+Legacy rogue layout: 1 Sinister Strike, 2 Eviscerate, 3 Slice and Dice, 4 Rupture, 5 Riposte, 6 Adrenaline Rush,
+C Cheap Shot (`/cast [nostealth] Stealth; Cheap Shot`: first press sneaks, second press opens), R Kick, T Gouge,
+V Evasion, H Sprint. Blade Flurry (slot 70) and Killing Spree (slot 71) are clicked. One ability per key: a shared
+key would cast whichever came last in the table, not what the coach shows. Rogue main-bar slots are only filled while
+unstealthed (Stealth pages Bar 1).
+
+### The other seven classes
+
+Legacy keys. `A > B` means B takes over the key once learned. In compact, 1-6, R and C stay; T V H become F Z X.
+
+| Class | 1 | 2 | 3 | 4 | 5 | 6 | C | R | T | V | H | Clicked |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Paladin (Ret) | Judgement of Light | Crusader Strike | Divine Storm | Hammer of Wrath | Consecration | Exorcism | Seal of Righteousness > Command | Hammer of Justice | Holy Light > Flash of Light | Lay on Hands | Judgement of Wisdom | Blessing of Might |
+| Druid (Cat) | Wrath > Claw > Mangle | Ferocious Bite | Moonfire > Rake | Rip | Savage Roar | Tiger's Fury | Cat Form | Faerie Fire | Rejuvenation | Barkskin | Swipe | Mark of the Wild |
+| Mage (Frost) | Fireball > Frostbolt | Fire Blast | Ice Lance | Cone of Cold | Frost Nova | Icy Veins | Water Elemental | Counterspell | Ice Barrier | Blink | Polymorph | Evocation, armor, Arcane Intellect |
+| Warlock (Demo) | Shadow Bolt | Corruption | Curse of Agony | Immolate | Drain Life | Death Coil | Soul Fire | Drain Soul | Fear | Life Tap | Incinerate | summons, armor |
+| Priest (Shadow) | Smite > Mind Flay | SW: Pain | Mind Blast | Vampiric Touch | Devouring Plague | SW: Death | PW: Shield | Psychic Scream | Lesser Heal > Flash Heal | Renew | - | Shadowform, Fortitude |
+| Shaman (Enh) | Lightning Bolt | Stormstrike | Lava Lash | Earth Shock | Flame Shock | Feral Spirit | Shamanistic Rage | Wind Shear | Healing Wave > Lesser Healing Wave | - | - | weapon magic, shields |
+| Death Knight (Blood) | Death Strike | Death Grip | Icy Touch | Plague Strike | Blood Strike > Heart Strike | Death Coil | Pestilence | Mind Freeze | Rune Strike | Icebound Fortitude | Vampiric Blood | Horn of Winter, Blood Presence |
+
+## Live action-bar hotkeys
+
+The action bar is the truth. If a coached ability sits on a bar slot that has a key, the big letter, the small keyboard
+and the hints show **that** key, and the coach gives its own old key back.
+
+- Scanned: the visible Bar 1 (page, stance, form or stealth bar) and the four extra bars; spells and macros.
+- A key the coach took from a bar button still counts as that button's key. Drop Rend on button 5 and the coach lets go
+  of both R and 5. (Icons that were already on such a key when this version was first loaded do not count until the
+  spell is moved, so an update does not move learned keys.) An ability that loses its key this way is put on the first **empty** main button with a plain key.
+- If the bar key equals the coach key, the coach keeps its binding (it also starts auto-attack and counts key practice).
+- Presses of a bar key the coach does not hold are not counted as key practice (rule 8).
+- In combat the screen shows what each key really does now; binding changes wait for the end of combat. They also wait
+  while a spell is being dragged or the Key Bindings window is open.
+- Keys follow one home bar (warrior: Battle Stance, druid cat spells: the cat bar), so they do not jump with every shift.
+  A druid with Cat Form: Rejuvenation, Cat Form and other any-form spells only follow the extra bars.
+- Voice: if the live key is not the key in the recording, the name-only clip plays.
 
 ## Rules the code enforces (each has a test)
 
