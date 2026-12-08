@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 _LOG_TS = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
-_BOUND = re.compile(r"Bound opportunity #(\d+) \(rev \d+\) to native LFG group (\d+)")
+_BOUND = re.compile(r"(?:Bound|Rebound) opportunity #(\d+) \(rev \d+\) to native (?:LFG )?group (\d+)")
+_FINALIZED = re.compile(r"Opportunity #(\d+) finalized as ")
+_EXITING = re.compile(r"exiting cooperative group \d+ \(opp #(\d+),")
 _CHAIN = re.compile(r"chain pull ")
 _WIPE = re.compile(r"wipe in instance ")
 _BOSS_FINAL = re.compile(r"defeated final boss")
@@ -18,27 +20,37 @@ _BOSS_FINAL = re.compile(r"defeated final boss")
 
 def _log_window(log_path: Path, opp_id: int) -> dict[str, Any]:
     bound_at = None
+    ended_at = None
     group = None
     chain = 0
     wipes = 0
     with log_path.open(errors="replace") as fh:
         lines = fh.readlines()
     for line in lines:
+        ts_m = _LOG_TS.match(line)
+        ts_val = ts_m.group(1) if ts_m else None
         m = _BOUND.search(line)
         if m and int(m.group(1)) == opp_id:
-            bound_at = _LOG_TS.match(line).group(1) if _LOG_TS.match(line) else None
+            bound_at = ts_val
             group = int(m.group(2))
+            continue
+        fm = _FINALIZED.search(line) or _EXITING.search(line)
+        if fm and int(fm.group(1)) == opp_id and ts_val is not None:
+            if ended_at is None or ts_val > ended_at:
+                ended_at = ts_val
     if bound_at is None:
-        return {"bound_at": None, "group": None, "chain_pulls": 0, "wipes": 0}
+        return {"bound_at": None, "ended_at": None, "group": None, "chain_pulls": 0, "wipes": 0}
     for line in lines:
         ts = _LOG_TS.match(line)
         if not ts or ts.group(1) < bound_at:
+            continue
+        if ended_at is not None and ts.group(1) > ended_at:
             continue
         if _CHAIN.search(line):
             chain += 1
         if _WIPE.search(line):
             wipes += 1
-    return {"bound_at": bound_at, "group": group, "chain_pulls": chain, "wipes": wipes}
+    return {"bound_at": bound_at, "ended_at": ended_at, "group": group, "chain_pulls": chain, "wipes": wipes}
 
 
 def coop_report(
