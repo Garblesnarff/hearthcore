@@ -41,7 +41,7 @@ class GapPolicy:
     refresh_window_s: float = REFRESH_WINDOW_S
 
 
-def map_gaps(ledger: Ledger, map_id: int, now: float) -> dict[str, Any]:
+def map_gaps(ledger: Ledger, map_id: int, now: float, refresh_window_s: float = REFRESH_WINDOW_S) -> dict[str, Any]:
     """Gap features for one map (all counts are cheap reads of the ledger)."""
     p = ledger.policy
     recs = [r for k, r in ledger.records.items() if k[0] in SITE_KINDS and k[1] == map_id]
@@ -52,7 +52,7 @@ def map_gaps(ledger: Ledger, map_id: int, now: float) -> dict[str, Any]:
     clusters = set()
     for r in landmarks:
         clusters |= {r.cluster_of(s) for s in r.support}
-    expiring = [r for r in usable_lm if r.last_seen + p.expire_after_s - now <= REFRESH_WINDOW_S]
+    expiring = [r for r in usable_lm if r.last_seen + p.expire_after_s - now <= refresh_window_s]
     return {
         "map": map_id,
         "never_seen": not landmarks,
@@ -70,7 +70,7 @@ def suggest(ledger: Ledger, eligible_maps: list[int], now: float, recent_parties
     """One suggestion per eligible map with a gap, most informative first. Deterministic."""
     out = []
     for m in sorted(set(eligible_maps)):
-        g = map_gaps(ledger, m, now)
+        g = map_gaps(ledger, m, now, policy.refresh_window_s)
         reasons = []
         score = 0.0
         if g["never_seen"]:

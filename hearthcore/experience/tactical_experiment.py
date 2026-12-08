@@ -64,9 +64,7 @@ def evaluate(arms: dict[str, T.Decide], eps: list[tuple[list[dict], str, int]]) 
         for pulls, comp, seed in eps:
             r = T.run_episode(pulls, comp, dec, seed)
             rows.append({"cost": sum(x["cost"] for x in r), "wipes": sum(x["wiped"] for x in r),
-                         "deaths": sum(x["deaths"] for x in r), "pulls": len(r),
-                         "left_fallback": sum(1 for x, p in zip(r, pulls)
-                                              if x["action"] != T.akey(T.expert(p, T.PartyState.fresh(comp))))})
+                         "deaths": sum(x["deaths"] for x in r), "pulls": len(r)})
         per[name] = rows
     out: dict[str, Any] = {"n_episodes": len(eps), "arms": {}}
     base = per.get("expert")

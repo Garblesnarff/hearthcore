@@ -529,7 +529,7 @@ def learn(ledger: Ledger, trace: dict[str, Any], ts: float, directed: bool = Tru
     for ev in trace["events"]:
         if ev["type"] == "pull":
             key = ("pull_careful_unsafe", ev["bucket"]) if ev["careful"] else ("pull_unsafe", ev["bucket"])
-            ledger.observe(key, supports=ev["wiped"], source=src, ts=ts, cluster=cl)
+            ledger.observe(key, supports=ev["wiped"], source=src, ts=ts, cluster=cl, statistic=True)
 
 
 def default_comps() -> dict[str, list[tuple[str, float]]]:

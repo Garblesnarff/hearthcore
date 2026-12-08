@@ -76,7 +76,8 @@ inline bool operator==(Cell const& a, Cell const& b)
     return a.cx == b.cx && a.cy == b.cy && a.cz == b.cz;
 }
 
-// A traversal between two cells that failed (unreachable) in enough independent attempts. Undirected.
+// A directed traversal (schema 2): moving from cell a to cell b failed (unreachable) in enough independent
+// attempts. The reverse move b -> a is not implied.
 struct BlockedEdge
 {
     Cell a;
@@ -494,18 +495,29 @@ public:
         return _current;  // may be null: no priors -> stock behaviour
     }
 
-    // Any thread; concurrent reloads are serialized by the lock only at publication. Parsing is outside the lock.
+    // Any thread. Parsing is outside the lock. Each call takes a ticket at entry; a parse publishes only if no
+    // later-started reload has already published, so the newest started reload wins even when two parses finish
+    // out of order (a slow old file can never overwrite a faster new one).
     ParseResult Reload(char const* text, std::size_t len)
     {
+        std::uint64_t ticket;
+        {
+            std::lock_guard<std::mutex> lock(_mutex);
+            ticket = ++_nextTicket;
+        }
         std::shared_ptr<PriorsTable> next = std::make_shared<PriorsTable>();
         ParseResult r = ParsePriors(text, len, *next);
         if (r.error == ParseError::None)
         {
             std::shared_ptr<PriorsTable const> frozen = std::move(next);
             std::lock_guard<std::mutex> lock(_mutex);
-            _current.swap(frozen);
-            ++_generation;
-        }  // `frozen` (the previous table) is released here, outside the lock
+            if (ticket > _publishedTicket)
+            {
+                _current.swap(frozen);
+                _publishedTicket = ticket;
+                ++_generation;
+            }
+        }  // `frozen` (the previous or the stale table) is released here, outside the lock
         return r;
     }
 
@@ -519,6 +531,8 @@ private:
     mutable std::mutex _mutex;
     std::shared_ptr<PriorsTable const> _current;
     std::uint64_t _generation = 0;
+    std::uint64_t _nextTicket = 0;       // guarded by _mutex
+    std::uint64_t _publishedTicket = 0;  // guarded by _mutex
 };
 
 // A route decision that owns the snapshot its pointer refers to. Use this rather than a bare RouteChoice when the

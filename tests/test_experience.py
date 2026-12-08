@@ -353,7 +353,7 @@ class EvidenceIndependenceTests(unittest.TestCase):
                 odd.observe(("r",), supports=(p == "D") or i % 5 == 0, source=f"{p}{i}", ts=0.0, cluster=p)
         _, _, icc_agree = agree.records[("r",)].rate_counts(0.0, agree.policy)
         _, _, icc_odd = odd.records[("r",)].rate_counts(0.0, odd.policy)
-        self.assertEqual(icc_agree, 0.0)
+        self.assertEqual(icc_agree, agree.policy.icc_floor)  # agreement does not prove independence
         self.assertGreater(icc_odd, 0.3)
         lo, hi, _ = odd.rate(("r",), 0.0)
         lo_blind, hi_blind, _ = Ledger.rate(_relabel(odd), ("r",), 0.0)
@@ -366,6 +366,31 @@ class EvidenceIndependenceTests(unittest.TestCase):
         s, a, icc = led.records[("r",)].rate_counts(0.0, led.policy)
         self.assertEqual(icc, 1.0)
         self.assertAlmostEqual(s + a, 1.0)
+
+    def test_one_extra_party_does_not_collapse_the_interval(self):
+        # Review cycle 2, P2-2: 40 clean runs by party A and one by party B gave an upper bound of 0.062.
+        led = Ledger()
+        for i in range(40):
+            led.observe(("r",), supports=False, source=f"a{i}", ts=0.0, cluster="A", statistic=True)
+        led.observe(("r",), supports=False, source="b0", ts=0.0, cluster="B", statistic=True)
+        self.assertGreater(led.rate(("r",), 0.0)[1], 0.3)
+
+    def test_effective_size_never_exceeds_raw_evidence(self):
+        led = Ledger()
+        led.observe(("r",), supports=True, source="a", ts=0.0, cluster="A", weight=0.5, statistic=True)
+        s, a, _ = led.records[("r",)].rate_counts(0.0, led.policy)
+        self.assertLessEqual(s + a, 0.5 + 1e-12)
+
+    def test_statistics_are_never_promoted_or_quarantined(self):
+        # Review cycle 2, P2-5: 8 wipes then 10 clean runs quarantined the rate and rate() forgot it.
+        led = Ledger()
+        for i in range(8):
+            led.observe(("w",), supports=True, source=f"a{i}", ts=0.0, statistic=True)
+        for i in range(10):
+            led.observe(("w",), supports=False, source=f"b{i}", ts=1.0, statistic=True)
+        self.assertEqual(led.records[("w",)].status, CANDIDATE)
+        self.assertIsNotNone(led.rate(("w",), 2.0))
+        self.assertTrue(Ledger.from_json(led.to_json()).records[("w",)].statistic)
 
     def test_clusters_survive_json(self):
         led = Ledger()
@@ -418,6 +443,19 @@ class DirectedEdgeTests(unittest.TestCase):
         self.assertIsNotNone(led.usable(("gated", 9, (0, 0, 0), (2, 0, 0), 77), 1.0))
         self.assertNotIn((0, 0, 0), topo.known_graph(led, 9, 1.0))
         self.assertIn((2, 0, 0), topo.known_graph(led, 9, 1.0, open_doors={77})[(0, 0, 0)])
+
+
+class GateContradictionTests(unittest.TestCase):
+    def test_crossing_without_the_door_refutes_the_gate(self):
+        led = Ledger()
+        door = [{"t": 0.0, "type": "door", "entry": 77, "x": 0.0, "y": 0.0, "z": 0.0}]
+        for i in range(6):
+            topo.observe_trace(led, _trace(f"a{i}", door, [[1, 0, 0, 0], [4, 16, 0, 0]]), ts=0.0)
+        self.assertIsNotNone(led.usable(("gated", 9, (0, 0, 0), (2, 0, 0), 77), 1.0))
+        for i in range(4):
+            topo.observe_trace(led, _trace(f"b{i}", [], [[1, 0, 0, 0], [4, 16, 0, 0]]), ts=3600.0)
+        self.assertIsNone(led.usable(("gated", 9, (0, 0, 0), (2, 0, 0), 77), 3601.0))
+        self.assertIn((2, 0, 0), topo.known_graph(led, 9, 3601.0)[(0, 0, 0)])
 
 
 class ProcedureEvidenceTests(unittest.TestCase):
@@ -504,6 +542,20 @@ class ExpiryTests(unittest.TestCase):
         self.assertIn("W 9 4 0", text)  # corridor waypoints exported (F5)
         self.assertEqual(self._expires(text), int(10 * 86400.0 + led.policy.expire_after_s))
 
+    def test_omitted_lever_refutation_bounds_the_file(self):
+        # A lever the route leaves out (its necessity was refuted) is an assertion too: the file must not
+        # outlive the refuting records (review P3).
+        led = self._ledger(blocked_ts=50 * 86400.0)
+        for i in range(8):
+            led.observe(("landmark", 9, "lever", 7, topo.cell(8.0, 0.0, 0.0)), supports=True, source=f"s{i}",
+                        ts=50 * 86400.0, payload={"x": 8.0, "y": 0.0, "z": 0.0, "rank": 1.5})
+            led.observe(("requires", 9, 3, 7), supports=False, source=f"s{i}", ts=5 * 86400.0)
+        now = 51 * 86400.0
+        self.assertEqual(topo.omission_keys(led, 9, now), [("requires", 9, 3, 7)])
+        text = export_priors(led, [9], now)
+        self.assertNotIn("W 9 2 7", text)  # the refuted lever is left out
+        self.assertEqual(self._expires(text), int(5 * 86400.0 + led.policy.expire_after_s))
+
     def test_lower_bound_is_constant_after_the_last_observation(self):
         led = Ledger()
         for i in range(9):
@@ -532,6 +584,72 @@ class RuntimeViewTests(unittest.TestCase):
                     "HCEXP 2\nM 9 5 1\nB 9 1 1 1 1 1 1\nEND\n", "HCEXP 2\nM 9 5 1\nW 9 5 1 0 0 0 0.9\nEND\n"):
             self.assertIsNone(runtime_view.parse(bad), bad)
 
+
+
+PARITY_HARNESS = r"""
+#include <cstdio>
+#include <string>
+#include <vector>
+#include "CompanionExperienceLogic.h"
+using namespace CompanionExperience;
+static PriorsTable gT;
+int main()
+{
+    std::size_t n = 0;
+    while (std::scanf("%zu", &n) == 1)
+    {
+        std::getchar();
+        std::vector<char> buf(n ? n : 1);
+        std::size_t got = n ? std::fread(buf.data(), 1, n, stdin) : 0;
+        if (got != n) return 2;
+        std::printf("%d\n", ParsePriors(buf.data(), n, gT).error == ParseError::None ? 1 : 0);
+    }
+    return 0;
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("g++"), "g++ not installed")
+class ParserParityTests(unittest.TestCase):
+    """Review cycle 2, P2-3: the Python runtime view must accept and reject exactly what the header does."""
+
+    def test_differential_fuzz(self):
+        led, _, now = experiment.train(experiment.TRAIN_MAPS[:2], attempts_per_map=8)
+        good = export_priors(led, experiment.TRAIN_MAPS[:2], now).encode()
+        rng = random.Random(20261208)
+        tokens = [b" ", b"  ", b"-", b"+", b".", b"e", b"0", b"9", b"\n", b"\r", b"\0", b"_", b"END\n",
+                  b"M 1 5 1\n", b"W 9 4 0 1.5 2 3 0.7\n", b"B 101 1 2 3 1 2 3\n", b"\xd9\xa1", b"2147483648",
+                  b"18446744073709551616", b"1.1234567", b"0.000"]
+        cases = [good, good.replace(b"HCEXP 2", b"HCEXP 02"), good + b"\n\n", good.rstrip(b"\n")]
+        for _ in range(1500):
+            b = bytearray(good)
+            for _ in range(rng.randint(1, 3)):
+                pos = rng.randrange(len(b))
+                op = rng.random()
+                if op < 0.4:
+                    b[pos:pos + 1] = rng.choice(tokens)
+                elif op < 0.7:
+                    b[pos:pos] = rng.choice(tokens)
+                else:
+                    del b[pos:pos + rng.randint(1, 4)]
+            cases.append(bytes(b))
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "p.cpp"
+            src.write_text(PARITY_HARNESS)
+            exe = Path(tmp) / "p"
+            b = subprocess.run(["g++", "-std=c++17", "-O1", "-Wall", "-Wextra", "-Werror", f"-I{BOT_DIR}", str(src),
+                                "-o", str(exe)], capture_output=True, text=True)
+            self.assertEqual(b.returncode, 0, b.stderr)
+            stdin = b"".join(str(len(c)).encode() + b"\n" + c for c in cases)
+            r = subprocess.run([str(exe)], input=stdin, capture_output=True, timeout=120)
+        cpp = r.stdout.decode().split()
+        self.assertEqual(len(cpp), len(cases))
+        accepted = 0
+        for c, verdict in zip(cases, cpp):
+            py = runtime_view.parse(c) is not None
+            accepted += py
+            self.assertEqual(py, verdict == "1", c[:200])
+        self.assertGreater(accepted, 20)  # the fuzz is not all-reject
 
 
 HARNESS = r"""
@@ -825,10 +943,6 @@ class NativeHeaderTests(unittest.TestCase):
             self.assertIn("ALL_EXPERIENCE_CPP_TESTS_PASSED", run.stdout)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class KnowledgeGapTests(unittest.TestCase):
     def test_suggestions_are_bounded_expiring_shadow_and_only_for_eligible_maps(self):
         from hearthcore.experience import gaps
@@ -852,3 +966,7 @@ class KnowledgeGapTests(unittest.TestCase):
         from hearthcore.experience import gaps
         led, _, now = experiment.train([101], attempts_per_map=8, parties=4)
         self.assertEqual([x for x in gaps.suggest(led, [101], now) if "no_knowledge" in x["reasons"]], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

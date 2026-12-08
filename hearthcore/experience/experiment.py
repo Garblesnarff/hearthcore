@@ -178,7 +178,7 @@ def shuffled_ledger(src: Ledger, seed: int = 7) -> Ledger:
                                    against=dict(r.against), first_seen=r.first_seen,
                                    last_seen=r.last_seen, status=r.status, rule_version=r.rule_version,
                                    ever_promoted=r.ever_promoted, source_payload=dict(r.source_payload),
-                                   source_cluster=dict(r.source_cluster))
+                                   source_cluster=dict(r.source_cluster), statistic=r.statistic)
     return led
 
 
@@ -249,10 +249,13 @@ def manifest() -> dict[str, Any]:
     try:
         rev = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True,
                              timeout=10).stdout.strip()
+        dirty = bool(subprocess.run(["git", "status", "--porcelain", "--", "."], cwd=root, capture_output=True,
+                                    text=True, timeout=10).stdout.strip())
     except (OSError, subprocess.SubprocessError):
-        rev = None
+        rev, dirty = None, None
+    # code_sha256 is authoritative; git_head may lag when the tree has uncommitted changes (tree_dirty).
     return {"label": "SYNTHETIC - not native gameplay evidence", "code_sha256": h.hexdigest(),
-            "git_head": rev, "python": sys.version.split()[0]}
+            "git_head": rev, "tree_dirty": dirty, "python": sys.version.split()[0]}
 
 
 def run_all(quick: bool = False) -> dict[str, Any]:
@@ -389,7 +392,11 @@ def gap_scheduling(budget: int = 48, reps: int = 10, n_parties: int = 8) -> dict
     """
     from . import gaps
     maps = TRAIN_MAPS + HELD_MAPS
-    out: dict[str, list[int]] = {"uniform": [], "bounded_gap": [], "greedy_gap": []}
+    # Factorial (review cycle 2, P2-1): map choice x party choice, so each factor is measured on its own.
+    arms = {"uniform": ("uniform", False), "uniform_fresh_party": ("uniform", True),
+            "bounded_gap_random_party": ("bounded", False), "bounded_gap": ("bounded", True),
+            "greedy_gap_random_party": ("greedy", False), "greedy_gap": ("greedy", True)}
+    out: dict[str, list[int]] = {a: [] for a in arms}
     for rep in range(reps):
         for arm in out:
             rng = random.Random(f"g1:{rep}")
@@ -398,16 +405,16 @@ def gap_scheduling(budget: int = 48, reps: int = 10, n_parties: int = 8) -> dict
             clock = 0.0
             for k in range(budget):
                 clock += HOUR
-                if arm == "uniform":
+                mode, fresh_party = arms[arm]
+                if mode == "uniform":
                     m = rng.choice(maps)
-                    party = f"p{rng.randrange(n_parties)}"
                 else:
                     sug = {x["map"]: x for x in gaps.suggest(led, maps, clock, seen)}
                     w = [sug[m]["multiplier"] if m in sug else 1.0 for m in maps]
-                    m = maps[max(range(len(maps)), key=lambda i: (w[i], -i))] if arm == "greedy_gap" \
+                    m = maps[max(range(len(maps)), key=lambda i: (w[i], -i))] if mode == "greedy" \
                         else rng.choices(maps, w)[0]
-                    fresh = [f"p{j}" for j in range(n_parties) if f"p{j}|r1" not in seen.get(m, set())]
-                    party = rng.choice(fresh) if fresh else f"p{rng.randrange(n_parties)}"
+                fresh = [f"p{j}" for j in range(n_parties) if f"p{j}|r1" not in seen.get(m, set())]
+                party = rng.choice(fresh) if fresh_party and fresh else f"p{rng.randrange(n_parties)}"
                 d = sim.generate(m, 1)
                 comp = TRAIN_COMPS[k % 2]
                 tr = run_case(d, comp, sim.Policy("experienced", ledger=led, now=clock), 77000 + rep * 997 + k,
@@ -420,8 +427,9 @@ def gap_scheduling(budget: int = 48, reps: int = 10, n_parties: int = 8) -> dict
     res: dict[str, Any] = {"budget_runs": budget, "maps": len(maps), "reps": reps}
     for arm, v in out.items():
         res[arm] = {"maps_with_route_mean": round(mean(v), 2), "per_rep": v}
-    res["bounded_minus_uniform"] = paired_ci([float(a - b) for a, b in zip(out["bounded_gap"], out["uniform"])])
-    res["greedy_minus_uniform"] = paired_ci([float(a - b) for a, b in zip(out["greedy_gap"], out["uniform"])])
+    for arm in arms:
+        if arm != "uniform":
+            res[f"{arm}_minus_uniform"] = paired_ci([float(a - b) for a, b in zip(out[arm], out["uniform"])])
     return res
 
 

@@ -123,6 +123,10 @@ def observe_trace(ledger: Ledger, trace: dict[str, Any], ts: float) -> None:
     directed = trace.get("directed", True)  # False only for the F3 ablation (first-draft behaviour)
     doors_passed = [e for e in trace["events"] if e["type"] == "door"]
     seen_edges = set()
+    gates: dict[tuple, set[int]] = {}
+    for k in ledger.records:
+        if k[0] == "gated" and k[1] == m:
+            gates.setdefault((k[2], k[3]), set()).add(k[4])
     for t, a0, b0, pos in _timed_edges(trace["samples"]):
         # The undirected ablation records both directions for every traversal (first-draft semantics).
         for a, b in ([(a0, b0)] if directed else [(a0, b0), (b0, a0)]):
@@ -131,9 +135,13 @@ def observe_trace(ledger: Ledger, trace: dict[str, Any], ts: float) -> None:
             seen_edges.add((a, b))
             ledger.observe(("edge", m, a, b), supports=True, source=src, ts=ts)
             ledger.observe(("blocked", m, a, b), supports=False, source=src, ts=ts)
-            for d in doors_passed:
-                if 0.0 <= t - d["t"] <= GATE_WINDOW_S and _dist(pos, (d["x"], d["y"], d["z"])) <= GATE_YD:
-                    ledger.observe(("gated", m, a, b, int(d["entry"])), supports=True, source=src, ts=ts)
+            near = {int(d["entry"]) for d in doors_passed
+                    if 0.0 <= t - d["t"] <= GATE_WINDOW_S and _dist(pos, (d["x"], d["y"], d["z"])) <= GATE_YD}
+            for door in sorted(near):
+                ledger.observe(("gated", m, a, b, door), supports=True, source=src, ts=ts)
+            # Crossing the edge with no such door event refutes "only after the door" (review cycle 2, P2-4).
+            for door in sorted(gates.get((a, b), set()) - near):
+                ledger.observe(("gated", m, a, b, door), supports=False, source=src, ts=ts)
     lms = [e for e in trace["events"] if e["type"] in LANDMARK_KINDS]
     first: list[dict[str, Any]] = []
     seen = set()
@@ -269,6 +277,13 @@ def optional_levers(ledger: Ledger, map_id: int, now: float, upper: float = 0.35
             rate = ledger.rate(k, now)
             per.setdefault(k[3], []).append(rate is not None and rate[1] < upper)
     return {lv for lv, refuted in per.items() if refuted and all(refuted)}
+
+
+def omission_keys(ledger: Ledger, map_id: int, now: float) -> list[tuple]:
+    """Ledger keys behind every lever that compile_route leaves out (finding F6): dropping a lever asserts
+    that it is not needed, so the exporter's expiry must cover the refuting records too."""
+    optional = optional_levers(ledger, map_id, now)
+    return [k for k in ledger.records if k[:2] == ("requires", map_id) and k[3] in optional]
 
 
 def compile_route(ledger: Ledger, map_id: int, now: float, corridor_gap: float = 30.0) -> list[dict[str, Any]]:

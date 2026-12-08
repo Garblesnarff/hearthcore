@@ -9,8 +9,10 @@ edge behind each corridor waypoint, and each blocked edge. The C++ side never
 trusts a line longer than the ledger would. (Recency weighting cannot make a
 record unusable earlier: after the last observation every weight decays by the
 same factor, so the proportion, and with it the lower bound, is constant until
-expiry. tests/test_experience.py checks this.) Records that only RESTRICT the
-route (gated edges, lever requirements) are not asserted by the file; if they
+expiry. tests/test_experience.py checks this.) A lever left out of the route
+asserts that it is not needed, so the records that refute its necessity count
+too. Records that only RESTRICT the route (gated edges, lever requirements)
+are not asserted by the file; if they
 expire, the written route is still conservative.
 
 Schema 2 (findings F3, F5): blocked edges are directed (a -> b), and corridor
@@ -61,7 +63,8 @@ def export_priors(ledger: Ledger, map_ids: list[int], now: float) -> str:
         blocked_recs = sorted((r for r in ledger.usable_prefix(("blocked", m), now)
                                if r.key[2] != r.key[3] and all(abs(v) < 2**31 for v in (*r.key[2], *r.key[3]))),
                               key=lambda r: (r.key[2], r.key[3]))[:MAX_BLOCKED]
-        asserted = [ledger.records[k] for w in route for k in w["keys"]] + blocked_recs
+        asserted = ([ledger.records[k] for w in route for k in w["keys"]] + blocked_recs
+                    + [ledger.records[k] for k in topo.omission_keys(ledger, m, now)])
         expires = max(1, int(min(r.last_seen for r in asserted) + ledger.policy.expire_after_s))
         sources = min(w["sources"] for w in route)
         lines.append(f"M {m} {int(expires)} {sources}")

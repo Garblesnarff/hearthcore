@@ -392,7 +392,7 @@ class TableLearner:
         ctx = context(s, st_before)
         self.n += 1
         self.led.observe(("tw", ctx, akey(action)), supports=out["wiped"], source=f"{s['id']}#{self.n}",
-                         ts=0.0, cluster=cluster)
+                         ts=0.0, cluster=cluster, statistic=True)
         self.time.setdefault((ctx, akey(action)), []).append(out["time_s"] - (WIPE_COST_S if out["wiped"] else 0))
 
     def decide(self, s, st) -> dict:

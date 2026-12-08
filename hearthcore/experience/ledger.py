@@ -59,6 +59,7 @@ class Policy:
     z: float = 1.645  # one-sided 95% Wilson bound
     per_cluster_cap: float = 2.0  # max evidence units one party+revision cluster adds per claim
     min_clusters: int = 3  # distinct clusters before a CLAIM is promoted (rates use a design effect instead)
+    icc_floor: float = 0.2  # rates: assumed minimum intra-cluster correlation (agreement does not prove independence)
 
 
 @dataclass
@@ -74,6 +75,7 @@ class Record:
     ever_promoted: bool = False
     source_payload: dict[str, dict] = field(default_factory=dict)  # latest payload per source
     source_cluster: dict[str, str] = field(default_factory=dict)  # source -> cluster (absent = own cluster)
+    statistic: bool = False  # a rate, read with Ledger.rate(): never promoted, never quarantined
 
     def cluster_of(self, source: str) -> str:
         return self.source_cluster.get(source, "src:" + source)
@@ -115,7 +117,12 @@ class Record:
         real information. Here the intra-cluster correlation is estimated (one-way ANOVA estimator on
         the per-cluster proportions, clamped to [0, 1]) and the sample size is divided by the Kish
         design effect 1 + (m - 1) * icc, m = mean cluster size. Agreement between clusters gives icc 0
-        (no shrinkage); one cluster that disagrees with the rest gives a large icc.
+        (no shrinkage beyond the floor); one cluster that disagrees with the rest gives a large icc.
+
+        Review cycle 2 (P2-2): (a) agreement between clusters does not prove independence, so the icc
+        never falls below `policy.icc_floor`; (b) cluster sizes are unequal in practice (one party may
+        run 40 times, another once), so the design effect uses the size-weighted mean cluster size
+        sum(m^2)/n, not n/k; (c) the effective size is never larger than the raw evidence.
         """
         per: dict[str, list[float]] = {}
         for side, i in ((self.support, 0), (self.against, 1)):
@@ -140,8 +147,10 @@ class Record:
             icc = min(1.0, max(0.0, (msb - msw) / denom)) if denom > 0 else 0.0
         elif k == 1:
             icc = 1.0  # one cluster: nothing shows its runs are independent
-        deff = 1.0 + (n / k - 1.0) * icc
-        n_eff = n / deff
+        icc = max(icc, policy.icc_floor)
+        m_tilde = sum(m * m for m in sizes) / n
+        deff = 1.0 + max(0.0, m_tilde - 1.0) * icc
+        n_eff = min(n, n / deff)
         scale = n_eff / (s_dec + a_dec)
         return s_dec * scale, a_dec * scale, icc
 
@@ -170,7 +179,7 @@ class Ledger:
     # --- writing -----------------------------------------------------------------
     def observe(self, key: tuple, *, supports: bool, source: str, ts: float,
                 payload: dict[str, Any] | None = None, weight: float = 1.0,
-                cluster: str | None = None) -> Record:
+                cluster: str | None = None, statistic: bool = False) -> Record:
         if not isinstance(key, tuple) or not key:
             raise ValueError("key must be a non-empty tuple")
         if not source:
@@ -179,7 +188,7 @@ class Ledger:
             raise ValueError("timestamp and weight must be finite, weight > 0")
         rec = self.records.get(key)
         if rec is None:
-            rec = Record(key=key, payload=dict(payload or {}), first_seen=ts, last_seen=ts)
+            rec = Record(key=key, payload=dict(payload or {}), first_seen=ts, last_seen=ts, statistic=statistic)
             self.records[key] = rec
         if payload and supports:
             # One source = one vote on the payload too: replaying or flooding cannot move it.
@@ -196,8 +205,8 @@ class Ledger:
 
     def _reclassify(self, rec: Record, now: float) -> None:
         p = self.policy
-        if rec.status == RETIRED:
-            return
+        if rec.status == RETIRED or rec.statistic:
+            return  # statistics are read through rate(); claim promotion and quarantine do not apply
         recent_against = sum(1 for _, ts in rec.against.values() if now - ts <= p.quarantine_window_s)
         recent_support = sum(1 for _, ts in rec.support.values() if now - ts <= p.quarantine_window_s)
         if rec.ever_promoted and rec.status in (PROMOTED, CANDIDATE) \
@@ -269,7 +278,7 @@ class Ledger:
                 "key": list(r.key), "payload": r.payload, "support": r.support, "against": r.against,
                 "first_seen": r.first_seen, "last_seen": r.last_seen, "status": r.status,
                 "rule_version": r.rule_version, "ever_promoted": r.ever_promoted,
-                "source_payload": r.source_payload, "source_cluster": r.source_cluster,
+                "source_payload": r.source_payload, "source_cluster": r.source_cluster, "statistic": r.statistic,
             })
         return json.dumps({"schema": LEDGER_SCHEMA, "records": rows}, sort_keys=True)
 
@@ -286,7 +295,8 @@ class Ledger:
                 key=key, payload=row["payload"], support=row["support"], against=row["against"],
                 first_seen=row["first_seen"], last_seen=row["last_seen"], status=row["status"],
                 rule_version=row.get("rule_version", 1), ever_promoted=row.get("ever_promoted", False),
-                source_payload=row.get("source_payload", {}), source_cluster=row.get("source_cluster", {}))
+                source_payload=row.get("source_payload", {}), source_cluster=row.get("source_cluster", {}),
+                statistic=row.get("statistic", False))
         return led
 
 
