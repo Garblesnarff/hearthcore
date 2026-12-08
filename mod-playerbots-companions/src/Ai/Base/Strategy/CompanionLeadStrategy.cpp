@@ -838,8 +838,8 @@ Unit* FindFarPull(PlayerbotAI* botAI)
             continue;
         ++reachableChecked;
         Unit* target = candidate;
-        if (Unit* pack = PackOnPath(bot, points, pullables, candidate))
-            target = pack;   // never walk through a pack: the nearer pack is pulled first
+        if (Unit* pack = PackOnPath(nullptr, points, pullables, candidate))
+            target = pack;   // never walk through a pack: the nearer pack is pulled first (Z-checked, no LOS so around-corner packs still substitute)
         if (SkipUnmarked(bot, target))
             continue;
         float candScore = CompanionPullReadinessLogic::FarPullSortScore(len, std::fabs(target->GetPositionZ() - botZ));
@@ -2597,6 +2597,13 @@ public:
             return ReachCombatTo(target, 18.0f);
         if (dist > 25.0f)
             return ReachCombatTo(target, 20.0f);
+        if (!enhanced)
+        {
+            if (dist >= 8.0f && bot->HasAura(71) && botAI->CanCastSpell("battle stance", bot))
+                return botAI->CastSpell("battle stance", bot);
+            if (dist >= 8.0f && botAI->CanCastSpell("charge", target))
+                return botAI->CastSpell("charge", target);
+        }
         return Attack(target);
     }
     bool isUseful() override

@@ -145,6 +145,14 @@ class TankPullLogicTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertIn("ALL TANK PULL LOGIC TESTS PASSED", run.stdout)
 
+    def test_warrior_default_keeps_charge_and_far_pull_skips_los(self) -> None:
+        lead = (ROOT / "mod-playerbots-companions" / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
+        self.assertIn('AiPlayerbot.Companion.TankPull.WarriorEnhanced", false, false', lead)
+        self.assertIn('if (!enhanced)', lead)
+        self.assertIn('botAI->CastSpell("battle stance", bot)', lead)
+        self.assertIn('botAI->CastSpell("charge", target)', lead)
+        self.assertIn("PackOnPath(nullptr, points, pullables, candidate)", lead)
+
 
 if __name__ == "__main__":
     unittest.main()
