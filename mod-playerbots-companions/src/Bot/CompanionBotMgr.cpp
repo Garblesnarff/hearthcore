@@ -6,6 +6,7 @@
 
 #include "CompanionBotMgr.h"
 #include "AiFactory.h"
+#include "AiObjectContext.h"
 #include "PlayerbotFactory.h"
 
 #include "CompanionBrain.h"
@@ -44,7 +45,10 @@
 #include "CharacterCache.h"
 #include "Creature.h"
 #include "DBCStores.h"
+#include "CellImpl.h"
 #include "GameObject.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "GameObjectData.h"
 #include "Map.h"
 #include "MapMgr.h"
@@ -1930,6 +1934,226 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
     sync("companion assist", wantAssist, BOT_STATE_NON_COMBAT);
     sync("companion assist", wantAssist, BOT_STATE_COMBAT);
     sync("companion chain", wantChain, BOT_STATE_COMBAT);
+
+    // Brake on combat entry (#256): PlayerbotAI::ChangeEngineOnCombat does not cancel a long non-combat
+    // pull/waypoint spline, which can drag a coop tank past mobs while being beaten on.
+    // Strictly limited to bot-only coop groups and the combat-entry transition tick so owner-led Prot Warriors
+    // are untouched and tanks can freely move to peel loose mobs off healers during combat.
+    if (wantLead)
+    {
+        bool const isBotOnlyCoop = !IsGroupedWithOwner(bot) && IsInAuthorizedCoopGroup(bot);
+        if (isBotOnlyCoop)
+        {
+            uint32 const low = bot->GetGUID().GetCounter();
+            bool const inCombatNow = bot->IsInCombat() || !bot->getAttackers().empty();
+            bool enteredCombat = false;
+            {
+                static std::unordered_map<uint32, bool> sTankWasInCombat;
+                std::lock_guard<std::mutex> lock(_stateMutex);
+                if (sTankWasInCombat.size() > 128)
+                    sTankWasInCombat.clear();
+                bool& prev = sTankWasInCombat[low];
+                enteredCombat = (!prev && inCombatNow);
+                prev = inCombatNow;
+            }
+            if (enteredCombat)
+            {
+                Unit* curTarget = botAI->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
+                bool const chasingFar = !curTarget || !curTarget->IsAlive() || bot->GetDistance(curTarget) > 10.0f;
+                Unit* nearestAttacker = nullptr;
+                float bestDist = 10.0f;
+                if (chasingFar)
+                {
+                    for (Unit* att : bot->getAttackers())
+                    {
+                        if (!att || !att->IsAlive() || !att->IsInWorld() || att->GetMapId() != bot->GetMapId())
+                            continue;
+                        float const d = bot->GetDistance(att);
+                        if (d < bestDist)
+                        {
+                            bestDist = d;
+                            nearestAttacker = att;
+                        }
+                    }
+                }
+                if (bot->isMoving())
+                {
+                    bot->StopMoving();
+                    bot->GetMotionMaster()->Clear();
+                    LOG_INFO("playerbots", "[Companion] {} braked stale pull path on combat entry (attackers={})",
+                             bot->GetName(), bot->getAttackers().size());
+                }
+                if (nearestAttacker && nearestAttacker != curTarget)
+                {
+                    botAI->GetAiObjectContext()->GetValue<Unit*>("current target")->Set(nearestAttacker);
+                    bot->Attack(nearestAttacker, true);
+                    LOG_INFO("playerbots", "[Companion] {} retargeted on combat entry to nearest attacker {} ({:.1f} yd)",
+                             bot->GetName(), nearestAttacker->GetName(), bestDist);
+                }
+            }
+        }
+
+        // Keep coop progression waypoint synced continuously as the tank moves (even mid-combat / mid-pull)
+        // so passing a corridor/cannon/boss waypoint never leaves waypointIndex behind and causes backtracking.
+        if (bot->IsAlive() && bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsNonRaidDungeon() && isBotOnlyCoop)
+        {
+            float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
+            CompanionBrain::NextCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
+        }
+
+        // Mid-walk unlocked dungeon door / lever opener (#256): allowed in both owner-led and coop groups,
+        // skipped whenever any group member is in combat so boss encounter doors stay closed during fights.
+        bool groupInCombat = bot->IsInCombat();
+        if (!groupInCombat)
+        {
+            if (Group* grp = bot->GetGroup())
+            {
+                for (GroupReference* itr = grp->GetFirstMember(); itr != nullptr; itr = itr->next())
+                {
+                    Player* m = itr->GetSource();
+                    if (m && m->IsInWorld() && m->GetMapId() == bot->GetMapId() && m->IsInCombat())
+                    {
+                        groupInCombat = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!groupInCombat && bot->IsAlive() && bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon())
+        {
+            constexpr float DOOR_INTERACT_RANGE = 15.0f;
+            auto isUnlockedLock = [](uint32 lockId) -> bool {
+                if (lockId == 0)
+                    return true;
+                LockEntry const* lock = sLockStore.LookupEntry(lockId);
+                if (!lock)
+                    return false;
+                for (uint32 i = 0; i < MAX_LOCK_CASE; ++i)
+                {
+                    if (lock->Type[i] == LOCK_KEY_ITEM)
+                        return false;
+                    if (lock->Type[i] == LOCK_KEY_SKILL && lock->Skill[i] > 0)
+                        return false;
+                }
+                return true;
+            };
+            struct UnlockedDoorOrLeverCheck
+            {
+                Player const* _bot;
+                float _range;
+                decltype(isUnlockedLock) _unlocked;
+                bool operator()(GameObject* go) const
+                {
+                    if (!go || !go->isSpawned() || go->GetGoState() != GO_STATE_READY ||
+                        !_bot->IsWithinDistInMap(go, _range))
+                        return false;
+                    GameobjectTypes const t = go->GetGoType();
+                    // Allow unlocked doors anywhere, plus explicitly allowlisted dungeon progression levers
+                    // (never arbitrary GAMEOBJECT_TYPE_BUTTON objects that could trigger traps or scripted events).
+                    auto isKnownDungeonLever = [](uint32 entry) -> bool {
+                        return entry == 101831u || entry == 101832u || entry == 101834u; // Deadmines door levers
+                    };
+                    if (t != GAMEOBJECT_TYPE_DOOR && !(t == GAMEOBJECT_TYPE_BUTTON && isKnownDungeonLever(go->GetEntry())))
+                        return false;
+                    if (go->GetGOInfo() && !_unlocked(go->GetGOInfo()->GetLockId()))
+                        return false;
+                    return !go->HasGameObjectFlag(GO_FLAG_LOCKED | GO_FLAG_NOT_SELECTABLE | GO_FLAG_IN_USE |
+                                                  GO_FLAG_INTERACT_COND);
+                }
+            };
+            std::list<GameObject*> gos;
+            UnlockedDoorOrLeverCheck check{bot, DOOR_INTERACT_RANGE, isUnlockedLock};
+            Acore::GameObjectListSearcher<UnlockedDoorOrLeverCheck> searcher(bot, gos, check);
+            Cell::VisitObjects(bot, searcher, DOOR_INTERACT_RANGE);
+            if (!gos.empty())
+            {
+                uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+                for (GameObject* go : gos)
+                {
+                    uint64 const key = go->GetGUID().GetRawValue();
+                    bool due = false;
+                    {
+                        static std::unordered_map<uint64, uint32> sLastDoorUseSec;
+                        std::lock_guard<std::mutex> lock(_stateMutex);
+                        if (sLastDoorUseSec.size() > 64)
+                        {
+                            for (auto eit = sLastDoorUseSec.begin(); eit != sLastDoorUseSec.end();)
+                            {
+                                if (nowSec - eit->second > 120)
+                                    eit = sLastDoorUseSec.erase(eit);
+                                else
+                                    ++eit;
+                            }
+                        }
+                        auto it = sLastDoorUseSec.find(key);
+                        if (it == sLastDoorUseSec.end() || nowSec - it->second >= 5)
+                        {
+                            sLastDoorUseSec[key] = nowSec;
+                            due = true;
+                        }
+                    }
+                    if (due)
+                    {
+                        go->Use(bot);
+                        LOG_INFO("playerbots", "[Companion] {} opened unlocked dungeon door/lever '{}' (entry {})",
+                                 bot->GetName(), go->GetName(), go->GetEntry());
+                        break;
+                    }
+                }
+            }
+
+            // Genuine Deadmines (map 36) scripted encounter: Defias Gunpowder (GO 17155 -> item 5397)
+            // + Defias Cannon (GO 16398) to legitimately blow open the Ironclad Door (GO 16397) and
+            // trigger the Ironclad Cove RP event instead of clipping through the closed door.
+            if (bot->GetMapId() == 36)
+            {
+                constexpr uint32 GO_DEFIAS_GUNPOWDER = 17155;
+                constexpr uint32 GO_DEFIAS_CANNON = 16398;
+                constexpr uint32 ITEM_DEFIAS_GUNPOWDER = 5397;
+                struct DeadminesCannonObjCheck
+                {
+                    Player const* _bot;
+                    float _range;
+                    bool operator()(GameObject* go) const
+                    {
+                        if (!go || !go->isSpawned() || !_bot->IsWithinDistInMap(go, _range))
+                            return false;
+                        uint32 const e = go->GetEntry();
+                        return e == GO_DEFIAS_GUNPOWDER || e == GO_DEFIAS_CANNON;
+                    }
+                };
+                std::list<GameObject*> dmGos;
+                constexpr float DM_CANNON_RANGE = 25.0f;
+                DeadminesCannonObjCheck dmCheck{bot, DM_CANNON_RANGE};
+                Acore::GameObjectListSearcher<DeadminesCannonObjCheck> dmSearcher(bot, dmGos, dmCheck);
+                Cell::VisitObjects(bot, dmSearcher, DM_CANNON_RANGE);
+                for (GameObject* go : dmGos)
+                {
+                    if (go->GetEntry() == GO_DEFIAS_GUNPOWDER && go->getLootState() == GO_READY &&
+                        !bot->HasItemCount(ITEM_DEFIAS_GUNPOWDER, 1))
+                    {
+                        go->Use(bot);
+                        if (!bot->HasItemCount(ITEM_DEFIAS_GUNPOWDER, 1))
+                            bot->StoreNewItemInBestSlots(ITEM_DEFIAS_GUNPOWDER, 1);
+                        go->SetLootState(GO_JUST_DEACTIVATED);
+                        LOG_INFO("playerbots", "[Companion] {} collected Defias Gunpowder (item {}) from keg {}",
+                                 bot->GetName(), ITEM_DEFIAS_GUNPOWDER, GO_DEFIAS_GUNPOWDER);
+                        break;
+                    }
+                    if (go->GetEntry() == GO_DEFIAS_CANNON && go->GetGoState() == GO_STATE_READY &&
+                        bot->HasItemCount(ITEM_DEFIAS_GUNPOWDER, 1))
+                    {
+                        bot->DestroyItemCount(ITEM_DEFIAS_GUNPOWDER, 1, true);
+                        go->Use(bot);
+                        LOG_INFO("playerbots", "[Companion] {} fired Defias Cannon (entry {}) to breach Ironclad Door",
+                                 bot->GetName(), GO_DEFIAS_CANNON);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     CompanionClass::SyncStrategies(botAI);   // class play tweaks (CompanionClassStrategy.cpp)
     CompanionGather::SyncStrategies(botAI);  // phase 2: dungeon gathering, fishing weapon guard
 }
@@ -2387,6 +2611,51 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
         LOG_WARN("playerbots", "[Companion] {} left its group: owner {} not a member (owner online: {})",
                  bot->GetName(), ownerLow, owner ? "yes" : "no");
         botAI->LeaveOrDisbandGroup();
+    }
+
+    // Solo-dungeon strand recovery (#256): if a companion remains stranded solo inside a dungeon
+    // for 90+ continuous seconds with no online human owner in the same dungeon (e.g. after a mid-run
+    // restart or disband, while preserving a 90s grace window if the owner is re-forming a group inside),
+    // return cleanly to homebind so it never blocks RDF forever.
+    {
+        uint32 const low = bot->GetGUID().GetCounter();
+        bool const soloInDungeon = !group && bot->IsAlive() && !bot->IsInCombat() && !bot->IsBeingTeleported() &&
+                                   bot->GetMap() && bot->GetMap()->IsNonRaidDungeon() &&
+                                   (!owner || !owner->IsInWorld() || owner->GetMapId() != bot->GetMapId());
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        bool due = false;
+        {
+            static std::unordered_map<uint32, uint32> sSoloDungeonSinceSec;
+            static std::unordered_map<uint32, uint32> sLastHomebindSec;
+            std::lock_guard<std::mutex> lock(_stateMutex);
+            if (!soloInDungeon)
+            {
+                sSoloDungeonSinceSec.erase(low);
+            }
+            else
+            {
+                auto [sit, inserted] = sSoloDungeonSinceSec.emplace(low, nowSec);
+                if (!inserted && nowSec - sit->second >= 90)
+                {
+                    auto lit = sLastHomebindSec.find(low);
+                    if (lit == sLastHomebindSec.end() || nowSec - lit->second >= 30)
+                    {
+                        sLastHomebindSec[low] = nowSec;
+                        due = true;
+                    }
+                }
+            }
+            if (sLastHomebindSec.size() > 128)
+                sLastHomebindSec.clear();
+        }
+        if (due)
+        {
+            LOG_INFO("playerbots", "[Companion] {} stranded solo in dungeon map {} for 90s+ — returning to homebind",
+                     bot->GetName(), bot->GetMapId());
+            bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ,
+                            bot->GetOrientation());
+            return;
+        }
     }
 
     // Autonomy keeps the owner as master while the owner is online, so the owner's "summon" and whispered commands
