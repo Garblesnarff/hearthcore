@@ -106,7 +106,16 @@ The answer may be no. A null or negative result is reported the same way as a po
 
 ## 7. Deviations after freezing
 
-None yet.
+1. **Ledger rate fix (review cycle 2, after the first run).** An independent review found that the ledger's
+   design effect used ICC 0 when between-cluster variance was zero, and that rate records could be
+   quarantined. Both are ledger bugs, not tactical tuning. The fix (ICC floor 0.2, size-weighted cluster
+   size, `statistic=True` for `table` wipe records) changes `table[*]`. The frozen first run is kept
+   unchanged in `results-tactical.json` (§8). The rerun on commit `9f545ec` is in
+   `results-tactical-rerun.json` (§8b). No arm, metric, threshold, seed or test set changed.
+2. **Removed metric.** `left_fallback` (a diagnostic, not pre-registered) compared against the expert's
+   action on a fresh state, which is wrong after the first pull. It was removed; no verdict used it.
+3. **Known gap, not changed.** `cbr` has no guard for actions it has never seen tried. This was the
+   pre-registered design, so it stays; it may explain part of `cbr`'s T3/T4 result.
 
 ## 8. Results (first and only run of the frozen code)
 
@@ -147,6 +156,21 @@ Other measurements:
   - cbr: +53.1 [+32.5, +74.2], inferior.
 - **Cost per decision (this machine):** expert 0.9 µs, table 92 µs, cbr 1512 µs. Model size: table
   1184 ledger records; cbr 3000 cases.
+
+## 8b. Rerun after deviation 1 (commit `9f545ec`)
+
+- Command: `python3 -m hearthcore.experience.tactical_experiment --out experiments/experience/results-tactical-rerun.json`
+- Only `table[*]` can change. **No verdict changed.** Changed cells (seconds per episode vs expert):
+
+| Arm | T1 | T2 | T3 | T4 |
+|---|---|---|---|---|
+| table[eps] | +3.6 [−0.6, +8.8] n-i | +4.1 [−1.3, +10.5] n-i | +4.4 [+1.0, +8.7] n-i | +12.4 [+5.2, +20.9] n-i |
+| table[mixed] | −4.9 [−11.3, +2.4] n-i | +12.1 [+1.6, +23.3] n-i | +10.6 [+1.0, +21.3] n-i | +26.3 [+14.0, +39.0] incon. |
+| table[stock_only] | **−14.8 [−18.4, −10.3] superior** | +4.0 [−8.5, +16.5] n-i | +0.8 [−7.0, +10.8] n-i | +21.5 [+8.9, +35.0] incon. |
+
+- A5 table: +13.8 [+3.7, +25.2], inconclusive (misses the 24.7 margin by 0.5).
+- Oracle gap table[eps]: 7.2 s per pull (was 7.1). Cost per decision: expert 1.2 µs, table 104 µs,
+  cbr 1554 µs (timing noise vs §8).
 
 ## 9. Verdict per hypothesis
 

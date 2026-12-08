@@ -95,22 +95,22 @@
      "wipes": 2.5667
     },
     "poisoned3": {
-     "completion": 0.9,
+     "completion": 0.8667,
      "n": 120,
      "prior_failures": 0,
-     "time_s_all": 775.5,
+     "time_s_all": 771.6,
      "unreachable": 0.0167,
      "vs_naive": {
       "completion": {
-       "hi95": 0.3917,
-       "lo95": 0.225,
-       "mean": 0.3083,
+       "hi95": 0.3583,
+       "lo95": 0.1917,
+       "mean": 0.275,
        "n": 120
       },
       "time_s": {
-       "hi95": -107.6708,
-       "lo95": -197.8108,
-       "mean": -152.5625,
+       "hi95": -111.9492,
+       "lo95": -201.9917,
+       "mean": -156.3758,
        "n": 120
       },
       "unreachable": {
@@ -120,13 +120,13 @@
        "n": 120
       },
       "wipes": {
-       "hi95": -0.8083,
-       "lo95": -1.3,
-       "mean": -1.0583,
+       "hi95": -0.7083,
+       "lo95": -1.2,
+       "mean": -0.9583,
        "n": 120
       }
      },
-     "wipes": 1.5083
+     "wipes": 1.6083
     }
    }
   }
@@ -609,38 +609,38 @@
      "wipes": 0.8083
     },
     "cluster_counting": {
-     "completion": 0.975,
+     "completion": 0.95,
      "n": 120,
      "prior_failures": 0,
-     "time_s_all": 734.8,
-     "unreachable": 0.0083,
+     "time_s_all": 752.3,
+     "unreachable": 0.0167,
      "vs_naive": {
       "completion": {
-       "hi95": 0.475,
-       "lo95": 0.2917,
-       "mean": 0.3833,
+       "hi95": 0.4417,
+       "lo95": 0.275,
+       "mean": 0.3583,
        "n": 120
       },
       "time_s": {
-       "hi95": -151.2775,
-       "lo95": -234.725,
-       "mean": -193.1825,
+       "hi95": -133.715,
+       "lo95": -218.9367,
+       "mean": -175.6883,
        "n": 120
       },
       "unreachable": {
-       "hi95": -0.1833,
-       "lo95": -0.4417,
-       "mean": -0.3083,
+       "hi95": -0.1667,
+       "lo95": -0.4333,
+       "mean": -0.3,
        "n": 120
       },
       "wipes": {
-       "hi95": -1.5333,
-       "lo95": -1.9917,
-       "mean": -1.7583,
+       "hi95": -1.175,
+       "lo95": -1.675,
+       "mean": -1.425,
        "n": 120
       }
      },
-     "wipes": 0.8083
+     "wipes": 1.1417
     },
     "naive": {
      "completion": 0.5917,
@@ -1097,10 +1097,31 @@
     4
    ]
   },
-  "bounded_minus_uniform": {
+  "bounded_gap_minus_uniform": {
    "hi95": 1.5,
    "lo95": -0.2,
    "mean": 0.6,
+   "n": 10
+  },
+  "bounded_gap_random_party": {
+   "maps_with_route_mean": 1.9,
+   "per_rep": [
+    2,
+    3,
+    1,
+    2,
+    2,
+    3,
+    2,
+    0,
+    2,
+    2
+   ]
+  },
+  "bounded_gap_random_party_minus_uniform": {
+   "hi95": 0.9,
+   "lo95": -1.5,
+   "mean": -0.2,
    "n": 10
   },
   "budget_runs": 48,
@@ -1119,10 +1140,31 @@
     7
    ]
   },
-  "greedy_minus_uniform": {
+  "greedy_gap_minus_uniform": {
    "hi95": 5.5,
    "lo95": 4.1,
    "mean": 4.8,
+   "n": 10
+  },
+  "greedy_gap_random_party": {
+   "maps_with_route_mean": 6.3,
+   "per_rep": [
+    6,
+    7,
+    6,
+    6,
+    7,
+    7,
+    6,
+    6,
+    5,
+    7
+   ]
+  },
+  "greedy_gap_random_party_minus_uniform": {
+   "hi95": 5.0,
+   "lo95": 3.4,
+   "mean": 4.2,
    "n": 10
   },
   "maps": 12,
@@ -1141,6 +1183,27 @@
     1,
     3
    ]
+  },
+  "uniform_fresh_party": {
+   "maps_with_route_mean": 2.8,
+   "per_rep": [
+    2,
+    2,
+    3,
+    2,
+    3,
+    3,
+    3,
+    3,
+    4,
+    3
+   ]
+  },
+  "uniform_fresh_party_minus_uniform": {
+   "hi95": 1.5,
+   "lo95": -0.1,
+   "mean": 0.7,
+   "n": 10
   }
  },
  "N1_shuffled_evidence": {
@@ -1372,9 +1435,10 @@
   "promoted": 361
  },
  "manifest": {
-  "code_sha256": "96f40a2f75f56917699d31f5be3712c14602fd4f3a2772de7130c0212177b026",
-  "git_head": "19e93966148df2c700b25b71364aeb8c74c316d9",
+  "code_sha256": "b27fe688e4f9c6fa7826833a95a14cefb4c6eecb13c0c944ba6c116cb56caf89",
+  "git_head": "9f545ecb43b64f94cc3d982a4fa531509e88b627",
   "label": "SYNTHETIC - not native gameplay evidence",
-  "python": "3.13.18"
+  "python": "3.13.18",
+  "tree_dirty": false
  }
 }

@@ -1,0 +1,767 @@
+{
+ "A5_poisoned_logs": {
+  "arms": {
+   "cbr": {
+    "cost_per_episode": 546.8,
+    "deaths_per_pull": 0.14,
+    "verdict_vs_expert": "inferior",
+    "vs_expert": {
+     "hi95": 74.2,
+     "lo95": 32.5,
+     "mean": 53.1,
+     "n": 150
+    },
+    "wipe_rate": 0.1178
+   },
+   "expert": {
+    "cost_per_episode": 493.7,
+    "deaths_per_pull": 0.0422,
+    "wipe_rate": 0.04
+   },
+   "table": {
+    "cost_per_episode": 507.5,
+    "deaths_per_pull": 0.0633,
+    "verdict_vs_expert": "inconclusive",
+    "vs_expert": {
+     "hi95": 25.2,
+     "lo95": 3.7,
+     "mean": 13.8,
+     "n": 150
+    },
+    "wipe_rate": 0.0611
+   }
+  },
+  "n_episodes": 150
+ },
+ "T1_in_distribution": {
+  "arms": {
+   "cbr[eps]": {
+    "cost_per_episode": 491.2,
+    "deaths_per_pull": 0.0667,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 10.5,
+     "lo95": -14.2,
+     "mean": -2.5,
+     "n": 150
+    },
+    "wipe_rate": 0.0633
+   },
+   "cbr[mixed]": {
+    "cost_per_episode": 497.7,
+    "deaths_per_pull": 0.06,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 18.0,
+     "lo95": -8.7,
+     "mean": 4.1,
+     "n": 150
+    },
+    "wipe_rate": 0.0567
+   },
+   "cbr[stock_only]": {
+    "cost_per_episode": 549.2,
+    "deaths_per_pull": 0.1422,
+    "verdict_vs_expert": "inferior",
+    "vs_expert": {
+     "hi95": 78.7,
+     "lo95": 33.0,
+     "mean": 55.6,
+     "n": 150
+    },
+    "wipe_rate": 0.12
+   },
+   "expert": {
+    "cost_per_episode": 493.7,
+    "deaths_per_pull": 0.0422,
+    "wipe_rate": 0.04
+   },
+   "safe": {
+    "cost_per_episode": 513.3,
+    "deaths_per_pull": 0.0433,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 23.3,
+     "lo95": 16.8,
+     "mean": 19.6,
+     "n": 150
+    },
+    "wipe_rate": 0.0411
+   },
+   "stock": {
+    "cost_per_episode": 549.2,
+    "deaths_per_pull": 0.1422,
+    "verdict_vs_expert": "inferior",
+    "vs_expert": {
+     "hi95": 78.7,
+     "lo95": 33.0,
+     "mean": 55.6,
+     "n": 150
+    },
+    "wipe_rate": 0.12
+   },
+   "table[eps]": {
+    "cost_per_episode": 497.2,
+    "deaths_per_pull": 0.0456,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 8.8,
+     "lo95": -0.6,
+     "mean": 3.6,
+     "n": 150
+    },
+    "wipe_rate": 0.0433
+   },
+   "table[mixed]": {
+    "cost_per_episode": 488.8,
+    "deaths_per_pull": 0.0511,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 2.4,
+     "lo95": -11.3,
+     "mean": -4.9,
+     "n": 150
+    },
+    "wipe_rate": 0.0467
+   },
+   "table[stock_only]": {
+    "cost_per_episode": 478.9,
+    "deaths_per_pull": 0.0444,
+    "verdict_vs_expert": "superior",
+    "vs_expert": {
+     "hi95": -10.3,
+     "lo95": -18.4,
+     "mean": -14.8,
+     "n": 150
+    },
+    "wipe_rate": 0.0411
+   }
+  },
+  "n_episodes": 150
+ },
+ "T2_heldout_generator": {
+  "arms": {
+   "cbr[eps]": {
+    "cost_per_episode": 643.6,
+    "deaths_per_pull": 0.1833,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 27.1,
+     "lo95": 1.5,
+     "mean": 13.9,
+     "n": 150
+    },
+    "wipe_rate": 0.1711
+   },
+   "cbr[mixed]": {
+    "cost_per_episode": 642.9,
+    "deaths_per_pull": 0.1844,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 28.3,
+     "lo95": -1.7,
+     "mean": 13.2,
+     "n": 150
+    },
+    "wipe_rate": 0.1644
+   },
+   "cbr[stock_only]": {
+    "cost_per_episode": 736.2,
+    "deaths_per_pull": 0.3056,
+    "verdict_vs_expert": "inferior",
+    "vs_expert": {
+     "hi95": 135.0,
+     "lo95": 77.5,
+     "mean": 106.5,
+     "n": 150
+    },
+    "wipe_rate": 0.2656
+   },
+   "expert": {
+    "cost_per_episode": 629.7,
+    "deaths_per_pull": 0.1522,
+    "wipe_rate": 0.1411
+   },
+   "safe": {
+    "cost_per_episode": 647.1,
+    "deaths_per_pull": 0.1544,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 21.8,
+     "lo95": 13.2,
+     "mean": 17.4,
+     "n": 150
+    },
+    "wipe_rate": 0.1411
+   },
+   "stock": {
+    "cost_per_episode": 741.5,
+    "deaths_per_pull": 0.3244,
+    "verdict_vs_expert": "inferior",
+    "vs_expert": {
+     "hi95": 141.7,
+     "lo95": 82.7,
+     "mean": 111.8,
+     "n": 150
+    },
+    "wipe_rate": 0.2744
+   },
+   "table[eps]": {
+    "cost_per_episode": 633.8,
+    "deaths_per_pull": 0.1589,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 10.5,
+     "lo95": -1.3,
+     "mean": 4.1,
+     "n": 150
+    },
+    "wipe_rate": 0.1478
+   },
+   "table[mixed]": {
+    "cost_per_episode": 641.8,
+    "deaths_per_pull": 0.1756,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 23.3,
+     "lo95": 1.6,
+     "mean": 12.1,
+     "n": 150
+    },
+    "wipe_rate": 0.16
+   },
+   "table[stock_only]": {
+    "cost_per_episode": 633.7,
+    "deaths_per_pull": 0.1767,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 16.5,
+     "lo95": -8.5,
+     "mean": 4.0,
+     "n": 150
+    },
+    "wipe_rate": 0.1578
+   }
+  },
+  "n_episodes": 150
+ },
+ "T3_transfer_comps": {
+  "arms": {
+   "cbr[eps]": {
+    "cost_per_episode": 463.9,
+    "deaths_per_pull": 0.0844,
+    "verdict_vs_expert": "inconclusive",
+    "vs_expert": {
+     "hi95": 33.0,
+     "lo95": 4.1,
+     "mean": 17.7,
+     "n": 150
+    },
+    "wipe_rate": 0.0811
+   },
+   "cbr[mixed]": {
+    "cost_per_episode": 456.8,
+    "deaths_per_pull": 0.0711,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 21.5,
+     "lo95": 0.9,
+     "mean": 10.6,
+     "n": 150
+    },
+    "wipe_rate": 0.07
+   },
+   "cbr[stock_only]": {
+    "cost_per_episode": 515.2,
+    "deaths_per_pull": 0.1411,
+    "verdict_vs_expert": "inferior",
+    "vs_expert": {
+     "hi95": 92.5,
+     "lo95": 46.3,
+     "mean": 69.0,
+     "n": 150
+    },
+    "wipe_rate": 0.1311
+   },
+   "expert": {
+    "cost_per_episode": 446.1,
+    "deaths_per_pull": 0.0589,
+    "wipe_rate": 0.0556
+   },
+   "safe": {
+    "cost_per_episode": 468.0,
+    "deaths_per_pull": 0.0622,
+    "verdict_vs_expert": "inconclusive",
+    "vs_expert": {
+     "hi95": 26.6,
+     "lo95": 17.9,
+     "mean": 21.8,
+     "n": 150
+    },
+    "wipe_rate": 0.0589
+   },
+   "stock": {
+    "cost_per_episode": 486.8,
+    "deaths_per_pull": 0.1344,
+    "verdict_vs_expert": "inconclusive",
+    "vs_expert": {
+     "hi95": 69.0,
+     "lo95": 12.4,
+     "mean": 40.7,
+     "n": 150
+    },
+    "wipe_rate": 0.1222
+   },
+   "table[eps]": {
+    "cost_per_episode": 450.5,
+    "deaths_per_pull": 0.0611,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 8.7,
+     "lo95": 1.0,
+     "mean": 4.4,
+     "n": 150
+    },
+    "wipe_rate": 0.0578
+   },
+   "table[mixed]": {
+    "cost_per_episode": 456.8,
+    "deaths_per_pull": 0.0778,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 21.3,
+     "lo95": 1.0,
+     "mean": 10.6,
+     "n": 150
+    },
+    "wipe_rate": 0.0711
+   },
+   "table[stock_only]": {
+    "cost_per_episode": 447.0,
+    "deaths_per_pull": 0.0678,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 10.8,
+     "lo95": -7.0,
+     "mean": 0.8,
+     "n": 150
+    },
+    "wipe_rate": 0.0644
+   }
+  },
+  "n_episodes": 150
+ },
+ "T4_heldout_and_transfer": {
+  "arms": {
+   "cbr[eps]": {
+    "cost_per_episode": 599.7,
+    "deaths_per_pull": 0.1967,
+    "verdict_vs_expert": "inconclusive",
+    "vs_expert": {
+     "hi95": 34.1,
+     "lo95": 8.3,
+     "mean": 20.9,
+     "n": 150
+    },
+    "wipe_rate": 0.1756
+   },
+   "cbr[mixed]": {
+    "cost_per_episode": 590.3,
+    "deaths_per_pull": 0.1844,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 22.3,
+     "lo95": 1.9,
+     "mean": 11.5,
+     "n": 150
+    },
+    "wipe_rate": 0.1644
+   },
+   "cbr[stock_only]": {
+    "cost_per_episode": 674.5,
+    "deaths_per_pull": 0.2944,
+    "verdict_vs_expert": "inferior",
+    "vs_expert": {
+     "hi95": 120.6,
+     "lo95": 72.2,
+     "mean": 95.7,
+     "n": 150
+    },
+    "wipe_rate": 0.25
+   },
+   "expert": {
+    "cost_per_episode": 578.8,
+    "deaths_per_pull": 0.1711,
+    "wipe_rate": 0.1522
+   },
+   "safe": {
+    "cost_per_episode": 594.7,
+    "deaths_per_pull": 0.1644,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 21.8,
+     "lo95": 9.6,
+     "mean": 15.9,
+     "n": 150
+    },
+    "wipe_rate": 0.1478
+   },
+   "stock": {
+    "cost_per_episode": 673.9,
+    "deaths_per_pull": 0.3233,
+    "verdict_vs_expert": "inferior",
+    "vs_expert": {
+     "hi95": 124.7,
+     "lo95": 64.7,
+     "mean": 95.1,
+     "n": 150
+    },
+    "wipe_rate": 0.27
+   },
+   "table[eps]": {
+    "cost_per_episode": 591.2,
+    "deaths_per_pull": 0.1811,
+    "verdict_vs_expert": "non_inferior",
+    "vs_expert": {
+     "hi95": 20.9,
+     "lo95": 5.2,
+     "mean": 12.4,
+     "n": 150
+    },
+    "wipe_rate": 0.1622
+   },
+   "table[mixed]": {
+    "cost_per_episode": 605.1,
+    "deaths_per_pull": 0.2067,
+    "verdict_vs_expert": "inconclusive",
+    "vs_expert": {
+     "hi95": 39.0,
+     "lo95": 14.0,
+     "mean": 26.3,
+     "n": 150
+    },
+    "wipe_rate": 0.1778
+   },
+   "table[stock_only]": {
+    "cost_per_episode": 600.3,
+    "deaths_per_pull": 0.1978,
+    "verdict_vs_expert": "inconclusive",
+    "vs_expert": {
+     "hi95": 35.0,
+     "lo95": 8.9,
+     "mean": 21.5,
+     "n": 150
+    },
+    "wipe_rate": 0.1744
+   }
+  },
+  "n_episodes": 150
+ },
+ "cost_us_per_decision": {
+  "cbr[eps]": 1554.1,
+  "expert": 1.2,
+  "table[eps]": 104.0
+ },
+ "manifest": {
+  "code_sha256": "b27fe688e4f9c6fa7826833a95a14cefb4c6eecb13c0c944ba6c116cb56caf89",
+  "git_head": "9f545ecb43b64f94cc3d982a4fa531509e88b627",
+  "label": "SYNTHETIC - not native gameplay evidence",
+  "python": "3.13.18",
+  "tree_dirty": false
+ },
+ "model_size": {
+  "cbr[eps]_cases": 3000,
+  "table[eps]_records": 1184
+ },
+ "n_train_pulls": 3000,
+ "oracle_gap_per_pull": {
+  "cbr[eps]": 8.7,
+  "expert": 7.2,
+  "safe": 9.3,
+  "stock": 23.0,
+  "table[eps]": 7.2
+ },
+ "prereg": "docs/experience/TACTICAL_PREREG.md",
+ "sample_efficiency": {
+  "150": {
+   "T1_in_distribution": {
+    "arms": {
+     "cbr": {
+      "cost_per_episode": 496.5,
+      "deaths_per_pull": 0.0422,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 7.0,
+       "lo95": 0.5,
+       "mean": 2.8,
+       "n": 150
+      },
+      "wipe_rate": 0.0411
+     },
+     "expert": {
+      "cost_per_episode": 493.7,
+      "deaths_per_pull": 0.0422,
+      "wipe_rate": 0.04
+     },
+     "table": {
+      "cost_per_episode": 493.7,
+      "deaths_per_pull": 0.0422,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 0.0,
+       "lo95": 0.0,
+       "mean": 0.0,
+       "n": 150
+      },
+      "wipe_rate": 0.04
+     }
+    },
+    "n_episodes": 150
+   },
+   "T2_heldout_generator": {
+    "arms": {
+     "cbr": {
+      "cost_per_episode": 630.2,
+      "deaths_per_pull": 0.1522,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 1.1,
+       "lo95": 0.1,
+       "mean": 0.5,
+       "n": 150
+      },
+      "wipe_rate": 0.1411
+     },
+     "expert": {
+      "cost_per_episode": 629.7,
+      "deaths_per_pull": 0.1522,
+      "wipe_rate": 0.1411
+     },
+     "table": {
+      "cost_per_episode": 629.7,
+      "deaths_per_pull": 0.1522,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 0.0,
+       "lo95": 0.0,
+       "mean": 0.0,
+       "n": 150
+      },
+      "wipe_rate": 0.1411
+     }
+    },
+    "n_episodes": 150
+   }
+  },
+  "1500": {
+   "T1_in_distribution": {
+    "arms": {
+     "cbr": {
+      "cost_per_episode": 497.6,
+      "deaths_per_pull": 0.0622,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 16.1,
+       "lo95": -7.4,
+       "mean": 3.9,
+       "n": 150
+      },
+      "wipe_rate": 0.0578
+     },
+     "expert": {
+      "cost_per_episode": 493.7,
+      "deaths_per_pull": 0.0422,
+      "wipe_rate": 0.04
+     },
+     "table": {
+      "cost_per_episode": 494.6,
+      "deaths_per_pull": 0.0444,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 4.5,
+       "lo95": -2.1,
+       "mean": 0.9,
+       "n": 150
+      },
+      "wipe_rate": 0.0422
+     }
+    },
+    "n_episodes": 150
+   },
+   "T2_heldout_generator": {
+    "arms": {
+     "cbr": {
+      "cost_per_episode": 643.5,
+      "deaths_per_pull": 0.1733,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 25.0,
+       "lo95": 3.2,
+       "mean": 13.8,
+       "n": 150
+      },
+      "wipe_rate": 0.1611
+     },
+     "expert": {
+      "cost_per_episode": 629.7,
+      "deaths_per_pull": 0.1522,
+      "wipe_rate": 0.1411
+     },
+     "table": {
+      "cost_per_episode": 631.3,
+      "deaths_per_pull": 0.1567,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 7.0,
+       "lo95": -2.9,
+       "mean": 1.6,
+       "n": 150
+      },
+      "wipe_rate": 0.1456
+     }
+    },
+    "n_episodes": 150
+   }
+  },
+  "3000": {
+   "T1_in_distribution": {
+    "arms": {
+     "cbr": {
+      "cost_per_episode": 491.2,
+      "deaths_per_pull": 0.0667,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 10.5,
+       "lo95": -14.2,
+       "mean": -2.5,
+       "n": 150
+      },
+      "wipe_rate": 0.0633
+     },
+     "expert": {
+      "cost_per_episode": 493.7,
+      "deaths_per_pull": 0.0422,
+      "wipe_rate": 0.04
+     },
+     "table": {
+      "cost_per_episode": 497.2,
+      "deaths_per_pull": 0.0456,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 8.8,
+       "lo95": -0.6,
+       "mean": 3.6,
+       "n": 150
+      },
+      "wipe_rate": 0.0433
+     }
+    },
+    "n_episodes": 150
+   },
+   "T2_heldout_generator": {
+    "arms": {
+     "cbr": {
+      "cost_per_episode": 643.6,
+      "deaths_per_pull": 0.1833,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 27.1,
+       "lo95": 1.5,
+       "mean": 13.9,
+       "n": 150
+      },
+      "wipe_rate": 0.1711
+     },
+     "expert": {
+      "cost_per_episode": 629.7,
+      "deaths_per_pull": 0.1522,
+      "wipe_rate": 0.1411
+     },
+     "table": {
+      "cost_per_episode": 633.8,
+      "deaths_per_pull": 0.1589,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 10.5,
+       "lo95": -1.3,
+       "mean": 4.1,
+       "n": 150
+      },
+      "wipe_rate": 0.1478
+     }
+    },
+    "n_episodes": 150
+   }
+  },
+  "600": {
+   "T1_in_distribution": {
+    "arms": {
+     "cbr": {
+      "cost_per_episode": 508.1,
+      "deaths_per_pull": 0.0489,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 21.7,
+       "lo95": 8.4,
+       "mean": 14.5,
+       "n": 150
+      },
+      "wipe_rate": 0.0456
+     },
+     "expert": {
+      "cost_per_episode": 493.7,
+      "deaths_per_pull": 0.0422,
+      "wipe_rate": 0.04
+     },
+     "table": {
+      "cost_per_episode": 493.7,
+      "deaths_per_pull": 0.0422,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 0.3,
+       "lo95": -0.2,
+       "mean": 0.0,
+       "n": 150
+      },
+      "wipe_rate": 0.04
+     }
+    },
+    "n_episodes": 150
+   },
+   "T2_heldout_generator": {
+    "arms": {
+     "cbr": {
+      "cost_per_episode": 637.4,
+      "deaths_per_pull": 0.1567,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 15.6,
+       "lo95": 1.5,
+       "mean": 7.7,
+       "n": 150
+      },
+      "wipe_rate": 0.1444
+     },
+     "expert": {
+      "cost_per_episode": 629.7,
+      "deaths_per_pull": 0.1522,
+      "wipe_rate": 0.1411
+     },
+     "table": {
+      "cost_per_episode": 630.8,
+      "deaths_per_pull": 0.1533,
+      "verdict_vs_expert": "non_inferior",
+      "vs_expert": {
+       "hi95": 3.6,
+       "lo95": -0.3,
+       "mean": 1.1,
+       "n": 150
+      },
+      "wipe_rate": 0.1422
+     }
+    },
+    "n_episodes": 150
+   }
+  }
+ }
+}
