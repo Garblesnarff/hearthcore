@@ -10,9 +10,9 @@
 //
 // The original rule is CompanionCraft::IsKnownReagent(bot, entry)
 // (mod-playerbots-companions/src/Bot/CompanionCraft.cpp:2887-2910 on master d0b3d4b):
-//   entry is a reagent (Reagent[i] > 0 and == entry, i < MAX_SPELL_REAGENTS = 8) of a spell in the bot's spell map that
+//   entry is a reagent (Reagent[i] > 0 and == entry, i < kReagentSlots = 8) of a spell in the bot's spell map that
 //   is not PLAYERSPELL_REMOVED and is Active and has a SpellInfo, AND one of that spell's SkillLineAbility rows has
-//   a craft skill line (IsCraftSkill) that the bot has (HasSkill) and has not capped
+//   a craft skill line (IsCraftSkillId) that the bot has (HasSkill) and has not capped
 //   (GetPureSkillValue < GetPureMaxSkillValue).  A null bot, entry 0 or Craft area disabled give false.
 // That rule is run once per bag item (CompanionBrain::ClassifyItem), so one bag scan costs items x spells.
 //
@@ -21,36 +21,36 @@
 // builds at the start of a bag scan and drops at the end, so it cannot be stale relative to that scan.
 namespace CompanionReagentIndexLogic
 {
-inline constexpr std::size_t MAX_SPELL_REAGENTS = 8;  // AzerothCore SpellInfo.h MAX_SPELL_REAGENTS
+inline constexpr std::size_t kReagentSlots = 8;  // equals the core macro MAX_SPELL_REAGENTS (SpellInfo.h); renamed to avoid a clash
 
 // Skill line ids as in WotLK 3.3.5 SharedDefines.h (also used in hearthcore/guides.py skill names).
-inline constexpr std::uint32_t SKILL_BLACKSMITHING = 164;
-inline constexpr std::uint32_t SKILL_LEATHERWORKING = 165;
-inline constexpr std::uint32_t SKILL_ALCHEMY = 171;
-inline constexpr std::uint32_t SKILL_COOKING = 185;
-inline constexpr std::uint32_t SKILL_MINING = 186;
-inline constexpr std::uint32_t SKILL_TAILORING = 197;
-inline constexpr std::uint32_t SKILL_ENGINEERING = 202;
-inline constexpr std::uint32_t SKILL_FIRST_AID = 129;
-inline constexpr std::uint32_t SKILL_JEWELCRAFTING = 755;
-inline constexpr std::uint32_t SKILL_INSCRIPTION = 773;
+inline constexpr std::uint32_t kSkillBlacksmithing = 164;
+inline constexpr std::uint32_t kSkillLeatherworking = 165;
+inline constexpr std::uint32_t kSkillAlchemy = 171;
+inline constexpr std::uint32_t kSkillCooking = 185;
+inline constexpr std::uint32_t kSkillMining = 186;
+inline constexpr std::uint32_t kSkillTailoring = 197;
+inline constexpr std::uint32_t kSkillEngineering = 202;
+inline constexpr std::uint32_t kSkillFirstAid = 129;
+inline constexpr std::uint32_t kSkillJewelcrafting = 755;
+inline constexpr std::uint32_t kSkillInscription = 773;
 
-// Exact copy of the set in IsCraftSkill (CompanionCraft.cpp:79-97 on master d0b3d4b; cases at lines 83-92).
+// Exact copy of the set in the original IsCraftSkill (CompanionCraft.cpp:79-97 on master d0b3d4b; cases at lines 83-92).
 // Enchanting is left out on purpose (its spells target an item). Herbalism, Skinning and Fishing are not craft skills.
-inline bool IsCraftSkill(std::uint32_t skillId)
+inline bool IsCraftSkillId(std::uint32_t skillId)
 {
     switch (skillId)
     {
-        case SKILL_ALCHEMY:
-        case SKILL_BLACKSMITHING:
-        case SKILL_ENGINEERING:
-        case SKILL_INSCRIPTION:
-        case SKILL_JEWELCRAFTING:
-        case SKILL_LEATHERWORKING:
-        case SKILL_MINING:  // smelting
-        case SKILL_TAILORING:
-        case SKILL_COOKING:
-        case SKILL_FIRST_AID:
+        case kSkillAlchemy:
+        case kSkillBlacksmithing:
+        case kSkillEngineering:
+        case kSkillInscription:
+        case kSkillJewelcrafting:
+        case kSkillLeatherworking:
+        case kSkillMining:  // smelting
+        case kSkillTailoring:
+        case kSkillCooking:
+        case kSkillFirstAid:
             return true;
         default:
             return false;
@@ -73,7 +73,7 @@ struct KnownSpell
     bool removed = false;   // playerSpell->State == PLAYERSPELL_REMOVED
     bool active = true;     // playerSpell->Active
     bool hasInfo = true;    // sSpellMgr->GetSpellInfo(spellId) != nullptr
-    std::int32_t reagent[MAX_SPELL_REAGENTS] = {0, 0, 0, 0, 0, 0, 0, 0};  // SpellInfo::Reagent[] (signed in the DBC)
+    std::int32_t reagent[kReagentSlots] = {0, 0, 0, 0, 0, 0, 0, 0};  // SpellInfo::Reagent[] (signed in the DBC)
     std::vector<std::uint32_t> skillLines;                               // SkillLine of each SkillLineAbility row
 };
 
@@ -170,16 +170,16 @@ public:
         if (!enabled_ || removed || !active || !hasInfo)
             return;
         bool anyReagent = false;
-        for (std::size_t i = 0; i < MAX_SPELL_REAGENTS; ++i)
+        for (std::size_t i = 0; i < kReagentSlots; ++i)
             anyReagent = anyReagent || reagent[i] > 0;
         if (!anyReagent)
             return;
         bool open = false;
         for (std::size_t i = 0; i < nSkillLines && !open; ++i)
-            open = IsCraftSkill(skillLines[i]) && SkillOpen(skills_, skillLines[i]);
+            open = IsCraftSkillId(skillLines[i]) && SkillOpen(skills_, skillLines[i]);
         if (!open)
             return;
-        for (std::size_t i = 0; i < MAX_SPELL_REAGENTS; ++i)
+        for (std::size_t i = 0; i < kReagentSlots; ++i)
             if (reagent[i] > 0)
                 ids_.push_back(static_cast<std::uint32_t>(reagent[i]));
     }

@@ -119,6 +119,14 @@ def build_cases():
         rs, ac, inf, reag, lines = v["spells"][j]
         v["spells"][j] = (1 - rs if i % 2 else rs, ac if i % 2 else 1 - ac, inf, reag, lines)
         cases.append(v)
+    # spells with many SkillLineAbility rows (12): only the LAST row is an open craft line, so truncation would be caught
+    for k in range(6):
+        c = make_case(random.Random(70 + k), 40, 60, pool=100, recipe_bias=1.0, flags="none", skills="random")
+        c["skills"] = [(171, 1, 10, 300), (333, 1, 10, 300)]
+        c["spells"] = [(0, 1, 1, [rr + 1 + i, 0, 0, 0, 0, 0, 0, 0], [333, 182, 393, 356, 999, 0, 333, 182, 393, 356, 999] + [171 if (i + k) % 2 else 333])
+                       for i, rr in enumerate(range(40))]
+        c["items"] = list(range(1, 60))
+        cases.append(c)
     # big: 500 spells x 120 items, three seeds
     for seed in (21, 22, 23):
         cases.append(make_case(random.Random(seed), 500, 120, pool=1500))
@@ -138,11 +146,11 @@ MUTANTS = {
     "ignore_cap_rule": ("return s.has && s.pureValue < s.pureMax;", "return s.has;"),
     "treat_removed_as_known": ("if (!enabled_ || removed || !active || !hasInfo)", "if (!enabled_ || !active || !hasInfo)"),
     "ignore_has_skill": ("return s.has && s.pureValue < s.pureMax;", "return s.pureValue < s.pureMax;"),
-    "ignore_craft_skill_set": ("open = IsCraftSkill(skillLines[i]) && SkillOpen(", "open = SkillOpen("),
+    "ignore_craft_skill_set": ("open = IsCraftSkillId(skillLines[i]) && SkillOpen(", "open = SkillOpen("),
     "ignore_missing_spellinfo": ("if (!enabled_ || removed || !active || !hasInfo)", "if (!enabled_ || removed || !active)"),
     "negative_reagent_inserted": ("if (reagent[i] > 0)\n                ids_.push_back", "if (reagent[i] != 0)\n                ids_.push_back"),
-    "last_reagent_slot_dropped": ("for (std::size_t i = 0; i < MAX_SPELL_REAGENTS; ++i)\n            if (reagent[i] > 0)",
-                                  "for (std::size_t i = 0; i + 1 < MAX_SPELL_REAGENTS; ++i)\n            if (reagent[i] > 0)"),
+    "last_reagent_slot_dropped": ("for (std::size_t i = 0; i < kReagentSlots; ++i)\n            if (reagent[i] > 0)",
+                                  "for (std::size_t i = 0; i + 1 < kReagentSlots; ++i)\n            if (reagent[i] > 0)"),
     "only_first_skill_line": ("i < nSkillLines && !open", "i < 1 && i < nSkillLines && !open"),
     "area_gate_ignored": ("if (!enabled_ || removed", "if (removed"),
 }
@@ -204,15 +212,27 @@ class ReagentIndexDifferential(unittest.TestCase):
         body = body[:body.index("default:")]
         master = {m for m in re.findall(r"case SKILL_([A-Z_]+):", body)}
         hdr = HEADER.read_text()
-        h_body = hdr[hdr.index("inline bool IsCraftSkill"):]
+        h_body = hdr[hdr.index("inline bool IsCraftSkillId"):]
         h_body = h_body[:h_body.index("default:")]
-        header = {m for m in re.findall(r"case SKILL_([A-Z_]+):", h_body)}
+
+        def to_snake(k):  # kSkillFirstAid -> FIRST_AID
+            return re.sub(r"(?<!^)([A-Z])", r"_\1", k[len("kSkill"):]).upper()
+
+        header = {to_snake(m) for m in re.findall(r"case (kSkill[A-Za-z]+):", h_body)}
         self.assertEqual(master, header)
-        ids = {int(m.group(2)): m.group(1) for m in re.finditer(r"SKILL_([A-Z_]+) = (\d+);", hdr)}
-        self.assertEqual({SKILL_NAMES[i] for i in CRAFT}, {ids[i] for i in CRAFT})
+        ids = {int(m.group(2)): to_snake(m.group(1)) for m in re.finditer(r"(kSkill[A-Za-z]+) = (\d+);", hdr)}
         for i in CRAFT:
             self.assertEqual(ids[i], SKILL_NAMES[i])
         self.assertEqual(set(ids.values()), master)
+        self.assertNotIn("SKILL_", re.sub(r"//.*", "", hdr))
+        self.assertNotIn("MAX_SPELL_REAGENTS", re.sub(r"//.*", "", hdr))
+
+    def test_no_name_clash_with_core_macros(self):
+        exe = self.dir / "clash"
+        r = subprocess.run([self.cxx, "-std=c++17", "-Wall", "-Wextra", f"-I{BOT}", str(ROOT / "tests/native/reagent_index_clash_check.cpp"),
+                            "-o", str(exe)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(subprocess.run([str(exe)]).returncode, 0)
 
     def test_header_is_pure(self):
         hdr = HEADER.read_text()

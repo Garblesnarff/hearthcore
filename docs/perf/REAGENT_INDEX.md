@@ -15,8 +15,8 @@ It returns true when all of these hold:
 - the bot is not null, `entry != 0` and `AreaEnabled("Craft")` (line 2889);
 - some spell in `bot->GetSpellMap()` is not `PLAYERSPELL_REMOVED`, is `Active`, and has a `SpellInfo`
   (lines 2891-2897);
-- that spell has `Reagent[i] > 0 && Reagent[i] == entry` for some `i < MAX_SPELL_REAGENTS` (8) (lines 2899-2902);
-- one of the spell's `SkillLineAbility` rows has a skill line that is a craft skill (`IsCraftSkill`,
+- that spell has `Reagent[i] > 0 && Reagent[i] == entry` for some `i < MAX_SPELL_REAGENTS` (8; the header calls it `kReagentSlots`) (lines 2899-2902);
+- one of the spell's `SkillLineAbility` rows has a skill line that is a craft skill (`IsCraftSkill`; the header's copy is `IsCraftSkillId`,
   `CompanionCraft.cpp:79-97`, cases at lines 83-92), that the bot has (`HasSkill`), and whose
   `GetPureSkillValue < GetPureMaxSkillValue` (lines 2905-2908).
 
@@ -27,6 +27,11 @@ Tailoring, Cooking, First Aid. Not craft: Enchanting, Herbalism, Skinning, Fishi
 too (`CompanionDuty.cpp:882`). A scan therefore costs items x spells.
 
 ## The design
+
+Names: all namespace-scope names in the header use a `k` prefix (`kReagentSlots`, `kSkillAlchemy`, ...) and the craft test is
+`IsCraftSkillId`, so they cannot clash with the core's `MAX_SPELL_REAGENTS` macro or `SKILL_*` constants. A compile test
+(`tests/native/reagent_index_clash_check.cpp`) defines those macros, an enum and a global `IsCraftSkill` before including the
+header. Skill-line rows are passed as pointer + count, so any number of rows works (no fixed array, no truncation).
 
 `mod-playerbots-companions/src/Bot/CompanionReagentIndexLogic.h` (new, standard library only, included by nothing but tests).
 
@@ -51,15 +56,15 @@ that window gave a wrong keep/sell answer. This design has no cross-tick state a
 clear reason when there is no compiler; CI has g++). The harness holds a **literal transcription of the original
 per-item rule** as oracle, with its own independent copy of the craft skill ids.
 
-Run in the sandbox (fixed seeds, 5 tests, 10.7 s):
+Run in the sandbox (fixed seeds, 6 tests, about 12 s):
 
-- 2585 generated cases, 106196 item comparisons (every item of every case), 16853 true answers, **0 mismatches**.
+- 2591 generated cases, 106550 item comparisons (every item of every case), 16943 true answers, **0 mismatches**.
 - Cases include: zero spells; all spells removed; all inactive; no `SpellInfo`; Craft area disabled; every skill
   capped; bot lacks all skills; spells with no reagents; reagent id 0, negative, `INT32_MAX`, `INT32_MIN`; items 0 and
   `0xFFFFFFFF` (the unsigned cast of -1); duplicate reagents inside and across spells; a skill listed with `has=false`;
   `pure > max`; 26 variants of one 50-spell book that swap one recipe (same spell count, different recipes); 25 variants
-  that flip one `removed`/`active` flag; 23 cases of 150-500 spells x 120 items; 2 cases of 350 spells x 75 items.
-- The craft-skill set in the header is checked against the `case SKILL_*` list parsed from `CompanionCraft.cpp`, and the
+  that flip one `removed`/`active` flag; 23 cases of 150-500 spells x 120 items; 2 cases of 350 spells x 75 items; 6 cases whose spells have 12 `SkillLineAbility` rows with the only open craft row last (a truncating implementation would fail).
+- The craft-skill set in the header is checked against the `case SKILL_*` list parsed from the real `CompanionCraft.cpp`, and the
   numeric ids against `hearthcore/guides.py`.
 - Purity check: no mutex, clock or static container in the header; only `<cstddef> <cstdint> <vector>`.
 
@@ -100,9 +105,9 @@ SYNTHETIC, sandbox. Median ns per scan (run 1 / run 2); speed-up is oracle / can
 | oracle (original per-item rule) | 12.7k / 14.6k | 167k / 204k | 368k / 448k | reference |
 | oracle again (A/A twin) | 11.9k / 14.6k | 173k / 204k | 373k / 445k | noise: ratio 0.94-1.03 |
 | per-spell open flag precomputed, per-item spell scan | 4.4k / 5.1k | 14.6k / 17.6k | 58k / 78k | valid, 6-12x, still items x spells |
-| sorted vector + binary search | 1.25k / 1.41k | 3.14k / 3.37k | 5.7k / 6.4k | valid, about 50-70x |
+| sorted vector + binary search | 1.25k / 1.41k | 3.14k / 3.37k | 5.7k / 6.4k | valid, about 10-12x (small), 53x (75x350), 65-70x (large) |
 | `std::unordered_set` | 2.1k / 2.3k | 3.5k / 3.7k | 8.3k / 8.7k | valid, slower (node allocations) |
-| flat hash (the header) | 1.08k / 1.25k | 3.13k / 3.41k | 5.0k / 5.5k | valid, about 55-80x, chosen |
+| flat hash (the header) | 1.08k / 1.25k | 3.13k / 3.41k | 5.0k / 5.5k | valid, about 12x (small), 54-60x (75x350), 74-82x (large), chosen |
 | 4096-bit prefilter + sorted vector | 1.21k / 1.37k | 2.84k / 3.01k | 4.9k / 5.6k | valid, same as flat hash within spread |
 | 64k direct bitmap + sorted fallback | 1.09k / 1.21k | 2.93k / 3.00k | 4.4k / 4.7k | valid, fastest at large, 8 KB zero fill per scan |
 | unsorted vector, linear find | 1.09k / 1.23k | 3.11k / 3.27k | 8.4k / 9.3k | valid, degrades with set size |
@@ -110,6 +115,7 @@ SYNTHETIC, sandbox. Median ns per scan (run 1 / run 2); speed-up is oracle / can
 
 Reading of the table:
 
+- Speed-up by size (flat hash vs original, both runs): about 12x at 20 items x 100 spells, 54-60x at 75 x 350, 74-82x at 120 x 500. There is no single figure for all sizes.
 - The big win comes from building once and doing O(1)-ish lookups. The index designs are within about 10-30% of one
   another, which is the same size as the run-to-run spread, so I do not claim a real winner among them.
 - The header uses the flat hash because it never allocates per node, has no sorted-order dependence and was in the top
@@ -146,7 +152,7 @@ belongs in that context.
      `builder.AddSpell(removed, active, hasInfo, info->Reagent, lines, n)`. `info->Reagent` is `int32[8]`.
 2. **Change `CompanionBrain::BuildInventoryEvalContext`** (`CompanionBrain.cpp:540-574`): after
    `InventoryEvalContext::Build(...)` set `ctx.reagentIndex = CompanionCraft::BuildReagentIndex(bot)` and
-   `ctx.reagentsBuilt = true`. This needs two new fields in `InventoryEvalContext`
+   `ctx.reagentsBuilt = true`, subject to the rules in item 4 (lazy, never for the per-item local context). This needs two new fields in `InventoryEvalContext`
    (`CompanionEvalContextLogic.h:32`, plus the `#include`). The struct is a value type; a rebuild after a sell batch
    (`CompanionDuty.cpp:602`, `:929`) rebuilds the index too.
 3. **Change `CompanionBrain::ClassifyItem`** at `CompanionBrain.cpp:683-684`: replace
@@ -154,8 +160,19 @@ belongs in that context.
    `(ctx->reagentsBuilt ? ctx->reagentIndex.Contains(proto->ItemId) : CompanionCraft::IsKnownReagent(bot, proto->ItemId))`.
    `ctx` is already the validated context (`:603-609`). Do the same in `ShouldTakeBack` at `CompanionDuty.cpp:882`
    (`invCtx` may be null there, so keep the fallback).
-4. **Keep `IsKnownReagent`** for callers that have no context. A per-item rebuild is slower than the original (table above).
-5. Cost note: the index is built with every context even when no item reaches the reagent rule. It is one linear pass
+4. **Lifetime and fallback rules (from review).**
+   - `InventoryEvalContext::Invalidate()` (`CompanionEvalContextLogic.h`, sets `valid = false`) must also clear the index
+     and `reagentsBuilt`. `ShouldTakeBack` and `ClassifyItem` must use the index only when `invCtx->IsValidForBot(botGuid)`
+     is true, not only when a built flag is set.
+   - When `ClassifyItem` gets a null or invalid context it builds a fresh local context per item
+     (`CompanionBrain.cpp:602-608`). That path must NOT build the index: call the old `IsKnownReagent` there. A per-item
+     index rebuild is 0.6-0.8x of the original (table above). Today every caller passes a context, so this is latent.
+   - Build the index lazily: not for non-companion bots, and not when `Craft.KeepReagents` is off
+     (`CompanionBrain.cpp:683` checks both before it calls `IsKnownReagent`).
+   - Skill-line rows: collect them into a `std::vector` (or array sized to the row count), never a fixed small array.
+     The header takes pointer + count and has no limit; the differential test has a 12-row case.
+5. **Keep `IsKnownReagent`** for callers that have no context. A per-item rebuild is slower than the original (table above).
+6. Cost note: the index is built with every context even when no item reaches the reagent rule. It is one linear pass
    over the spell map. If that shows up in `[SlowDutyBreakdown]`, build it lazily.
 
 Acceptance (Acer): compare `[SlowDutyBreakdown]` `bag_scan` before and after on the same bots; check classification

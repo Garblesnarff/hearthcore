@@ -47,7 +47,7 @@ static Workload Make(unsigned seed, int nSpells, int nItems, int pool, double re
 }
 
 // ---- original rule (reference oracle and timing baseline) ----
-static bool IsCraft(u32 id) { return IsCraftSkill(id); }
+static bool IsCraft(u32 id) { return IsCraftSkillId(id); }
 static bool Orig(Input const& in, u32 entry)
 {
     if (!entry || !in.areaEnabled) return false;
