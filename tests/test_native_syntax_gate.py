@@ -16,28 +16,61 @@ spec.loader.exec_module(gate)
 WORKFLOW = (ROOT / ".github/workflows/native-syntax.yml").read_text()
 
 
-def paths_of(event: str) -> list[str]:
-    block = re.search(rf"^  {event}:\n(.*?)(?=^  \w|^\w)", WORKFLOW, re.S | re.M).group(1)
-    return re.findall(r'^\s+- "([^"]+)"', block, re.M)
+spec2 = importlib.util.spec_from_file_location("native_paths_changed", ROOT / "ops/ci/native_paths_changed.py")
+paths = importlib.util.module_from_spec(spec2)
+sys.modules["native_paths_changed"] = paths
+spec2.loader.exec_module(paths)
 
 
 class PathFilter(unittest.TestCase):
-    def test_native_paths_trigger_both_events(self):
-        for ev in ("pull_request", "push"):
-            p = paths_of(ev)
-            self.assertIn("mod-playerbots-companions/**", p)
-            self.assertIn("native-patches/**", p)
-            self.assertIn("ops/ci/native_syntax_gate.py", p)
+    def test_native_paths_trigger(self):
+        for f in ("mod-playerbots-companions/src/Bot/CompanionMail.cpp", "native-patches/core/0008-perf-idle-grid-unload.patch",
+                  "ops/ci/native_syntax_gate.py", "ops/ci/native-syntax-pins.json", ".github/workflows/native-syntax.yml"):
+            self.assertTrue(paths.is_native(f), f)
 
-    def test_python_only_paths_are_not_listed(self):
-        for ev in ("pull_request", "push"):
-            for p in paths_of(ev):
-                self.assertFalse(p.startswith(("hearthcore", "tests", "docs")), p)
-                self.assertNotIn(p, ("**", "*"))
+    def test_python_only_paths_do_not_trigger(self):
+        for f in ("hearthcore/cli.py", "tests/test_x.py", "docs/native-build/NATIVE_SYNTAX_GATE.md", "ops/sync-monorepo.sh",
+                  "azeroth-watch/static/app.js", "README.md", ".github/workflows/ci.yml"):
+            self.assertFalse(paths.is_native(f), f)
+
+    def test_changed_files_in_a_scratch_repo(self):
+        with tempfile.TemporaryDirectory() as t:
+            def g(*a):
+                return subprocess.run(["git", "-C", t, "-c", "user.email=a@b", "-c", "user.name=t", *a],
+                                      check=True, capture_output=True, text=True).stdout
+            g("init", "-q", "-b", "main")
+            Path(t, "a.py").write_text("1")
+            g("add", "-A"); g("commit", "-qm", "base")
+            g("checkout", "-qb", "pr")
+            Path(t, "b.py").write_text("2")
+            g("add", "-A"); g("commit", "-qm", "py only")
+            out = subprocess.run([sys.executable, str(ROOT / "ops/ci/native_paths_changed.py"), "--base", "main"],
+                                 cwd=t, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(out, "native=false")
+            Path(t, "mod-playerbots-companions/src").mkdir(parents=True)
+            Path(t, "mod-playerbots-companions/src/x.cpp").write_text("3")
+            g("add", "-A"); g("commit", "-qm", "native")
+            out = subprocess.run([sys.executable, str(ROOT / "ops/ci/native_paths_changed.py"), "--base", "main"],
+                                 cwd=t, capture_output=True, text=True).stdout.strip()
+            self.assertEqual(out, "native=true")
+
+    def test_unknown_base_means_run_the_gate(self):
+        for base in ("0" * 40, "no-such-ref"):
+            r = subprocess.run([sys.executable, str(ROOT / "ops/ci/native_paths_changed.py"), "--base", base],
+                               cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(r.stdout.strip(), "native=true", base)
+
+
+class Workflow(unittest.TestCase):
+    def test_no_workflow_level_path_filter_and_always_run_result_job(self):
+        self.assertNotRegex(WORKFLOW, r"(?m)^\s+paths:")
+        self.assertIn("native-syntax-result:", WORKFLOW)
+        self.assertRegex(WORKFLOW, r"(?s)native-syntax-result:.*?if: always\(\)")
+        self.assertIn("needs.changes.outputs.native == 'true'", WORKFLOW)  # the expensive job is skipped for Python-only PRs
 
     def test_dispatch_timeout_and_cache_present(self):
         self.assertIn("workflow_dispatch:", WORKFLOW)
-        self.assertRegex(WORKFLOW, r"timeout-minutes:\s*\d+")
+        self.assertEqual(len(re.findall(r"timeout-minutes:\s*\d+", WORKFLOW)), 3)
         self.assertIn("actions/cache@", WORKFLOW)
         self.assertIn("ops/ci/native_syntax_gate.py", WORKFLOW)
         self.assertNotIn("pull_request_target", WORKFLOW)
@@ -67,6 +100,12 @@ class Pins(unittest.TestCase):
         self.assertIn(pins["core"]["sha"][:9], doc)
         self.assertIn(pins["module"]["sha"][:8], doc)
 
+    def test_bad_core_patch_list_refused(self):
+        for bad in (["../../etc/passwd"], "0008.patch", ["0008 x.patch"], [1]):
+            with self.assertRaises(gate.GateError):
+                self.load(self.good(core_patches=bad))
+        self.assertEqual(self.load(self.good(core_patches=["0008-a.patch"]))["core_patches"], ["0008-a.patch"])
+
     def test_refuses_without_pins_file(self):
         with self.assertRaises(gate.GateError):
             self.load(None)
@@ -87,6 +126,43 @@ class Pins(unittest.TestCase):
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn("pins file not found", r.stderr)
             self.assertFalse((Path(t) / "w").exists())
+
+
+class PinsAgreement(unittest.TestCase):
+    def test_core_patches_exist_and_are_ordered_names(self):
+        pins = gate.load_pins()
+        self.assertEqual(pins["core_patches"], sorted(pins["core_patches"]))
+        for n in pins["core_patches"]:
+            self.assertTrue((ROOT / "native-patches/core" / n).is_file(), n)
+
+    def test_both_pins_files_agree_when_the_second_exists(self):
+        other = ROOT / "ops/native-build/pins.json"
+        if not other.is_file():
+            self.skipTest("ops/native-build/pins.json not on this branch (arrives with #276)")
+        a = json.loads((ROOT / "ops/ci/native-syntax-pins.json").read_text())
+        b = json.loads(other.read_text())
+        for k in ("core", "module"):
+            self.assertEqual((a[k]["sha"], a[k]["url"]), (b[k]["sha"], b[k]["url"]), k)
+
+
+class Orphans(unittest.TestCase):
+    def test_depfile_parse_and_orphan_detection(self):
+        d = parse = gate.parse_depfile("a.o: /m/src/a.cpp \\\n /m/src/Bot/Used.h /x/core.h\n")
+        self.assertEqual(d, {"/m/src/a.cpp", "/m/src/Bot/Used.h", "/x/core.h"})
+        with tempfile.TemporaryDirectory() as t:
+            ov, mod = Path(t) / "ov", Path(t) / "mod"
+            for rel in ("src/Bot/Used.h", "src/Bot/Orphan.h", "src/Bot/a.cpp"):
+                (ov / rel).parent.mkdir(parents=True, exist_ok=True)
+                (ov / rel).write_text("")
+            (mod / "src/Bot").mkdir(parents=True)
+            self.assertEqual(gate.orphan_headers(ov, mod, {str(mod / "src/Bot/Used.h")}), ["src/Bot/Orphan.h"])
+
+    def test_wrapper_includes_core_prelude_before_the_header(self):
+        src = gate.wrapper_source("/m/src/Bot/H.h")
+        lines = src.strip().splitlines()
+        self.assertEqual(lines[-1], '#include "/m/src/Bot/H.h"')
+        self.assertIn('#include "SharedDefines.h"', lines[:-1])
+        self.assertIn('#include "DBCStructure.h"', lines[:-1])
 
 
 class Selection(unittest.TestCase):

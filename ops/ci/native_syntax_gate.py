@@ -7,7 +7,9 @@ What it does (see docs/native-build/NATIVE_SYNTAX_GATE.md):
   3. export them to <work>/tree, apply native-patches/core/net-*.diff to the core, and the committed-net and
      working-tree-noncompanion diffs to the module (the installed state, see ACER_SOURCE_INVENTORY.md);
   4. copy <overlay>/src over <module>/src (reverse of ops/sync-monorepo.sh --mirror-cpp);
-  5. cmake configure only (no build), then run the compiler with -fsyntax-only on every overlay .cpp.
+  5. cmake configure only (no build), then run the compiler with -fsyntax-only on every overlay .cpp;
+  6. overlay headers that no .cpp includes ("orphans") are compiled as their own unit, after a prelude of core headers
+     (so a name clash with a core macro/enum fails), using the flags of a neighbouring .cpp.
 It does NOT link, run or prove equality with the Acer. Exit: 0 pass, 1 compile errors, 2 usage/pin/setup error.
 
 Never touches the repository checkout and never runs git clean/checkout: <work>/tree is deleted and recreated
@@ -33,11 +35,14 @@ PINS = ROOT / "ops" / "ci" / "native-syntax-pins.json"
 MARKER = ".native-syntax-gate-tree"
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 URL = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+NET_CORE = "native-patches/core/net-7f12e89ee..94c6c2265.diff"
 PATCHES = {
-    "core": ["native-patches/core/net-7f12e89ee..94c6c2265.diff"],
+    "core": [NET_CORE],
     "module": ["native-patches/mod-playerbots/committed-net-7bae1b5c..13634514.diff",
                "native-patches/mod-playerbots/working-tree-noncompanion.diff"],
 }
+# Core headers included before every orphan header so that a clash with a core macro/enum/typedef is an error.
+PRELUDE = ["SharedDefines.h", "DBCStructure.h", "SpellInfo.h", "Player.h", "ObjectMgr.h", "Playerbots.h"]
 CMAKE_FLAGS = ["-DCMAKE_BUILD_TYPE=Release", "-DTOOLS_BUILD=none", "-DSCRIPTS=static", "-DAPPS_BUILD=world-only",
                "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
 
@@ -62,6 +67,10 @@ def load_pins(path: Path = PINS) -> dict:
         if not URL.match(str(p.get("url", ""))):
             raise GateError(f"pins.{name}.url is missing or not a github.com https URL: refusing to run")
         out[name] = {"url": p["url"], "sha": p["sha"]}
+    cp = data.get("core_patches", [])
+    if not isinstance(cp, list) or not all(isinstance(x, str) and re.fullmatch(r"[0-9A-Za-z_.\-]+\.patch", x) for x in cp):
+        raise GateError("core_patches must be a list of file names like 0008-perf-idle-grid-unload.patch")
+    out["core_patches"] = cp
     return out
 
 
@@ -102,6 +111,35 @@ def find_entry(db: list[dict], module_tree: Path, rel: str) -> dict | None:
         f = Path(e["file"])
         f = f if f.is_absolute() else Path(e["directory"]) / f
         if str(f.resolve()) == want:
+            return e
+    return None
+
+
+def parse_depfile(text: str) -> set[str]:
+    """Paths named in a make-style .d file (handles line continuations and escaped spaces)."""
+    text = text.replace("\\\n", " ")
+    _, _, deps = text.partition(":")
+    return {d.replace("\\ ", " ") for d in re.split(r"(?<!\\)\s+", deps.strip()) if d}
+
+
+def orphan_headers(overlay: Path, module: Path, included: set[str]) -> list[str]:
+    """Module-relative overlay .h files that no overlay translation unit includes."""
+    inc = {str(Path(p).resolve()) for p in included}
+    base = overlay / "src"
+    return sorted(str(p.relative_to(overlay)) for p in base.rglob("*.h")
+                  if p.is_file() and str((module / p.relative_to(overlay)).resolve()) not in inc)
+
+
+def wrapper_source(header_abs: str) -> str:
+    pre = "".join(f'#include "{h}"\n' for h in PRELUDE)
+    return f'{pre}#include "{header_abs}"\n'
+
+
+def neighbour_entry(db: list[dict], module: Path, rel: str, tus: list[str]) -> dict | None:
+    same = [t for t in tus if Path(t).parent == Path(rel).parent] or tus
+    for t in same:
+        e = find_entry(db, module, t)
+        if e:
             return e
     return None
 
@@ -151,8 +189,10 @@ def prepare(work: Path, overlay: Path, pins: dict, log) -> Path:
     core, module = tree / "core", tree / "core" / "modules" / "mod-playerbots"
     export_tree(cache, "core", pins["core"], core)
     export_tree(cache, "module", pins["module"], module)
+    plan = {"core": PATCHES["core"] + [f"native-patches/core/{n}" for n in pins.get("core_patches", [])],
+            "module": PATCHES["module"]}
     for target, key in ((core, "core"), (module, "module")):
-        for rel in PATCHES[key]:
+        for rel in plan[key]:
             patch = ROOT / rel
             if not patch.is_file():
                 raise GateError(f"patch not found: {rel}")
@@ -177,9 +217,35 @@ def configure(core: Path, build: Path, log) -> list[dict]:
     return json.loads((build / "compile_commands.json").read_text())
 
 
-def compile_one(entry: dict, build: Path, rel: str) -> tuple[str, int, str, float]:
+def compile_one(entry: dict, build: Path, rel: str, depdir: Path | None = None) -> tuple[str, int, str, float, set]:
     t = time.time()
-    r = subprocess.run(syntax_only_command(entry), cwd=build, text=True, capture_output=True)
+    extra, dep = [], None
+    if depdir is not None:
+        dep = depdir / (rel.replace("/", "__") + ".d")
+        extra = ["-MMD", "-MF", str(dep)]
+    r = subprocess.run(syntax_only_command(entry, extra), cwd=build, text=True, capture_output=True)
+    deps = parse_depfile(dep.read_text()) if dep is not None and dep.is_file() else set()
+    return rel, r.returncode, r.stderr + r.stdout, time.time() - t, deps
+
+
+def preprocess_deps(entry: dict, build: Path, rel: str, depdir: Path) -> tuple[str, int, str, float, set]:
+    """Fast path for --orphans-only: preprocess only, collect the include set."""
+    t = time.time()
+    dep = depdir / (rel.replace("/", "__") + ".d")
+    argv = syntax_only_command(entry, ["-MMD", "-MF", str(dep), "-o", os.devnull])
+    argv[argv.index("-fsyntax-only")] = "-E"
+    r = subprocess.run(argv, cwd=build, text=True, capture_output=True)
+    return rel, r.returncode, r.stderr, time.time() - t, parse_depfile(dep.read_text()) if dep.is_file() else set()
+
+
+def compile_orphan(entry: dict, build: Path, module: Path, rel: str, wdir: Path) -> tuple[str, int, str, float]:
+    t = time.time()
+    wrap = wdir / (rel.replace("/", "__") + ".cpp")
+    wrap.write_text(wrapper_source(str((module / rel).resolve())))
+    e = dict(entry)
+    argv = syntax_only_command(e)
+    argv[-1] = str(wrap)                      # the source file is the last argument of the compile command
+    r = subprocess.run(argv, cwd=build, text=True, capture_output=True)
     return rel, r.returncode, r.stderr + r.stdout, time.time() - t
 
 
@@ -190,6 +256,8 @@ def main(argv=None) -> int:
     ap.add_argument("--pins", type=Path, default=PINS)
     ap.add_argument("--jobs", type=int, default=2, help="parallel compiler processes (default 2)")
     ap.add_argument("--only", action="append", default=[], help="compile only this module-relative .cpp (repeatable)")
+    ap.add_argument("--orphans-only", action="store_true", help="skip the per-TU syntax pass; only preprocess TUs, then check orphan headers (fast)")
+    ap.add_argument("--no-orphans", action="store_true", help="skip the orphan-header check (debugging only)")
     ap.add_argument("--list", action="store_true", help="print the translation units and exit")
     a = ap.parse_args(argv)
     log = lambda m: print(f"[native-syntax] {m}", flush=True)
@@ -222,15 +290,37 @@ def main(argv=None) -> int:
         if missing:
             raise GateError("overlay TU has no compile_commands entry (CMake did not pick it up): " + ", ".join(missing))
         log(f"compiling {len(jobs)} translation units with -fsyntax-only, {a.jobs} at a time")
-        failed = []
+        failed, included = [], set()
+        depdir = a.work.resolve() / "deps"
+        depdir.mkdir(parents=True, exist_ok=True)
         with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
-            for rel, rc, out, secs in ex.map(lambda j: compile_one(j[0], build, j[1]), jobs):
+            fn = preprocess_deps if a.orphans_only else compile_one
+            for rel, rc, out, secs, deps in ex.map(lambda j: fn(j[0], build, j[1], depdir), jobs):
                 log(f"{'ok  ' if rc == 0 else 'FAIL'} {rel} ({secs:.0f}s)")
+                included |= deps
                 if rc != 0:
                     failed.append((rel, out))
+        if not a.only and not a.no_orphans:
+            if not included:
+                raise GateError("no dependency data was produced; cannot find orphan headers")
+            orphans = orphan_headers(a.overlay.resolve(), module, included)
+            log(f"{len(orphans)} orphan header(s) (included by no .cpp): {', '.join(Path(o).name for o in orphans) or 'none'}")
+            wdir = a.work.resolve() / "orphans"
+            wdir.mkdir(parents=True, exist_ok=True)
+            work = []
+            for o in orphans:
+                e = neighbour_entry(db, module, o, tus)
+                if e is None:
+                    raise GateError(f"no neighbouring translation unit to take flags from for {o}")
+                work.append((e, o))
+            with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
+                for rel, rc, out, secs in ex.map(lambda j: compile_orphan(j[0], build, module, j[1], wdir), work):
+                    log(f"{'ok  ' if rc == 0 else 'FAIL'} orphan {rel} ({secs:.0f}s)")
+                    if rc != 0:
+                        failed.append((rel + " (orphan header)", out))
         for rel, out in failed:
             print(f"\n===== {rel} =====\n{out}")
-        log(f"{len(jobs) - len(failed)}/{len(jobs)} passed, total {time.time() - t0:.0f}s")
+        log(f"{len(failed)} failure(s); {len(jobs)} translation units checked, total {time.time() - t0:.0f}s")
         return 1 if failed else 0
     except GateError as e:
         print(f"[native-syntax] ERROR: {e}", file=sys.stderr)

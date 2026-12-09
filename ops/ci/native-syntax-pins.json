@@ -8,5 +8,10 @@
   "module": {
     "url": "https://github.com/mod-playerbots/mod-playerbots",
     "sha": "7bae1b5c58c76a0aa20381155edc08096d1485b2"
-  }
+  },
+  "core_patches": [
+    "0008-perf-idle-grid-unload.patch",
+    "0009-perf-transport-grid-load.patch"
+  ],
+  "core_patches_note": "Ordered list of native-patches/core/*.patch applied on top of the net 0001-0007 diff (installed core 94c6c2265). Repo evidence: IDLE_GRID_UNLOAD.md says the image port-idle-grid-0008-20261207 was built with 0008 applied alongside 0009; TRANSPORT_GRID_LOAD.md says 0009 was soak-tested in port-soak259v2-20261206. The Acer agent MUST confirm the real set (image tag, git log of the core checkout). Master passes 26/26 with [], [0008] and [0008, 0009]."
 }
