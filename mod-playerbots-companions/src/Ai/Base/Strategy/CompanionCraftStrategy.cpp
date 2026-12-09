@@ -914,7 +914,7 @@ private:
             };
             CompanionTransport::Drive const drive = CompanionTransport::Step(
                 botAI, "gather:" + std::to_string(run.gatherItem), run.gatherSpot.mapId, run.gatherSpot.x,
-                run.gatherSpot.y, run.gatherSpot.z, run.gatherSpot.zoneId, moveFn, /*allowHearth=*/true);
+                run.gatherSpot.y, run.gatherSpot.z, 0u, moveFn, /*allowHearth=*/true);
             if (drive == CompanionTransport::Drive::Busy)
                 return true;
         }
