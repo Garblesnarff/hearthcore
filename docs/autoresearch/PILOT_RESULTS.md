@@ -12,6 +12,10 @@
 - A **new run needs a new program version and a new ledger** (for example `research/programs/<name>/` with its own
   `program.json`, and `research/ledger/<name>.jsonl`). Do not append to the old ledger.
 - `research/.measure.lock` is a runtime lock file. It is git-ignored and must not be committed.
+- **`baseline` can refuse to run (by design).** The engine measures an A/A noise floor first. If it is above `noise_cap`
+  (0.10 in `research/programs/blackboard/program.json`), it stops with an error (`LockError` in `engine.py`). A 2-core
+  cloud sandbox measured 11.1% and was refused. This is correct: a noisy machine cannot show a small gain. Use a quiet
+  machine with a pinned core. **Never lower `noise_cap` to get a run through.**
 - Tests: see "Test counts" in `PILOT_RESULTS.md` for the numbers measured when this was moved onto master.
 - `hearthcore/crucible/` is **not on master yet** (it arrives with #213/#214). Mentions of Crucible below describe a
   planned component, not present code.
