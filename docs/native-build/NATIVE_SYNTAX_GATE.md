@@ -1,0 +1,72 @@
+# Native syntax gate
+
+CI job that compiles the companion C++ overlay with `-fsyntax-only` against the **genuine** upstream headers. It exists because PR #271 reached master with a struct member that does not exist (`run.gatherSpot.zoneId`), and CI only ran Python tests.
+
+- Workflow: `.github/workflows/native-syntax.yml` (also runnable by hand with `workflow_dispatch`).
+- Script: `ops/ci/native_syntax_gate.py`. Pins: `ops/ci/native-syntax-pins.json`.
+- Test: `tests/test_native_syntax_gate.py` (offline: path filter, pin refusal, TU selection).
+
+## What it does
+
+1. Reads the pins. It exits 2 if a pin is missing or malformed.
+2. Fetches AzerothCore and mod-playerbots at the pinned commits (shallow; cached by pin hash).
+3. Builds the installed source state from pieces committed in this repo (`docs/native-build/ACER_SOURCE_INVENTORY.md`, section 6):
+   - core pin + `native-patches/core/net-7f12e89ee..94c6c2265.diff` (the 7 installer patches; `0008`/`0009` are opt-in experiments and are **not** applied);
+   - module pin + `native-patches/mod-playerbots/committed-net-7bae1b5c..13634514.diff` + `working-tree-noncompanion.diff`;
+   - `mod-playerbots-companions/src/` copied over `modules/mod-playerbots/src/` (the reverse of the `ops/sync-monorepo.sh --mirror-cpp` mapping).
+4. `cmake` configure only (Ninja, `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`, `-DAPPS_BUILD=world-only`). Nothing is built.
+5. Runs the compiler from `compile_commands.json` with `-fsyntax-only` on every `.cpp` under the overlay `src/` (26 files today), 2 at a time locally and 4 in CI.
+
+The script only writes inside `--work`. It never runs `git clean` or `git checkout` and refuses to delete a `tree/` it did not create.
+
+## Run it by hand
+
+```
+sudo apt-get install -y cmake ninja-build g++ libboost-all-dev libmysqlclient-dev libssl-dev libreadline-dev libncurses-dev zlib1g-dev libbz2-dev
+python3 ops/ci/native_syntax_gate.py --work /tmp/native-syntax --jobs 2
+python3 ops/ci/native_syntax_gate.py --work /tmp/native-syntax --only src/Bot/CompanionBotMgr.cpp   # one file
+python3 ops/ci/native_syntax_gate.py --work /tmp/native-syntax --overlay /path/to/modified/copy      # try a changed overlay
+```
+
+Exit codes: 0 pass, 1 compile errors (printed per file), 2 setup or pin error.
+
+## Measured (Ubuntu 24.04, gcc 13.3, 2 CPUs, 7 GB RAM, cold cache, 2 jobs)
+
+| Step | Time |
+|---|---|
+| Fetch core + module | 27 s |
+| Patch + overlay | under 5 s |
+| cmake configure | 2 s |
+| 26 translation units | about 160 s (6 to 19 s each) |
+| **Total** | **191 s** |
+
+Disk: 325 MB fetch cache, 975 MB exported tree, 36 MB build dir. `ccache` does not help a syntax-only run, so it is not used.
+
+Negative control (run on this sandbox): reverting only the fix of commit `d0b3d4b` in a temp copy gives exit 1:
+
+```
+CompanionCraftStrategy.cpp:917:68: error: 'struct CompanionCraft::Place' has no member named 'zoneId'
+```
+
+Current master: 26 of 26 pass.
+
+## What it proves
+
+- Every overlay `.cpp` parses and type-checks (missing members, wrong signatures, missing includes, bad templates) against the real headers at the pins plus the exported patches.
+- Overlay `.cpp` files are discovered by CMake (a missing `compile_commands.json` entry is an error).
+
+## What it does NOT prove
+
+- No link: undefined references, ODR problems and duplicate symbols are not found.
+- No runtime behaviour, no tests, no performance.
+- Header-only files in the overlay with no `.cpp` that includes them are not checked.
+- The pins are the upstream bases. The installed fork commits (`94c6c2265`, `13634514`) are not on any remote; the gate rebuilds them from the exported diffs. If the diffs in `native-patches/` drift from the Acer, the gate drifts too. Check with `ops/sync-monorepo.sh --verify-mirror` and `acer-recover.sh`.
+- Warnings are not errors. Only compiler errors fail the job.
+- The numbers above come from a sandbox, not a GitHub runner. The first run of the workflow on GitHub is the real test of the apt package list and the runtime.
+
+## Update the pins
+
+1. Get the new base commits from the Acer (`ops/native-build/acer-recover.sh`, or `git rev-parse` on the core and module checkouts) and update `docs/native-build/ACER_SOURCE_INVENTORY.md`.
+2. Regenerate the three diffs in `native-patches/` against the new bases.
+3. Edit the two `sha` values in `ops/ci/native-syntax-pins.json` (40-hex only). The cache key changes with the file.
+4. Run the script by hand and confirm 26 of 26 pass. Then run the negative control: put `run.gatherSpot.zoneId` back in a temp overlay copy and confirm exit 1.

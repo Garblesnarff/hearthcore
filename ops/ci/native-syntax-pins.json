@@ -1,0 +1,12 @@
+{
+  "schema": "hearthcore.native-syntax-pins/1",
+  "description": "Upstream BASE commits of the installed server. Source: docs/native-build/ACER_SOURCE_INVENTORY.md sections 2 and 3. The gate applies native-patches/core/net-*.diff and native-patches/mod-playerbots/*.diff on top of these, then overlays mod-playerbots-companions/src.",
+  "core": {
+    "url": "https://github.com/mod-playerbots/azerothcore-wotlk",
+    "sha": "7f12e89ee5f467a50e62eba1d525eac7dc953d03"
+  },
+  "module": {
+    "url": "https://github.com/mod-playerbots/mod-playerbots",
+    "sha": "7bae1b5c58c76a0aa20381155edc08096d1485b2"
+  }
+}
