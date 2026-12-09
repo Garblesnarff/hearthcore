@@ -2888,25 +2888,89 @@ bool CompanionCraft::IsKnownReagent(Player* bot, uint32 entry)
 {
     if (!bot || !entry || !AreaEnabled("Craft"))
         return false;
-    for (auto const& [spellId, playerSpell] : bot->GetSpellMap())
+
+    // Cache the bot's active known craft reagents for 5 seconds (invalidated immediately if spell count or
+    // craft-skill signature changes) so bag_scan / stash do O(1) hash lookups instead of scanning the full
+    // PlayerSpellMap (200-500 spells) for every single item in the bot's bags.
+    struct ReagentCache
+    {
+        uint32 builtSec = 0;
+        size_t spellCount = 0;
+        uint32 skillSig = 0;
+        std::unordered_set<uint32> reagents;
+    };
+    static std::mutex sReagentCacheMutex;
+    static std::unordered_map<uint32, ReagentCache> sReagentCache;
+
+    uint32 const low = bot->GetGUID().GetCounter();
+    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+    auto const& spellMap = bot->GetSpellMap();
+    size_t const spellCount = spellMap.size();
+    uint32 skillSig = 0;
+    for (uint32 sid : {static_cast<uint32>(SKILL_ALCHEMY), static_cast<uint32>(SKILL_BLACKSMITHING),
+                       static_cast<uint32>(SKILL_ENCHANTING), static_cast<uint32>(SKILL_ENGINEERING),
+                       static_cast<uint32>(SKILL_INSCRIPTION), static_cast<uint32>(SKILL_JEWELCRAFTING),
+                       static_cast<uint32>(SKILL_LEATHERWORKING), static_cast<uint32>(SKILL_MINING),
+                       static_cast<uint32>(SKILL_TAILORING), static_cast<uint32>(SKILL_COOKING),
+                       static_cast<uint32>(SKILL_FIRST_AID)})
+    {
+        if (bot->HasSkill(sid))
+            skillSig ^= (sid * 2654435761u) ^ (bot->GetPureSkillValue(sid) << 16) ^ bot->GetPureMaxSkillValue(sid);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(sReagentCacheMutex);
+        auto it = sReagentCache.find(low);
+        if (it != sReagentCache.end() && it->second.spellCount == spellCount && it->second.skillSig == skillSig &&
+            nowSec - it->second.builtSec < 5u)
+            return it->second.reagents.count(entry) > 0;
+    }
+
+    std::unordered_set<uint32> built;
+    for (auto const& [spellId, playerSpell] : spellMap)
     {
         if (!playerSpell || playerSpell->State == PLAYERSPELL_REMOVED || !playerSpell->Active)
             continue;
         SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId);
         if (!info)
             continue;
-        bool uses = false;
-        for (uint8 i = 0; i < MAX_SPELL_REAGENTS && !uses; ++i)
-            uses = info->Reagent[i] > 0 && static_cast<uint32>(info->Reagent[i]) == entry;
-        if (!uses)
+        bool hasReagent = false;
+        for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
+        {
+            if (info->Reagent[i] > 0)
+            {
+                hasReagent = true;
+                break;
+            }
+        }
+        if (!hasReagent)
             continue;
+        bool uncappedCraft = false;
         SkillLineAbilityMapBounds const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
         for (auto it = bounds.first; it != bounds.second; ++it)
+        {
             if (it->second && IsCraftSkill(it->second->SkillLine) && bot->HasSkill(it->second->SkillLine) &&
                 bot->GetPureSkillValue(it->second->SkillLine) < bot->GetPureMaxSkillValue(it->second->SkillLine))
-                return true;
+            {
+                uncappedCraft = true;
+                break;
+            }
+        }
+        if (!uncappedCraft)
+            continue;
+        for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
+            if (info->Reagent[i] > 0)
+                built.insert(static_cast<uint32>(info->Reagent[i]));
     }
-    return false;
+
+    bool const found = built.count(entry) > 0;
+    {
+        std::lock_guard<std::mutex> lock(sReagentCacheMutex);
+        if (sReagentCache.size() > 128)
+            sReagentCache.clear();
+        sReagentCache[low] = ReagentCache{nowSec, spellCount, skillSig, std::move(built)};
+    }
+    return found;
 }
 
 void CompanionCraft::RequestForce(uint32 lowGuid, Force kind, std::string const& city)
