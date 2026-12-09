@@ -26,6 +26,7 @@
 #include "CompanionLife.h"
 #include "CompanionQuest.h"
 #include "CompanionRoute.h"
+#include "CompanionTransport.h"
 #include "CompanionTrip.h"
 #include "Creature.h"
 #include "Event.h"
@@ -872,6 +873,7 @@ private:
     bool EndGatherFarm(Player* bot, uint32 low, CompanionCraft::Run& run, bool success, char const* reason,
                        std::string const& text)
     {
+        CompanionTransport::Reset(low);
         uint32 const have = bot->GetItemCount(run.gatherItem, false);
         LOG_INFO("playerbots",
                  "Companion {}: gather-farm end item={} have={}/{} nodes={} reason={} note={}",
@@ -896,35 +898,31 @@ private:
             return false;
         }
 
+        // Delegate same-continent hearthstone shortcut to CompanionTransport so one policy covers every hearth:
+        // checks Hearth.Enabled, Hearth.SameContinent, Hearth.MinSavingSeconds, HearthReady, HearthNeed,
+        // item-template spell/item cooldowns, CastItemUseSpell, and holds the lease alive across the 10s cast.
+        if (!run.gatherFlightActive && run.gatherSpot.valid && run.gatherSpot.mapId == bot->GetMapId() &&
+            bot->m_homebindMapId == run.gatherSpot.mapId && CompanionTransport::Enabled() &&
+            CompanionTransport::HearthEnabled() && CompanionTransport::HearthSameContinent())
+        {
+            auto moveFn = [this, bot](uint32 mapId, float x, float y, float z, float dist) -> bool {
+                if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
+                    return true;
+                float wx = x, wy = y, wz = z;
+                CompanionRoute::NextPoint(bot, mapId, x, y, z, wx, wy, wz);
+                return MoveTo(mapId, wx, wy, wz);
+            };
+            CompanionTransport::Drive const drive = CompanionTransport::Step(
+                botAI, "gather:" + std::to_string(run.gatherItem), run.gatherSpot.mapId, run.gatherSpot.x,
+                run.gatherSpot.y, run.gatherSpot.z, run.gatherSpot.zoneId, moveFn, /*allowHearth=*/true);
+            if (drive == CompanionTransport::Drive::Busy)
+                return true;
+        }
+
         if (!run.gatherFlightChecked && run.gatherSpot.valid && run.gatherSpot.mapId == bot->GetMapId())
         {
-            float const directDist = bot->GetDistance(run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
-            // Hearthstone shortcut: when a gather/skinning spot is far (>1200 yd) and the bot's homebind is on
-            // the same map and >= 600 yd closer (e.g. Stormwind -> Elwynn from STV), Hearth safely instead of
-            // walking through high-level hostile zones to reach a flight master.
-            if (!bot->IsInCombat() && !bot->IsNonMeleeSpellCast(false) && directDist > 1200.0f &&
-                bot->m_homebindMapId == run.gatherSpot.mapId && bot->HasItemCount(6948, 1) &&
-                !bot->HasSpellCooldown(8690))
-            {
-                float const homeToSpot =
-                    std::hypot(bot->m_homebindX - run.gatherSpot.x, bot->m_homebindY - run.gatherSpot.y);
-                if (homeToSpot + 600.0f < directDist)
-                {
-                    if (bot->IsMounted())
-                    {
-                        bot->Dismount();
-                        bot->RemoveAurasByType(SPELL_AURA_MOUNTED);
-                    }
-                    bot->StopMoving();
-                    bot->CastSpell(bot, 8690, false);
-                    CompanionLease::KeepAlive(low);
-                    LOG_INFO("playerbots",
-                             "Companion {}: gather-farm hearthstone shortcut item={} dist={:.0f} homeToSpot={:.0f}",
-                             bot->GetName(), run.gatherItem, directDist, homeToSpot);
-                    return true;
-                }
-            }
             run.gatherFlightChecked = true;
+            float const directDist = bot->GetDistance(run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
             if (directDist > 600.0f)
             {
                 CompanionQuest::FlightPlan fp =
