@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from .compare import compare_runs
 from .evidence import validate_bundle, write_bundle
 from .executors import NativeExecutor, SyntheticExecutor
 from .ingest import ingest_capture
+from .isolation import IsolationError, guarded_sql, verify_target
 from .runner import run_scenario
 from .spec import SpecError, load_scenario, load_suite
 from .telemetry import dump_capture, fetch_telemetry, readiness
@@ -98,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     df.add_argument("--max-log-bytes", type=int, default=64 * 1024 * 1024)
     dk = sub.add_parser("deadmines-flush-check", help="exit 0 only if the exported telemetry matches the producer's own row count")
     dk.add_argument("capture")
+    vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
     a = ap.parse_args(argv)
@@ -145,7 +148,8 @@ def main(argv: list[str] | None = None) -> int:
             return out["guard_exit"]
         if a.cmd == "export-telemetry":
             from ..bridge import run_sql  # lazy: only this command talks to a database
-            cap = fetch_telemetry(a.scenario_id, a.attempt, lambda q: run_sql(q))
+            sql = guarded_sql(os.environ, run_sql)  # identity-verified target, single SELECT only
+            cap = fetch_telemetry(a.scenario_id, a.attempt, sql)
             cap["meta"].update(dict(kv.split("=", 1) for kv in a.revision if "=" in kv))
             if a.benchmark:
                 cap["benchmark"] = json.loads(Path(a.benchmark).read_text())
@@ -186,11 +190,17 @@ def main(argv: list[str] | None = None) -> int:
             out = compare_analyses([analyze_capture(x) for x in a.baseline], [analyze_capture(x) for x in a.candidate])
             _print(out)
             return out["guard_exit"]
+        if a.cmd == "verify-target":
+            rep = verify_target(os.environ)
+            _print({"ok": rep.ok, "problems": rep.problems, "host": rep.host, "port": rep.port, "database": rep.database})
+            return 0 if rep.ok else 6
         if a.cmd == "deadmines-begin":
+            verify_target(os.environ).require()
             from .capture import begin
             _print(begin(a.out, playerbots_log=a.playerbots_log, server_log=a.server_log))
             return 0
         if a.cmd == "deadmines-finalize":
+            verify_target(os.environ).require()
             import hashlib
             from .capture import CaptureError, env_flag, finalize
             if not a.config_file:
@@ -215,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
             errs = validate_bundle(a.path)
             _print({"ok": not errs, "errors": errs})
             return 1 if errs else 0
-    except (SpecError, ValueError, OSError, RuntimeError) as exc:
+    except (SpecError, ValueError, OSError, RuntimeError) as exc:  # IsolationError is a RuntimeError
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 1

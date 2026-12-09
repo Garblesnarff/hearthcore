@@ -8,7 +8,7 @@
 #   run-deadmines.sh --compare <baseline-dir>... -- <candidate-dir>...   guard exit: 0 ok/warn, 3 inconclusive, 4 block, 5 invalid input
 #   run-deadmines.sh --procedure                              print the manual steps
 #
-# --begin / --collect need: HEARTHCORE_CRUCIBLE_ISOLATED=1 (staging realm), HEARTHCORE_LOG_DIR (folder with Playerbots.log and
+# --begin / --collect need: HEARTHCORE_DB_HOST/PORT/NAME identifying a lab database, plus HEARTHCORE_CRUCIBLE_ISOLATED=1, HEARTHCORE_LOG_DIR (folder with Playerbots.log and
 # Server.log). --collect also needs: HEARTHCORE_DB_* for the STAGING database, HEARTHCORE_PARTICIPANTS (JSON file with the five
 # declared characters), HEARTHCORE_BUILD_REVISION (core + module revisions that were built), HEARTHCORE_CONFIG_FILES (space
 # separated config files that ran; only their hash is stored), HEARTHCORE_LOG_UTC_OFFSET_MINUTES (the log clock, usually 0
@@ -19,7 +19,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 scenario=deadmines-autonomous
 py() { python3 -m hearthcore.crucible "$@"; }
-need_staging() { [ "${HEARTHCORE_CRUCIBLE_ISOLATED:-}" = 1 ] || { echo "Refusing: set HEARTHCORE_CRUCIBLE_ISOLATED=1 (staging realm only)." >&2; exit 1; }; }
+need_staging() { python3 -m hearthcore.crucible verify-target >&2 || { echo "Refusing: HEARTHCORE_DB_* does not positively identify a lab database (127.0.0.1, port 33300-33399, lab_*; HEARTHCORE_CRUCIBLE_ISOLATED=1 is only an extra confirmation)." >&2; exit 1; }; }
 case "${1:-}" in
   --procedure)
     cat <<'TXT'
