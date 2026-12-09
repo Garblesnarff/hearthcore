@@ -2436,7 +2436,7 @@ public:
         {
             // Note() is true once per block, so this is said once.
             botAI->SayToParty("I cannot reach " + std::string(target->GetName()) + ", skipping it.");
-            CompanionTelemetry::OnNavFailure(bot, "pull_unreachable", target->GetEntry());
+            CompanionTelemetry::OnNavFailure(bot, "pull_unreachable", target);
             LOG_INFO("playerbots", "[Companion] {} pull target {} unreachable, set aside for {} s", bot->GetName(),
                      target->GetName(), CompanionPull::BLOCK_MS / 1000);
             return false;
@@ -2451,7 +2451,7 @@ public:
         }
         context->GetValue<Unit*>("current target")->Set(target);
         NoteTankAttack(target);
-        CompanionTelemetry::OnTankPull(bot, target);   // Crucible: one event per target; reuses the last gate result
+        CompanionTelemetry::OnTankPull(bot, target, false);   // Crucible: one event per target, kind "normal"
 
         // Pre-pull self-buff maintenance for ALL tank classes (Druid Thorns/MotW, Paladin RF/Aura/Seal/Blessing,
         // Warrior Shout, DK Frost Presence/Horn/Bone Shield) so companion lead pull (55.0f) never starves them.
@@ -2665,6 +2665,15 @@ private:
         path.CalculatePath(x, y, z);
         LOG_INFO("playerbots", "[Companion] {} waypoint ({:.0f},{:.0f},{:.0f}) dist={:.0f} moveStarted={} pathType={}",
                  bot->GetName(), x, y, z, bot->GetDistance(x, y, z), moved, uint32(path.GetPathType()));
+        if (CompanionTelemetry::Active())
+        {
+            // Reuses the path built for the log line above; no extra pathfinding for telemetry.
+            Movement::PointsArray const& pts = path.GetPath();
+            float len = 0.0f;
+            for (size_t i = 1; i < pts.size(); ++i)
+                len += (pts[i] - pts[i - 1]).length();
+            CompanionTelemetry::OnLegPath(bot, x, y, z, uint32(path.GetPathType()), len);
+        }
     }
 
     void LogWaitingOnce(Player* bot)
@@ -2747,6 +2756,7 @@ public:
             return ReachCombatTo(skull, 20.0f);
         context->GetValue<Unit*>("current target")->Set(skull);
         NoteTankAttack(skull);
+        CompanionTelemetry::OnTankPull(bot, skull, true);   // Crucible: kind "chain"; no-op unless a run is active
         return Attack(skull);
     }
 

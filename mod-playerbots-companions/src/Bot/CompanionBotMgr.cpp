@@ -931,13 +931,14 @@ void CompanionBotMgr::Update(uint32 elapsed)
                         char const* lockReason = hasDeserter ? "deserter" : (hasLfgCd ? "cooldown" : "");
                         std::fprintf(
                             fp,
-                            "{\"g\":%u,\"m\":%u,\"z\":%u,\"x\":%.1f,\"y\":%.1f,\"hp\":%u,"
+                            "{\"g\":%u,\"m\":%u,\"z\":%u,\"x\":%.1f,\"y\":%.1f,\"pz\":%.1f,\"i\":%u,\"hp\":%u,"
                             "\"d\":%s,\"combat\":%s,\"grp\":%u,\"lfg\":%s,\"spec_tab\":%u,\"roles\":%u,"
                             "\"lfg_eligible\":%s,\"lfg_lock_reason\":\"%s\","
                             "\"xp_eligible\":%s,\"xp_cap_level\":%u,\"xp_cap_state\":\"%s\","
                             "\"xp_fail_closed\":%s,\"xp_owner_override\":%s",
                             p->GetGUID().GetCounter(), p->GetMapId(), p->GetZoneId(),
-                            p->GetPositionX(), p->GetPositionY(), isDead ? 0u : p->GetHealth(),
+                            p->GetPositionX(), p->GetPositionY(), p->GetPositionZ(), p->GetInstanceId(),
+                            isDead ? 0u : p->GetHealth(),
                             isDead ? "true" : "false",
                             inCombat ? "true" : "false",
                             grpId,
@@ -2063,6 +2064,33 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
                                                   GO_FLAG_INTERACT_COND);
                 }
             };
+            // Crucible (#213, RESEARCH_PLAN section 16 item 5): a closed door in reach that the opener check below would
+            // reject is recorded as "near". It is an observation, not proof that the door blocked the route, and this
+            // search never uses or opens anything. Runs only during an active telemetry attempt.
+            if (CompanionTelemetry::Active())
+            {
+                struct ClosedDoorNearCheck
+                {
+                    Player const* _bot;
+                    float _range;
+                    decltype(isUnlockedLock) _unlocked;
+                    bool operator()(GameObject* go) const
+                    {
+                        if (!go || !go->isSpawned() || go->GetGoType() != GAMEOBJECT_TYPE_DOOR ||
+                            go->GetGoState() != GO_STATE_READY || !_bot->IsWithinDistInMap(go, _range))
+                            return false;
+                        bool const lockedTemplate = go->GetGOInfo() && !_unlocked(go->GetGOInfo()->GetLockId());
+                        return lockedTemplate || go->HasGameObjectFlag(GO_FLAG_LOCKED | GO_FLAG_NOT_SELECTABLE |
+                                                                       GO_FLAG_INTERACT_COND);
+                    }
+                };
+                std::list<GameObject*> closedDoors;
+                ClosedDoorNearCheck nearCheck{bot, DOOR_INTERACT_RANGE, isUnlockedLock};
+                Acore::GameObjectListSearcher<ClosedDoorNearCheck> nearSearcher(bot, closedDoors, nearCheck);
+                Cell::VisitObjects(bot, nearSearcher, DOOR_INTERACT_RANGE);
+                for (GameObject const* go : closedDoors)
+                    CompanionTelemetry::OnDoorNear(bot, go);
+            }
             std::list<GameObject*> gos;
             UnlockedDoorOrLeverCheck check{bot, DOOR_INTERACT_RANGE, isUnlockedLock};
             Acore::GameObjectListSearcher<UnlockedDoorOrLeverCheck> searcher(bot, gos, check);

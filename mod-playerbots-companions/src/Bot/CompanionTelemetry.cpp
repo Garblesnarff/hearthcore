@@ -5,6 +5,9 @@
 #include "CompanionTelemetryLogic.h"
 #include "Config.h"
 #include "Creature.h"
+#include "CryptoHash.h"
+#include "GameObject.h"
+#include "GitRevision.h"
 #include "DatabaseEnv.h"
 #include "Group.h"
 #include "Item.h"
@@ -42,6 +45,8 @@ uint32 gAttempt = 0;
 uint64 gLastFlushMs = 0;
 std::unordered_map<uint32, uint64> gTankTarget;
 std::unordered_map<uint64, uint64> gBossEngagedMs;  // boss guid -> last emitted engagement (guarded by gMutex)
+std::unordered_set<uint64> gDoorNearSeen;              // (bot, door) pairs already reported this attempt (gMutex)
+std::unordered_map<uint32, std::string> gLegPathLast;  // bot -> last reported waypoint "x,y,z" (gMutex)
 
 // World thread only (Update / HandleCommand).
 std::unordered_map<uint32, CT::Snapshot> gSnap;
@@ -77,7 +82,7 @@ void LoadConfig()
 }
 
 void Push(CT::EventType type, uint32 guid, uint32 groupId, uint32 instanceId, uint32 mapId, int64 a, int64 b,
-          std::string const& detail)
+          std::string const& detail, float const* pos = nullptr)
 {
     if (!gActive.load(std::memory_order_relaxed))
         return;
@@ -90,17 +95,69 @@ void Push(CT::EventType type, uint32 guid, uint32 groupId, uint32 instanceId, ui
     e.a = a;
     e.b = b;
     e.detail = detail;
+    if (pos)
+    {
+        e.hasPos = true;
+        e.x = pos[0];
+        e.y = pos[1];
+        e.z = pos[2];
+    }
     std::lock_guard<std::mutex> lock(gMutex);
     gBuffer.Push(std::move(e), NowMs());
 }
 
-void PushFor(CT::EventType type, Player* p, int64 a, int64 b, std::string const& detail)
+void PushFor(CT::EventType type, Player* p, int64 a, int64 b, std::string const& detail, float const* pos = nullptr)
 {
     if (!p)
         return;
     Group* g = p->GetGroup();
     Push(type, p->GetGUID().GetCounter(), g ? g->GetGUID().GetCounter() : 0, p->GetInstanceId(), p->GetMapId(), a, b,
-         detail);
+         detail, pos);
+}
+
+// Bot position as the x,y,z columns.
+void PushForAtBot(CT::EventType type, Player* p, int64 a, int64 b, std::string const& detail)
+{
+    if (!p)
+        return;
+    float const pos[3] = {p->GetPositionX(), p->GetPositionY(), p->GetPositionZ()};
+    PushFor(type, p, a, b, detail, pos);
+}
+
+// RESEARCH_PLAN.md section 16 item 8: first 16 lowercase hex chars of SHA-256 over the sorted member guid list.
+std::string PartySignature(Group* g)
+{
+    if (!g)
+        return std::string();
+    std::vector<uint32_t> guids;
+    for (GroupReference* itr = g->GetFirstMember(); itr != nullptr; itr = itr->next())
+        if (Player const* m = itr->GetSource())
+            guids.push_back(m->GetGUID().GetCounter());
+    if (guids.empty())
+        return std::string();
+    std::string const input = CT::PartyKeyInput(std::move(guids));
+    Acore::Crypto::SHA256::Digest const d =
+        Acore::Crypto::SHA256::GetDigestOf(reinterpret_cast<uint8 const*>(input.data()), input.size());
+    static char const* const hex = "0123456789abcdef";
+    std::string out;
+    for (size_t i = 0; i < 8; ++i)
+    {
+        out.push_back(hex[d[i] >> 4]);
+        out.push_back(hex[d[i] & 0xf]);
+    }
+    return out;
+}
+
+// Build identity for run_start: the module revision set at deploy time plus the core revision baked into the binary.
+std::string RevisionTag()
+{
+    std::string mod = sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Telemetry.BuildRevision", "", false);
+    if (mod.empty())
+        mod = "unset";
+    std::string core = GitRevision::GetHash();
+    if (core.size() > 12)
+        core.resize(12);
+    return "schema1|rev=" + mod.substr(0, 40) + "|core=" + core;
 }
 
 // Caller holds gMutex.
@@ -189,6 +246,7 @@ void Poll()
         cur.instanceId = p->GetInstanceId();
         cur.dungeonMap = p->GetMap() && p->GetMap()->IsDungeon();
         cur.equipHash = EquipHash(p);
+        cur.partySig = PartySignature(g);
 
         auto prevIt = gSnap.find(guid);
         bool const isNew = prevIt == gSnap.end();
@@ -304,7 +362,8 @@ void OnBossKilled(Player* killer, Creature* boss)
 {
     if (!Active() || !killer || !boss || !(boss->IsDungeonBoss() || boss->isWorldBoss()))
         return;
-    PushFor(CT::EventType::BossKilled, killer, boss->GetEntry(), 0, "");
+    float const pos[3] = {boss->GetPositionX(), boss->GetPositionY(), boss->GetPositionZ()};
+    PushFor(CT::EventType::BossKilled, killer, boss->GetEntry(), 0, "", pos);  // x,y,z = the boss
 }
 
 void OnPullReadiness(Player* tank, bool ready)
@@ -320,7 +379,7 @@ void OnPullReadiness(Player* tank, bool ready)
     PushFor(ready ? CT::EventType::HealerReady : CT::EventType::HealerNotReady, tank, ready ? 1 : 0, 0, "pull_gate");
 }
 
-void OnTankPull(Player* tank, Unit* target)
+void OnTankPull(Player* tank, Unit* target, bool chain)
 {
     if (!Active() || !tank || !target)
         return;
@@ -333,10 +392,15 @@ void OnTankPull(Player* tank, Unit* target)
         if (it != gTankTarget.end() && it->second == raw)
             return;  // same target: one event per pull, not per tick
         gTankTarget[guid] = raw;
-        bool last = false;
-        readiness = gReady.Peek(guid, last) ? (last ? 1 : 0) : -1;
+        if (chain)
+            readiness = 1;  // the chain check (not the normal pull gate) allowed this pull
+        else
+        {
+            bool last = false;
+            readiness = gReady.Peek(guid, last) ? (last ? 1 : 0) : -1;
+        }
     }
-    PushFor(CT::EventType::TankPull, tank, target->GetEntry(), readiness, "");
+    PushFor(CT::EventType::TankPull, tank, target->GetEntry(), readiness, chain ? "chain" : "normal");
 }
 
 void OnActivitySelected(uint32 lowGuid, std::string const& name)
@@ -367,11 +431,44 @@ void OnStuck(Player* bot, char const* kind)
     PushFor(CT::EventType::StuckDetected, bot, 0, 0, kind ? kind : "");
 }
 
-void OnNavFailure(Player* bot, char const* kind, uint32 targetEntry)
+void OnNavFailure(Player* bot, char const* kind, Unit const* target)
 {
     if (!Active() || !bot)
         return;
-    PushFor(CT::EventType::NavFailure, bot, targetEntry, 0, kind ? kind : "");
+    int64 const code = (kind && std::string(kind) == "pull_unreachable") ? 1 : 2;
+    std::string const to =
+        target ? CT::FormatPos(target->GetPositionX(), target->GetPositionY(), target->GetPositionZ()) : "";
+    PushForAtBot(CT::EventType::NavFailure, bot, target ? target->GetEntry() : 0, code, to);
+}
+
+void OnDoorNear(Player* bot, GameObject const* door)
+{
+    if (!Active() || !bot || !door)
+        return;
+    uint64 const key = (static_cast<uint64>(bot->GetGUID().GetCounter()) << 32) ^ door->GetGUID().GetRawValue();
+    {
+        std::lock_guard<std::mutex> lock(gMutex);
+        if (!gDoorNearSeen.insert(key).second)
+            return;  // once per (bot, door) per attempt
+    }
+    uint32 const lockId = door->GetGOInfo() ? door->GetGOInfo()->GetLockId() : 0;
+    PushForAtBot(CT::EventType::DoorNear, bot, door->GetEntry(), lockId, "near");
+}
+
+void OnLegPath(Player* bot, float wx, float wy, float wz, uint32 pathType, float lengthYards)
+{
+    if (!Active() || !bot)
+        return;
+    std::string const wp = CT::FormatPos(wx, wy, wz);
+    {
+        std::lock_guard<std::mutex> lock(gMutex);
+        std::string& last = gLegPathLast[bot->GetGUID().GetCounter()];
+        if (last == wp)
+            return;  // once per (bot, waypoint)
+        last = wp;
+    }
+    PushForAtBot(CT::EventType::LegPath, bot, static_cast<int64>(pathType),
+                 static_cast<int64>(std::lround(lengthYards * 10.0f)), wp);
 }
 
 void OnLifeEvent(uint32 lowGuid, std::string const& type, std::string const& summary, uint32 zoneId)
@@ -501,6 +598,8 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
             gTankTarget.clear();
             gAccum.Reset();
             gBossEngagedMs.clear();
+            gDoorNearSeen.clear();
+            gLegPathLast.clear();
             gScenario = a[1];
             gAttempt = attempt;
             gLastFlushMs = NowMs();
@@ -510,7 +609,7 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
             start.type = CT::EventType::RunStart;
             start.a = CT::SCHEMA_VERSION;
             start.b = static_cast<int64>(CT::ImplementedMask());
-            start.detail = "schema1";
+            start.detail = RevisionTag();  // "schema1|rev=<module>|core=<hash>": the build identity of this attempt
             gBuffer.Push(std::move(start), NowMs());
         }
         gSnap.clear();

@@ -16,6 +16,7 @@
 
 class ChatHandler;
 class Creature;
+class GameObject;
 class Player;
 class Spell;
 class Unit;
@@ -34,11 +35,21 @@ void OnBotDeath(Player* victim);
 void OnPartyWipe(Player* lastDead);                       // called only when the lead logic detects a real wipe
 void OnBossKilled(Player* killer, Creature* boss);
 void OnPullReadiness(Player* tank, bool ready);           // edge only: emits on change
-void OnTankPull(Player* tank, Unit* target);              // b = last pull-gate readiness: 1 ready, 0 not, -1 unknown
+// b = readiness: normal pull = last pull-gate result (1 ready, 0 not, -1 unknown); chain pull = 1 (its own chain check
+// passed). detail = "normal" or "chain" so a chain pull never carries the normal gate's stale value as its own.
+void OnTankPull(Player* tank, Unit* target, bool chain);
 void OnActivitySelected(uint32 lowGuid, std::string const& name);
 void OnActivityEnd(uint32 lowGuid, std::string const& name, uint8 how);  // 0 done, 1 failed, 2 interrupted
 void OnStuck(Player* bot, char const* kind);
-void OnNavFailure(Player* bot, char const* kind, uint32 targetEntry);
+// Directed: x,y,z columns = bot (from), detail = "tx,ty,tz" of the target, a = target entry, b = kind code
+// (1 pull_unreachable, 2 other).
+void OnNavFailure(Player* bot, char const* kind, Unit const* target);
+// A closed door the bot's door opener rejected (locked) was within reach. Observation only: "near", not a cause.
+// a = door entry, b = lock id, x,y,z = bot. Once per (bot, door) per attempt.
+void OnDoorNear(Player* bot, GameObject const* door);
+// The lead's waypoint path, reported from a path the caller already computed (never computes one itself).
+// a = PathType bit mask, b = length in decimetres, x,y,z = bot, detail = "wx,wy,wz". Once per (bot, waypoint).
+void OnLegPath(Player* bot, float wx, float wy, float wz, uint32 pathType, float lengthYards);
 void OnLifeEvent(uint32 lowGuid, std::string const& type, std::string const& summary, uint32 zoneId);
 // Map-thread hooks for combat totals (lock-free accumulation, drained into counters at the poll interval).
 void OnDamage(Unit* attacker, Unit* victim, uint32 damage);   // UnitScript::OnDamage; already hooked by Playerbots.cpp

@@ -24,7 +24,7 @@ EVENT_TYPES = (
     "lfg_admitted", "party_formed", "party_disbanded", "dungeon_entered", "dungeon_exited",
     "boss_engaged", "boss_killed", "party_wipe", "stuck_detected", "nav_failure",
     "quest_turned_in", "craft_completed", "craft_failed", "order_delivered", "item_equipped",
-    "scenario_mark",
+    "scenario_mark", "door_near", "leg_path",
 )
 
 # Aggregate-counter capabilities, bits 32+ of the run_start capability mask. Implemented = emitted by the current hooks.
@@ -128,6 +128,13 @@ def normalize_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             "a": _i(r.get("val_a")), "b": _i(r.get("val_b")), "detail": str(r.get("detail") or ""),
             "scenario_id": r.get("scenario_id"), "attempt_id": _i(r.get("attempt_id")),
         }
+        for k in ("x", "y", "z"):  # optional position columns (migration 004); None = not recorded
+            v = r.get(k)
+            if v is not None:
+                try:
+                    ev[k] = float(v)
+                except (TypeError, ValueError):
+                    pass
         out.append(ev)
     return out
 

@@ -43,29 +43,33 @@ Text is sanitised before it reaches SQL: quotes, backslash, braces, backtick, `;
 
 | Event | Emitter | `a` | `b` | `detail` |
 |---|---|---|---|---|
-| `run_start` | `telemetry begin` | schema version (1) | capability mask | `schema1` |
+| `run_start` | `telemetry begin` | schema version (1) | capability mask | `schema1\|rev=<AiPlayerbot.Companion.Telemetry.BuildRevision or unset>\|core=<core git hash, 12>` (build identity) |
 | `run_end` | `telemetry end` | rows emitted | rows dropped | `end` |
 | `bot_login` / `bot_logout` | poll | login: `1` if after run start, `0` if already online | — | `poll` |
 | `bot_death` | `CompanionLead::NoteDeath` (any companion death) | — | — | — |
 | `activity_selected` | `CompanionDuty` adopt | — | — | duty name |
 | `activity_completed` / `_failed` / `_interrupted` | `CompanionDuty::CompleteDuty` | — | — | duty name |
 | `combat_engaged` / `combat_ended` | poll | engaged: group size; ended: `1` alive, `0` dead | — | — |
-| `tank_pull` | tank pull action, once per target | target creature entry | last pull-gate readiness: `1` ready, `0` not ready, `-1` unknown | — |
+| `tank_pull` | tank pull action or chain pull action, once per target | target creature entry | normal: last pull-gate readiness `1` ready, `0` not ready, `-1` unknown; chain: `1` (the chain check passed) | `normal` or `chain` |
 | `healer_ready` / `healer_not_ready` | pull gate, edge only | `1`/`0` | — | `pull_gate` |
-| `party_formed` / `party_disbanded` | poll | group size | — | — |
+| `party_formed` / `party_disbanded` | poll; `party_formed` also when the same group's membership changes | group size | formed: `0` new group, `1` same group with a new composition | formed: party signature = first 16 hex of SHA-256 over the sorted member low guids joined by `,` (RESEARCH_PLAN section 16 item 8) |
 | `dungeon_entered` | poll | map id | instance id | — |
 | `dungeon_exited` | poll | map id | instance id | — |
 | `boss_engaged` | `OnPlayerEnterCombat` (a member enters combat with a boss creature; 30 s dedup per boss) | boss creature entry | — | — |
-| `boss_killed` | `CompanionLead::NoteBossKill` | boss creature entry | — | — |
+| `boss_killed` | `CompanionLead::NoteBossKill` | boss creature entry | — | — (x, y, z = the boss) |
 | `party_wipe` | master's #199 `EvaluateInstanceDeathForWipe` via `CompanionLife::OnPlayerDeath` | group size | — | `evidence_wipe` |
 | `stuck_detected` | combat watchdog or idle unstick | — | — | `combat` or `idle` |
-| `nav_failure` | tank cannot reach a pull target | target entry | — | `pull_unreachable` |
+| `nav_failure` | tank cannot reach a pull target (directed) | target entry | kind: `1` pull_unreachable, `2` other | `tx,ty,tz` of the target (x, y, z = the bot, the "from" end) |
+| `door_near` | lead door scan in a dungeon, out of combat: a closed door in 15 yd that the opener rejects (locked); never opens it; once per (bot, door) per attempt | door GO entry | lock id | `near` (an observation, NOT proof that the door blocked the route; x, y, z = the bot) |
+| `leg_path` | lead waypoint log, from the path it already built (no extra pathfinding); once per (bot, waypoint) | `PathType` bit mask | path length in decimetres | `wx,wy,wz` of the waypoint (x, y, z = the bot) |
 | `quest_turned_in` / `craft_completed` / `order_delivered` | `CompanionLife::RecordEventInternal` | zone id | — | — |
 | `item_equipped` | poll: equipment hash changed | hash (31 bit) | — | `equip_hash_changed` |
 | `scenario_mark` | `telemetry mark` | — | — | label |
 | `craft_failed`, `lfg_admitted` | **no emitter yet** (`lfg_admitted` is a master log line; see `logchannel.py`) | | | |
 
-`group_id`, `instance_id` and `map_id` are filled from the player when the event has one. A wipe row without both a group id and an instance id is flagged as ambiguous (issue #44).
+`group_id`, `instance_id` and `map_id` are filled from the player when the event has one. The nullable `x`, `y`, `z` columns are filled only where the table says so, otherwise NULL.
+
+The 3 s `live_positions.json` snapshot (not telemetry, always on) now also carries `"pz"` (position z; `"z"` stays the zone id) and `"i"` (instance id, 0 outside an instance) for companions. A wipe row without both a group id and an instance id is flagged as ambiguous (issue #44).
 
 **Derived, never emitted:** `pull_without_healer` = a `tank_pull` with `b == 0`. It shows that the **pull gate said "not ready" and the tank pulled anyway**. It does not show that the gate was right. If the gate itself is wrong (issue #35: it checks the owner's mana, not the healer's), `b` is `1` and this event stays silent. For that reason the #35 scenario also asserts "no `tank_pull` inside the window where the GM drained the healer".
 

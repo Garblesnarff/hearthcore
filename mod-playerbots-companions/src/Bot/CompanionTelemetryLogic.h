@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -73,7 +74,9 @@ enum class EventType : uint8_t
     OrderDelivered,
     ItemEquipped,
     ScenarioMark,
-    Count
+    DoorNear,  // a closed door the bot cannot open was within reach: observed "near", never proof that it blocked
+    LegPath,   // path type and length to the current dungeon waypoint, reused from the path the lead already built
+    Count      // bits 0..31 only: counter capabilities start at bit 32 of the run_start mask
 };
 
 inline char const* Name(EventType t)
@@ -85,7 +88,7 @@ inline char const* Name(EventType t)
         "lfg_admitted",       "party_formed",      "party_disbanded",  "dungeon_entered", "dungeon_exited",
         "boss_engaged",       "boss_killed",       "party_wipe",       "stuck_detected", "nav_failure",
         "quest_turned_in",    "craft_completed",   "craft_failed",     "order_delivered", "item_equipped",
-        "scenario_mark"};
+        "scenario_mark",      "door_near",         "leg_path"};
     static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<size_t>(EventType::Count),
                   "event name table must match EventType");
     size_t const i = static_cast<size_t>(t);
@@ -107,7 +110,8 @@ constexpr uint64_t ImplementedMask()
         EventType::PartyDisbanded, EventType::DungeonEntered,   EventType::DungeonExited,
         EventType::BossEngaged,    EventType::BossKilled,       EventType::PartyWipe,        EventType::StuckDetected,
         EventType::NavFailure,     EventType::QuestTurnedIn,    EventType::CraftCompleted,
-        EventType::OrderDelivered, EventType::ItemEquipped,  EventType::ScenarioMark};
+        EventType::OrderDelivered, EventType::ItemEquipped,  EventType::ScenarioMark,
+        EventType::DoorNear,       EventType::LegPath};
     for (EventType t : implemented)
         m |= (uint64_t(1) << static_cast<unsigned>(t));
     // Counter capabilities start at bit 32; order matches hearthcore.crucible.telemetry.COUNTER_CAPS.
@@ -156,7 +160,41 @@ struct Event
     int64_t a = 0;  // type specific, documented in docs/crucible/NATIVE_TELEMETRY.md
     int64_t b = 0;
     std::string detail;  // short code, never free chat text
+    // Optional world position (x, y, z columns; NULL when hasPos is false). Which position it is depends on the type:
+    // boss_killed = the boss, nav_failure / leg_path / door_near = the bot (the "from" end).
+    bool hasPos = false;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
 };
+
+static_assert(static_cast<unsigned>(EventType::Count) <= 32, "event bits must stay below the counter bits (32+)");
+
+// "x,y,z" with one decimal, for a second position in `detail` (e.g. a nav target). At most 26 characters.
+inline std::string FormatPos(float x, float y, float z)
+{
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.1f,%.1f,%.1f", static_cast<double>(x), static_cast<double>(y),
+                  static_cast<double>(z));
+    return std::string(buf);
+}
+
+// Party identity input (RESEARCH_PLAN.md section 16 item 8): member low guids sorted ascending as integers, in decimal,
+// joined by ",". The native side hashes this with SHA-256 and keeps the first 16 lowercase hex characters, the same
+// key the offline learner computes from #214 identity.participants[].guid.
+inline std::string PartyKeyInput(std::vector<uint32_t> guids)
+{
+    std::sort(guids.begin(), guids.end());
+    guids.erase(std::unique(guids.begin(), guids.end()), guids.end());
+    std::string out;
+    for (uint32_t g : guids)
+    {
+        if (!out.empty())
+            out += ",";
+        out += std::to_string(g);
+    }
+    return out;
+}
 
 struct Config
 {
@@ -450,6 +488,7 @@ struct Snapshot
     bool dungeonMap = false;
     uint64_t equipHash = 0;
     uint32_t groupSize = 0;
+    std::string partySig;  // 16 hex of SHA-256 over PartyKeyInput(member guids); empty outside a group
 };
 
 // Pure transition detection. `prev` is null for the first sample of a guid.
@@ -480,7 +519,7 @@ inline std::vector<Event> DiffSnapshots(uint32_t guid, Snapshot const* prev, Sna
     if (cur.groupId != prev->groupId)
     {
         if (cur.groupId != 0)
-            make(EventType::PartyFormed, cur.groupSize, 0, "");
+            make(EventType::PartyFormed, cur.groupSize, 0, cur.partySig.c_str());
         else
         {
             Event e;
@@ -492,6 +531,8 @@ inline std::vector<Event> DiffSnapshots(uint32_t guid, Snapshot const* prev, Sna
             out.push_back(std::move(e));
         }
     }
+    else if (cur.groupId != 0 && !cur.partySig.empty() && cur.partySig != prev->partySig)
+        make(EventType::PartyFormed, cur.groupSize, 1, cur.partySig.c_str());  // b=1: same group, new composition
     bool const wasIn = prev->dungeonMap;
     bool const isIn = cur.dungeonMap;
     if (isIn && (!wasIn || cur.instanceId != prev->instanceId))
@@ -574,13 +615,28 @@ private:
 
 // ---- SQL text builders (pure) ------------------------------------------------------------------------------
 
+// ",x,y,z" values for the insert: three NULLs without a position. Non-finite values are written as NULL too.
+inline std::string PosSql(Event const& e)
+{
+    auto one = [](float v) -> std::string {
+        if (!(v == v) || v > 1.0e7f || v < -1.0e7f)
+            return "NULL";
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(v));
+        return std::string(buf);
+    };
+    if (!e.hasPos)
+        return "NULL,NULL,NULL";
+    return one(e.x) + "," + one(e.y) + "," + one(e.z);
+}
+
 inline std::string BuildEventInsert(std::vector<Event> const& events, std::string const& scenario, uint32_t attempt)
 {
     if (events.empty())
         return std::string();
     std::string sql =
         "INSERT INTO `companion_telemetry_events` (`scenario_id`,`attempt_id`,`seq`,`ts_ms`,`event_type`,`guid`,"
-        "`group_id`,`instance_id`,`map_id`,`val_a`,`val_b`,`detail`) VALUES ";
+        "`group_id`,`instance_id`,`map_id`,`val_a`,`val_b`,`detail`,`x`,`y`,`z`) VALUES ";
     bool first = true;
     for (Event const& e : events)
     {
@@ -591,7 +647,7 @@ inline std::string BuildEventInsert(std::vector<Event> const& events, std::strin
                std::to_string(e.seq) + "," + std::to_string(e.tsMs) + ",'" + Name(e.type) + "'," +
                std::to_string(e.guid) + "," + std::to_string(e.groupId) + "," + std::to_string(e.instanceId) + "," +
                std::to_string(e.mapId) + "," + std::to_string(e.a) + "," + std::to_string(e.b) + ",'" +
-               SanitizeText(e.detail, MAX_DETAIL_LEN) + "')";
+               SanitizeText(e.detail, MAX_DETAIL_LEN) + "'," + PosSql(e) + ")";
     }
     return sql;
 }

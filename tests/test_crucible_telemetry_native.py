@@ -140,7 +140,28 @@ int main() {
       std::string sql = BuildEventInsert({e1}, "tank-pull-healer-ready", 4);
       CHECK(sql.find("INSERT INTO `companion_telemetry_events`") == 0);
       CHECK(sql.find("'boss_killed'") != std::string::npos);
-      CHECK(sql.find("('tank-pull-healer-ready',4,1,5,'boss_killed',3,2,9,36,7001,0,'b')") != std::string::npos);
+      CHECK(sql.find("('tank-pull-healer-ready',4,1,5,'boss_killed',3,2,9,36,7001,0,'b',NULL,NULL,NULL)") != std::string::npos);
+      CHECK(sql.find("`detail`,`x`,`y`,`z`) VALUES") != std::string::npos);
+      Event e2 = e1; e2.hasPos = true; e2.x = -100.25f; e2.y = 12.5f; e2.z = 3.0f;
+      CHECK(BuildEventInsert({e2}, "s1", 1).find("'b',-100.25,12.50,3.00)") != std::string::npos);
+      Event e3 = e1; e3.hasPos = true; e3.x = 0.0f / 0.0f; e3.y = 1.0f; e3.z = 2.0f;   // NaN never reaches SQL
+      CHECK(BuildEventInsert({e3}, "s1", 1).find("'b',NULL,1.00,2.00)") != std::string::npos);
+      CHECK(FormatPos(-12345.64f, 1.0f, -0.05f) == "-12345.6,1.0,-0.1" || FormatPos(-12345.64f, 1.0f, -0.05f) == "-12345.6,1.0,-0.0");
+      CHECK(PartyKeyInput({40, 5, 12, 5}) == "5,12,40");   // sorted as integers, unique, decimal
+      CHECK(PartyKeyInput({}).empty());
+      CHECK(std::string(Name(EventType::DoorNear)) == "door_near");
+      CHECK(std::string(Name(EventType::LegPath)) == "leg_path");
+      CHECK(static_cast<unsigned>(EventType::Count) <= 32); }
+    { Snapshot a; a.groupId = 7; a.groupSize = 2; a.partySig = "aaaa";
+      Snapshot b = a; b.groupSize = 3; b.partySig = "bbbb";
+      auto evs = DiffSnapshots(1, &a, b);
+      CHECK(evs.size() == 1 && evs[0].type == EventType::PartyFormed && evs[0].b == 1 && evs[0].detail == "bbbb");
+      Snapshot c = b;
+      CHECK(DiffSnapshots(1, &b, c).empty());
+      Snapshot none; Snapshot joined = b;
+      auto ev2 = DiffSnapshots(1, &none, joined);
+      CHECK(ev2.size() == 1 && ev2[0].b == 0 && ev2[0].detail == "bbbb"); }
+    { Event e1 = ev(EventType::BossKilled, 3, 7001, "b"); e1.seq = 1; e1.tsMs = 5; e1.groupId = 2; e1.instanceId = 9; e1.mapId = 36;
       CHECK(BuildEventInsert({}, "x", 1).empty());
       std::string evil = BuildEventInsert({e1}, "a'); DROP TABLE x;--", 1);
       CHECK(evil.find("DROP TABLE x;") == std::string::npos);
