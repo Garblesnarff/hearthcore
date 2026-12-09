@@ -276,12 +276,12 @@ The output manifest records the code sha256 and the git head.
 
 ## 6. Minimal telemetry additions needed for native learning (PLANNED, ask to Neon / #213)
 
-All additions are default-off and attempt-scoped:
+All additions are default-off and attempt-scoped. There are **eight asks in total**: items 1–4 here and items 5–8 in §16. §16 also gives the buildable detail (event, fields, types, code location) for each one.
 
 1. **Position on `boss_killed`** for every boss, not only the final one. Either add nullable `x, y, z` FLOAT columns to `companion_telemetry_events` in migration 004 before it merges, or encode `x,y,z` in `detail` (varchar96). Columns are preferred: they are typed and need no parser.
-2. **Instance id in the 3 s position sampler** (#214), or a `dungeon_entered`-joined capture, so position samples are attempt-scoped instead of time-window-scoped.
-3. **Target position on `nav_failure` / `pull target … unreachable`**, so a blocked edge is (tank cell → target cell), not just the tank's cell.
-4. **When priors are wired (R3):** `prior_used` (map, waypoint index), `prior_failed` (class), `prior_disabled` (guard tripped). These close the loop for contradiction learning.
+2. **Instance id (and z) in the 3 s position snapshot**, so position samples are attempt-scoped instead of time-window-scoped. Detail in §16.
+3. **Target position on `nav_failure` / `pull target … unreachable`**, so a blocked edge is (tank cell → target cell), not just the tank's cell. Detail in §16.
+4. **When priors are wired (R3):** `prior_used`, `prior_failed`, `prior_disabled`. These close the loop for contradiction learning. Field types in §16.
 
 ## 7. Native experiment designs (PLANNED, staging only, Crucible-scored)
 
@@ -545,9 +545,19 @@ Interpretation (corrected): the bounded ×1.10 multiplier has **no measurable ef
 | R6 (re-scoped) | Bounded "skip a precaution" rates for the existing heuristic, shadow first | Non-inferior to the heuristic on Crucible |
 | R7 | Gap-directed suggestions, shadow first, then at whatever strength the owner chooses | G1-style measurement on staging |
 
-## 16. Telemetry needs (for Neon; additions to §6)
+## 16. Telemetry needs: the eight asks, buildable
 
-5. **`door_blocked` (map, door GO entry, position).** Emit when a bot is stopped by a closed door it cannot open. Without it, no procedural requirement can be promoted (F4).
-6. **Directed nav failures.** On `nav_failure` / `pull target … unreachable`, add the *from* position as well as the target. Direction is part of the fact (F3).
-7. **Leg-pathing reach.** On a waypoint leg, record whether the stock path was complete or partial, and its length. This is the unknown that decides whether corridor waypoints are worth exporting (F5).
-8. **Party signature and revision** on every captured attempt: a stable hash of the sorted member guids, plus the build revision. #214 already records identities, so this is a derived field (F2).
+Eight asks in total (§6 items 1–4, this section items 5–8). Code locations were read on master at `816cd61`, #213 head `381ec19` (`claude/lucid-planck-kf860k-int-c-salvage`) and #214 head `49df88c` (`claude/lucid-planck-kf860k-int-c-crucible`); line numbers will drift. Every event goes into the existing #213 table `companion_telemetry_events` (migration 004) through `PushFor`, so `guid`, `group_id`, `instance_id`, `map_id` and `ts_ms` are already filled. Only `event_type` (varchar 32), `val_a` (bigint), `val_b` (bigint) and `detail` (varchar 96) need defining. Positions in `detail` use `%.1f` and commas; the longest form below, `"-12345.6,-12345.6,-1234.5;-12345.6,-12345.6,-1234.5"`, is 51 characters.
+
+| # | Event or field | Fields and types | Code location | Notes |
+|---|---|---|---|---|
+| 1 | `boss_killed` position | Preferred: nullable `x, y, z FLOAT` columns on `companion_telemetry_events` in migration 004. Fallback: `detail` = `"x,y,z"` of the boss. | #213 `CompanionTelemetry.cpp:303` `OnBossKilled` (call site `CompanionLeadStrategy.cpp:1125`) | `boss->GetPositionX/Y/Z()`. Today `detail` is `""`. |
+| 2 | Instance id and z in the 3 s snapshot | New keys `"i":%u` = `p->GetInstanceId()` (uint32; 0 outside an instance) and `"pz":%.1f` = `p->GetPositionZ()` (`"z"` is already the zone id) | master `CompanionBotMgr.cpp:930-938`, the `fprintf` in the "3-second atomic live-position snapshot" block of `CompanionBotMgr::Update` | #214's `ops/crucible/sample-live-positions.sh` copies `live_positions.json` whole each 3 s, so it needs **no change**; the field must come from the writer. The snapshot has no z today, and topology cells are 3-D. |
+| 3 | Target position on `nav_failure` | `val_a` = target entry (unchanged); `detail` = `"tx,ty,tz"` of the target | #213 `CompanionTelemetry.cpp:370` `OnNavFailure(Player*, char const* kind, uint32 targetEntry)`; call site `CompanionLeadStrategy.cpp:2246` (#213), next to master's `pull target … unreachable` log at `:2434` | Change the hook to take `Unit const* target`. `kind` moves out of `detail`: see item 6. |
+| 4a | `prior_used` | `val_a` = waypoint index reached (int, 0-based); `val_b` = waypoint kind (1 boss, 2 lever, 3 door, 4 corridor, as `HCEXP 2`); `detail` = `"gen=<PriorsStore::Generation()>"` (uint64 in decimal) | Not wired (R3). Emit on the transition to the next waypoint, in the place that advances the lifecycle waypoint (`CompanionBrain.cpp:2070` `NextCoopProgressionWaypoint`) | Once per waypoint, never per tick. |
+| 4b | `prior_failed` | `val_a` = waypoint index (int); `val_b` = failure class code (int: 1 `nav_unreachable`, 2 `stall_no_progress`, 3 `progress_blocked_door`, 4 `prior_contradicted`, 0 other); `detail` = class name (≤ 32 chars, as `failures.py`) | Where `AttemptGuard::NoteFailure` is called (R3) | One per failure that the guard counts. |
+| 4c | `prior_disabled` | `val_a` = `AttemptGuard::failures` at trip (uint32); `val_b` = `Config::maxPriorFailures` (uint32); `detail` = class name of the last failure | Where `NoteFailure` first returns false (R3) | Once per attempt. |
+| 5 | `door_blocked` | `val_a` = door GO entry (uint32); `val_b` = GO lock id (uint32); `detail` = `"x,y,z"` of the bot | master `CompanionBotMgr.cpp:2040-2065`: the `UnlockedDoorOrLeverCheck` scan already visits every door within `DOOR_INTERACT_RANGE`. A door with `GO_STATE_READY` (closed) that this check rejects (lock or `GO_FLAG_LOCKED`) is the event. | Needs a second, separate predicate; it must never open anything. Once per (bot, door) per attempt. Without it no procedure can be promoted (F4). |
+| 6 | Directed nav failure | Same event as item 3; `detail` = `"fx,fy,fz;tx,ty,tz"` (bot position, then target); `val_b` = kind code (1 `pull_unreachable`, 2 other) | Same as item 3 | If item 1 adds x/y/z columns, put the bot position there and keep only the target in `detail`. Direction is part of the fact (F3). |
+| 7 | `leg_path` (leg-pathing reach) | `val_a` = `PathGenerator::GetPathType()` bit mask (int; `PATHFIND_NORMAL`, `PATHFIND_INCOMPLETE`, `PATHFIND_NOPATH` …); `val_b` = path length in decimetres (int: sum of segment lengths over `path.GetPath()`, × 10); `detail` = `"wx,wy,wz"` of the waypoint | master `CompanionLeadStrategy.cpp:2406-2410`: after `NextCoopProgressionWaypoint` returns a waypoint and `MoveTo` is called. `LogWaypoint` (`:2645`) already builds `PathGenerator path(bot); path.CalculatePath(x, y, z)` there and logs `pathType`. | Emit once when the waypoint changes, not on the 15 s log throttle. This decides whether corridor waypoints are worth exporting (F5). |
+| 8 | Party signature + revision | **Offline, no native change.** `party` = first 16 lowercase hex chars of SHA-256 over the ASCII string of `identity.participants[].guid` (unique positive integers, validated by `_validate_party`), sorted ascending as integers, in decimal, joined by `","` (example: guids 5, 12, 40 → `sha256("5,12,40")[:16]`). `revision` = `identity.build_revision` as recorded. | #214 `hearthcore/crucible/identity.py`: `MANDATORY` already holds `build_revision` and `participants`. The learner's cluster key is `"<party>|<revision>"` (`topo.trace_cluster`). | Stops one party, or one buggy build, counting as many independent witnesses (F2). Neon only needs to confirm that `participants[].guid` is the character low guid (`GetGUID().GetCounter()`), the same id the events table stores in `guid`. |
