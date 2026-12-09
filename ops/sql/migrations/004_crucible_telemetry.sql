@@ -4,6 +4,7 @@
 -- Purge a finished attempt with:
 --   DELETE FROM companion_telemetry_events   WHERE scenario_id = '<id>' AND attempt_id = <n>;
 --   DELETE FROM companion_telemetry_counters WHERE scenario_id = '<id>' AND attempt_id = <n>;
+-- x, y, z: optional world position of the event (NULL when not recorded), e.g. for boss_killed (RESEARCH_PLAN.md section 6 item 1).
 
 CREATE TABLE IF NOT EXISTS `companion_telemetry_events` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
@@ -19,6 +20,9 @@ CREATE TABLE IF NOT EXISTS `companion_telemetry_events` (
   `val_a` bigint NOT NULL DEFAULT '0',
   `val_b` bigint NOT NULL DEFAULT '0',
   `detail` varchar(96) NOT NULL DEFAULT '',
+  `x` float DEFAULT NULL,
+  `y` float DEFAULT NULL,
+  `z` float DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_telemetry_run` (`scenario_id`,`attempt_id`,`seq`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
