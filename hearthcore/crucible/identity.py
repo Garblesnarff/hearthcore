@@ -261,6 +261,18 @@ def validate_comparison_set(sets: dict[str, list[dict[str, Any]]]) -> tuple[list
             invalid.append(f"{side}: runs come from more than one build revision {sorted(revs)}")
         if len(cfgs) > 1:
             invalid.append(f"{side}: runs use more than one configuration hash")
+    # distinct build identities: candidate and baseline must have been built differently, or it is no experiment
+    side_revs = {side: {r.get("identity_summary", {}).get("build_revision") for r in runs} - {None} for side, runs in sets.items()}
+    if len(side_revs) == 2:
+        (sa, ra), (sb, rb) = side_revs.items()
+        if ra and ra == rb:
+            invalid.append(f"{sa} and {sb} have the same build identity {sorted(ra)}: a self-comparison, not an experiment")
+    for side, runs in sets.items():
+        if any(not (r.get("identity_summary") or {}).get("build_revision") for r in runs if r.get("validity") == "valid"):
+            invalid.append(f"{side}: a run has no recorded build revision")
+    provs = {bool(r.get("synthetic")) for runs in sets.values() for r in runs}
+    if len(provs) > 1:
+        invalid.append("synthetic and live captures are mixed: they can never be pooled or compared")
     all_cfg = {r.get("identity_summary", {}).get("config_hash") for runs in sets.values() for r in runs} - {None}
     if len(all_cfg) > 1:
         invalid.append("baseline and candidate use different configuration hashes: the workloads are not comparable")

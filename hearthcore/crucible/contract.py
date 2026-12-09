@@ -76,6 +76,7 @@ ROW_FIELDS: tuple[FieldSpec, ...] = (
     FieldSpec("party_sig", "str", False, "-", "First 16 lowercase hex chars of sha256 over the sorted decimal member guids joined by ','."),
     FieldSpec("build_revision", "str", False, "-", "Build revision that emitted the row (core + module).", None, 64),
     FieldSpec("boot_id", "str", False, "-", "Changes on every worldserver start. A change inside one attempt is a restart.", None, 64),
+    FieldSpec("realm_id", "int", False, "-", "Realm id of the worldserver that emitted the row (run_start/run_end at least). Proves where a capture was made.", 0),
     FieldSpec("pull_kind", "str", False, "-", "tank_pull only: 'normal' or 'chain'. None = not attributed."),
     FieldSpec("is_human", "int", False, "0/1", "1 when the actor is a human player, 0 for a bot. None = not recorded."),
 )

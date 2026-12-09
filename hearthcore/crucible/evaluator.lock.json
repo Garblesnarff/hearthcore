@@ -1,0 +1,14 @@
+{
+ "files": [
+  "hearthcore/crucible/compare.py",
+  "hearthcore/crucible/verdict.py",
+  "hearthcore/crucible/integrity.py",
+  "hearthcore/crucible/contract.py",
+  "hearthcore/crucible/identity.py",
+  "hearthcore/crucible/telemetry.py",
+  "hearthcore/crucible/deadmines.py",
+  "experiments/deadmines/stages.json"
+ ],
+ "reason": "freeze after wiring integrity into deadmines, realm_id contract field",
+ "sha256": "6152767f5cc6fc13bfdd5fbdb010395f8f54147aa8e37d74dadfb8c0bf566193"
+}

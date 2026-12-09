@@ -100,6 +100,13 @@ def main(argv: list[str] | None = None) -> int:
     df.add_argument("--max-log-bytes", type=int, default=64 * 1024 * 1024)
     dk = sub.add_parser("deadmines-flush-check", help="exit 0 only if the exported telemetry matches the producer's own row count")
     dk.add_argument("capture")
+    ev = sub.add_parser("evaluator", help="print the frozen-evaluator status; --write-lock re-freezes it (needs --reason)")
+    ev.add_argument("--write-lock", action="store_true")
+    ev.add_argument("--reason", default="")
+    ce = sub.add_parser("contract-export", help="read an exported capture folder and write a versioned contract document")
+    ce.add_argument("capture")
+    ce.add_argument("--provenance", choices=("live", "synthetic"), required=True)
+    ce.add_argument("--out", required=True)
     vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
@@ -190,6 +197,21 @@ def main(argv: list[str] | None = None) -> int:
             out = compare_analyses([analyze_capture(x) for x in a.baseline], [analyze_capture(x) for x in a.candidate])
             _print(out)
             return out["guard_exit"]
+        if a.cmd == "evaluator":
+            from .verdict import evaluator_status, write_lock
+            if a.write_lock:
+                write_lock(a.reason)
+            st = evaluator_status()
+            _print(st)
+            return 0 if st["frozen"] else 8
+        if a.cmd == "contract-export":
+            from .contract import export_capture
+            from .telemetry import load_capture
+            cap = load_capture(a.capture)
+            doc = export_capture(cap["rows"], cap["counters"], provenance=a.provenance, meta=cap["meta"])
+            Path(a.out).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+            _print({"exported": a.out, "rows": len(doc["rows"]), "contract": doc["contract"]})
+            return 0
         if a.cmd == "verify-target":
             rep = verify_target(os.environ)
             _print({"ok": rep.ok, "problems": rep.problems, "host": rep.host, "port": rep.port, "database": rep.database})

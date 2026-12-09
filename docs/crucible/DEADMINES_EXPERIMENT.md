@@ -16,7 +16,7 @@
 
 ## Preconditions (no live provisioning)
 
-1. Staging realm. `HEARTHCORE_CRUCIBLE_ISOLATED=1`. Never the live Acer realm.
+1. Lab target, positively identified: `HEARTHCORE_DB_HOST=127.0.0.1`, `HEARTHCORE_DB_PORT` in 33300-33399, `HEARTHCORE_DB_NAME=lab_*`. `HEARTHCORE_CRUCIBLE_ISOLATED=1` is only an additional confirmation: the scripts and the CLI refuse without the identity (`python -m hearthcore.crucible verify-target`). Never the live Acer realm. See `docs/crucible/EVIDENCE_INTEGRITY.md`.
 2. Worldserver built from a tree with the Crucible hooks. `AiPlayerbot.Companion.Telemetry.Enable=1`, `Coop.Enabled=1`, `Coop.EnabledDungeonMaps` includes `36`.
 3. Five companions exist already: 1 tank, 1 healer, 3 damage, level 17–24 (`hearthcore/dungeons.py` `deadmines_n`). The script creates nothing.
 4. All five start alive outside the dungeon with no deserter or LFG cooldown aura.

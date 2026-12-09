@@ -211,7 +211,8 @@ class IntegrityTests(Base):
         H.edit_rows(d, lambda ev, ct: ev.pop(10), fix_emitted=False)
         r = analyze_capture(d)
         self.assertNotSuccess(r)
-        self.assertEqual(r["outcome_class"], "missing_telemetry")
+        # Lane C: lost rows are INVALID evidence (was missing_telemetry / inconclusive before integrity.py was wired in)
+        self.assertEqual((r["validity"], r["outcome_class"]), ("invalid", "invalid_evidence"))
 
     def test_missing_run_end_is_not_success(self):
         d = self.make()
@@ -408,7 +409,8 @@ class BoundaryTests(Base):
                                                  "counter_key": "_accum_dropped", "value": 3}))
         r = analyze_capture(d)
         self.assertNotSuccess(r)
-        self.assertEqual(r["outcome_class"], "missing_telemetry")
+        # Lane C: an incomplete accumulator makes every damage/healing total untrustworthy: INVALID, not merely missing
+        self.assertEqual((r["validity"], r["outcome_class"]), ("invalid", "invalid_evidence"))
 
     def test_rate_limited_events_are_reported_as_caveat(self):
         d = self.make()

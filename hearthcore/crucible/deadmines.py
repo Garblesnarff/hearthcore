@@ -28,7 +28,9 @@ from pathlib import Path
 from typing import Any
 
 from . import identity as ident_mod
+from . import integrity as integrity_mod
 from . import logchannel
+from . import verdict as verdict_mod
 from .compare import noninferiority, perm_pvalue, tradeoff_guard
 from .telemetry import counters_to_dict, derive_events, load_telemetry_lenient, normalize_rows, validate_stream
 
@@ -101,6 +103,10 @@ def _cohesion(snaps: list[dict[str, Any]], map_id: int) -> dict[str, float | Non
         "straggler_sample_share": round(stragglers / len(spreads), 4) if spreads else None,
         "max_dead_sec": round(max(longest.values()), 1) if snaps and longest else (0.0 if snaps else None),
     }
+
+
+# Findings that compute_metrics already reports in its own words (kept once, not twice).
+_LEGACY_COVERED = frozenset({"foreign_attempt_rows", "outside_declared_window", "clock_backwards", "undeclared_member"})
 
 
 def _declared_metrics(spec: dict[str, Any]) -> list[str]:
@@ -239,6 +245,23 @@ def compute_metrics(capture_dir: Path, spec: dict[str, Any]) -> tuple[dict[str, 
                 invalid.append("telemetry timestamps run backwards (more than the allowed jitter) in seq order")
                 break
             prev = ts if prev is None else max(prev, ts)
+        # Lane C integrity layer (hearthcore/crucible/integrity.py): rebinding, restarts, entry events, drops, clocks.
+        # It runs next to the older checks below; a finding from either blocks the capture.
+        icx = integrity_mod.RunContext(
+            scenario_id=ident["scenario_id"], attempt_id=ident["attempt_id"], participants=frozenset(guids), group_id=group,
+            instance_id=instance, map_id=map_id, provenance="synthetic" if ident_mod.is_synthetic(meta) else "live",
+            window_ms=(int(rep.start.timestamp() * 1000), int(rep.end.timestamp() * 1000)),
+            skew_ms=int(float(contract["max_clock_skew_sec"]) * 1000), max_backward_ms=int(contract["max_backward_ms"]),
+            max_rows=int(contract.get("max_rows", integrity_mod.MAX_ROWS_DEFAULT)),
+            final_boss_entry=FINAL_BOSS_ENTRY, route_entries=frozenset(route_entries(spec)),
+            gm_intervention=bool(ident["gm_intervention"]), human_intervention=bool(ident["human_intervention"]),
+            expected_build_revision=ident["build_revision"])
+        irep = integrity_mod.check_run(rows, cap["counters"], icx)
+        facts["integrity"] = {"codes": sorted(irep.codes()), "assisted": irep.assisted}
+        known = {"assisted_run", "synthetic_capture", "assistance_unverified", "assistance_undeclared"}
+        invalid.extend(f"integrity: {p.message}" for p in irep.problems if p.severity == "invalid" and p.code not in _LEGACY_COVERED)
+        inconclusive.extend(f"integrity: {p.message}" for p in irep.problems
+                            if p.severity == "inconclusive" and p.code not in known | _LEGACY_COVERED)
         srep = validate_stream(rows, cdict, scenario_id=ident["scenario_id"], attempt_id=ident["attempt_id"],
                                required_events=REQUIRED_EVENTS)
         if not foreign_attempt:
@@ -484,6 +507,7 @@ def analyze_capture(capture_dir: str | Path, spec: dict[str, Any] | None = None)
     summary = {"attempt_id": (ident or {}).get("attempt_id"), "scenario_id": (ident or {}).get("scenario_id"),
                "build_revision": (ident or {}).get("build_revision"), "config_hash": (ident or {}).get("config_hash"),
                "group_id": (ident or {}).get("group_id"), "instance_id": (ident or {}).get("instance_id"),
+               "gm_intervention": (ident or {}).get("gm_intervention"), "human_intervention": (ident or {}).get("human_intervention"),
                "channel_sha256": {k: (v or {}).get("sha256") for k, v in chans.items()} if isinstance(chans, dict) else {}}
     return {
         "experiment_id": spec["experiment_id"], "capture": str(capture_dir),
@@ -496,6 +520,16 @@ def analyze_capture(capture_dir: str | Path, spec: dict[str, Any] | None = None)
         "completion_state": state, "outcome_class": outcome,
         "metrics": metrics, "stages": stages, "sources": sources,
     }
+
+
+def _attach_verdict(out: dict[str, Any], baseline: list[dict[str, Any]], candidate: list[dict[str, Any]], spec: dict[str, Any]) -> None:
+    """One of SUPERIOR / NON_INFERIOR / INFERIOR / INCONCLUSIVE / INVALID, with the frozen evaluator hash. The legacy
+    ``guard`` and ``guard_exit`` stay for existing callers; the verdict never reads 'no significant change' as equivalence."""
+    res = verdict_mod.decide([verdict_mod.summary_from_analysis(a) for a in baseline],
+                             [verdict_mod.summary_from_analysis(a) for a in candidate], verdict_mod.plan_from_spec(spec))
+    out["verdict"] = res["verdict"]
+    out["verdict_detail"] = res
+    out["evaluator_sha256"] = res["evaluator_sha256"]
 
 
 def compare_analyses(baseline: list[dict[str, Any]], candidate: list[dict[str, Any]], *, alpha: float | None = None,
@@ -528,6 +562,7 @@ def compare_analyses(baseline: list[dict[str, Any]], candidate: list[dict[str, A
         out["guard_exit"] = GUARD_EXIT["invalid"]
         out["completion_rate"] = None
         out["correctness_regression"] = None
+        _attach_verdict(out, baseline, candidate, spec)
         return out
     b_runs = [r for r in baseline if r["validity"] == "valid"]
     c_runs = [r for r in candidate if r["validity"] == "valid"]
@@ -610,4 +645,5 @@ def compare_analyses(baseline: list[dict[str, Any]], candidate: list[dict[str, A
             status = "inconclusive"
     out["guard"]["status"] = status
     out["guard_exit"] = GUARD_EXIT[status]
+    _attach_verdict(out, baseline, candidate, spec)
     return out
