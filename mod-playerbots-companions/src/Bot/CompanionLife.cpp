@@ -6,6 +6,7 @@
 
 #include "CompanionLife.h"
 #include "CompanionRelationshipEvidenceLogic.h"
+#include "CompanionTelemetry.h"
 
 #include "CharacterCache.h"
 #include "Chat.h"
@@ -180,6 +181,7 @@ void RecordEventInternal(uint32 guid, std::string const& type, std::string const
     if (!guid || summary.empty())
         return;
     uint32 const now = NowSec();
+    CompanionTelemetry::OnLifeEvent(guid, type, summary, zoneId);   // Crucible: transition event, no-op when off
     {
         std::lock_guard<std::mutex> lock(gLifeMutex);
         auto& q = gEvents[guid];
@@ -1539,6 +1541,15 @@ void CompanionLife::OnPlayerDeath(Player* victim, Creature* killer)
         {
             std::lock_guard<std::mutex> lock(gLifeMutex);
             bumps = gEvidenceTracker.EvaluateInstanceDeathForWipe(mapId, instId, true, killerName, members, NowSec());
+        }
+        for (auto const& b : bumps)
+        {
+            if (b.addWipes > 0)
+            {
+                // Crucible: the #44 wipe verdict (all in-instance members dead, 120 s dedup) is the only wipe source.
+                CompanionTelemetry::OnPartyWipe(victim);
+                break;
+            }
         }
         for (auto const& b : bumps)
             BumpRelationInternal(b.guidA, b.guidB, b.addRuns, b.addWipes, b.addHelp, b.addLoot, b.addAffinity, b.label);

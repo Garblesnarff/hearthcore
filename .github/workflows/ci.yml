@@ -52,4 +52,4 @@ jobs:
           HEARTHCORE_DB_NAME: acore_characters_test
           HEARTHCORE_DB_USER: root
           HEARTHCORE_DB_PASSWORD: testrootpassword
-        run: python -m unittest tests/test_mysql_integration.py -v
+        run: python -m unittest tests/test_mysql_integration.py tests/test_crucible_telemetry_mysql.py -v

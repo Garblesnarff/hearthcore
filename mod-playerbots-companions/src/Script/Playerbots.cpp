@@ -9,6 +9,7 @@
 #include "CompanionLeadStrategy.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
+#include "CompanionTelemetry.h"
 #include "CompanionTrip.h"
 #include "DBCStores.h"
 #include "Playerbots.h"
@@ -180,8 +181,20 @@ public:
         PLAYERHOOK_ON_CREATURE_KILLED_BY_PET,
         PLAYERHOOK_ON_PLAYER_KILLED_BY_CREATURE,
         PLAYERHOOK_ON_LOOT_ITEM,
-        PLAYERHOOK_ON_GROUP_ROLL_REWARD_ITEM
+        PLAYERHOOK_ON_GROUP_ROLL_REWARD_ITEM,
+        PLAYERHOOK_ON_SPELL_CAST,
+        PLAYERHOOK_ON_PLAYER_ENTER_COMBAT
     }) {}
+
+    void OnPlayerEnterCombat(Player* player, Unit* enemy) override
+    {
+        CompanionTelemetry::OnBossEngaged(player, enemy);         // Crucible: no-op unless a telemetry run is active
+    }
+
+    void OnPlayerSpellCast(Player* player, Spell* spell, bool /*skipCheck*/) override
+    {
+        CompanionTelemetry::OnSpellCast(player, spell);           // Crucible: no-op unless a telemetry run is active
+    }
 
     // Quest accept and turn-in times for companions, shown by .companion status.
     void OnPlayerQuestAccept(Player* player, Quest const* quest) override
@@ -531,11 +544,17 @@ class PlayerbotsUnitScript : public UnitScript
 public:
     // Companion dismount log (AiPlayerbot.Companion.DismountLog) and the damage / aura record for the caught rule.
     PlayerbotsUnitScript() : UnitScript("PlayerbotsUnitScript", true,
-        {UNITHOOK_ON_DAMAGE, UNITHOOK_ON_AURA_APPLY, UNITHOOK_ON_AURA_REMOVE}) {}
+        {UNITHOOK_ON_DAMAGE, UNITHOOK_ON_HEAL, UNITHOOK_ON_AURA_APPLY, UNITHOOK_ON_AURA_REMOVE}) {}
 
     void OnDamage(Unit* attacker, Unit* victim, uint32& damage) override
     {
         CompanionTrip::NoteDamage(attacker, victim, damage);
+        CompanionTelemetry::OnDamage(attacker, victim, damage);   // Crucible: no-op unless a telemetry run is active
+    }
+
+    void OnHeal(Unit* healer, Unit* receiver, uint32& gain) override
+    {
+        CompanionTelemetry::OnHeal(healer, receiver, gain);       // Crucible: no-op unless a telemetry run is active
     }
 
     void OnAuraApply(Unit* unit, Aura* aura) override { CompanionTrip::NoteAuraApplied(unit, aura); }

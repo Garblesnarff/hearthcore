@@ -1,0 +1,225 @@
+"""CLI: python -m hearthcore.crucible <command>. Stdlib only. No network, no live services."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import OUTCOMES
+from .compare import compare_runs
+from .evidence import validate_bundle, write_bundle
+from .executors import NativeExecutor, SyntheticExecutor
+from .ingest import ingest_capture
+from .runner import run_scenario
+from .spec import SpecError, load_scenario, load_suite
+from .telemetry import dump_capture, fetch_telemetry, readiness
+
+EXECUTORS = {"synthetic": SyntheticExecutor, "native": NativeExecutor}
+
+
+def _executor(name: str, capture_dir: str | None = None):
+    return NativeExecutor(capture_dir) if name == "native" else EXECUTORS[name]()
+
+
+def _profile(path: str | None, label: str) -> dict:
+    prof = json.loads(Path(path).read_text()) if path else {}
+    prof.setdefault("label", label)
+    return prof
+
+
+def _print(obj) -> None:
+    print(json.dumps(obj, indent=2, sort_keys=True))
+
+
+def _brief(r: dict) -> dict:
+    return {"scenario_id": r["scenario_id"], "executor": r["executor"], "classification": r["classification"],
+            "banner": r["banner"], "reasons": r["reasons"], "run_id": r["run_id"]}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="hearthcore.crucible")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    v = sub.add_parser("validate", help="validate a scenario file or a directory of scenarios")
+    v.add_argument("path")
+    r = sub.add_parser("run", help="run one scenario")
+    r.add_argument("scenario")
+    r.add_argument("--executor", choices=sorted(EXECUTORS), default="synthetic")
+    r.add_argument("--profile")
+    r.add_argument("--out", help="write an evidence bundle under this directory")
+    r.add_argument("--capture-dir", help="native executor: exported capture (telemetry.jsonl, optional benchmark.json, capture.json)")
+    s = sub.add_parser("suite", help="run every scenario in a directory")
+    s.add_argument("dir")
+    s.add_argument("--executor", choices=sorted(EXECUTORS), default="synthetic")
+    s.add_argument("--out")
+    s.add_argument("--capture-dir", help="native executor: parent folder with one sub-folder per scenario_id")
+    c = sub.add_parser("compare", help="baseline vs candidate over repeated seeds")
+    c.add_argument("scenario")
+    c.add_argument("--baseline-profile")
+    c.add_argument("--candidate-profile", required=True)
+    c.add_argument("--n", type=int, default=5)
+    c.add_argument("--executor", choices=sorted(EXECUTORS), default="synthetic")
+    cc = sub.add_parser("compare-captures", help="baseline vs candidate from exported native captures (one folder per attempt)")
+    cc.add_argument("scenario")
+    cc.add_argument("--baseline", nargs="+", required=True)
+    cc.add_argument("--candidate", nargs="+", required=True)
+    ex = sub.add_parser("export-telemetry", help="read one attempt from the companion_telemetry_* tables (read-only SELECTs)")
+    ex.add_argument("--scenario-id", required=True)
+    ex.add_argument("--attempt", type=int, required=True)
+    ex.add_argument("--out", required=True)
+    ex.add_argument("--benchmark", help="optional hearthcore.benchmark artifact to store beside the telemetry")
+    ex.add_argument("--revision", action="append", default=[], metavar="KEY=SHA", help="core_sha/hearthcore_sha/mod_playerbots_sha provenance")
+    st = sub.add_parser("suites", help="list native suites and whether the current hooks can run each (static, no server)")
+    st.add_argument("--file", default=str(Path(__file__).resolve().parents[2] / "experiments" / "native" / "suites.json"))
+    g = sub.add_parser("ingest", help="classify an ACTUAL capture (benchmark artifact + events.jsonl)")
+    g.add_argument("scenario")
+    g.add_argument("--benchmark", required=True)
+    g.add_argument("--events", required=True)
+    g.add_argument("--out", required=True)
+    g.add_argument("--label", default="capture")
+    g.add_argument("--event-map", help="JSON {source_type: crucible_type}; unmapped types pass through unchanged")
+    da = sub.add_parser("deadmines-analyze", help="score one Deadmines capture folder (ten stages, evidence source per metric)")
+    da.add_argument("capture")
+    da.add_argument("--out", help="write analysis.json here")
+    dc = sub.add_parser("deadmines-compare", help="baseline vs candidate Deadmines captures with the cost-versus-gameplay guard")
+    dc.add_argument("--baseline", nargs="+", required=True)
+    dc.add_argument("--candidate", nargs="+", required=True)
+    db = sub.add_parser("deadmines-begin", help="record the run start boundary and log offsets (before `.companion telemetry begin`)")
+    db.add_argument("--out", required=True)
+    db.add_argument("--playerbots-log", required=True)
+    db.add_argument("--server-log", required=True)
+    df = sub.add_parser("deadmines-finalize", help="write the bounded, filtered channels and the identity block")
+    df.add_argument("--out", required=True)
+    df.add_argument("--participants", required=True, help="JSON file: [{guid, role, name}] for the five declared characters")
+    df.add_argument("--build-revision", required=True)
+    df.add_argument("--config-file", action="append", default=[], help="config files whose sha256 forms the configuration hash")
+    df.add_argument("--log-utc-offset-minutes", type=int, required=True)
+    df.add_argument("--positions", help="sampler output (live_positions.jsonl)")
+    df.add_argument("--max-log-bytes", type=int, default=64 * 1024 * 1024)
+    dk = sub.add_parser("deadmines-flush-check", help="exit 0 only if the exported telemetry matches the producer's own row count")
+    dk.add_argument("capture")
+    b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
+    b.add_argument("path")
+    a = ap.parse_args(argv)
+    try:
+        if a.cmd == "validate":
+            p = Path(a.path)
+            items = load_suite(p) if p.is_dir() else [load_scenario(p)]
+            _print({"valid": [x["scenario_id"] for x in items]})
+            return 0
+        if a.cmd == "run":
+            sc = load_scenario(a.scenario)
+            res = run_scenario(sc, _executor(a.executor, a.capture_dir), profile=_profile(a.profile, "run"))
+            if a.out:
+                res["bundle"] = str(write_bundle(res, sc, a.out))
+            _print({**_brief(res), "bundle": res.get("bundle")})
+            return 0 if res["classification"] == "success" else 2
+        if a.cmd == "suite":
+            rows, rc = [], 0
+            for sc in load_suite(a.dir):
+                cdir = str(Path(a.capture_dir) / sc["scenario_id"]) if a.capture_dir else None
+                res = run_scenario(sc, _executor(a.executor, cdir), profile=_profile(None, "suite"))
+                if a.out:
+                    write_bundle(res, sc, a.out)
+                rows.append(_brief(res))
+                rc |= res["classification"] != "success"
+            counts = {k: sum(x["classification"] == k for x in rows) for k in OUTCOMES}
+            _print({"results": rows, "counts": counts})
+            return 2 if rc else 0
+        if a.cmd == "compare":
+            sc = load_scenario(a.scenario)
+            ex = EXECUTORS[a.executor]()
+            bp, cp = _profile(a.baseline_profile, "baseline"), _profile(a.candidate_profile, "candidate")
+            base = [run_scenario(sc, ex, profile=bp, seed_offset=i) for i in range(a.n)]
+            cand = [run_scenario(sc, ex, profile=cp, seed_offset=i) for i in range(a.n)]
+            _print(compare_runs(base, cand))
+            return 0
+        if a.cmd == "compare-captures":
+            sc = load_scenario(a.scenario)
+            bp, cp = _profile(None, "baseline"), _profile(None, "candidate")
+            base = [run_scenario(sc, NativeExecutor(d), profile=bp, seed_offset=i) for i, d in enumerate(a.baseline)]
+            cand = [run_scenario(sc, NativeExecutor(d), profile=cp, seed_offset=i) for i, d in enumerate(a.candidate)]
+            out = compare_runs(base, cand)
+            out["guard_exit"] = {"ok": 0, "warn": 0, "inconclusive": 3, "block": 4}[out["guard"]["status"]]
+            _print(out)
+            return out["guard_exit"]
+        if a.cmd == "export-telemetry":
+            from ..bridge import run_sql  # lazy: only this command talks to a database
+            cap = fetch_telemetry(a.scenario_id, a.attempt, lambda q: run_sql(q))
+            cap["meta"].update(dict(kv.split("=", 1) for kv in a.revision if "=" in kv))
+            if a.benchmark:
+                cap["benchmark"] = json.loads(Path(a.benchmark).read_text())
+            if not cap["rows"]:
+                print("error: no telemetry rows for that scenario and attempt", file=sys.stderr)
+                return 1
+            _print({"exported": str(dump_capture(cap, a.out)), "rows": len(cap["rows"]), "counters": len(cap["counters"])})
+            return 0
+        if a.cmd == "suites":
+            doc = json.loads(Path(a.file).read_text())
+            sdir = Path(a.file).parent / "scenarios"
+            ready = {sc["scenario_id"]: readiness(sc) for sc in load_suite(sdir)}
+            rows = [{"suite": s["id"], "scenarios": [ready[x] for x in s["scenarios"]]} for s in doc["suites"]]
+            rows += [{"suite": f"regression-#{r['issue']}", "scenarios": [ready[r["scenario"]]]} for r in doc["regressions"]]
+            for r in rows:
+                r["runnable"] = all(x["runnable"] for x in r["scenarios"])
+                r["missing_hooks"] = sorted({m for x in r["scenarios"] for m in x["missing_hooks"]})
+            _print({"suites": rows, "runnable": sum(r["runnable"] for r in rows), "blocked": sum(not r["runnable"] for r in rows)})
+            return 0
+        if a.cmd == "ingest":
+            sc = load_scenario(a.scenario)
+            emap = json.loads(Path(a.event_map).read_text()) if a.event_map else None
+            res = ingest_capture(sc, a.benchmark, a.events, run_label=a.label, event_map=emap)
+            res["bundle"] = str(write_bundle(res, sc, a.out))
+            _print({**_brief(res), "bundle": res["bundle"]})
+            return 0 if res["classification"] == "success" else 2
+        if a.cmd == "deadmines-analyze":
+            from .deadmines import analyze_capture
+            res = analyze_capture(a.capture)
+            if a.out:
+                Path(a.out).mkdir(parents=True, exist_ok=True)
+                (Path(a.out) / "analysis.json").write_text(json.dumps(res, indent=1, sort_keys=True, default=str) + "\n")
+            _print({k: res[k] for k in ("evidence_level", "completion_state", "outcome_class", "channels_present")}
+                   | {"stages": {x["id"]: x["verdict"] for x in res["stages"]}, "metrics": res["metrics"]})
+            return 0 if res["outcome_class"] == "success" else 2
+        if a.cmd == "deadmines-compare":
+            from .deadmines import analyze_capture, compare_analyses
+            out = compare_analyses([analyze_capture(x) for x in a.baseline], [analyze_capture(x) for x in a.candidate])
+            _print(out)
+            return out["guard_exit"]
+        if a.cmd == "deadmines-begin":
+            from .capture import begin
+            _print(begin(a.out, playerbots_log=a.playerbots_log, server_log=a.server_log))
+            return 0
+        if a.cmd == "deadmines-finalize":
+            import hashlib
+            from .capture import CaptureError, env_flag, finalize
+            if not a.config_file:
+                raise CaptureError("pass at least one --config-file: the configuration hash must cover the config that ran")
+            h = hashlib.sha256()
+            for f in sorted(a.config_file):
+                h.update(hashlib.sha256(Path(f).read_bytes()).hexdigest().encode())
+            ident = finalize(a.out, participants=json.loads(Path(a.participants).read_text()), build_revision=a.build_revision,
+                             config_hash=h.hexdigest(), gm_intervention=env_flag("HEARTHCORE_GM_INTERVENTION"),
+                             human_intervention=env_flag("HEARTHCORE_HUMAN_INTERVENTION"),
+                             log_utc_offset_minutes=a.log_utc_offset_minutes, positions_src=a.positions,
+                             max_log_bytes=a.max_log_bytes)
+            _print({"identity": {k: v for k, v in ident.items() if k != "participants"},
+                    "channels": {k: v["status"] for k, v in ident["channels"].items()}})
+            return 0
+        if a.cmd == "deadmines-flush-check":
+            from .capture import flush_complete
+            ok, why = flush_complete(a.capture)
+            _print({"complete": ok, "reason": why})
+            return 0 if ok else 7
+        if a.cmd == "bundle-validate":
+            errs = validate_bundle(a.path)
+            _print({"ok": not errs, "errors": errs})
+            return 1 if errs else 0
+    except (SpecError, ValueError, OSError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

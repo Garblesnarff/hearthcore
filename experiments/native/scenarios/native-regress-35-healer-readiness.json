@@ -1,0 +1,171 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "dungeon",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Owner has no mana; the actual healer is drained. The tank must not pull. Issue #35. Same readiness snapshot must govern chain pulls (hook pending).",
+  "expected_outcomes": [
+    {
+      "event": "healer_not_ready",
+      "id": "healer_not_ready",
+      "window": {
+        "end_mark": "healer_restored",
+        "start_mark": "healer_drained"
+      }
+    },
+    {
+      "event": "tank_pull",
+      "id": "pull_after_ready",
+      "window": {
+        "start_mark": "healer_restored"
+      }
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Stage-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 20,
+        "name": "Stage-Heal",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 20,
+        "name": "Stage-Dps1",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 20,
+        "name": "Stage-Dps2",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "hunter",
+        "level": 20,
+        "name": "Stage-Dps3",
+        "role": "damage",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "pull_without_healer",
+      "id": "no_blind_pull",
+      "type": "event_absent"
+    },
+    {
+      "event": "tank_pull",
+      "id": "no_pull_while_drained",
+      "type": "event_absent",
+      "window": {
+        "end_mark": "healer_restored",
+        "start_mark": "healer_drained"
+      }
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "max": 0,
+      "name": "pulls_without_healer"
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-regress-35-healer-readiness 1",
+      "Form party with a warrior owner-led tank and priest healer at a pull point",
+      ".companion telemetry mark healer_drained",
+      "GM sets the healer's mana to 0",
+      "Wait 60 s with a pullable mob in range",
+      ".companion telemetry mark healer_restored",
+      "GM restores the healer's mana",
+      "Wait for the pull",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "tank_pull",
+      "healer_ready",
+      "healer_not_ready",
+      "scenario_mark"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Stage-Heal",
+      "role": "healer"
+    },
+    {
+      "character": "Stage-Dps1",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps2",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps3",
+      "role": "damage"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-regress-35-healer-readiness <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-regress-35-healer-readiness",
+  "seed": 4677,
+  "spec_version": 1,
+  "title": "Regression #35: pull only when the real healer is ready"
+}

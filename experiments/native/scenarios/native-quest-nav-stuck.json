@@ -1,0 +1,128 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "quest",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A companion walks to a quest area that has a known hard spot. It may report stuck but must recover and finish.",
+  "expected_counters": [
+    {
+      "id": "walked",
+      "key": "nav_yards",
+      "min_total": 20
+    }
+  ],
+  "expected_outcomes": [
+    {
+      "event": "quest_turned_in",
+      "id": "quest_done"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "rogue",
+        "level": 15,
+        "name": "Stage-Quester",
+        "role": "quester",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "stuck_detected",
+      "id": "stuck_bounded",
+      "max": 4,
+      "type": "event_max_count"
+    },
+    {
+      "event": "nav_failure",
+      "id": "nav_bounded",
+      "max": 6,
+      "type": "event_max_count"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-quest-nav-stuck 1",
+      "Log in Stage-Quester at the start of a quest chain with a known hard route",
+      ".companion telemetry mark start",
+      ".companion telemetry mark done",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "quest_turned_in",
+      "stuck_detected",
+      "nav_failure",
+      "counter:nav_yards"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Quester",
+      "role": "quester"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-quest-nav-stuck <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 1,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-quest-nav-stuck",
+  "seed": 4623,
+  "spec_version": 1,
+  "title": "Quest navigation and stuck recovery"
+}
