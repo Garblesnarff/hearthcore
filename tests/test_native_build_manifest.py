@@ -157,6 +157,33 @@ class OverlayVerifier(unittest.TestCase):
         with self.assertRaises(SystemExit):
             overlay.apply(self.mod, self.ov, overlay.overlay_files(self.ov, "src"))
 
+    def test_revert_refuses_foreign_edits_and_keeps_them(self):
+        rels = overlay.overlay_files(self.ov, "src")
+        overlay.apply(self.mod, self.ov, rels)
+        (self.mod / "src/other.cpp").write_text("precious uncommitted work\n")
+        with self.assertRaises(SystemExit):
+            overlay.revert(self.mod, self.sha, rels)
+        self.assertEqual((self.mod / "src/other.cpp").read_text(), "precious uncommitted work\n")
+        self.assertTrue((self.mod / "src/added.cpp").exists())  # nothing was reverted
+
+    def test_live_looking_module_refused_unless_flagged(self):
+        live = Path(self.tmp.name) / "AzerothCore" / "azerothcore-wotlk" / "modules" / "mod-playerbots"
+        live.parent.mkdir(parents=True)
+        self.mod.rename(live)
+        rels = overlay.overlay_files(self.ov, "src")
+        self.assertTrue(overlay.looks_live(live))
+        for fn in (lambda: overlay.apply(live, self.ov, rels), lambda: overlay.revert(live, self.sha, rels)):
+            with self.assertRaises(SystemExit) as cm:
+                fn()
+            self.assertIn("live install", str(cm.exception))
+        self.assertEqual((live / "src/changed.cpp").read_text(), "old\n")
+        overlay.apply(live, self.ov, rels, allow_live=True)
+        self.assertEqual((live / "src/changed.cpp").read_text(), "new\n")
+        self.mod = live  # tearDown cleans the whole tmp dir
+
+    def test_scratch_module_is_not_live(self):
+        self.assertFalse(overlay.looks_live(self.mod))
+
     def test_drift_detection(self):
         (self.mod / "src/changed.cpp").write_text("upstream moved\n")
         git(self.mod, "-c", "user.email=a@b", "-c", "user.name=t", "commit", "-qam", "drift")

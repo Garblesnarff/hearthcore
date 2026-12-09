@@ -46,6 +46,20 @@ GOOD = {"src/Ai/A.cpp": "a", "src/Script/S.cpp": "s", "src/Bot/CompanionX.h": "x
 
 
 class StaticChecks(unittest.TestCase):
+    def test_list_detects_deleted_and_added_files(self):
+        with tempfile.TemporaryDirectory() as t:
+            fx = Fixture(Path(t), GOOD)
+            lf = Path(t) / "list.txt"
+            vm.write_list(fx.mirror, "src", lf)
+            self.assertEqual(vm.verify(fx.mirror, fx.sync, "src", None, [], None, lf)["failures"], [])
+            (fx.mirror / "src/Bot/CompanionX.cpp").unlink()  # glob-covered: only the list can notice
+            k = kinds(vm.verify(fx.mirror, fx.sync, "src", None, [], None, lf))
+            self.assertIn("listed_file_missing_in_mirror", k)
+            (fx.mirror / "src/Bot/CompanionX.cpp").write_text("y")
+            (fx.mirror / "src/Bot/CompanionY.h").write_text("y")
+            self.assertIn("mirror_file_not_in_list", kinds(vm.verify(fx.mirror, fx.sync, "src", None, [], None, lf)))
+
+
     def test_clean_mirror_without_inventory_is_never_called_complete(self):
         with tempfile.TemporaryDirectory() as t:
             rep = Fixture(Path(t), GOOD).run()
@@ -150,6 +164,36 @@ class RealRepo(unittest.TestCase):
         fixed, globs = vm.parse_sync_list(script)
         self.assertEqual([r for r in present if not vm.covered(r, fixed, globs)], [])
         self.assertEqual([r for r in fixed if r not in set(present)], [])
+
+    def test_committed_mirror_file_list_matches_tree(self):
+        mirror = ROOT / "mod-playerbots-companions"
+        lf = mirror / vm.LIST_NAME
+        self.assertTrue(lf.is_file(), f"{vm.LIST_NAME} missing: run verify-mirror.py --write-list and commit it")
+        self.assertEqual(vm.read_lines(lf), vm.mirror_files(mirror, "src"),
+                         "mirror tree and MIRROR_FILES.txt differ: a PR that adds/removes a mirror file must "
+                         "regenerate the list (verify-mirror.py --write-list)")
+
+    def test_deleting_a_glob_covered_file_in_a_scratch_copy_fails(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as t:
+            scratch = Path(t) / "mod-playerbots-companions"
+            shutil.copytree(ROOT / "mod-playerbots-companions", scratch)
+            (scratch / "src/Bot/CompanionMail.cpp").unlink()
+            rep = vm.verify(scratch, ROOT / "ops/sync-monorepo.sh", "src", None, [], None, scratch / vm.LIST_NAME)
+            self.assertIn("listed_file_missing_in_mirror", {f["kind"] for f in rep["failures"]})
+            r = subprocess.run(["python3", str(ROOT / "ops/native-build/verify-mirror.py"), "--mirror", str(scratch)],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("src/Bot/CompanionMail.cpp", r.stdout)
+
+    def test_unlisted_new_file_in_a_scratch_copy_fails(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as t:
+            scratch = Path(t) / "m"
+            shutil.copytree(ROOT / "mod-playerbots-companions", scratch)
+            (scratch / "src/Bot/CompanionNew.cpp").write_text("x")
+            rep = vm.verify(scratch, ROOT / "ops/sync-monorepo.sh", "src", None, [], None, scratch / vm.LIST_NAME)
+            self.assertIn("mirror_file_not_in_list", {f["kind"] for f in rep["failures"]})
 
     def test_files_recovered_by_229_are_in_sync_list(self):
         fixed, _ = vm.parse_sync_list(ROOT / "ops/sync-monorepo.sh")

@@ -23,6 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MARK = "HEARTHCORE-GAPFILL"
+LIST_NAME = "MIRROR_FILES.txt"
 DOC_FILES = {"README.md", "NOTICE.md", "LICENSE", "AUTHORS", "AUTHORS.md", "MIRROR_STATE.json"}
 
 
@@ -71,8 +72,14 @@ def load_inventory(recovery: Path | None, inventory: Path | None) -> dict | None
     return None
 
 
+def write_list(mirror: Path, copy_root: str, listfile: Path) -> int:
+    files = mirror_files(mirror, copy_root)
+    listfile.write_text("\n".join(files) + "\n", encoding="utf-8")
+    return len(files)
+
+
 def verify(mirror: Path, sync_script: Path, copy_root: str, inv: dict | None, allow: list[str],
-           state: Path | None) -> dict:
+           state: Path | None, listfile: Path | None = None) -> dict:
     fails: list[dict] = []
     warns: list[dict] = []
 
@@ -93,6 +100,17 @@ def verify(mirror: Path, sync_script: Path, copy_root: str, inv: dict | None, al
          "present in the mirror but ops/sync-monorepo.sh would never refresh it (was copied by hand)")
     fail("sync_list_entry_missing_in_mirror", [r for r in fixed if r not in set(present)],
          "sync script lists it but the mirror does not contain it")
+
+    # committed file list: protects glob-covered files from silent deletion and flags files added without review
+    if listfile is not None:
+        if listfile.is_file():
+            listed = set(read_lines(listfile))
+            fail("listed_file_missing_in_mirror", [r for r in listed if r not in set(present)],
+                 f"listed in {listfile.name} but absent from the mirror (deleted?)")
+            fail("mirror_file_not_in_list", [r for r in present if r not in listed],
+                 f"present in the mirror but not in {listfile.name}: regenerate with verify-mirror.py --write-list")
+        else:
+            warn("mirror_list_absent", [listfile.name], "no committed file list: deletion of glob-covered files is not detected")
 
     # gap-fill markers must never enter the mirror
     marked = [r for r in present if MARK in (mirror / r).read_text(encoding="utf-8", errors="replace")]
@@ -153,13 +171,19 @@ def main(argv=None) -> int:
     ap.add_argument("--inventory", type=Path, help="plain list of module-relative paths (one per line)")
     ap.add_argument("--allow", action="append", default=[], help="fnmatch pattern for inventory files knowingly not mirrored")
     ap.add_argument("--state", type=Path, help="MIRROR_STATE.json (default: <mirror>/MIRROR_STATE.json)")
+    ap.add_argument("--list", type=Path, help=f"committed file list (default: <mirror>/{LIST_NAME})")
+    ap.add_argument("--write-list", action="store_true", help=f"regenerate {LIST_NAME} from the mirror tree and exit")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     if not a.mirror.is_dir() or not a.sync_script.is_file():
         print("ERROR: mirror dir or sync script not found", file=sys.stderr)
         return 2
+    listfile = a.list or a.mirror / LIST_NAME
+    if a.write_list:
+        print(f"wrote {listfile} ({write_list(a.mirror, a.copy_root, listfile)} files)")
+        return 0
     inv = load_inventory(a.recovery, a.inventory)
-    rep = verify(a.mirror, a.sync_script, a.copy_root, inv, a.allow, a.state or a.mirror / "MIRROR_STATE.json")
+    rep = verify(a.mirror, a.sync_script, a.copy_root, inv, a.allow, a.state or a.mirror / "MIRROR_STATE.json", listfile)
     if a.json:
         print(json.dumps(rep, indent=2))
     else:

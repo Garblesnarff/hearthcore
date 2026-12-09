@@ -45,7 +45,19 @@ while [[ $# -gt 0 ]]; do
     --force) FORCE=1 ;;
     --dry-run) DRY_RUN=1 ;;
     -h|--help)
-      sed -n '2,20p' "$0"
+      cat <<'USAGE'
+Usage: ops/sync-monorepo.sh [--mirror-cpp | --verify-mirror | --deploy | --scan-only] [--force] [--dry-run]
+                            [--inventory FILE] [--recovery DIR]
+  --mirror-cpp     host -> repo: copy the C++ overlay files (fixed list + Companion* globs) into mod-playerbots-companions/,
+                   then run verify-mirror.py. Staging is all-or-nothing: one missing source file aborts before any copy.
+  --verify-mirror  offline check of the repo mirror against the sync list and mod-playerbots-companions/MIRROR_FILES.txt
+  --deploy         repo -> host: deploy hearthcore/, azeroth-watch/, ops/, docs/, tests/ with drift protection
+  --scan-only      secret scan of the repo, no copy
+  --inventory F    mirror exactly the src/ files listed in F (from acer-recover.sh)
+  --recovery DIR   verify-mirror: use the acer-recover.sh output directory
+  --force / --dry-run   override drift protection / show what would happen
+If you add or remove a mirror file, regenerate the list: python3 ops/native-build/verify-mirror.py --write-list
+USAGE
       exit 0
       ;;
     *)
@@ -226,7 +238,7 @@ PYEOF
   echo "[sync] Mirrored ${#CPP_FILES[@]} C++ files (AC=$AC_SHA, MPB=$MPB_SHA)."
   vargs=(); [[ -n "$INVENTORY" ]] && vargs+=(--inventory "$INVENTORY")
   python3 "$REPO_ROOT/ops/native-build/verify-mirror.py" "${vargs[@]}" || {
-    echo "ERROR: mirror verification FAILED after sync (see above). The mirror is incomplete or inconsistent." >&2; exit 1; }
+    echo "ERROR: mirror verification FAILED after sync (see above). If the sync added a file, regenerate the list: python3 ops/native-build/verify-mirror.py --write-list" >&2; exit 1; }
   exit 0
 fi
 

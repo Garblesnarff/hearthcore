@@ -6,8 +6,13 @@
 
 Design: redaction is by KEY NAME and VALUE SHAPE, case-insensitive, and also handles list-form `- KEY=value`,
 inline `KEY=value`, command-line flags (`--password=x`, `mysql -pX`), URL credentials, well-known token shapes and
-whole PEM blocks (header, body and footer). The scanner is deliberately independent of the redactor so a gap in
-one is caught by the other.
+whole PEM blocks (header, body and footer), `Authorization:` header values (Bearer/Basic/Token or bare) and generic
+`Bearer <token>`. The scanner is deliberately independent of the redactor so a gap in one is caught by the other.
+
+NOT redacted (by design, they are not secrets by themselves, but check the output before sharing it outside the
+household): IP addresses, home directory paths and user names in paths, e-mail addresses, host names, container
+names, and any secret that has no key name, known token shape or `Bearer`/`Authorization` marker (for example a bare
+random string on a line of its own).
 """
 from __future__ import annotations
 
@@ -25,6 +30,8 @@ _KV = re.compile(rf"^(?P<pre>[-+ ]?\s*(?:-\s+)?(?:export\s+)?[\"']?)(?P<key>{_KE
 _INLINE = re.compile(rf"(\b[\w.\-]*(?:{_KEYWORDS})[\w.\-]*=)[^\s\"',;]+", re.IGNORECASE)
 _URL = re.compile(r"(://)[^/@\s\"']+@")
 _TOKENS = re.compile(r"(sk-ant-[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w+|xox[abprs]-[\w-]+|AKIA[0-9A-Z]{16})")
+_AUTH = re.compile(r"(\bAuthorization\s*[:=]\s*[\"']?(?:(?:Bearer|Basic|Token|Digest)\s+)?)(?!\*\*\*)[^\s\"',;]+", re.IGNORECASE)
+_BEARER = re.compile(r"(\bBearer\s+)(?!\*\*\*)[A-Za-z0-9._~+/=\-]{6,}", re.IGNORECASE)
 _FLAG = re.compile(rf"(--?(?:{_KEYWORDS}|pass)(?:=|\s+))(?!\*\*\*)[^\s\"',]+", re.IGNORECASE)
 _MYSQLP = re.compile(r"(\bmysql\w*\b[^\n]*?\s-p)\S+")
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
@@ -47,6 +54,8 @@ def redact_text(text: str) -> str:
             continue
         body = _URL.sub(r"\1" + MARK + "@", body)
         body = _TOKENS.sub(MARK, body)
+        body = _AUTH.sub(r"\1" + MARK, body)
+        body = _BEARER.sub(r"\1" + MARK, body)
         body = _MYSQLP.sub(r"\1" + MARK, body)
         body = _FLAG.sub(r"\1" + MARK, body)
         m = _KV.match(body)
@@ -61,9 +70,12 @@ def redact_text(text: str) -> str:
 # ---- scanner -----------------------------------------------------------------------------------------------------
 _QUOTED = re.compile(rf"(?:{_KEYWORDS}|{_PASS})[\w.\-]*[\"']?\s*[=:]\s*[\"'](?!\*\*\*)[^\"'\s$<{{][^\"'\s]{{5,}}[\"']", re.IGNORECASE)
 _BARE = re.compile(rf"^[-+ ]?\s*(?:export\s+)?[\w.\-]*(?:{_KEYWORDS}|{_PASS})[\w.\-]*\s*[=:]\s*(?!\*\*\*)[^\s\"'$<{{#/][^\s]{{3,}}", re.IGNORECASE)
+_PEM_BODY = re.compile(r"^[+ -]?[A-Za-z0-9+/]{64}={0,2}$")
 _RULES = [("url-credential", re.compile(r"://[^/@\s*\"']+:[^/@\s*\"']+@")),
-          ("token-shape", _TOKENS), ("pem-private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
-          ("pem-body", re.compile(r"^[+ -]?[A-Za-z0-9+/]{64}={0,2}$"))]
+          ("token-shape", _TOKENS),
+          ("authorization-header", re.compile(r"\bAuthorization\s*[:=]\s*[\"']?(?:(?:Bearer|Basic|Token|Digest)\s+)?(?!\*\*\*)(?!(?:Bearer|Basic|Token|Digest)\s+\*\*\*)[^\s\"'*<$]{4,}", re.IGNORECASE)),
+          ("bearer-token", re.compile(r"\bBearer\s+(?!\*\*\*)[A-Za-z0-9._~+/=\-]{8,}", re.IGNORECASE)), ("pem-private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+          ("pem-body", _PEM_BODY)]
 _CODE = {".cpp", ".h", ".hpp", ".cc", ".c", ".cxx", ".hh", ".inc", ".patch", ".diff"}
 
 
@@ -87,7 +99,7 @@ def scan_file(path: Path) -> list[tuple[int, str]]:
             hits.append((n, "quoted-secret-literal"))
         elif not code and _BARE.match(line):
             hits.append((n, "bare-secret-assignment"))
-        prev_b64 = prev_b64 + 1 if _RULES[3][1].match(line) else 0
+        prev_b64 = prev_b64 + 1 if _PEM_BODY.match(line) else 0
         if prev_b64 == 3:
             hits.append((n, "pem-body"))
     return hits

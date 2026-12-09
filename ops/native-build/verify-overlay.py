@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -71,11 +72,33 @@ def module_dirty(module: Path) -> list[str]:
     return [line[3:] for line in r.stdout.splitlines()]
 
 
-def apply(module: Path, overlay_dir: Path, rels: list[str]) -> list[str]:
-    dirty = module_dirty(module)
-    unexpected = [d for d in dirty if d not in rels]
+def looks_live(module: Path) -> bool:
+    """True when --module looks like the production checkout (the Acer's AzerothCore tree or AC_SRC/MPB_SRC)."""
+    here = str(module.resolve()).replace("\\", "/").rstrip("/").lower()
+    if "/azerothcore/azerothcore-wotlk" in here or here.startswith("/azerothcore"):
+        return True
+    live = [os.environ.get(k) for k in ("AC_SRC", "MPB_SRC")]
+    live.append(str(Path.home() / "AzerothCore"))
+    for p in live:
+        if p:
+            lp = str(Path(p).resolve()).replace("\\", "/").rstrip("/").lower()
+            if here == lp or here.startswith(lp + "/"):
+                return True
+    return False
+
+
+def guard(module: Path, rels: list[str], allow_live: bool) -> None:
+    """Refuse a live-looking module (unless allowed) and any edit outside the overlay files. Used by apply AND revert."""
+    if looks_live(module) and not allow_live:
+        raise SystemExit(f"ERROR: --module {module} looks like the live install; refusing. "
+                         "Use a scratch checkout, or pass --i-know-this-is-not-production if it really is one.")
+    unexpected = [d for d in module_dirty(module) if d not in rels]
     if unexpected:
         raise SystemExit(f"ERROR: module checkout has non-overlay edits: {unexpected[:5]}")
+
+
+def apply(module: Path, overlay_dir: Path, rels: list[str], allow_live: bool = False) -> list[str]:
+    guard(module, rels, allow_live)
     for rel in rels:
         dst = module / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -86,7 +109,8 @@ def apply(module: Path, overlay_dir: Path, rels: list[str]) -> list[str]:
     return rels
 
 
-def revert(module: Path, sha: str, rels: list[str]) -> None:
+def revert(module: Path, sha: str, rels: list[str], allow_live: bool = False) -> None:
+    guard(module, rels, allow_live)
     tracked = [r for r in rels if git_show(module, sha, r) is not None]
     if tracked:
         subprocess.run(["git", "-C", str(module), "checkout", sha, "--", *tracked], check=True)
@@ -112,6 +136,8 @@ def main(argv=None) -> int:
     ap.add_argument("--overlay", type=Path, default=ROOT / "mod-playerbots-companions")
     ap.add_argument("--other", default="origin/master", help="drift: ref to compare against")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--i-know-this-is-not-production", dest="allow_live", action="store_true",
+                    help="apply/revert: allow a --module path that looks like the live install")
     args = ap.parse_args(argv)
     pins = load_pins(args.pins)
     sha = pins["module"]["sha"]
@@ -122,10 +148,10 @@ def main(argv=None) -> int:
         print(json.dumps(res, indent=2) if args.json else
               "\n".join(f"{r['kind']:8} {r['path']}" for r in rows) + f"\n{summarize(rows)}")
     elif args.command == "apply":
-        apply(args.module, args.overlay, rels)
+        apply(args.module, args.overlay, rels, args.allow_live)
         print(f"applied {len(rels)} overlay files (hash verified)")
     elif args.command == "revert":
-        revert(args.module, sha, rels)
+        revert(args.module, sha, rels, args.allow_live)
         print(f"reverted {len(rels)} overlay files to {sha[:8]}")
     elif args.command == "drift":
         changed = [r["path"] for r in rows if r["kind"] == "CHANGED"]

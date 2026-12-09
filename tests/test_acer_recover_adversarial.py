@@ -37,6 +37,32 @@ class RedactorTests(unittest.TestCase):
                              ('  "apiKey": "pw-JSON-5"', "pw-JSON-5")]:
             self.assertNotIn(secret, acer_redact.redact_text(line + "\n"), line)
 
+    def test_bearer_and_authorization_forms_are_redacted_and_scanned(self):
+        cases = [("Authorization: Bearer abcDEF123456.tok-en_x", "abcDEF123456"),
+                 ("curl -H 'Authorization: Bearer abcDEF123456' http://h", "abcDEF123456"),
+                 ("authorization=Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+                 ("header Bearer eyJhbGciOi.JIUzI1NiJ9.sig", "eyJhbGciOi"),
+                 ("token=zz-TOKEN-eq-77", "zz-TOKEN-eq-77"),
+                 ("api_key=zz-APIKEY-eq-78 more", "zz-APIKEY-eq-78"),
+                 ("API_KEY: zz-APIKEY-col-79", "zz-APIKEY-col-79")]
+        d = Path(tempfile.mkdtemp())
+        try:
+            for i, (line, secret) in enumerate(cases):
+                f = d / f"raw{i}.txt"
+                f.write_text(line + "\n")
+                self.assertTrue(acer_redact.scan_paths([f]), "scanner must flag: " + line)
+                red = acer_redact.redact_text(line + "\n")
+                self.assertNotIn(secret, red, line)
+                f.write_text(red)
+                self.assertEqual(acer_redact.scan_paths([f]), [], "redacted output must scan clean: " + red)
+        finally:
+            shutil.rmtree(d)
+
+    def test_documented_non_redactions(self):
+        self.assertIn("NOT redacted", acer_redact.__doc__)
+        t = "host 192.168.1.20 user /home/someone/x mail a@b.example\n"
+        self.assertEqual(acer_redact.redact_text(t), t)
+
     def test_non_secrets_survive(self):
         t = "AiPlayerbot.Companion.Lead.Default = 1\nrepassive = 3\n"
         self.assertEqual(acer_redact.redact_text(t), t)
