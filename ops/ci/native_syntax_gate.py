@@ -156,7 +156,13 @@ def prepare(work: Path, overlay: Path, pins: dict, log) -> Path:
             patch = ROOT / rel
             if not patch.is_file():
                 raise GateError(f"patch not found: {rel}")
-            run(["git", "apply", "--whitespace=nowarn", str(patch)], cwd=target)
+            # The tree may live inside another git checkout (CI puts --work under the repo). Inside a repo,
+            # `git apply` can silently skip files, so hide every enclosing repo and then prove the patch is in.
+            env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(target.parent.resolve())}
+            run(["git", "apply", "--whitespace=nowarn", str(patch)], cwd=target, env=env)
+            chk = run(["git", "apply", "--reverse", "--check", str(patch)], cwd=target, env=env, check=False)
+            if chk.returncode != 0:
+                raise GateError(f"{rel} did not apply completely to {key}:\n{chk.stderr[-1500:]}")
             log(f"applied {rel}")
     shutil.copytree(overlay / "src", module / "src", dirs_exist_ok=True)
     log(f"overlaid {overlay / 'src'} onto module src/")
