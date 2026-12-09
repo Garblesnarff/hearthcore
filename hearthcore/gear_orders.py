@@ -17,7 +17,9 @@ from .crafted_gear import (
     bot_will_craft,
     bot_would_wear,
     dbc_dir,
+    enchant_fits,
     fetch_state,
+    how_available,
     knows,
     load_recipes,
     missing_materials,
@@ -446,23 +448,113 @@ def build_plan(run_sql: Callable[[str], list[list[Any]]], guild_id: int, now: in
     ordered = [dict(o, requester_name=names.get(o["requester_guid"], o.get("requester_name")))
                for o in gear + assignments + crafts]
 
+    # Drop crafts for Wonky from the owner "For you" list (owner gears priests manually).
+    mine = [s for s in mine if s.wearer.lower() != "wonky"]
+
+    # Precompute available enchants from owner enchanters (fallback: guild enchanters) to suggest
+    # role-appropriate enchants on each crafted gear piece where an enchant applies.
+    owner_enchanters = [m for m in members if m.owner]
+    enchanter_pool = [
+        (m, [r for r in recipes.values()
+             if r.enchant_slots and how_available(m, r, state["trainer"], state["patterns"], state["bank"])])
+        for m in owner_enchanters
+    ]
+    enchanter_pool = [(m, rs) for m, rs in enchanter_pool if rs]
+    if not enchanter_pool:
+        enchanter_pool = [
+            (m, [r for r in recipes.values()
+                 if r.enchant_slots and how_available(m, r, state["trainer"], state["patterns"], state["bank"])])
+            for m in members if not m.owner
+        ]
+        enchanter_pool = [(m, rs) for m, rs in enchanter_pool if rs]
+
+    _ROLE_ENCHANT_KEYWORDS: dict[str, tuple[str, ...]] = {
+        "tank": ("stamina", "armor", "defense", "health", "dodge", "parry", "shield", "deflection", "vitality"),
+        "healer": ("spirit", "intellect", "mana", "spell power", "healing", "mp5", "vitality"),
+        "caster": ("spell power", "intellect", "spirit", "crit", "mana"),
+        "ranged": ("agility", "attack power", "crit", "stamina", "scope", "damage"),
+        "melee": ("strength", "agility", "attack power", "striking", "weapon", "damage", "crit", "stamina"),
+    }
+
+    def recommend_enchant(s: Suggestion) -> str:
+        wearer = by_name.get(s.wearer)
+        if not wearer:
+            return ""
+        role = (wearer.role or "melee").lower()
+        keywords = _ROLE_ENCHANT_KEYWORDS.get(role, _ROLE_ENCHANT_KEYWORDS["melee"])
+        best_score: tuple[int, int, int, str] | None = None
+        best_label = ""
+        for ench_crafter, ench_recipes in enchanter_pool:
+            for r in ench_recipes:
+                if s.slot not in r.enchant_slots or not enchant_fits(r, s.item):
+                    continue
+                if r.own_only and wearer.guid != ench_crafter.guid:
+                    continue
+                lname = r.name.lower()
+                # Skip vanity/niche/resistance enchants unless nothing else fits
+                kw_rank = 0
+                for idx, kw in enumerate(keywords):
+                    if kw in lname:
+                        kw_rank = len(keywords) - idx
+                        break
+                if kw_rank == 0:
+                    continue
+                is_known = 1 if knows(ench_crafter, r) else 0
+                cand = (is_known, kw_rank, r.grey, r.name)
+                if best_score is None or cand > best_score:
+                    best_score = cand
+                    best_label = r.name
+        return best_label
+
+    def named(counts: dict[int, int]) -> list[str]:
+        return [f"{n} {items[i].name if i in items else f'item {i}'}" for i, n in sorted(counts.items())]
+
+    marked_mine = mark_bank_stock(mine, bank_rows, ordered)
+
     def for_owner(s: Suggestion, banked: bool) -> dict[str, Any]:
         crafter = by_name[s.crafter]
         stock = dict(state["bank"])
         for entry, count in crafter.held.items():
             stock[entry] = stock.get(entry, 0) + count
         farm, buy = missing_materials(s.recipe, crafter, recipes, stock, state["vendor"])
-
-        def named(counts: dict[int, int]) -> list[str]:
-            return [f"{n} {items[i].name if i in items else f'item {i}'}" for i, n in sorted(counts.items())]
-
         return {"crafter": s.crafter, "item_entry": s.item.entry, "item": s.item.name, "wearer": s.wearer,
                 "slot": s.slot, "gain": s.gain, "level": s.item.required_level, "later": s.later,
-                "learn": s.how != "known", "in_bank": banked, "farm": named(farm), "buy": named(buy)}
+                "learn": s.how != "known", "in_bank": banked, "farm": named(farm), "buy": named(buy),
+                "enchant": "" if banked else recommend_enchant(s)}
+
+    # Aggregate TOTAL materials needed across ALL non-banked crafts in "For you" using a single shared stock pool.
+    total_stock = dict(state["bank"])
+    for m in members:
+        if m.owner:
+            for entry, count in m.held.items():
+                total_stock[entry] = total_stock.get(entry, 0) + count
+    agg_farm: dict[int, int] = {}
+    agg_buy: dict[int, int] = {}
+    agg_raw: dict[int, int] = {}
+    for s, banked in marked_mine:
+        if banked:
+            continue
+        crafter = by_name[s.crafter]
+        for r_item, r_cnt in s.recipe.reagents:
+            agg_raw[r_item] = agg_raw.get(r_item, 0) + r_cnt
+        f_part, b_part = missing_materials(s.recipe, crafter, recipes, total_stock, state["vendor"])
+        for k, v in f_part.items():
+            agg_farm[k] = agg_farm.get(k, 0) + v
+        for k, v in b_part.items():
+            agg_buy[k] = agg_buy.get(k, 0) + v
+
+    owner_total_materials = {
+        "craft_count": sum(1 for _, banked in marked_mine if not banked),
+        "farm": named(agg_farm),
+        "buy": named(agg_buy),
+        "all_reagents": named(agg_raw),
+    }
 
     return {"generated_at": now, "owners": sorted(m.name for m in members if m.owner),
             "bank_assignments": assignments, "craft_orders": crafts,
-            "material_orders": materials, "owner_can_make": [for_owner(s, banked) for s, banked in mark_bank_stock(mine, bank_rows, ordered)],
+            "material_orders": materials,
+            "owner_total_materials": owner_total_materials,
+            "owner_can_make": [for_owner(s, banked) for s, banked in marked_mine],
             "bags": bags_summary(bags, items)}
 
 

@@ -7,11 +7,13 @@
 #include "CompanionLeadStrategy.h"
 #include "CompanionPullLogic.h"
 #include "CompanionPullReadinessLogic.h"
+#include "CompanionTankPullLogic.h"
 #include "CompanionClassStrategy.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <list>
 #include <mutex>
 #include <set>
@@ -30,6 +32,7 @@
 #include "Creature.h"
 #include "EncounterHelpers.h"
 #include "Event.h"
+#include "GameObject.h"
 #include "Group.h"
 #include "LFG.h"
 #include "GameTime.h"
@@ -352,7 +355,27 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
 
     bool const coopGroup = !mgr.IsGroupedWithOwner(bot) && mgr.IsInAuthorizedCoopGroup(bot);
     if (coopGroup && !CompanionBrain::IsCoopGroupReadyForPull(group))
+    {
+        // Diagnostic (#256): surface silent lifecycle_not_ready blocks (throttled 15s per companion).
+        static std::unordered_map<uint32, uint32> lastLifecycleGateLogSec;
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        uint32 const botLow = bot->GetGUID().GetCounter();
+        bool logIt = false;
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto it = lastLifecycleGateLogSec.find(botLow);
+            if (it == lastLifecycleGateLogSec.end() || nowSec - it->second >= 15)
+            {
+                lastLifecycleGateLogSec[botLow] = nowSec;
+                logIt = true;
+            }
+        }
+        if (logIt)
+            LOG_INFO("playerbots",
+                     "[Companion] {} ready gate: reason=lifecycle_not_ready coop=true lifecycleReady=false",
+                     bot->GetName());
         return false;
+    }
 
     uint32 const now = static_cast<uint32>(GameTime::GetUptime().count());
     uint32 const low = bot->GetGUID().GetCounter();
@@ -394,8 +417,31 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
     pol.groupRangeYards = sPlayerbotAIConfig.companionLeadGroupRange;
     pol.minHealerManaPct = sPlayerbotAIConfig.companionLeadMinHealerManaPct;
 
-    if (!CompanionPullReadinessLogic::EvaluateRosterReadiness(roster, pol).ready)
+    auto const rosterDecision = CompanionPullReadinessLogic::EvaluateRosterReadiness(roster, pol);
+    if (!rosterDecision.ready)
+    {
+        // Diagnostic (ready gate): one line per companion every 15 s showing which readiness check failed.
+        static std::unordered_map<uint32, uint32> lastGateLogSec;
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        bool logIt = false;
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto it = lastGateLogSec.find(low);
+            if (it == lastGateLogSec.end() || nowSec - it->second >= 15)
+            {
+                lastGateLogSec[low] = nowSec;
+                logIt = true;
+            }
+        }
+        if (logIt)
+        {
+            bool const lifecycleReady = coopGroup && CompanionBrain::IsCoopGroupReadyForPull(group);
+            LOG_INFO("playerbots",
+                     "[Companion] {} ready gate: reason={} coop={} lifecycleReady={} wipePausing={} pauseElapsed={}",
+                     bot->GetName(), rosterDecision.reason, coopGroup, lifecycleReady, wipePausing, pol.pauseElapsed);
+        }
         return false;
+    }
     if (CompanionClass::BlockPullForConsumables(botAI))
         return false;
     return true;
@@ -405,7 +451,8 @@ bool ReadyToPull(PlayerbotAI* botAI, bool withRange)
 
 constexpr float PACK_RADIUS = 15.0f;        // a path passing this close to another pullable unit goes through a pack
 constexpr uint32 FAR_RECHECK_MS = 2000;     // the far search runs at most this often per companion
-constexpr size_t FAR_PATH_CHECKS = 6;       // nearest pullable units (straight line) that get a path check
+constexpr size_t FAR_PATH_CHECKS = 6;       // reachable pullable units that get compared by path length
+constexpr size_t FAR_CANDIDATE_SCAN = 24;   // max straight-line candidates scanned (skips PATHFIND_NOPATH across cliffs/floors)
 
 struct FarCache
 {
@@ -682,6 +729,10 @@ bool CheckHealerTetherForNewPull(PlayerbotAI* botAI, Group* group, Player** outR
                  "[Companion] {} healer tether stall watchdog: reason={} healer={} dist={:.1f} los={} regroup={}",
                  bot->GetName(), tdec.reason, healerName, dist, inLos ? 1 : 0, healerAliveInInstance ? 1 : 0);
     }
+    // Refusing the pull is not enough: the pull trigger goes quiet, so a walk already under way would carry the tank
+    // on and away from the healer. Stop it here, unless it is on its way back to the healer or already fighting.
+    if (!tdec.shouldRegroup && !bot->IsInCombat() && bot->isMoving())
+        bot->StopMoving();
     return false;
 }
 
@@ -715,7 +766,8 @@ float PathLength(Player* bot, Movement::PointsArray const& points)
 }
 
 // The other pullable unit that a path point passes within PACK_RADIUS of, if any. One substitution, no recursion.
-Unit* PackOnPath(Movement::PointsArray const& points, std::vector<Unit*> const& pullables, Unit* target)
+// Requires same-floor Z proximity (<= 6 yd) and LOS from the tank so mobs on other floors or behind walls are skipped.
+Unit* PackOnPath(Player* bot, Movement::PointsArray const& points, std::vector<Unit*> const& pullables, Unit* target)
 {
     for (auto const& point : points)
     {
@@ -725,11 +777,23 @@ Unit* PackOnPath(Movement::PointsArray const& points, std::vector<Unit*> const& 
                 continue;
             float dx = other->GetPositionX() - point.x;
             float dy = other->GetPositionY() - point.y;
-            if (std::sqrt(dx * dx + dy * dy) < PACK_RADIUS)
+            float dz = std::fabs(other->GetPositionZ() - point.z);
+            if (dz <= 6.0f && std::sqrt(dx * dx + dy * dy) < PACK_RADIUS &&
+                (!bot || bot->IsWithinLOSInMap(other)))
                 return other;
         }
     }
     return nullptr;
+}
+
+// Owner rule: Prot Warriors keep their master pull behaviour unchanged unless explicitly opted in.
+bool TankPullEnhanced(Player* bot)
+{
+    if (!bot)
+        return false;
+    if (bot->getClass() != CLASS_WARRIOR)
+        return true;
+    return sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.TankPull.WarriorEnhanced", false, false);
 }
 
 // In an owner-led run the tank does not open on a boss or a far higher mob without a mark.
@@ -757,16 +821,33 @@ Unit* FindFarPull(PlayerbotAI* botAI)
     for (Unit* unit : units)
         if (IsPullable(bot, unit) && !PullBlocked(bot, unit))
             pullables.push_back(unit);
-    std::sort(pullables.begin(), pullables.end(),
-              [bot](Unit* a, Unit* b) { return bot->GetDistance(a) < bot->GetDistance(b); });
+    float const botZ = bot->GetPositionZ();
+    float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
+    bool const hasWp = !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
+                       CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
+    float const botToWp = hasWp ? bot->GetDistance(wpX, wpY, wpZ) : 0.0f;
+    auto farScore = [bot, botZ, hasWp, wpX, wpY, wpZ, botToWp](Unit* u) -> float {
+        float const d = bot->GetDistance(u);
+        float s = CompanionPullReadinessLogic::FarPullSortScore(d, std::fabs(u->GetPositionZ() - botZ));
+        if (hasWp)
+            s += CompanionTankPullLogic::WaypointProgressPenalty(d, botToWp, u->GetDistance(wpX, wpY, wpZ),
+                                                                 u->GetPositionZ(), wpZ);
+        return s;
+    };
+    std::sort(pullables.begin(), pullables.end(), [&farScore](Unit* a, Unit* b) {
+        return farScore(a) < farScore(b);
+    });
 
     Unit* best = nullptr;
-    float bestLen = 0.0f;
+    float bestScore = std::numeric_limits<float>::max();
     float limit = range * 1.5f;
-    size_t checks = std::min(FAR_PATH_CHECKS, pullables.size());
-    for (size_t i = 0; i < checks; ++i)
+    size_t scanLimit = std::min(FAR_CANDIDATE_SCAN, pullables.size());
+    size_t reachableChecked = 0;
+    for (size_t i = 0; i < scanLimit && reachableChecked < FAR_PATH_CHECKS; ++i)
     {
         Unit* candidate = pullables[i];
+        if (bot->GetDistance(candidate) > limit)
+            continue;
         PathGenerator path(bot);
         path.CalculatePath(candidate->GetPositionX(), candidate->GetPositionY(), candidate->GetPositionZ());
         if (path.GetPathType() & PATHFIND_NOPATH)
@@ -775,15 +856,20 @@ Unit* FindFarPull(PlayerbotAI* botAI)
         float len = PathLength(bot, points);
         if (len > limit)
             continue;
+        ++reachableChecked;
         Unit* target = candidate;
-        if (Unit* pack = PackOnPath(points, pullables, candidate))
-            target = pack;   // never walk through a pack: the nearer pack is pulled first
+        if (Unit* pack = PackOnPath(nullptr, points, pullables, candidate))
+            target = pack;   // never walk through a pack: the nearer pack is pulled first (Z-checked, no LOS so around-corner packs still substitute)
         if (SkipUnmarked(bot, target))
             continue;
-        if (!best || len < bestLen)
+        float candScore = CompanionPullReadinessLogic::FarPullSortScore(len, std::fabs(target->GetPositionZ() - botZ));
+        if (hasWp)
+            candScore += CompanionTankPullLogic::WaypointProgressPenalty(
+                len, botToWp, target->GetDistance(wpX, wpY, wpZ), target->GetPositionZ(), wpZ);
+        if (!best || candScore < bestScore)
         {
             best = target;
-            bestLen = len;
+            bestScore = candScore;
         }
     }
     return best;
@@ -821,12 +907,13 @@ Unit* FarPull(PlayerbotAI* botAI)
 
 // True when any party member slot is absent from the exact instance, transferring, or more than GroupRange
 // from the bot (the tank waits for the group before a far pull; Issue #39).
-bool GroupMemberBehind(Player* bot)
+bool GroupMemberBehind(Player* bot, Unit const* target = nullptr)
 {
     Group* group = bot ? bot->GetGroup() : nullptr;
     if (!group || !bot->IsInWorld())
         return false;
     float const groupRange = sPlayerbotAIConfig.companionLeadGroupRange;
+    float const tankDistToTarget = target ? bot->GetDistance(target) : -1.0f;
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         if (slot.guid == bot->GetGUID())
@@ -841,6 +928,9 @@ bool GroupMemberBehind(Player* bot)
         bool const isOwner = sCompanionBotMgr.IsOwner(member);
         if (CompanionPullReadinessLogic::IsGatherRangeWaived(
                 CompanionGather::IsGathering(slot.guid.GetCounter()), isHealer, isOwner, dist, dz, inLos, groupRange))
+            continue;
+        if (target && CompanionPullReadinessLogic::IsMemberAheadTowardTarget(
+                          isHealer, isOwner, member->IsAlive(), member->GetDistance(target), tankDistToTarget))
             continue;
         if (dist > groupRange)
             return true;
@@ -1093,6 +1183,19 @@ Player* MeleeFollowTarget(PlayerbotAI* botAI)
     return tank;
 }
 
+Player* HealerFollowTarget(PlayerbotAI* botAI)
+{
+    if (!botAI)
+        return nullptr;
+    Player* bot = botAI->GetBot();
+    if (!bot || !LeadActive(bot) || IsGroupLead(bot) || !PlayerbotAI::IsHeal(bot))
+        return nullptr;
+    Player* tank = FindCompanionTank(bot->GetGroup(), bot);
+    if (!tank || tank == bot || tank->GetMapId() != bot->GetMapId())
+        return nullptr;
+    return tank;
+}
+
 void NoteDeath(Player* victim)
 {
     if (!victim || !victim->GetMap() || !victim->GetMap()->IsDungeon())
@@ -1191,8 +1294,14 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 chosen = skull;
 
         // 2. Nearest pullable unit in line of sight within PullRange, in front of the tank.
+        // Non-warrior tanks (and opted-in warriors) use FarPullSortScore (same-floor Z penalty) + cached PackOnPath
+        // so tanks pull top-of-ramp packs instead of diving past them toward a lower-floor mob.
+        bool const enhanced = TankPullEnhanced(bot);
         Unit* normalBest = nullptr;
         float normalBestDist = sPlayerbotAIConfig.companionLeadPullRange;
+        float normalBestScore = std::numeric_limits<float>::max();
+        float const botZ = bot->GetPositionZ();
+        std::vector<Unit*> normalPullables;
         if (!chosen)
         {
             GuidVector possible = botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get();
@@ -1201,12 +1310,62 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 Unit* unit = botAI->GetUnit(guid);
                 if (!IsPullable(bot, unit) || PullBlocked(bot, unit))
                     continue;
-                float dist = bot->GetDistance(unit);
-                if (dist > normalBestDist || !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
+                normalPullables.push_back(unit);
+                float const dist = bot->GetDistance(unit);
+                if (dist > sPlayerbotAIConfig.companionLeadPullRange ||
+                    !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
                     !bot->IsWithinLOSInMap(unit) || SkipUnmarked(bot, unit))
                     continue;
-                normalBest = unit;
-                normalBestDist = dist;
+                float const score =
+                    enhanced ? CompanionPullReadinessLogic::FarPullSortScore(dist, std::fabs(unit->GetPositionZ() - botZ))
+                             : dist;
+                if (score < normalBestScore)
+                {
+                    normalBest = unit;
+                    normalBestDist = dist;
+                    normalBestScore = score;
+                }
+            }
+            // Never walk past a closer pack to pull a deeper mob (cached 1.5 s per tank/target to avoid per-tick pathing).
+            if (enhanced && normalBest && normalBestDist > PACK_RADIUS)
+            {
+                struct NormalPathCache { ObjectGuid target; ObjectGuid pack; uint32 atMs = 0; };
+                static std::unordered_map<uint32, NormalPathCache> normalPathCache;
+                uint32 const low = bot->GetGUID().GetCounter();
+                uint32 const nowMs = getMSTime();
+                ObjectGuid cachedPack;
+                bool hit = false;
+                {
+                    std::lock_guard<std::mutex> lock(gStateMutex);
+                    auto it = normalPathCache.find(low);
+                    if (it != normalPathCache.end() && it->second.target == normalBest->GetGUID() &&
+                        getMSTimeDiff(it->second.atMs, nowMs) < 1500u)
+                    {
+                        cachedPack = it->second.pack;
+                        hit = true;
+                    }
+                }
+                Unit* pack = nullptr;
+                if (hit)
+                {
+                    if (!cachedPack.IsEmpty())
+                        pack = botAI->GetUnit(cachedPack);
+                }
+                else
+                {
+                    PathGenerator path(bot);
+                    path.CalculatePath(normalBest->GetPositionX(), normalBest->GetPositionY(), normalBest->GetPositionZ());
+                    if (!(path.GetPathType() & PATHFIND_NOPATH))
+                        pack = PackOnPath(bot, path.GetPath(), normalPullables, normalBest);
+                    std::lock_guard<std::mutex> lock(gStateMutex);
+                    normalPathCache[low] = {normalBest->GetGUID(), pack ? pack->GetGUID() : ObjectGuid::Empty, nowMs};
+                }
+                if (pack && std::find(normalPullables.begin(), normalPullables.end(), pack) != normalPullables.end() &&
+                    !SkipUnmarked(bot, pack))
+                {
+                    normalBest = pack;
+                    normalBestDist = bot->GetDistance(pack);
+                }
             }
         }
 
@@ -1326,7 +1485,7 @@ Unit* AssistTarget(PlayerbotAI* botAI, std::string* reason)
     if (reason)
         reason->clear();
     Player* bot = botAI->GetBot();
-    if (!bot || !LeadActive(bot) || IsGroupLead(bot))
+    if (!bot || !LeadActive(bot) || IsGroupLead(bot) || PlayerbotAI::IsHeal(bot))
         return nullptr;
 
     Group* group = bot->GetGroup();
@@ -1566,7 +1725,7 @@ Unit* LeadDpsTarget(PlayerbotAI* botAI, bool* handled)
     if (!botAI || !sPlayerbotAIConfig.companionLeadTargetPersistence)
         return nullptr;
     Player* bot = botAI->GetBot();
-    if (!bot || !LeadActive(bot) || IsGroupLead(bot))
+    if (!bot || !LeadActive(bot) || IsGroupLead(bot) || PlayerbotAI::IsHeal(bot))
         return nullptr;
     if (handled)
         *handled = true;
@@ -1582,7 +1741,7 @@ void LockFallbackTarget(PlayerbotAI* botAI, Unit* target)
     if (!botAI || !target || !sPlayerbotAIConfig.companionLeadTargetPersistence)
         return;
     Player* bot = botAI->GetBot();
-    if (!bot || !LeadActive(bot) || IsGroupLead(bot))
+    if (!bot || !LeadActive(bot) || IsGroupLead(bot) || PlayerbotAI::IsHeal(bot))
         return;
     if (CompanionClass::IsOffTankUnit(botAI, target) || IsCrowdControlled(target))
         return;
@@ -2091,11 +2250,13 @@ public:
     bool IsActive() override
     {
         CompanionLead::ClearKillOrderIfIdle(botAI);
-        if (CompanionLead::PickPullTarget(botAI) != nullptr)
+        Unit* const pullTarget = CompanionLead::PickPullTarget(botAI);
+        Player* bot = botAI->GetBot();
+        LogLeadDecision(bot, pullTarget);
+        if (pullTarget != nullptr)
             return true;
         // Issue #21: In authorized cooperative bot-only dungeon runs, advance along verified dungeon progression
         // waypoints when no pullable mob is within FindFarPull range (zero effect on owner-led groups!).
-        Player* bot = botAI->GetBot();
         if (bot && !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
             CompanionLead::IsGroupLead(bot) && ReadyToPull(botAI, false))
         {
@@ -2103,6 +2264,34 @@ public:
             return CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
         }
         return false;
+    }
+
+private:
+    // Diagnostic (#228): in a coop dungeon, one line per companion every 15 s with every input of this trigger.
+    void LogLeadDecision(Player* bot, Unit* pullTarget)
+    {
+        if (!bot || !bot->GetMap() || !bot->GetMap()->IsDungeon() || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+            return;
+        static std::unordered_map<uint32, uint32> lastLogSec;
+        uint32 const low = bot->GetGUID().GetCounter();
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto it = lastLogSec.find(low);
+            if (it != lastLogSec.end() && nowSec - it->second < 15)
+                return;
+            lastLogSec[low] = nowSec;
+        }
+        bool const ownerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+        bool const lead = CompanionLead::IsGroupLead(bot);
+        float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
+        bool const peek = CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
+        LOG_INFO("playerbots",
+                 "[Companion] {} lead decision: target={} targetDist={:.1f} lead={} ownerGrouped={} peek={} "
+                 "wp=({:.1f},{:.1f},{:.1f}) pos=({:.1f},{:.1f},{:.1f}) combat={}",
+                 bot->GetName(), pullTarget ? pullTarget->GetName() : std::string("none"),
+                 pullTarget ? bot->GetDistance(pullTarget) : 0.0f, lead, ownerGrouped, peek, wpX, wpY, wpZ,
+                 bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsInCombat());
     }
 };
 
@@ -2215,13 +2404,17 @@ public:
                 }
                 float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
                 if (CompanionBrain::NextCoopProgressionWaypoint(bot, wpX, wpY, wpZ))
-                    return MoveTo(bot->GetMapId(), wpX, wpY, wpZ);
+                {
+                    bool const moved = MoveTo(bot->GetMapId(), wpX, wpY, wpZ);
+                    LogWaypoint(bot, wpX, wpY, wpZ, moved);
+                    return moved;
+                }
             }
             return false;
         }
 
         float pullRange = sPlayerbotAIConfig.companionLeadPullRange;
-        if (far && GroupMemberBehind(bot))
+        if (far && GroupMemberBehind(bot, target))
         {
             LogWaitingOnce(bot);
             return true;   // hold position while the group catches up
@@ -2253,15 +2446,184 @@ public:
         context->GetValue<Unit*>("current target")->Set(target);
         NoteTankAttack(target);
 
+        // Pre-pull self-buff maintenance for ALL tank classes (Druid Thorns/MotW, Paladin RF/Aura/Seal/Blessing,
+        // Warrior Shout, DK Frost Presence/Horn/Bone Shield) so companion lead pull (55.0f) never starves them.
+        // Per-(tank, spell) 10s attempt cooldown prevents any aura-name/shapeshift mismatch from stalling pulls.
+        static std::mutex pullOpenerMutex;
+        static std::unordered_map<std::string, uint32> lastBuffAttemptMs;
+        static std::unordered_map<uint32, CompanionTankPullLogic::RangedPullAttemptState> rangedPullAttempts;
+        uint32 const tankLow = bot->GetGUID().GetCounter();
+        uint32 const nowMs = getMSTime();
+
+        bool const enhanced = TankPullEnhanced(bot);
+        if (enhanced && !bot->IsInCombat())
+        {
+            bool const inBearForm = bot->getClass() == CLASS_DRUID &&
+                                    (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+            for (auto const& slot : CompanionTankPullLogic::TankPrePullSelfBuffs(bot->getClass()))
+            {
+                bool covered = false;
+                for (char const* const* a = slot.coveredBy; a && *a; ++a)
+                {
+                    if (botAI->HasAura(*a, bot))
+                    {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (covered)
+                    continue;
+                uint32 const spellId = AI_VALUE2(uint32, "spell id", slot.castSpell);
+                if (!spellId)
+                    continue;
+                std::string const buffKey = std::to_string(tankLow) + ":" + slot.castSpell;
+                {
+                    std::lock_guard<std::mutex> lock(pullOpenerMutex);
+                    auto it = lastBuffAttemptMs.find(buffKey);
+                    if (!CompanionTankPullLogic::CanAttemptPrePullBuff(it != lastBuffAttemptMs.end() ? it->second : 0,
+                                                                       it != lastBuffAttemptMs.end(), nowMs))
+                        continue;
+                }
+                auto recordBuff = [&](char const* spell) {
+                    {
+                        std::lock_guard<std::mutex> lock(pullOpenerMutex);
+                        lastBuffAttemptMs[buffKey] = nowMs;
+                    }
+                    LOG_INFO("playerbots", "[Companion] {} tank pull: kind=self_buff spell={} target={} dist={:.1f}",
+                             bot->GetName(), spell, target->GetName(), bot->GetDistance(target));
+                };
+                if (inBearForm && !botAI->CanCastSpell(slot.castSpell, bot))
+                {
+                    // Druid self-buffs (Thorns, Mark of the Wild) require caster form out of combat.
+                    if (bot->GetPower(POWER_MANA) >= bot->GetMaxPower(POWER_MANA) / 4)
+                    {
+                        bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
+                        if (botAI->CanCastSpell(slot.castSpell, bot) && botAI->CastSpell(slot.castSpell, bot))
+                        {
+                            recordBuff(slot.castSpell);
+                            return true;
+                        }
+                    }
+                    continue;
+                }
+                if (botAI->CanCastSpell(slot.castSpell, bot) && botAI->CastSpell(slot.castSpell, bot))
+                {
+                    recordBuff(slot.castSpell);
+                    return true;
+                }
+            }
+        }
+
         float dist = bot->GetDistance(target);
+        uint64 const targetRawGuid = target->GetGUID().GetRawValue();
+        bool rangedAllowed = true;
+        bool logFallback = false;
+        {
+            std::lock_guard<std::mutex> lock(pullOpenerMutex);
+            auto& st = rangedPullAttempts[tankLow];
+            rangedAllowed = CompanionTankPullLogic::CanAttemptRangedPull(st, targetRawGuid, nowMs);
+            if (!rangedAllowed && !st.fallbackLogged)
+            {
+                st.fallbackLogged = true;
+                logFallback = true;
+            }
+        }
+        if (logFallback)
+        {
+            LOG_INFO("playerbots",
+                     "[Companion] {} tank pull: kind=ranged_cap_melee_fallback target={} dist={:.1f}",
+                     bot->GetName(), target->GetName(), dist);
+        }
+
+        // Druid tank with Faerie Fire (Feral): shift back into Bear/Dire Bear Form BEFORE walking toward a pack
+        // (e.g. right after casting pre-pull Mark of the Wild / Thorns) so they never approach or body-pull in caster form.
+        bool const inBearFormNow = bot->getClass() == CLASS_DRUID &&
+                                   (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+        bool const knowsFff =
+            bot->getClass() == CLASS_DRUID && AI_VALUE2(uint32, "spell id", "faerie fire (feral)") != 0;
+        if (!bot->IsInCombat() && knowsFff && !inBearFormNow)
+        {
+            if ((botAI->CanCastSpell("dire bear form", bot) && botAI->CastSpell("dire bear form", bot)) ||
+                (botAI->CanCastSpell("bear form", bot) && botAI->CastSpell("bear form", bot)))
+                return true;
+        }
+
+        if (enhanced && rangedAllowed && dist > CompanionTankPullLogic::MAX_RANGED_PULL_DIST &&
+            CompanionTankPullLogic::ShouldApproachToRangedPull(bot->getClass(), dist))
+            return ReachCombatTo(target, 24.0f);   // step into ranged pull range (30 yd) without body-pulling room
+
+        // General all-class tank pull opener (Druid FFF/Moonfire/FF, Paladin AS/HoR/Exorcism, DK IT/DG/DC,
+        // Warrior Throw/Shoot when crowded else Charge if WarriorEnhanced is enabled).
+        if (enhanced && rangedAllowed && !bot->IsInCombat() && bot->IsWithinLOSInMap(target))
+        {
+            uint32 nearbyHostiles = 0;
+            GuidVector possible = botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get();
+            for (ObjectGuid guid : possible)
+            {
+                Unit* u = botAI->GetUnit(guid);
+                if (u && u != target && IsPullable(bot, u) &&
+                    target->GetDistance(u) <= CompanionTankPullLogic::CROWDED_PACK_RADIUS)
+                    ++nearbyHostiles;
+            }
+            bool const inBearForm = bot->getClass() == CLASS_DRUID &&
+                                    (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+            auto recordOpener = [&](char const* spell) {
+                uint32 attempt = 0;
+                {
+                    std::lock_guard<std::mutex> lock(pullOpenerMutex);
+                    attempt = CompanionTankPullLogic::RecordRangedPullAttempt(rangedPullAttempts[tankLow],
+                                                                              targetRawGuid, nowMs);
+                }
+                LOG_INFO("playerbots",
+                         "[Companion] {} tank pull: kind=opener spell={} target={} dist={:.1f} attempt={}",
+                         bot->GetName(), spell, target->GetName(), dist, attempt);
+            };
+            for (auto const& opener :
+                 CompanionTankPullLogic::TankPullOpeners(bot->getClass(), dist, nearbyHostiles, inBearForm, knowsFff))
+            {
+                uint32 const spellId = AI_VALUE2(uint32, "spell id", opener.spellName);
+                if (!spellId)
+                    continue;
+                if (opener.requiresBattleStance && bot->HasAura(71) && botAI->CanCastSpell("battle stance", bot))
+                {
+                    if (botAI->CastSpell("battle stance", bot))
+                        return true;
+                    continue;
+                }
+                if (inBearForm && !botAI->CanCastSpell(opener.spellName, target))
+                {
+                    // Moonfire / Faerie Fire pull from caster form; Bear strategy shifts right back on combat.
+                    if (bot->GetPower(POWER_MANA) >= bot->GetMaxPower(POWER_MANA) / 4)
+                    {
+                        bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
+                        bot->SetFacingToObject(target);
+                        if (botAI->CanCastSpell(opener.spellName, target) && botAI->CastSpell(opener.spellName, target))
+                        {
+                            recordOpener(opener.spellName);
+                            return true;
+                        }
+                    }
+                    continue;
+                }
+                bot->SetFacingToObject(target);
+                if (botAI->CanCastSpell(opener.spellName, target) && botAI->CastSpell(opener.spellName, target))
+                {
+                    recordOpener(opener.spellName);
+                    return true;
+                }
+            }
+        }
+        if (!bot->IsWithinLOSInMap(target))
+            return ReachCombatTo(target, 18.0f);
         if (dist > 25.0f)
-            return ReachCombatTo(target, 20.0f);   // inside Charge range next tick
-        // Charge needs Battle Stance. The protection strategy keeps the tank in Defensive Stance (aura 71), so switch
-        // first; the next tick opens with the Charge.
-        if (dist >= 8.0f && bot->HasAura(71) && botAI->CanCastSpell("battle stance", bot))
-            return botAI->CastSpell("battle stance", bot);
-        if (dist >= 8.0f && botAI->CanCastSpell("charge", target))
-            return botAI->CastSpell("charge", target);
+            return ReachCombatTo(target, 20.0f);
+        if (!enhanced)
+        {
+            if (dist >= 8.0f && bot->HasAura(71) && botAI->CanCastSpell("battle stance", bot))
+                return botAI->CastSpell("battle stance", bot);
+            if (dist >= 8.0f && botAI->CanCastSpell("charge", target))
+                return botAI->CastSpell("charge", target);
+        }
         return Attack(target);
     }
     bool isUseful() override
@@ -2279,6 +2641,25 @@ public:
     }
 
 private:
+    // One line every 15 s: shows whether the tank can actually start moving to the next dungeon waypoint.
+    void LogWaypoint(Player* bot, float x, float y, float z, bool moved)
+    {
+        static std::mutex logMutex;
+        static std::unordered_map<uint32, uint32> lastMs;
+        uint32 const nowMs = getMSTime();
+        {
+            std::lock_guard<std::mutex> lock(logMutex);
+            uint32& last = lastMs[bot->GetGUID().GetCounter()];
+            if (last && getMSTimeDiff(last, nowMs) < 15000)
+                return;
+            last = nowMs;
+        }
+        PathGenerator path(bot);
+        path.CalculatePath(x, y, z);
+        LOG_INFO("playerbots", "[Companion] {} waypoint ({:.0f},{:.0f},{:.0f}) dist={:.0f} moveStarted={} pathType={}",
+                 bot->GetName(), x, y, z, bot->GetDistance(x, y, z), moved, uint32(path.GetPathType()));
+    }
+
     void LogWaitingOnce(Player* bot)
     {
         uint32 low = bot->GetGUID().GetCounter();

@@ -10,6 +10,7 @@
 #include "CompanionPoisonLogic.h"
 
 #include <atomic>
+#include <chrono>
 
 #include <algorithm>
 #include <cmath>
@@ -689,6 +690,35 @@ void TryBuyStarterBags(Player* bot, Creature* vendor)
     }
 }
 
+// True when `vendor` actually sells projectile ammo matching `wantSub` (arrows/bullets) usable by `bot`.
+bool VendorItemListSellsHunterAmmo(Player* bot, VendorItemData const* vItems, uint32 wantSub)
+{
+    if (!bot || !vItems || vItems->Empty() || !wantSub)
+        return false;
+    uint8 const lvl = bot->GetLevel();
+    for (uint32 i = 0; i < vItems->GetItemCount(); ++i)
+    {
+        VendorItem const* vi = vItems->GetItem(i);
+        if (!vi || vi->ExtendedCost != 0)
+            continue;
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(vi->item);
+        if (proto && proto->Class == ITEM_CLASS_PROJECTILE && proto->SubClass == wantSub &&
+            proto->RequiredLevel <= lvl && proto->BuyPrice > 0)
+            return true;
+    }
+    return false;
+}
+
+bool VendorSellsHunterAmmo(Player* bot, Creature* vendor, uint32 wantSub)
+{
+    return vendor && VendorItemListSellsHunterAmmo(bot, vendor->GetVendorItems(), wantSub);
+}
+
+bool VendorEntrySellsHunterAmmo(Player* bot, uint32 vendorEntry, uint32 wantSub)
+{
+    return vendorEntry && VendorItemListSellsHunterAmmo(bot, sObjectMgr->GetNpcVendorItemList(vendorEntry), wantSub);
+}
+
 // Restocks Hunter bullets/arrows at any vendor that carries them whenever ammo is below 400.
 void TryBuyHunterAmmo(Player* bot, Creature* vendor)
 {
@@ -987,51 +1017,71 @@ bool CoolingDown(DutyState const& st, uint64 key, uint32 now)
     return it != st.cooldownUntil.end() && now < it->second;
 }
 
-// Spawns of a kind on the bot's map that a far walk may target, nearest first. Excludes spawns closer than minDist
-// (the in-range search covers those), zones outside the bot's level window or team, creatures hostile to the bot's
-// team, and spawns on cooldown.
-std::vector<CompanionBotMgr::DutySpot const*> FarSpawns(Player* bot, uint32 low, DutyKind kind, float minDist)
+// Cheap, distance-sorted far-spawn candidates on the bot's map. Runs O(1) filters (hostileMask, zoneTeam,
+// minDist, ZoneFitsLevel, IsZoneTooDangerous, and legacy cooldown when lease is off) WITHOUT holding gStateMutex
+// during expensive path/danger checks. Callers evaluate FarSpawnAllowed() lazily in distance order and stop on
+// the first valid match (eliminating hundreds of wasted IsPathTooDangerous calls and global gStateMutex contention).
+std::vector<CompanionBotMgr::DutySpot const*> FarSpawnsCheap(Player* bot, uint32 low, DutyKind kind, float minDist)
 {
-    std::vector<CompanionBotMgr::DutySpot const*> spots;
     uint32 const now = NowSec();
     bool const horde = bot->GetTeamId() == TEAM_HORDE;
     uint32 const hostileBit = horde ? 4u : 2u;   // FactionTemplate hostileMask bit for the bot's team
     uint32 const team = horde ? AREATEAM_HORDE : AREATEAM_ALLY;
     bool const leaseOn = CompanionLease::Enabled();
 
+    std::unordered_map<uint64, uint32> legacyCooldowns;
+    if (!leaseOn)
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
         auto it = gStates.find(low);
-        DutyState const* st = it != gStates.end() ? &it->second : nullptr;
-        for (CompanionBotMgr::DutySpot const& spot : sCompanionBotMgr.DutySpots(bot->GetMapId(), kind))
-        {
-            if (bot->GetDistance(spot.x, spot.y, spot.z) < minDist)
-                continue;
-            if (!sCompanionBotMgr.ZoneFitsLevel(spot.zoneId, bot->GetLevel()))
-                continue;
-            if (sCompanionBotMgr.IsZoneTooDangerous(bot, spot.zoneId))
-                continue;
-            if (!CompanionTransport::NeedsLegs(bot, bot->GetMapId(), spot.x, spot.y, spot.z, spot.zoneId) &&
-                sCompanionBotMgr.IsPathTooDangerous(bot, bot->GetMapId(), spot.x, spot.y, spot.z))
-                continue;
-            if ((spot.zoneTeam == AREATEAM_ALLY || spot.zoneTeam == AREATEAM_HORDE) && spot.zoneTeam != team)
-                continue;
-            if (spot.hostileMask & hostileBit)
-                continue;
-            // Lease on: the lease's cooldown and session skip. Lease off: the legacy far cooldown.
-            bool const blocked = leaseOn
-                                     ? !CompanionLease::MayTry(low, CompanionLease::SpawnKey(spot.isGo, spot.spawnId))
-                                     : (st && CoolingDown(*st, spot.key, now));
-            if (blocked)
-                continue;
-            spots.push_back(&spot);
-        }
+        if (it != gStates.end() && !it->second.cooldownUntil.empty())
+            legacyCooldowns = it->second.cooldownUntil;
     }
 
-    std::sort(spots.begin(), spots.end(),
-              [bot](CompanionBotMgr::DutySpot const* a, CompanionBotMgr::DutySpot const* b)
-              { return bot->GetDistance(a->x, a->y, a->z) < bot->GetDistance(b->x, b->y, b->z); });
+    std::vector<std::pair<float, CompanionBotMgr::DutySpot const*>> ranked;
+    auto const& allSpots = sCompanionBotMgr.DutySpots(bot->GetMapId(), kind);
+    ranked.reserve(allSpots.size());
+    for (CompanionBotMgr::DutySpot const& spot : allSpots)
+    {
+        if (spot.hostileMask & hostileBit)
+            continue;
+        if ((spot.zoneTeam == AREATEAM_ALLY || spot.zoneTeam == AREATEAM_HORDE) && spot.zoneTeam != team)
+            continue;
+        float const dist = bot->GetDistance(spot.x, spot.y, spot.z);
+        if (dist < minDist)
+            continue;
+        if (!sCompanionBotMgr.ZoneFitsLevel(spot.zoneId, bot->GetLevel()))
+            continue;
+        if (sCompanionBotMgr.IsZoneTooDangerous(bot, spot.zoneId))
+            continue;
+        if (!leaseOn && !legacyCooldowns.empty())
+        {
+            auto cit = legacyCooldowns.find(spot.key);
+            if (cit != legacyCooldowns.end() && now < cit->second)
+                continue;
+        }
+        ranked.emplace_back(dist, &spot);
+    }
+
+    std::sort(ranked.begin(), ranked.end(),
+              [](auto const& a, auto const& b) { return a.first < b.first; });
+
+    std::vector<CompanionBotMgr::DutySpot const*> spots;
+    spots.reserve(ranked.size());
+    for (auto const& [dist, spot] : ranked)
+        spots.push_back(spot);
     return spots;
+}
+
+// Expensive per-candidate far-spawn gate (lease cooldown/skip + path danger), evaluated lazily outside gStateMutex.
+bool FarSpawnAllowed(Player* bot, uint32 low, CompanionBotMgr::DutySpot const& spot, bool leaseOn)
+{
+    if (leaseOn && !CompanionLease::MayTry(low, CompanionLease::SpawnKey(spot.isGo, spot.spawnId)))
+        return false;
+    if (!CompanionTransport::NeedsLegs(bot, bot->GetMapId(), spot.x, spot.y, spot.z, spot.zoneId) &&
+        sCompanionBotMgr.IsPathTooDangerous(bot, bot->GetMapId(), spot.x, spot.y, spot.z))
+        return false;
+    return true;
 }
 
 CompanionDuty::DutyPoint PointAt(Player* bot, CompanionBotMgr::DutySpot const& spot)
@@ -1117,10 +1167,21 @@ CompanionDuty::DutyPoint PoisonPoint(Player* bot, uint32 low)
     std::vector<std::string_view> const wanted = WantedPoisons(bot);
     if (wanted.empty())
         return CompanionDuty::DutyPoint();
-    for (CompanionBotMgr::DutySpot const* spot : FarSpawns(bot, low, DutyKind::Vendor, 0.0f))
+    bool const leaseOn = CompanionLease::Enabled();
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawnsCheap(bot, low, DutyKind::Vendor, 0.0f))
+    {
+        bool sells = false;
         for (std::string_view family : wanted)
+        {
             if (BestPoisonSlot(bot, sObjectMgr->GetNpcVendorItemList(spot->entry), family, 1.0f) >= 0)
-                return PointAt(bot, *spot);
+            {
+                sells = true;
+                break;
+            }
+        }
+        if (sells && FarSpawnAllowed(bot, low, *spot, leaseOn))
+            return PointAt(bot, *spot);
+    }
     // No seller in reach: do not search again on every evaluation.
     std::lock_guard<std::mutex> lock(gPoisonMutex);
     gNextPoisonSec[low] = NowSec() + POISON_RETRY_SECONDS;
@@ -1170,13 +1231,25 @@ bool BuyPoisons(Player* bot, Creature* vendor)
 // Nearest far spawn of a kind, as a point. Invalid when none.
 CompanionDuty::DutyPoint FarPoint(Player* bot, uint32 low, DutyKind kind, float minDist)
 {
-    std::vector<CompanionBotMgr::DutySpot const*> spots = FarSpawns(bot, low, kind, minDist);
-    return spots.empty() ? CompanionDuty::DutyPoint() : PointAt(bot, *spots.front());
+    bool const leaseOn = CompanionLease::Enabled();
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawnsCheap(bot, low, kind, minDist))
+        if (FarSpawnAllowed(bot, low, *spot, leaseOn))
+            return PointAt(bot, *spot);
+    return CompanionDuty::DutyPoint();
+}
+
+CompanionDuty::DutyPoint FarAmmoVendor(Player* bot, uint32 low, uint32 wantSub, float minDist)
+{
+    bool const leaseOn = CompanionLease::Enabled();
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawnsCheap(bot, low, DutyKind::Vendor, minDist))
+        if (VendorEntrySellsHunterAmmo(bot, spot->entry, wantSub) && FarSpawnAllowed(bot, low, *spot, leaseOn))
+            return PointAt(bot, *spot);
+    return CompanionDuty::DutyPoint();
 }
 
 // Far TRAIN candidate. The search runs only while a train duty is active, or when the bot's level is above the level
 // of the last check (an arrival at a trainer, or a search that found nothing). Among the nearest FAR_TRAINER_CHECKS
-// far trainers, the first that teaches a spell the bot can learn now at full price is the candidate.
+// allowed far trainers, the first that teaches a spell the bot can learn now at full price is the candidate.
 CompanionDuty::DutyPoint FarTrainer(Player* bot, uint32 low, bool trainActive, float minDist)
 {
     // Phase 2: the signature also changes when a profession reaches its rank cap or a secondary skill is missing, so
@@ -1190,20 +1263,39 @@ CompanionDuty::DutyPoint FarTrainer(Player* bot, uint32 low, bool trainActive, f
     }
 
     CompanionDuty::DutyPoint point;
-    std::vector<CompanionBotMgr::DutySpot const*> spots = FarSpawns(bot, low, DutyKind::Trainer, minDist);
-    for (size_t i = 0; i < spots.size() && i < FAR_TRAINER_CHECKS && !point.valid; ++i)
-        if (TrainerCanTeach(bot, spots[i]->entry, 1.0f))   // full price: never cheaper than the real visit
-            point = PointAt(bot, *spots[i]);
-    // B12: class spells are learned only at a class trainer, which may lie beyond the nearest FAR_TRAINER_CHECKS
-    // trainers: while one is learnable, every further class trainer of the map is checked too.
-    if (!point.valid && CompanionCraft::AreaEnabled("Train") && CompanionCraft::ClassSpellsPending(bot) > 0)
-        for (size_t i = FAR_TRAINER_CHECKS; i < spots.size() && !point.valid; ++i)
+    bool const leaseOn = CompanionLease::Enabled();
+    bool const checkFurtherClass =
+        CompanionCraft::AreaEnabled("Train") && CompanionCraft::ClassSpellsPending(bot) > 0;
+    size_t allowedChecked = 0;
+    for (CompanionBotMgr::DutySpot const* spot : FarSpawnsCheap(bot, low, DutyKind::Trainer, minDist))
+    {
+        if (allowedChecked < FAR_TRAINER_CHECKS)
         {
-            Trainer::Trainer const* trainer = sObjectMgr->GetTrainer(spots[i]->entry);
-            if (trainer && trainer->GetTrainerType() == Trainer::Type::Class &&
-                TrainerCanTeach(bot, spots[i]->entry, 1.0f))
-                point = PointAt(bot, *spots[i]);
+            if (!FarSpawnAllowed(bot, low, *spot, leaseOn))
+                continue;
+            ++allowedChecked;
+            if (TrainerCanTeach(bot, spot->entry, 1.0f))   // full price: never cheaper than the real visit
+            {
+                point = PointAt(bot, *spot);
+                break;
+            }
         }
+        else if (checkFurtherClass)
+        {
+            // B12: class spells are learned only at a class trainer, which may lie beyond the nearest
+            // FAR_TRAINER_CHECKS trainers. Check cheap class-trainer + TrainerCanTeach predicates BEFORE
+            // expensive path danger so non-matching trainers never trigger IsPathTooDangerous.
+            Trainer::Trainer const* trainer = sObjectMgr->GetTrainer(spot->entry);
+            if (trainer && trainer->GetTrainerType() == Trainer::Type::Class &&
+                TrainerCanTeach(bot, spot->entry, 1.0f) && FarSpawnAllowed(bot, low, *spot, leaseOn))
+            {
+                point = PointAt(bot, *spot);
+                break;
+            }
+        }
+        else
+            break;
+    }
 
     if (!point.valid && !trainActive)
     {
@@ -1363,40 +1455,81 @@ std::string ScoreLine(CompanionDuty::Score const& score)
         << ", travel " << score.travel << ")";
     return out.str();
 }
+// [SlowDutyBreakdown]: attributes one CompanionDuty::Evaluate pass to its steps. A step is the segment between two
+// Mark() calls. Mark() is one steady_clock read and a fixed-array store, and it runs on every pass. The line is built
+// only when the whole pass took SLOW_DUTY_BREAKDOWN_MS or more (the same 200 ms floor as [SlowTickBot] and [SlowDuty]).
+constexpr uint32 SLOW_DUTY_BREAKDOWN_MS = 200;
 
-// Atlas: one bounded slow-path line for a WHOLE duty evaluation (logs only when total >= 200 ms, like [SlowDuty] and
-// [SlowTickBot]). It splits the time into pre (bag scan, bank snapshot, NPC collection, sell/repair/bank/train
-// candidates), mid (craft + fish + gather evaluation, the span [SlowDuty] already reports) and post (scoring, lease,
-// adoption). No behaviour change; no allocation or SQL unless the line is written.
-class SlowEvalScope
+class DutyBreakdown
 {
 public:
-    explicit SlowEvalScope(Player* bot) : _bot(bot), _t0(getMSTime()) {}
-    void SetMid(uint32 start, uint32 end)
+    using Clock = std::chrono::steady_clock;
+
+    explicit DutyBreakdown(Player* bot) : _bot(bot), _start(Clock::now()), _last(_start) {}
+    DutyBreakdown(DutyBreakdown const&) = delete;
+    DutyBreakdown& operator=(DutyBreakdown const&) = delete;
+
+    ~DutyBreakdown()
     {
-        _midStart = start;
-        _midEnd = end;
-        _haveMid = true;
-    }
-    ~SlowEvalScope()
-    {
-        uint32 const end = getMSTime();
-        uint32 const total = getMSTimeDiff(_t0, end);
-        if (total < 200)
+        uint64 const totalUs = Elapsed(_start, Clock::now());
+        if (totalUs < uint64(SLOW_DUTY_BREAKDOWN_MS) * 1000)
             return;
-        uint32 const pre = _haveMid ? getMSTimeDiff(_t0, _midStart) : total;
-        uint32 const mid = _haveMid ? getMSTimeDiff(_midStart, _midEnd) : 0;
-        uint32 const post = _haveMid ? getMSTimeDiff(_midEnd, end) : 0;
-        LOG_WARN("playerbots", "[SlowDutyEval] {} total={}ms pre={}ms mid={}ms post={}ms", _bot->GetName(), total, pre,
-                 mid, post);
+
+        uint64 evalUs = 0;
+        uint64 execUs = 0;
+        for (size_t i = 0; i < _count; ++i)
+        {
+            if (_exec[i])
+                execUs += _us[i];
+            else
+                evalUs += _us[i];
+        }
+        uint64 const namedUs = evalUs + execUs;
+        uint64 const otherUs = totalUs > namedUs ? totalUs - namedUs : 0;
+
+        std::ostringstream out;
+        out << _bot->GetName() << " total=" << Ms(totalUs) << "ms eval=" << Ms(evalUs) << "ms exec=" << Ms(execUs)
+            << "ms";
+        for (size_t i = 0; i < _count; ++i)
+            out << ' ' << _names[i] << '=' << Ms(_us[i]) << "ms";
+        out << " other=" << Ms(otherUs) << "ms active=" << (_active.empty() ? std::string("-") : _active);
+        LOG_WARN("playerbots", "[SlowDutyBreakdown] {}", out.str());
     }
 
+    // Ends the segment that started at the previous mark and names it. exec: the step changes state or acts (a lease,
+    // a recipe, a log/report line); otherwise it only reads or scores.
+    void Mark(char const* name, bool exec = false)
+    {
+        Clock::time_point const now = Clock::now();
+        if (_count < MAX_MARKS)
+        {
+            _names[_count] = name;
+            _us[_count] = Elapsed(_last, now);
+            _exec[_count] = exec;
+            ++_count;
+        }
+        _last = now;
+    }
+
+    void Active(std::string const& name) { _active = name; }
+
 private:
+    static constexpr size_t MAX_MARKS = 32;
+
+    static uint64 Elapsed(Clock::time_point from, Clock::time_point to)
+    {
+        return static_cast<uint64>(std::chrono::duration_cast<std::chrono::microseconds>(to - from).count());
+    }
+    static uint64 Ms(uint64 us) { return (us + 500) / 1000; }
+
     Player* _bot;
-    uint32 _t0;
-    uint32 _midStart = 0;
-    uint32 _midEnd = 0;
-    bool _haveMid = false;
+    Clock::time_point _start;
+    Clock::time_point _last;
+    char const* _names[MAX_MARKS] = {};
+    uint64 _us[MAX_MARKS] = {};
+    bool _exec[MAX_MARKS] = {};
+    size_t _count = 0;
+    std::string _active;
 };
 }  // namespace
 
@@ -1405,6 +1538,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     Player* bot = botAI ? botAI->GetBot() : nullptr;
     if (!bot)
         return;
+    DutyBreakdown brk(bot);
 
     uint32 low = bot->GetGUID().GetCounter();
     uint32 now = NowSec();
@@ -1415,7 +1549,8 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
             return;
         st.lastEvalSec = now;
     }
-    SlowEvalScope slowEval(bot);   // Atlas: logs [SlowDutyEval] only when this evaluation takes >= 200 ms
+
+    brk.Mark("gate");
 
     if (!Eligible(bot))
     {
@@ -1423,10 +1558,16 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         bool const outdoorCompanion = sCompanionBotMgr.IsCompanion(bot) && !sCompanionBotMgr.IsGroupedWithOwner(bot) &&
                                       bot->IsInWorld() && bot->GetMap() && !bot->GetMap()->Instanceable();
         if (outdoorCompanion && (!bot->IsAlive() || bot->IsInCombat()))
+        {
+            brk.Mark("ineligible");
             return;
+        }
         CompleteDuty(low, "cleared: not eligible (grouped or instanced)", DutyEnd::Interrupted, "interrupt:instance");
+        brk.Mark("ineligible");
         return;
     }
+
+    brk.Mark("eligible");
 
     bool const leaseOn = CompanionLease::Enabled();
 
@@ -1442,6 +1583,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     // Use any learnable recipe already carried when idle (stationary & unmounted). First: using an item can destroy
     // it, so no bag item pointer may be held across this call.
     GuildBankAction(botAI).LearnCarriedRecipe();
+    brk.Mark("learn_recipe", true);
 
     // Bag need. Fullness: 0 at 50% used, 100 at 100%. Each SELL item adds 1 (cap 100). Each BANK item adds 5.
     std::vector<Item*> items;
@@ -1462,14 +1604,22 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     float fullPct = total ? 100.0f * used / total : 0.0f;
     float fullNeed = std::clamp((fullPct - 50.0f) * 2.0f, 0.0f, 100.0f);
     // A sell or bank need only exists when there is something to sell or bank; fullness alone never creates one.
-    // Exception: a Hunter low on ammo (< 100) actively visits a vendor to restock bullets/arrows.
+    // Exception: a Hunter low on ammo (< 100) actively visits an ammo-selling vendor to restock bullets/arrows
+    // (only when able to hold ammo: either a free bag slot or an existing stack to top up).
     float sellNeed = sellCount ? std::min(100.0f, fullNeed + sellCount) : 0.0f;
+    uint32 wantAmmoSub = 0;
+    bool hunterNeedsAmmo = false;
     if (bot->getClass() == CLASS_HUNTER && bot->GetMoney() >= 20)
     {
-        uint32 ammoSub = 0;
-        if (CountHunterAmmo(bot, ammoSub) < 100 && ammoSub != 0)
+        uint32 const haveAmmo = CountHunterAmmo(bot, wantAmmoSub);
+        if (haveAmmo < 100 && wantAmmoSub != 0 && (bot->GetFreeInventorySpace() > 0 || haveAmmo > 0))
+        {
+            hunterNeedsAmmo = true;
             sellNeed = std::max(sellNeed, 75.0f);
+        }
     }
+    brk.Mark("bag_scan");
+
     // Issue #49: Take ONE guild bank snapshot for this evaluation pass and share it across
     // BankReady, AutoOrganize, BankViewable, and BankNeedsClearing (eliminates 3-4 redundant copies).
     EvalBankSnapshot evalBankSnap;
@@ -1477,6 +1627,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         evalBankSnap.valid = CompanionDuty::BankSnapshot(bot->GetGuildId(), evalBankSnap.tabs, evalBankSnap.slots);
 
     bool bankOk = BankReady(bot, low, &evalBankSnap);
+    brk.Mark("bank_snapshot");
     float bankNeed = bankOk && bankCount ? std::min(100.0f, bankCount * 5.0f + fullNeed) : 0.0f;
     // If AutoOrganize is on and the guild bank is >= 85% full with purgeable clutter, boost bankNeed so a companion
     // visits the bank to pull junk and vendor it.
@@ -1536,6 +1687,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
 
     // Repair need: 0 above 60% durability, 100 at 0%. Durability is the LOWEST equipped item (not the average): under
     // URGENT_REPAIR_PCT the repair ignores the travel cost and wins over every other duty and the activity.
+    brk.Mark("bank_needs");
     float const durPct = DurabilityPct(bot);
     float repairNeed = std::clamp((60.0f - durPct) * 100.0f / 60.0f, 0.0f, 100.0f);
     bool urgentRepair = durPct < URGENT_REPAIR_PCT;
@@ -1556,6 +1708,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         }
     }
     float const repairTravelW = urgentRepair ? 0.0f : travelW;
+    brk.Mark("repair_need");
 
     // In range first (the normal search). A spawn further away is a far point: the duty walks there on the same map.
     // Targets the lease put on cooldown or skipped for the session are left out.
@@ -1569,14 +1722,42 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     {
         std::vector<Creature*> vendors;
         CollectNpcs(bot, {UNIT_NPC_FLAG_VENDOR}, range, vendors);
-        if (Creature* vendor = FirstAllowed(low, vendors))
-            Fill(sell, "sell", sellNeed, sellW, travelW, vendor, bot);
-        else
+        Creature* chosenVendor = nullptr;
+        if (hunterNeedsAmmo)
+        {
+            std::vector<Creature*> ammoVendors;
+            for (Creature* v : vendors)
+                if (VendorSellsHunterAmmo(bot, v, wantAmmoSub))
+                    ammoVendors.push_back(v);
+            chosenVendor = FirstAllowed(low, ammoVendors);
+        }
+        // Only fall back to a non-ammo vendor if the bot actually has items to sell (prevents infinite loop
+        // visiting a non-ammo vendor like an armor merchant when out of ammo with sellCount == 0).
+        if (!chosenVendor && sellCount > 0)
+            chosenVendor = FirstAllowed(low, vendors);
+        if (chosenVendor)
+            Fill(sell, "sell", sellNeed, sellW, travelW, chosenVendor, bot);
+        else if (hunterNeedsAmmo)
+        {
+            // When out of ammo and no nearby vendor carries it, travel to the nearest far vendor that does
+            // (falling back to a general vendor only if there are also items to sell).
+            CompanionDuty::DutyPoint const ammoSpot = FarAmmoVendor(bot, low, wantAmmoSub, range);
+            if (ammoSpot.valid)
+                FillFar(sell, "sell", sellNeed, sellW, travelW, ammoSpot, bot);
+            else if (sellCount > 0)
+                FillFar(sell, "sell", sellNeed, sellW, travelW, FarPoint(bot, low, DutyKind::Vendor, range), bot);
+            else
+                Fill(sell, "sell", 0.0f, sellW, travelW, nullptr, bot);
+        }
+        else if (sellCount > 0)
             FillFar(sell, "sell", sellNeed, sellW, travelW, FarPoint(bot, low, DutyKind::Vendor, range), bot);
+        else
+            Fill(sell, "sell", 0.0f, sellW, travelW, nullptr, bot);
     }
     else
         Fill(sell, "sell", 0.0f, sellW, travelW, nullptr, bot);
 
+    brk.Mark("sell");
     if (repairNeed > 0.0f)
     {
         std::vector<Creature*> repairers;
@@ -1590,6 +1771,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     else
         Fill(repair, "repair", 0.0f, repairW, travelW, nullptr, bot);
 
+    brk.Mark("repair");
     if (bankNeed > 0.0f)
     {
         GameObject* bankObject = NearestGuildBank(bot, range);
@@ -1605,6 +1787,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     else
         Fill(bank, "bank", 0.0f, bankW, travelW, nullptr, bot);
 
+    brk.Mark("bank");
     // MAIL: send finished work orders, collect item mail.
     Candidate mail;
     float const mailW = CompanionBrain::Weight(low, "mail", CompanionBrain::DutyDefault("mail"));
@@ -1614,6 +1797,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     else
         Fill(mail, "mail", 0.0f, mailW, travelW, nullptr, bot);
 
+    brk.Mark("mail");
     // POISON: a rogue low on poisons walks to a vendor that sells them.
     Candidate poison;
     float const poisonW = CompanionBrain::Weight(low, "poison", CompanionBrain::DutyDefault("poison"));
@@ -1623,6 +1807,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     else
         Fill(poison, "poison", 0.0f, poisonW, travelW, nullptr, bot);
 
+    brk.Mark("poison");
     // STASH: store surplus supplies in the personal bank, or take back what is needed.
     Candidate stash;
     float const stashW = CompanionBrain::Weight(low, "stash", CompanionBrain::DutyDefault("stash"));
@@ -1631,6 +1816,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     else
         Fill(stash, "stash", 0.0f, stashW, travelW, nullptr, bot);
 
+    brk.Mark("stash");
     bool trainActive = false;
     bool craftActive = false;
     bool fishActive = false;
@@ -1667,6 +1853,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
             Fill(train, "train", 0.0f, trainW, travelW, nullptr, bot);
     }
 
+    brk.Mark("train");
     // B13: HEARTH. The legitimate source of a hearthstone is the innkeeper bind (CMSG_BINDER_ACTIVATE ->
     // WorldSession::SendBindPoint -> spell 3286 Bind: SPELL_EFFECT_BIND + SPELL_EFFECT_CREATE_ITEM 6948).
     Candidate hearth;
@@ -1685,6 +1872,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     else
         Fill(hearth, "hearth", 0.0f, hearthW, travelW, nullptr, bot);
 
+    brk.Mark("hearth");
     // Phase 2: CRAFT, FISH and active GATHER-FARM (CompanionCraft). Their runner action does the walking and the work.
     float const craftW = CompanionBrain::Weight(low, "craft", CompanionBrain::DutyDefault("craft"));
     float const fishW = CompanionBrain::Weight(low, "fish", CompanionBrain::DutyDefault("fish"));
@@ -1692,11 +1880,13 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     uint32 const d0 = getMSTime();
     CompanionCraft::Offer const craftOffer = CompanionCraft::EvaluateCraft(bot, craftActive);
     uint32 const d1 = getMSTime();
+    brk.Mark("craft");
     CompanionCraft::Offer const fishOffer = CompanionCraft::EvaluateFish(bot, fishActive);
     uint32 const d2 = getMSTime();
+    brk.Mark("fish");
     CompanionCraft::Offer const gatherOffer = CompanionCraft::EvaluateGatherFarm(bot, gatherActive);
     uint32 const d3 = getMSTime();
-    slowEval.SetMid(d0, d3);
+    brk.Mark("gather");
     if (getMSTimeDiff(d0, d3) >= 200)
         LOG_WARN("playerbots", "[SlowDuty] {} craft={}ms fish={}ms gather={}ms", bot->GetName(),
                  getMSTimeDiff(d0, d1), getMSTimeDiff(d1, d2), getMSTimeDiff(d2, d3));
@@ -1706,6 +1896,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     FillOffer(craft, "craft", craftOffer, craftW, travelW, bot);
     FillOffer(fish, "fish", fishOffer, fishW, travelW, bot);
     FillOffer(gather, "gather", gatherOffer, gatherW, travelW, bot);
+    brk.Mark("fill_offers");
 
     Candidate* duties[] = {&sell, &repair, &bank, &train, &craft, &fish, &gather, &hearth, &mail, &poison, &stash};
     Candidate* best = nullptr;
@@ -1733,6 +1924,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     // Start, keep or switch. A duty only starts (or replaces the active one) when it beats the current score by the
     // switch margin, and (lease on) when the lease takes it. The lease refuses a destination on cooldown or skipped
     // for the session, and a switch inside another owner's commit window.
+    brk.Mark("choose");
     std::string text;
     std::string logLine;
     std::string activeName;
@@ -1815,6 +2007,8 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
 
     if (logLine.rfind("keep", 0) != 0 || logLine.find("refused") != std::string::npos)
         LOG_INFO("playerbots", "[Companion] {} duty decision: {}", bot->GetName(), logLine);
+    brk.Mark("decide", true);
+    brk.Active(activeName);
 
     // "why not <duty>": the blocking condition of each duty, from this evaluation.
     std::string const bankNoNeed = bankOk ? std::string("nothing to bank (no BANK-class item in the bags)")
@@ -1827,6 +2021,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         std::to_string(trainCheckLevel) + ")";
     for (std::string const& line : CompanionCraft::RankBlockedLines(bot))   // B8: waits for a skill rank
         trainNoNeed += "; " + line;
+    brk.Mark("reasons");
     ReportDuty(low, sell, sellNoNeed, activeName, refusedName, activity, margin);
     ReportDuty(low, repair, repairNoNeed, activeName, refusedName, activity, margin);
     ReportDuty(low, bank, bankNoNeed, activeName, refusedName, activity, margin);
@@ -1844,12 +2039,14 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     ReportDuty(low, hearth,
                "has a hearthstone, switch off, or the home is on another map or in Northrend (owner's Dalaran home)",
                activeName, refusedName, activity, margin);
+    brk.Mark("report", true);
     if (logLine.rfind("start craft", 0) == 0 || logLine.rfind("switch to craft", 0) == 0)
         LOG_INFO("playerbots", "Companion {}: craft plan {} score={:.1f}", bot->GetName(), craftOffer.summary,
                  craft.score.score);
     if (logLine.rfind("start fish", 0) == 0 || logLine.rfind("switch to fish", 0) == 0)
         LOG_INFO("playerbots", "Companion {}: fish plan {} score={:.1f}", bot->GetName(), fishOffer.summary,
                  fish.score.score);
+    brk.Mark("log_plan", true);
 }
 
 std::string CompanionDuty::ActiveName(uint32 lowGuid)

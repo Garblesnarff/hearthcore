@@ -25,6 +25,8 @@
 #include <mysqld_error.h>
 #include "GuildTaskMgr.h"
 #include "Item.h"
+#include "Map.h"
+#include "MapMgr.h"
 #include "PlayerScript.h"
 #include "PlayerbotAIConfig.h"
 #include "PlayerbotCommandScript.h"
@@ -628,6 +630,41 @@ public:
         PlayerbotWorldThreadProcessor::instance().Update(diff);
         sCompanionBotMgr.Update(diff);       // World thread only
         sRandomPlayerbotMgr.UpdateAI(diff);  // World thread only
+        LogMemCoverage(diff);
+    }
+
+private:
+    // Diagnostic: loaded grids per continent. Upstream removed runtime grid unloading (ee69a569c, #20955),
+    // so these only grow until restart. One line per interval; counter reads plus one 64x64 grid-pointer scan per map.
+    static constexpr uint32 MEM_COVERAGE_INTERVAL_MS = 300000;
+    uint32 _memCoverageElapsedMs = 0;
+
+    void LogMemCoverage(uint32 diff)
+    {
+        _memCoverageElapsedMs += diff;
+        if (_memCoverageElapsedMs < MEM_COVERAGE_INTERVAL_MS)
+            return;
+        _memCoverageElapsedMs = 0;
+
+        // A map that has not been created yet reports 0.
+        auto grids = [](uint32 mapId) -> uint32 {
+            Map* map = sMapMgr->FindBaseMap(mapId);
+            return map ? map->GetLoadedGridsCount() : 0;
+        };
+        auto cells = [](uint32 mapId) -> uint32 {
+            Map* map = sMapMgr->FindBaseMap(mapId);
+            return map ? map->GetCreatedCellsInMapCount() : 0;
+        };
+        uint32 dungeons = 0;
+        uint32 battlegrounds = 0;
+        uint32 arenas = 0;
+        sMapMgr->GetNumInstances(dungeons, battlegrounds, arenas);
+
+        LOG_INFO("playerbots",
+                 "[MemCoverage] online={} m0_grids={} m0_cells={} m1_grids={} m1_cells={} m530_grids={} m530_cells={} "
+                 "m571_grids={} m571_cells={} instances={}",
+                 sWorldSessionMgr->GetPlayerCount(), grids(0), cells(0), grids(1), cells(1), grids(530), cells(530),
+                 grids(571), cells(571), dungeons + battlegrounds + arenas);
     }
 };
 

@@ -1,0 +1,234 @@
+From 4098a1e4fecc01aea04f44be36ecab2a3fe27822 Mon Sep 17 00:00:00 2001
+From: Neon <neon@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 09:24:46 -0600
+Subject: [PATCH] perf(core): opt-in, transports load grids only when observed
+
+MotionTransport::UpdatePosition calls Map::LoadGrid for every grid the
+hull enters, and the core never unloads grids at runtime, so every
+continent route stays loaded once a transport has travelled it.
+
+Add Transport.LoadGridsOnlyWhenObserved (default 0, identical to
+previous behaviour). When enabled, a motion transport is observed if a
+player is aboard it or any player on its map is within the visibility
+range plus one grid. Recomputed ~1/s, forced true on boarding, and
+recomputed immediately on cross-map DelayedTeleportTransport. While
+unobserved the hull still relocates, but skips LoadGrid, passenger/crew
+relocation, and LoadStaticPassengers. If observed flips true while
+docked (!IsMoving()), triggers an immediate docked crew/grid resync.
+---
+ .../apps/worldserver/worldserver.conf.dist    | 10 +++
+ .../game/Entities/Transport/Transport.cpp     | 77 ++++++++++++++++++-
+ .../game/Entities/Transport/Transport.h       |  9 +++
+ src/server/game/World/WorldConfig.cpp         |  2 +
+ src/server/game/World/WorldConfig.h           |  1 +
+ 5 files changed, 96 insertions(+), 3 deletions(-)
+
+diff --git a/src/server/apps/worldserver/worldserver.conf.dist b/src/server/apps/worldserver/worldserver.conf.dist
+index a2a3cc4c2..109b78e36 100644
+--- a/src/server/apps/worldserver/worldserver.conf.dist
++++ b/src/server/apps/worldserver/worldserver.conf.dist
+@@ -4292,6 +4292,16 @@ IsContinentTransport.Enabled = 1
+ 
+ IsPreloadedContinentTransport.Enabled = 0
+ 
++#
++#    Transport.LoadGridsOnlyWhenObserved
++#        Description: When 1, a motion transport (boat, zeppelin) only loads map grids while a player
++#                     is aboard it or within the visibility range (+1 grid) of it on the same map.
++#                     Unobserved transports keep moving but load no grids and do not relocate their crew.
++#                     Grids already loaded are not unloaded by this option itself.
++#        Default:     0 - (Disabled, identical to previous behaviour)
++
++Transport.LoadGridsOnlyWhenObserved = 0
++
+ #
+ ###################################################################################################
+ 
+diff --git a/src/server/game/Entities/Transport/Transport.cpp b/src/server/game/Entities/Transport/Transport.cpp
+index 5204d2636..b5cfbede9 100644
+--- a/src/server/game/Entities/Transport/Transport.cpp
++++ b/src/server/game/Entities/Transport/Transport.cpp
+@@ -30,6 +30,7 @@
+ #include "ScriptMgr.h"
+ #include "Spell.h"
+ #include "Vehicle.h"
++#include "World.h"
+ #include "WorldModel.h"
+ #include <chrono>
+ 
+@@ -52,7 +53,7 @@ namespace
+ }
+ 
+ MotionTransport::MotionTransport() : Transport(), _transportInfo(nullptr), _isMoving(true), _pendingStop(false), _triggeredArrivalEvent(false), _triggeredDepartureEvent(false), _passengersLoaded(false), _delayedTeleport(false),
+-    _requiresFirstDepartureSync(false), _firstDepartureTime(transportStartDate)
++    _requiresFirstDepartureSync(false), _firstDepartureTime(transportStartDate), _observeCheckTimer(0), _observed(true), _needsDockedResync(false)
+ {
+     m_updateFlag = UPDATEFLAG_TRANSPORT | UPDATEFLAG_LOWGUID | UPDATEFLAG_STATIONARY_POSITION | UPDATEFLAG_ROTATION;
+ }
+@@ -224,6 +225,19 @@ void MotionTransport::Update(uint32 diff)
+ 
+     uint32 const positionUpdateDelay = 1;
+ 
++    if (sWorld->getBoolConfig(CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED))
++    {
++        _observeCheckTimer.Update(diff);
++        if (_observeCheckTimer.Passed())
++        {
++            _observeCheckTimer.Reset(1000);
++            bool const nowObserved = ComputeObserved();
++            bool const wasObserved = _observed.exchange(nowObserved);
++            if (!wasObserved && nowObserved)
++                _needsDockedResync.store(true);
++        }
++    }
++
+     if (AI())
+         AI()->UpdateAI(diff);
+     else if (!AIM_Initialize())
+@@ -314,7 +328,17 @@ void MotionTransport::Update(uint32 diff)
+               3. transport moves from active to inactive grid
+               4. the grid that transport is currently in unloads
+             */
+-            if (_staticPassengers.empty() && GetMap()->IsGridLoaded(GetPositionX(), GetPositionY())) // 2.
++            if (sWorld->getBoolConfig(CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED))
++            {
++                if (_observed.load())
++                {
++                    if (_needsDockedResync.exchange(false))
++                        UpdatePosition(GetPositionX(), GetPositionY(), GetPositionZ(), GetOrientation());
++                    else if (_staticPassengers.empty() && GetMap()->IsGridLoaded(GetPositionX(), GetPositionY())) // 2.
++                        LoadStaticPassengers();
++                }
++            }
++            else if (_staticPassengers.empty() && GetMap()->IsGridLoaded(GetPositionX(), GetPositionY())) // 2.
+                 LoadStaticPassengers();
+         }
+     }
+@@ -330,8 +354,41 @@ void MotionTransport::DelayedUpdate(uint32  /*diff*/)
+     DelayedTeleportTransport();
+ }
+ 
++bool MotionTransport::ComputeObserved() const
++{
++    // A player aboard always counts. Crew and other riders are not checked here.
++    for (PassengerSet::const_iterator itr = _passengers.begin(); itr != _passengers.end(); ++itr)
++        if ((*itr)->IsPlayer())
++            return true;
++
++    Map* map = GetMap();
++    if (map->HavePlayers())
++    {
++        // One grid beyond the visibility range, so the grid is loaded before a player can see the hull.
++        float const range = map->GetVisibilityRange() + SIZE_OF_GRIDS;
++        for (Map::PlayerList::const_iterator itr = map->GetPlayers().begin(); itr != map->GetPlayers().end(); ++itr)
++        {
++            Player* player = itr->GetSource();
++            if (player && player->IsInWorld() && player->GetDistance2d(GetPositionX(), GetPositionY()) <= range)
++                return true;
++        }
++    }
++
++    return false;
++}
++
+ void MotionTransport::UpdatePosition(float x, float y, float z, float o)
+ {
++    // Opt-in: while unobserved the hull still moves (Relocate), but no grid is loaded and the
++    // crew/passengers are not relocated, because each of those loads the grid it enters.
++    if (!_observed.load() && sWorld->getBoolConfig(CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED))
++    {
++        Relocate(x, y, z, o);
++        UpdateModelPosition();
++        return;
++    }
++    _needsDockedResync.store(false);
++
+     if (!GetMap()->IsGridLoaded(x, y)) // pussywizard: should not happen, but just in case
+         GetMap()->LoadGrid(x, y);
+ 
+@@ -352,7 +409,11 @@ void MotionTransport::AddPassenger(WorldObject* passenger, bool withAll)
+     if (_passengers.insert(passenger).second)
+     {
+         if (Player* plr = passenger->ToPlayer())
++        {
++            if (!_observed.exchange(true)) // do not wait for the next observe check
++                _needsDockedResync.store(true);
+             sScriptMgr->OnAddPassenger(ToTransport(), plr);
++        }
+ 
+         if (withAll)
+         {
+@@ -720,7 +781,17 @@ void MotionTransport::DelayedTeleportTransport()
+     Relocate(x, y, z, o);
+     GetMap()->AddToMap<Transport>(this);
+ 
+-    LoadStaticPassengers();
++    if (sWorld->getBoolConfig(CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED))
++    {
++        _observeCheckTimer.Reset(1000);
++        bool const nowObserved = ComputeObserved();
++        _observed.store(nowObserved);
++        _needsDockedResync.store(false);
++        if (nowObserved)
++            LoadStaticPassengers();
++    }
++    else
++        LoadStaticPassengers();
+ }
+ 
+ void MotionTransport::UpdatePassengerPositions(PassengerSet& passengers)
+diff --git a/src/server/game/Entities/Transport/Transport.h b/src/server/game/Entities/Transport/Transport.h
+index dfdf094db..811810bb9 100644
+--- a/src/server/game/Entities/Transport/Transport.h
++++ b/src/server/game/Entities/Transport/Transport.h
+@@ -23,6 +23,7 @@
+ #include "TransportMgr.h"
+ #include "VehicleDefines.h"
+ #include "ZoneScript.h"
++#include <atomic>
+ 
+ struct CreatureData;
+ 
+@@ -114,6 +115,14 @@ private:
+ 
+     bool _requiresFirstDepartureSync;
+     std::chrono::system_clock::time_point _firstDepartureTime;
++
++    //! Transport.LoadGridsOnlyWhenObserved: _observed is refreshed about once a second in Update()
++    //! and forced true when a player boards. Starts true so the first tick matches the old behaviour.
++    //! _needsDockedResync triggers a crew/grid resync if observed flips true while stopped at a dock.
++    TimeTrackerSmall _observeCheckTimer;
++    std::atomic<bool> _observed;
++    std::atomic<bool> _needsDockedResync;
++    bool ComputeObserved() const;
+ };
+ 
+ class StaticTransport : public Transport
+diff --git a/src/server/game/World/WorldConfig.cpp b/src/server/game/World/WorldConfig.cpp
+index 749b1e3a4..bd61faa1d 100644
+--- a/src/server/game/World/WorldConfig.cpp
++++ b/src/server/game/World/WorldConfig.cpp
+@@ -630,6 +630,8 @@ void WorldConfig::BuildConfigCache()
+ 
+     SetConfigValue<bool>(CONFIG_ENABLE_CONTINENT_TRANSPORT, "IsContinentTransport.Enabled", true);
+     SetConfigValue<bool>(CONFIG_ENABLE_CONTINENT_TRANSPORT_PRELOADING, "IsPreloadedContinentTransport.Enabled", false);
++    SetConfigValue<bool>(CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED,
++        "Transport.LoadGridsOnlyWhenObserved", false);
+ 
+     SetConfigValue<bool>(CONFIG_IP_BASED_ACTION_LOGGING, "Allow.IP.Based.Action.Logging", false);
+ 
+diff --git a/src/server/game/World/WorldConfig.h b/src/server/game/World/WorldConfig.h
+index 4b6bf0075..131425a09 100644
+--- a/src/server/game/World/WorldConfig.h
++++ b/src/server/game/World/WorldConfig.h
+@@ -109,6 +109,7 @@ enum ServerConfigs
+     CONFIG_WARDEN_ENABLED,
+     CONFIG_ENABLE_CONTINENT_TRANSPORT,
+     CONFIG_ENABLE_CONTINENT_TRANSPORT_PRELOADING,
++    CONFIG_TRANSPORT_LOAD_GRIDS_ONLY_WHEN_OBSERVED,
+     CONFIG_MINIGOB_MANABONK,
+     CONFIG_IP_BASED_ACTION_LOGGING,
+     CONFIG_LOGSPAMREPORTS,
+-- 
+2.53.0
+

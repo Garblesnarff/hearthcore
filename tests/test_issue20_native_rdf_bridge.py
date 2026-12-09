@@ -179,6 +179,9 @@ int main()
         auto horde = MakeBotJoinInput(101, CLASS_ID_WARRIOR);
         horde.isAlliance = false;
         CHECK(ctrl.EvaluateJoinEligibility(true, runs, horde, T0 + 25).reason == "faction_ineligible");
+        horde.allowCrossFactionRdf = true;
+        auto hordeRdf = ctrl.EvaluateJoinEligibility(true, runs, horde, T0 + 25);
+        CHECK(hordeRdf.canJoin && hordeRdf.lfgDungeonId == 12);
         auto wrongCls = MakeBotJoinInput(101, CLASS_ID_MAGE, 24);
         CHECK(ctrl.EvaluateJoinEligibility(true, runs, wrongCls, T0 + 25).reason == "class_ineligible_for_role");
         auto deserter = MakeBotJoinInput(101, CLASS_ID_WARRIOR);

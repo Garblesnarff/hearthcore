@@ -713,6 +713,18 @@ def make_handler(
                     with state_lock:
                         sse_active["count"] = max(0, sse_active["count"] - 1)
 
+            if path == "/api/dungeon":
+                # Same gate as /api/state: rate limit, then auth when strict reads are on.
+                is_auth, rate_lim = self._is_authenticated(count_failure=True)
+                if rate_lim and not reads_open:
+                    self._send_bytes(429, "application/json; charset=utf-8", b'{"ok":false,"error":"Too many failed attempts; wait 60s"}', close_conn=True)
+                    return
+                if auth_reads and not is_auth:
+                    self._send_bytes(401, "application/json; charset=utf-8", b'{"ok":false,"error":"Authentication required for /api/dungeon"}', close_conn=True)
+                    return
+                self._send_bytes(200, "application/json; charset=utf-8", collector.get_dungeon_json())
+                return
+
             if path.startswith("/api/character/"):
                 slug = urllib.parse.unquote(path[len("/api/character/"):]).strip("/")
                 if not _CHAR_SLUG_RE.match(slug):
@@ -761,6 +773,10 @@ def make_handler(
                         sheet_cache.clear()
                     sheet_cache[cache_key] = (time.monotonic(), payload_b)
                 self._send_bytes(200, "application/json; charset=utf-8", payload_b)
+                return
+
+            if path in ("/dungeon", "/dungeon/", "/dungeon.html"):
+                self._serve_static("dungeon.html")
                 return
 
             if path.startswith("/character/"):

@@ -1,0 +1,611 @@
+{
+  "level1_clips_that_are_wrong_under_the_compact_layout": [
+    {
+      "clip": "L1_barkskin",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_blink",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_concussiveshot",
+      "compact_layout_key": "6",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press C!"
+    },
+    {
+      "clip": "L1_evasion",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_fear",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_flashheal",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_flashoflight",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_gouge",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_huntersmark",
+      "compact_layout_key": "5",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_icebarrier",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_iceboundfortitude",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_incinerate",
+      "compact_layout_key": "X",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press H!"
+    },
+    {
+      "clip": "L1_judgementofwisdom",
+      "compact_layout_key": "X",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press H!"
+    },
+    {
+      "clip": "L1_killshot",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press 4!"
+    },
+    {
+      "clip": "L1_layonhands",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_lesserhealingwave",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_lifetap",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_mendpet",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_multishot",
+      "compact_layout_key": "R",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press 6!"
+    },
+    {
+      "clip": "L1_polymorph",
+      "compact_layout_key": "X",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press H!"
+    },
+    {
+      "clip": "L1_rejuvenation",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_renew",
+      "compact_layout_key": "Z",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press V!"
+    },
+    {
+      "clip": "L1_runestrike",
+      "compact_layout_key": "F",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press T!"
+    },
+    {
+      "clip": "L1_serpentsting",
+      "compact_layout_key": "4",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press R!"
+    },
+    {
+      "clip": "L1_steadyshot",
+      "compact_layout_key": "C",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press 5!"
+    },
+    {
+      "clip": "L1_swipe",
+      "compact_layout_key": "X",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press H!"
+    },
+    {
+      "clip": "L1_vampiricblood",
+      "compact_layout_key": "X",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press H!"
+    },
+    {
+      "clip": "L1_wingclip",
+      "compact_layout_key": "X",
+      "runtime_behaviour": "addon plays the ability-only L2 clip instead; the screen shows the real key",
+      "says": "Press H!"
+    }
+  ],
+  "note": "Request list only. Nothing here is generated, wired into the addon or paid for. Visual prompts (big key letter and ability name) always work without audio.",
+  "schema": 1,
+  "source_discrepancies": {
+    "audio_files_in_repository": "none (audio/ is not tracked); cannot verify the mp3 files from the cloud",
+    "generator_claims": "Piper voice (must match the quest audio)",
+    "generator_lines_missing_from_manifest": [],
+    "manifest_entries_without_generator_line": [],
+    "manifest_header_claims": "ElevenLabs voice: Liam"
+  },
+  "wanted_compact_level1_clips": [
+    {
+      "id": "K_adrenalinerush",
+      "text": "Press 6! Adrenaline Rush!"
+    },
+    {
+      "id": "K_arcaneshot",
+      "text": "Press 1! Arcane Shot!"
+    },
+    {
+      "id": "K_autoshot",
+      "text": "Press 3! Auto Shot!"
+    },
+    {
+      "id": "K_barkskin",
+      "text": "Press Z! Barkskin!"
+    },
+    {
+      "id": "K_bestialwrath",
+      "text": "Press Q! Bestial Wrath!"
+    },
+    {
+      "id": "K_bladeflurry",
+      "text": "Press X! Blade Flurry!"
+    },
+    {
+      "id": "K_blink",
+      "text": "Press Z! Blink!"
+    },
+    {
+      "id": "K_callpet",
+      "text": "Press V! Call Pet!"
+    },
+    {
+      "id": "K_catform",
+      "text": "Press C! Cat Form!"
+    },
+    {
+      "id": "K_cheapshot",
+      "text": "Press C! Cheap Shot!"
+    },
+    {
+      "id": "K_concussiveshot",
+      "text": "Press 6! Concussive Shot!"
+    },
+    {
+      "id": "K_coneofcold",
+      "text": "Press 4! Cone of Cold!"
+    },
+    {
+      "id": "K_consecration",
+      "text": "Press 5! Consecration!"
+    },
+    {
+      "id": "K_corruption",
+      "text": "Press 2! Corruption!"
+    },
+    {
+      "id": "K_counterspell",
+      "text": "Press R! Counterspell!"
+    },
+    {
+      "id": "K_crusaderstrike",
+      "text": "Press 2! Crusader Strike!"
+    },
+    {
+      "id": "K_curseofagony",
+      "text": "Press 3! Curse of Agony!"
+    },
+    {
+      "id": "K_deathcoil",
+      "text": "Press 6! Death Coil!"
+    },
+    {
+      "id": "K_deathgrip",
+      "text": "Press 2! Death Grip!"
+    },
+    {
+      "id": "K_deathstrike",
+      "text": "Press 1! Death Strike!"
+    },
+    {
+      "id": "K_devouringplague",
+      "text": "Press 5! Devouring Plague!"
+    },
+    {
+      "id": "K_divinestorm",
+      "text": "Press 3! Divine Storm!"
+    },
+    {
+      "id": "K_drainlife",
+      "text": "Press 5! Drain Life!"
+    },
+    {
+      "id": "K_drainsoul",
+      "text": "Press R! Drain Soul!"
+    },
+    {
+      "id": "K_earthshock",
+      "text": "Press 4! Earth Shock!"
+    },
+    {
+      "id": "K_evasion",
+      "text": "Press F! Evasion!"
+    },
+    {
+      "id": "K_eviscerate",
+      "text": "Press 2! Eviscerate!"
+    },
+    {
+      "id": "K_exorcism",
+      "text": "Press 6! Exorcism!"
+    },
+    {
+      "id": "K_faeriefire",
+      "text": "Press R! Faerie Fire!"
+    },
+    {
+      "id": "K_fear",
+      "text": "Press F! Fear!"
+    },
+    {
+      "id": "K_feralspirit",
+      "text": "Press 6! Feral Spirit!"
+    },
+    {
+      "id": "K_ferociousbite",
+      "text": "Press 2! Ferocious Bite!"
+    },
+    {
+      "id": "K_fireblast",
+      "text": "Press 2! Fire Blast!"
+    },
+    {
+      "id": "K_flameshock",
+      "text": "Press 5! Flame Shock!"
+    },
+    {
+      "id": "K_flashheal",
+      "text": "Press F! Flash Heal!"
+    },
+    {
+      "id": "K_flashoflight",
+      "text": "Press F! Flash of Light!"
+    },
+    {
+      "id": "K_frostnova",
+      "text": "Press 5! Frost Nova!"
+    },
+    {
+      "id": "K_frostbolt",
+      "text": "Press 1! Frostbolt!"
+    },
+    {
+      "id": "K_gouge",
+      "text": "Press Z! Gouge!"
+    },
+    {
+      "id": "K_hammerofjustice",
+      "text": "Press R! Hammer of Justice!"
+    },
+    {
+      "id": "K_hammerofwrath",
+      "text": "Press 4! Hammer of Wrath!"
+    },
+    {
+      "id": "K_heartstrike",
+      "text": "Press 5! Heart Strike!"
+    },
+    {
+      "id": "K_huntersmark",
+      "text": "Press 5! Hunter's Mark!"
+    },
+    {
+      "id": "K_icebarrier",
+      "text": "Press F! Ice Barrier!"
+    },
+    {
+      "id": "K_icelance",
+      "text": "Press 3! Ice Lance!"
+    },
+    {
+      "id": "K_iceboundfortitude",
+      "text": "Press Z! Icebound Fortitude!"
+    },
+    {
+      "id": "K_icytouch",
+      "text": "Press 3! Icy Touch!"
+    },
+    {
+      "id": "K_icyveins",
+      "text": "Press 6! Icy Veins!"
+    },
+    {
+      "id": "K_immolate",
+      "text": "Press 4! Immolate!"
+    },
+    {
+      "id": "K_incinerate",
+      "text": "Press X! Incinerate!"
+    },
+    {
+      "id": "K_judgementoflight",
+      "text": "Press 1! Judgement of Light!"
+    },
+    {
+      "id": "K_judgementofwisdom",
+      "text": "Press X! Judgement of Wisdom!"
+    },
+    {
+      "id": "K_kick",
+      "text": "Press R! Kick!"
+    },
+    {
+      "id": "K_killshot",
+      "text": "Press F! Kill Shot!"
+    },
+    {
+      "id": "K_lavalash",
+      "text": "Press 3! Lava Lash!"
+    },
+    {
+      "id": "K_layonhands",
+      "text": "Press Z! Lay on Hands!"
+    },
+    {
+      "id": "K_lesserhealingwave",
+      "text": "Press F! Lesser Healing Wave!"
+    },
+    {
+      "id": "K_lifetap",
+      "text": "Press Z! Life Tap!"
+    },
+    {
+      "id": "K_lightningbolt",
+      "text": "Press 1! Lightning Bolt!"
+    },
+    {
+      "id": "K_mangle",
+      "text": "Press 1! Mangle!"
+    },
+    {
+      "id": "K_mendpet",
+      "text": "Press Z! Mend Pet!"
+    },
+    {
+      "id": "K_mindblast",
+      "text": "Press 3! Mind Blast!"
+    },
+    {
+      "id": "K_mindflay",
+      "text": "Press 1! Mind Flay!"
+    },
+    {
+      "id": "K_mindfreeze",
+      "text": "Press R! Mind Freeze!"
+    },
+    {
+      "id": "K_multishot",
+      "text": "Press R! Multi-Shot!"
+    },
+    {
+      "id": "K_pestilence",
+      "text": "Press C! Pestilence!"
+    },
+    {
+      "id": "K_petattack",
+      "text": "Press T! Pet Attack!"
+    },
+    {
+      "id": "K_petfollow",
+      "text": "Press G! Pet Follow!"
+    },
+    {
+      "id": "K_plaguestrike",
+      "text": "Press 4! Plague Strike!"
+    },
+    {
+      "id": "K_polymorph",
+      "text": "Press X! Polymorph!"
+    },
+    {
+      "id": "K_powerwordshield",
+      "text": "Press C! Power Word: Shield!"
+    },
+    {
+      "id": "K_psychicscream",
+      "text": "Press R! Psychic Scream!"
+    },
+    {
+      "id": "K_rake",
+      "text": "Press 3! Rake!"
+    },
+    {
+      "id": "K_raptorstrike",
+      "text": "Press 2! Raptor Strike!"
+    },
+    {
+      "id": "K_rejuvenation",
+      "text": "Press F! Rejuvenation!"
+    },
+    {
+      "id": "K_renew",
+      "text": "Press Z! Renew!"
+    },
+    {
+      "id": "K_rip",
+      "text": "Press 4! Rip!"
+    },
+    {
+      "id": "K_riposte",
+      "text": "Press 5! Riposte!"
+    },
+    {
+      "id": "K_runestrike",
+      "text": "Press F! Rune Strike!"
+    },
+    {
+      "id": "K_rupture",
+      "text": "Press 4! Rupture!"
+    },
+    {
+      "id": "K_savageroar",
+      "text": "Press 5! Savage Roar!"
+    },
+    {
+      "id": "K_sealofcommand",
+      "text": "Press C! Seal of Command!"
+    },
+    {
+      "id": "K_serpentsting",
+      "text": "Press 4! Serpent Sting!"
+    },
+    {
+      "id": "K_shadowbolt",
+      "text": "Press 1! Shadow Bolt!"
+    },
+    {
+      "id": "K_shadowworddeath",
+      "text": "Press 6! Shadow Word: Death!"
+    },
+    {
+      "id": "K_shadowwordpain",
+      "text": "Press 2! Shadow Word: Pain!"
+    },
+    {
+      "id": "K_shamanisticrage",
+      "text": "Press C! Shamanistic Rage!"
+    },
+    {
+      "id": "K_sinisterstrike",
+      "text": "Press 1! Sinister Strike!"
+    },
+    {
+      "id": "K_sliceanddice",
+      "text": "Press 3! Slice and Dice!"
+    },
+    {
+      "id": "K_soulfire",
+      "text": "Press C! Soul Fire!"
+    },
+    {
+      "id": "K_sprint",
+      "text": "Press V! Sprint!"
+    },
+    {
+      "id": "K_steadyshot",
+      "text": "Press C! Steady Shot!"
+    },
+    {
+      "id": "K_stormstrike",
+      "text": "Press 2! Stormstrike!"
+    },
+    {
+      "id": "K_summonwaterelemental",
+      "text": "Press C! Summon Water Elemental!"
+    },
+    {
+      "id": "K_swipe",
+      "text": "Press X! Swipe!"
+    },
+    {
+      "id": "K_tigersfury",
+      "text": "Press 6! Tiger's Fury!"
+    },
+    {
+      "id": "K_vampiricblood",
+      "text": "Press X! Vampiric Blood!"
+    },
+    {
+      "id": "K_vampirictouch",
+      "text": "Press 4! Vampiric Touch!"
+    },
+    {
+      "id": "K_windshear",
+      "text": "Press R! Wind Shear!"
+    },
+    {
+      "id": "K_wingclip",
+      "text": "Press X! Wing Clip!"
+    }
+  ],
+  "wanted_pet_and_care_clips": [
+    {
+      "id": "pet_attack",
+      "text": "Send your pet!"
+    },
+    {
+      "id": "pet_follow",
+      "text": "Call your pet back!"
+    },
+    {
+      "id": "pet_call",
+      "text": "Call your pet!"
+    },
+    {
+      "id": "pet_feed",
+      "text": "Feed your pet!"
+    }
+  ],
+  "wanted_profession_clips": [
+    {
+      "id": "prof_craft",
+      "text": "You can make something!"
+    },
+    {
+      "id": "prof_train",
+      "text": "Visit a trainer!"
+    }
+  ]
+}

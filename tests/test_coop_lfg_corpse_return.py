@@ -22,12 +22,19 @@ static void TestBoundedWaitSampleResetsAfterRezGap()
 {
     BoundedWaitSample sample;
     assert(AdvanceWaitSample(sample, 1000) == 0);
-    assert(AdvanceWaitSample(sample, 1005) == 5);
-    assert(AdvanceWaitSample(sample, 1012) == 12);
-    // Simulate bot getting resurrected, fighting for 10 minutes, then dying again at t=1612:
-    // Gap (600s) > kTrackerStaleGapSec (10s) -> must reset cleanly to 0!
-    assert(AdvanceWaitSample(sample, 1612) == 0);
-    assert(AdvanceWaitSample(sample, 1617) == 5);
+    assert(AdvanceWaitSample(sample, 1015) == 15);
+    assert(AdvanceWaitSample(sample, 1035) == 35); // 20s trigger interval MUST NOT reset timer!
+    // Simulate bot getting resurrected, fighting for 10 minutes, then dying again at t=1635:
+    // Gap (600s) > kTrackerStaleGapSec (90s) -> must reset cleanly to 0!
+    assert(AdvanceWaitSample(sample, 1635) == 0);
+    assert(AdvanceWaitSample(sample, 1650) == 15);
+
+    // Authoritative Player::GetDeathTimer() conversion (counts down from 360000ms when ticking;
+    // pinned at 360000ms in dungeons -> falls back cleanly to fallbackSec):
+    assert(ElapsedDeadSecondsFromDeathTimer(360000, 99) == 99);
+    assert(ElapsedDeadSecondsFromDeathTimer(331000, 0) == 29);
+    assert(ElapsedDeadSecondsFromDeathTimer(330000, 0) == 30);
+    assert(ElapsedDeadSecondsFromDeathTimer(0, 17) == 17); // fallback when timer is 0
 }
 
 static void TestReleaseDecisions()

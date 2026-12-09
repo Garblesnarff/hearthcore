@@ -198,11 +198,20 @@ def publish_confirmed_opportunity_to_mysql(
     include_lfg_columns: bool = True,
     single_batch: bool = True,
     verify_readback: bool = True,
+    roster_gap_check: Callable[[], list[str]] | None = None,
 ) -> dict[str, Any]:
-    """Publish a confirmed live opportunity into authoritative MySQL for native WotLK RDF queueing."""
+    """Publish a confirmed live opportunity into authoritative MySQL for native WotLK RDF queueing.
+
+    roster_gap_check, when given, returns the names of members whose shift does not cover the run;
+    any gap blocks the publish before SQL runs (issue #228).
+    """
     opp = coordinator.get_opportunity(opportunity_id)
     if opp is None:
         return {"ok": False, "reason": "opportunity_not_found"}
+    if roster_gap_check is not None:
+        gaps = roster_gap_check()
+        if gaps:
+            return {"ok": False, "reason": "roster_shift_gap:" + ",".join(gaps)}
     ok, reason, stmts = build_mysql_publish_statements(
         opp,
         now_ts=now_ts,
@@ -580,3 +589,48 @@ def sync_coop_native_lfg_bridge(
         "handoffs": int(proj.get("handoffs_applied") or 0),
         "outcomes": int(proj.get("outcomes_applied") or 0),
     }
+
+
+_CANCEL_STATES = ("assembling", "active")
+
+
+def build_cancel_statement(opportunity_id: int, reason: str) -> tuple[bool, str]:
+    """Build the one guarded UPDATE that aborts a published MySQL opportunity (issue #228).
+
+    Only rows still in ``assembling`` or ``active`` are touched, and the reason is restricted to
+    lowercase letters, digits and underscores so it can be quoted safely.
+    """
+    if int(opportunity_id) <= 0:
+        return False, "invalid_opportunity_id"
+    clean = str(reason or "").strip().lower()
+    if not clean or any(not (ch.isalnum() or ch == "_") for ch in clean) or len(clean) > 64:
+        return False, "invalid_reason"
+    states = ", ".join(_sql_quote(s) for s in _CANCEL_STATES)
+    sql = (
+        "UPDATE acore_characters.companion_opportunities "
+        f"SET state = 'aborted', outcome_reason = {_sql_quote(clean)} "
+        f"WHERE id = {int(opportunity_id)} AND state IN ({states});"
+    )
+    return True, sql
+
+
+def cancel_published_opportunity(
+    opportunity_id: int,
+    reason: str,
+    execute_sql: Callable[[str], Any],
+) -> dict[str, Any]:
+    """Abort a published opportunity in MySQL (the authority) instead of ad-hoc UPDATEs."""
+    ok, built = build_cancel_statement(opportunity_id, reason)
+    if not ok:
+        return {"ok": False, "reason": built}
+    execute_sql(built)
+    rb = execute_sql(
+        "SELECT state, outcome_reason FROM acore_characters.companion_opportunities "
+        f"WHERE id = {int(opportunity_id)};"
+    )
+    if not rb or not rb[0]:
+        return {"ok": False, "reason": "cancel_readback_missing"}
+    state = str(rb[0][0] or "")
+    if state != "aborted":
+        return {"ok": False, "reason": f"cancel_not_applied:state={state}"}
+    return {"ok": True, "opportunity_id": int(opportunity_id), "outcome_reason": str(rb[0][1] or "")}

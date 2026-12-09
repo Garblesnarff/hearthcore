@@ -281,7 +281,9 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
         in.inDungeonMap = true;
         in.isGhost = bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);
         in.aliveSameInstanceMembers = aliveSameInstance;
-        in.deadSeconds = TrackCoopDeadSeconds(bot->GetGUID().GetCounter(), time(nullptr));
+        int64 const fallbackSec = TrackCoopDeadSeconds(bot->GetGUID().GetCounter(), time(nullptr));
+        in.deadSeconds =
+            CompanionCoopCorpse::ElapsedDeadSecondsFromDeathTimer(bot->GetDeathTimer(), fallbackSec);
         auto const dec = CompanionCoopCorpse::DecideCoopDungeonRelease(in);
         if (dec == CompanionCoopCorpse::ReleaseDecision::WAIT_FOR_REZ)
             return false;

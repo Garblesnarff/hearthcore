@@ -102,8 +102,22 @@ class SlowLogTests(unittest.TestCase):
         self.assertIn("tot >= 200", mgr)
         self.assertIn("getMSTimeDiff(d0, d3) >= 200", duty)
         self.assertIn("psi_", mgr)
-        self.assertIn('"[SlowDutyEval] {} total={}ms pre={}ms mid={}ms post={}ms"', duty)
-        self.assertIn("if (total < 200)", duty)
+        self.assertIn('"[SlowDutyBreakdown] {}"', duty)
+
+    def test_parses_slow_duty_breakdown_and_rejects_unknown_slow_tag(self):
+        lines = [
+            "2026-12-08 06:33:09 [SlowDutyBreakdown] Aldric total=1326ms eval=1326ms exec=0ms bag_scan=2ms train=1322ms craft=0ms active=craft",
+            "2026-12-08 06:33:10 [SlowSomethingNew] Aldric total=500ms",
+        ]
+        log = S.parse_slowlog(lines)
+        self.assertEqual(len(log.breakdowns), 1)
+        self.assertEqual(log.rejected, 1)
+        b = log.breakdowns[0]
+        self.assertEqual((b.name, b.total, b.eval_ms, b.exec_ms, b.active), ("Aldric", 1326, 1326, 0, "craft"))
+        self.assertEqual(b.steps["train"], 1322)
+        s = S.summarize(log)
+        self.assertEqual(s["slow_duty_breakdown_lines"], 1)
+        self.assertEqual(s["breakdown_step_ms"]["train"], 1322)
 
     def test_empty_input(self):
         s = S.summarize(S.parse_slowlog([]))

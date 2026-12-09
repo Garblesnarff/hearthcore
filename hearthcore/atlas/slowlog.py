@@ -27,6 +27,10 @@ _DUTY = re.compile(r"\[SlowDuty\]\s+(?P<name>\S+)\s+craft=(?P<craft>\d+)ms\s+fis
                    r"\s+gather=(?P<gather>\d+)ms")
 _EVAL = re.compile(r"\[SlowDutyEval\]\s+(?P<name>\S+)\s+total=(?P<total>\d+)ms\s+pre=(?P<pre>\d+)ms\s+mid=(?P<mid>\d+)ms"
                    r"\s+post=(?P<post>\d+)ms")
+_BREAKDOWN = re.compile(r"\[SlowDutyBreakdown\]\s+(?P<name>\S+)\s+(?P<rest>total=\d+ms.*)")
+_STEP_MS = re.compile(r"(\w+)=(\d+)ms")
+_ACTIVE = re.compile(r"\bactive=(\S+)")
+_ANY_SLOW = re.compile(r"\[Slow[A-Za-z0-9_]+\]")
 _PSI = re.compile(r"psi_(\w+)=([\d.]+)")
 
 TICK_BRANCHES = ("lease", "combat", "duty", "quest")
@@ -65,17 +69,30 @@ class SlowDutyEval:
 
 
 @dataclass
+class SlowDutyBreakdown:
+    name: str
+    total: int
+    eval_ms: int
+    exec_ms: int
+    steps: Dict[str, int] = field(default_factory=dict)
+    active: str = "-"
+    ts: Optional[str] = None
+
+
+@dataclass
 class SlowLog:
     ticks: List[SlowTick]
     duties: List[SlowDuty]
     rejected: int
     evals: List[SlowDutyEval] = field(default_factory=list)   # lines that contain a Slow tag but did not match the known format
+    breakdowns: List[SlowDutyBreakdown] = field(default_factory=list)
 
 
 def parse_slowlog(lines: Iterable[str]) -> SlowLog:
     ticks: List[SlowTick] = []
     duties: List[SlowDuty] = []
     evals: List[SlowDutyEval] = []
+    breakdowns: List[SlowDutyBreakdown] = []
     rejected = 0
     for line in lines:
         if "[SlowTickBot]" in line:
@@ -87,6 +104,21 @@ def parse_slowlog(lines: Iterable[str]) -> SlowLog:
             ticks.append(SlowTick(
                 m["name"], int(m["total"]), int(m["lease"]), int(m["combat"]), int(m["duty"]), int(m["quest"]),
                 {k: float(v) for k, v in _PSI.findall(m["psi"] or "")}, ts.group(1) if ts else None))
+        elif "[SlowDutyBreakdown]" in line:
+            m = _BREAKDOWN.search(line)
+            if not m:
+                rejected += 1
+                continue
+            kv = {k: int(v) for k, v in _STEP_MS.findall(m["rest"])}
+            if "total" not in kv:
+                rejected += 1
+                continue
+            ts = _TS.match(line)
+            act = _ACTIVE.search(m["rest"])
+            steps = {k: v for k, v in kv.items() if k not in ("total", "eval", "exec")}
+            breakdowns.append(SlowDutyBreakdown(
+                m["name"], kv["total"], kv.get("eval", 0), kv.get("exec", 0), steps,
+                act.group(1) if act else "-", ts.group(1) if ts else None))
         elif "[SlowDutyEval]" in line:
             m = _EVAL.search(line)
             if not m:
@@ -103,7 +135,9 @@ def parse_slowlog(lines: Iterable[str]) -> SlowLog:
             ts = _TS.match(line)
             duties.append(SlowDuty(m["name"], int(m["craft"]), int(m["fish"]), int(m["gather"]),
                                    ts.group(1) if ts else None))
-    return SlowLog(ticks, duties, rejected, evals)
+        elif _ANY_SLOW.search(line):
+            rejected += 1
+    return SlowLog(ticks, duties, rejected, evals, breakdowns)
 
 
 def _pct(xs: List[float], q: float) -> float:
@@ -136,6 +170,19 @@ def summarize(log: SlowLog) -> Dict[str, object]:
     out["slow_duty_eval_lines"] = len(log.evals)
     out["eval_phase_ms"] = {b: sum(getattr(e, b) for e in log.evals) for b in ("pre", "mid", "post")}
     out["eval_phase_share"] = {b: (out["eval_phase_ms"][b] / etot if etot else None) for b in ("pre", "mid", "post")}  # type: ignore[index]
+    btot = sum(b.total for b in log.breakdowns)
+    bsteps: Dict[str, int] = {}
+    bmax: Dict[str, int] = {}
+    for b in log.breakdowns:
+        for k, v in b.steps.items():
+            bsteps[k] = bsteps.get(k, 0) + v
+            if v > bmax.get(k, 0):
+                bmax[k] = v
+    out["slow_duty_breakdown_lines"] = len(log.breakdowns)
+    out["slow_duty_breakdown_total_ms"] = btot
+    out["breakdown_step_ms"] = bsteps
+    out["breakdown_step_max_ms"] = bmax
+    out["breakdown_step_share"] = {k: (v / btot if btot else None) for k, v in bsteps.items()}
     by_bot: Dict[str, int] = {}
     for t in log.ticks:
         by_bot[t.name] = by_bot.get(t.name, 0) + t.total

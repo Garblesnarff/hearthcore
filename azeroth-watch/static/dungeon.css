@@ -1,0 +1,227 @@
+/* Dungeon run view — layered on top of app.css (same tokens, cards, badges, bars). */
+
+html, body.dungeon-page {
+  height: auto;
+  min-height: 100%;
+  overflow: auto;
+}
+
+#dv {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px 18px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.dv-topbar { flex-wrap: wrap; gap: 8px; }
+.brand-sub { font-size: 11px; color: var(--text-dim); letter-spacing: 0.04em; }
+
+/* SUMMARY STRIP */
+.dv-summary {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  align-items: center;
+}
+.dv-stat { display: flex; flex-direction: column; gap: 1px; min-width: 84px; }
+.dv-stat.dv-wide { min-width: 180px; flex: 1 1 200px; }
+.dv-k { font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.dv-v { font-size: 15px; font-weight: 700; color: var(--text); }
+.dv-notes { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.dv-note {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+}
+.dv-note.warn { border-color: rgba(242, 184, 75, 0.6); color: var(--amber); }
+.dv-note.bad { border-color: rgba(224, 92, 92, 0.6); color: var(--red); }
+.dv-note.ok { border-color: rgba(58, 210, 159, 0.5); color: var(--green); }
+.dv-v.ok { color: var(--green); }
+.dv-v.bad { color: var(--red); }
+.dv-v.live { color: var(--gold-bright); }
+
+/* GRID */
+.dv-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+.dv-map-card { grid-row: span 1; }
+.dv-members-card { grid-column: 1 / -1; }
+.dv-deaths-card { min-width: 0; }
+.dv-feed-card { min-width: 0; }
+
+/* MAP */
+#dv-svg {
+  width: 100%;
+  height: min(60vh, 520px);
+  display: block;
+  background: #0b1019;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.dv-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  font-size: 11px;
+}
+.dv-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.lg {
+  display: inline-block;
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+}
+.lg-tank { background: var(--blue); }
+.lg-healer { background: var(--green); }
+.lg-damage { background: var(--amber); }
+.lg-combat { background: transparent; border-color: var(--red); }
+.lg-dead { background: #6b7385; }
+.lg-boss { background: transparent; border-color: var(--gold); }
+.lg-killed { background: #3a4456; }
+
+/* TANK PANEL */
+.dv-alert {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(224, 92, 92, 0.7);
+  background: rgba(224, 92, 92, 0.12);
+  color: var(--red);
+  margin-bottom: 8px;
+}
+.dv-kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 3px 12px;
+  font-size: 12.5px;
+}
+.dv-kv dt { color: var(--text-dim); }
+.dv-kv dd { color: var(--text); margin: 0; overflow-wrap: anywhere; }
+.dv-gate {
+  margin-top: 10px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-card-2);
+  font-size: 12.5px;
+}
+.dv-gate.warn { border-color: rgba(242, 184, 75, 0.75); background: rgba(242, 184, 75, 0.1); }
+.dv-gate .dv-gate-reason { font-weight: 700; color: var(--gold-bright); }
+.dv-gate.warn .dv-gate-reason { color: var(--amber); }
+.dv-gate-fields { margin-top: 4px; font-size: 11px; color: var(--text-dim); }
+.dv-warn-text { color: var(--amber); font-weight: 700; }
+.dv-stale { opacity: 0.7; }
+
+/* MEMBERS */
+.dv-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+.dv-member {
+  background: var(--bg-card-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.dv-member.dead { border-color: #4a5366; opacity: 0.8; }
+.dv-member.combat { border-color: rgba(224, 92, 92, 0.75); }
+.dv-member.offline { opacity: 0.55; }
+.dv-m-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dv-m-name { font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dv-m-sub { font-size: 11px; color: var(--text-dim); }
+.dv-badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.dv-chip {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.dv-chip.combat { border-color: rgba(224, 92, 92, 0.8); color: var(--red); }
+.dv-chip.dead { border-color: #6b7385; color: #aab3c4; }
+.dv-chip.offline { border-color: var(--border); color: var(--text-muted); }
+.dv-chip.outside { border-color: rgba(88, 166, 255, 0.6); color: var(--blue); }
+.dv-member.outside { border-color: rgba(88, 166, 255, 0.35); }
+.dv-hp-row { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--text-dim); }
+.dv-hp-row .cur { color: var(--text); font-weight: 700; }
+.dv-hp .bar-bg { margin: 3px 0 0; }
+.dv-hp .bar-fill.hp { background: linear-gradient(90deg, #a83a3a, var(--red)); }
+.dv-hp .bar-fill.hp.hi { background: linear-gradient(90deg, #229972, var(--green)); }
+.dv-hp .bar-fill.hp.mid { background: linear-gradient(90deg, #b88c34, var(--amber)); }
+.dv-m-last {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* DEATHS */
+.dv-deaths { list-style: none; display: flex; flex-direction: column; gap: 5px; max-height: 320px; overflow: auto; }
+.dv-death {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 1px 10px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--bg-card-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.dv-death .t { color: var(--text-muted); font-size: 11px; }
+.dv-death .who { color: var(--text); font-weight: 700; }
+.dv-death .by { color: var(--text-dim); overflow-wrap: anywhere; }
+.dv-empty { color: var(--text-muted); font-size: 12px; padding: 6px 2px; }
+
+/* FEED */
+.dv-feed {
+  font-size: 11px;
+  line-height: 1.45;
+  max-height: 420px;
+  overflow: auto;
+  background: #0b1019;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-dim);
+}
+.dv-feed .fl { display: block; }
+.dv-feed .fl.coop { color: var(--text); }
+.dv-feed .fl.final { color: var(--gold-bright); }
+
+/* PHONE */
+@media (max-width: 860px) {
+  .dv-grid { grid-template-columns: minmax(0, 1fr); }
+  .dv-map-card, .dv-tank-card, .dv-deaths-card, .dv-feed-card, .dv-members-card { grid-column: 1 / -1; }
+  #dv-svg { height: min(70vh, 420px); }
+}
+@media (max-width: 600px) {
+  #dv { padding: 8px 8px 14px; }
+  .topbar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .header-right { flex-wrap: wrap; justify-content: space-between; }
+  .dv-summary { gap: 8px 14px; }
+  .dv-stat { min-width: 30%; flex: 1 1 30%; }
+  .dv-stat.dv-wide { flex: 1 1 100%; }
+  .dv-members { grid-template-columns: 1fr 1fr; }
+  .dv-feed { max-height: 320px; font-size: 10.5px; }
+  .dv-kv { grid-template-columns: max-content minmax(0, 1fr); }
+}
