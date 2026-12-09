@@ -10,3 +10,6 @@ runtime/
 plans/
 azeroth-watch/static/icons/
 azeroth-watch/static/maps/
+
+# AutoResearch runtime lock (written by the measure step)
+research/.measure.lock
