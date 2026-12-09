@@ -62,7 +62,7 @@ Current master: 26 of 26 pass.
 - Header-only files in the overlay with no `.cpp` that includes them are not checked.
 - The pins are the upstream bases. The installed fork commits (`94c6c2265`, `13634514`) are not on any remote; the gate rebuilds them from the exported diffs. If the diffs in `native-patches/` drift from the Acer, the gate drifts too. Check with `ops/sync-monorepo.sh --verify-mirror` and `acer-recover.sh`.
 - Warnings are not errors. Only compiler errors fail the job.
-- The numbers above come from a sandbox, not a GitHub runner. The first run of the workflow on GitHub is the real test of the apt package list and the runtime.
+- Runner measurement (`ubuntu-latest`, 4 jobs, cold cache): 81 s for the script, about 40 s more for apt. The first runner run failed 16 of 26 files because `git apply` inside the runner's repo checkout did not apply the module diffs completely. The script now hides enclosing repos (`GIT_CEILING_DIRECTORIES`) and runs `git apply --reverse --check` after each patch, so an incomplete patch is a setup error (exit 2), not a flood of fake compile errors.
 
 ## Update the pins
 
