@@ -1,0 +1,155 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "economy",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Three concurrent requesters never reserve more than the guild bank holds (issue #33).",
+  "expected_outcomes": [
+    {
+      "event": "reservation_granted",
+      "id": "two_granted",
+      "min_count": 2
+    },
+    {
+      "event": "reservation_denied",
+      "id": "one_denied",
+      "min_count": 1
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 30,
+        "name": "Synth-A",
+        "role": "requester",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 30,
+        "name": "Synth-B",
+        "role": "requester",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 30,
+        "name": "Synth-C",
+        "role": "requester",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "reservation_granted",
+      "field": "qty",
+      "group_by": "item",
+      "id": "never_overcommit",
+      "max_field": "stock",
+      "type": "field_sum_max"
+    }
+  ],
+  "max_duration_sec": 300,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-A",
+      "role": "requester"
+    },
+    {
+      "character": "Synth-B",
+      "role": "requester"
+    },
+    {
+      "character": "Synth-C",
+      "role": "requester"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Guild stock of item 2772 is 10",
+      "id": "stock"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "synthetic",
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 3,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "guild-concurrent-reservations",
+  "seed": 1706,
+  "spec_version": 1,
+  "synthetic": {
+    "duration_sec": 60,
+    "events": [
+      {
+        "item": 2772,
+        "jitter": 1,
+        "qty": 4,
+        "stock": 10,
+        "t": 1,
+        "type": "reservation_granted"
+      },
+      {
+        "item": 2772,
+        "jitter": 1,
+        "qty": 5,
+        "stock": 10,
+        "t": 1,
+        "type": "reservation_granted"
+      },
+      {
+        "item": 2772,
+        "jitter": 1,
+        "qty": 4,
+        "stock": 10,
+        "t": 1,
+        "type": "reservation_denied"
+      }
+    ],
+    "perf": {
+      "bots": 5,
+      "mem_avail_mib": 1800,
+      "rss_mib": 2000,
+      "tick_mean_ms": 12,
+      "tick_sd_ms": 2
+    }
+  },
+  "title": "Concurrent guild material reservations"
+}

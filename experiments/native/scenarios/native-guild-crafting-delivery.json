@@ -1,0 +1,139 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "economy",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A work order ends with the requester wearing the item (issues #34, #27). craft_failed is not emitted yet.",
+  "expected_outcomes": [
+    {
+      "event": "craft_completed",
+      "id": "crafted"
+    },
+    {
+      "event": "order_delivered",
+      "id": "delivered"
+    },
+    {
+      "event": "item_equipped",
+      "id": "equipped"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 30,
+        "name": "Stage-Requester",
+        "role": "requester",
+        "synthetic": true
+      },
+      {
+        "class": "warrior",
+        "level": 30,
+        "name": "Stage-Crafter",
+        "role": "crafter",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "after": "order_delivered",
+      "before": "craft_completed",
+      "id": "craft_before_deliver",
+      "type": "event_order"
+    },
+    {
+      "after": "item_equipped",
+      "before": "order_delivered",
+      "id": "deliver_before_equip",
+      "type": "event_order"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-guild-crafting-delivery 1",
+      "Create one staging work order between the two characters",
+      ".companion telemetry mark start",
+      ".companion telemetry mark done",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "craft_completed",
+      "order_delivered",
+      "item_equipped"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Requester",
+      "role": "requester"
+    },
+    {
+      "character": "Stage-Crafter",
+      "role": "crafter"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-guild-crafting-delivery <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 2,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-guild-crafting-delivery",
+  "seed": 4429,
+  "spec_version": 1,
+  "title": "Guild crafting and delivery"
+}

@@ -1,0 +1,143 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "combat",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Hunter shoots at range, switches to melee abilities when engaged, and its pet attacks.",
+  "expected_outcomes": [
+    {
+      "event": "ranged_attack",
+      "id": "ranged",
+      "min_count": 3
+    },
+    {
+      "event": "melee_attack",
+      "id": "melee",
+      "min_count": 1
+    },
+    {
+      "event": "pet_attack",
+      "id": "pet"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "hunter",
+        "level": 20,
+        "name": "Synth-Hunter",
+        "role": "ranged",
+        "synthetic": true
+      },
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Synth-Target",
+        "role": "melee",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "hunter_stalled",
+      "id": "no_dead_zone_stall",
+      "type": "event_absent"
+    },
+    {
+      "after": "melee_attack",
+      "before": "ranged_attack",
+      "id": "ranged_first",
+      "type": "event_order"
+    }
+  ],
+  "max_duration_sec": 300,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Hunter",
+      "role": "ranged"
+    },
+    {
+      "character": "Synth-Target",
+      "role": "melee"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Ammo and pet present",
+      "id": "ammo"
+    }
+  ],
+  "requires": {
+    "config": {},
+    "environments": [
+      "synthetic",
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 2,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "hunter-ranged-melee",
+  "seed": 1704,
+  "spec_version": 1,
+  "synthetic": {
+    "duration_sec": 120,
+    "events": [
+      {
+        "every": 2,
+        "repeat": 4,
+        "t": 5,
+        "type": "ranged_attack"
+      },
+      {
+        "t": 15,
+        "type": "pet_attack"
+      },
+      {
+        "every": 2,
+        "repeat": 2,
+        "t": 20,
+        "type": "melee_attack"
+      }
+    ],
+    "perf": {
+      "bots": 5,
+      "mem_avail_mib": 1800,
+      "rss_mib": 2000,
+      "tick_mean_ms": 12,
+      "tick_sd_ms": 2
+    }
+  },
+  "title": "Hunter ranged and melee transitions"
+}

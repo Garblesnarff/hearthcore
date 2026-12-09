@@ -1,0 +1,123 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "quest",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "An owner invite or repair that ends a lease must not add a work failure or lead to quest abandonment. Issue #28. Needs the lease-outcome counters (no emitter yet).",
+  "expected_outcomes": [
+    {
+      "event": "quest_turned_in",
+      "id": "quest_done",
+      "window": {
+        "start_mark": "after_interrupts"
+      }
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "paladin",
+        "level": 12,
+        "name": "Stage-Quester",
+        "role": "quester",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "activity_failed",
+      "id": "no_abandon",
+      "max": 0,
+      "type": "event_max_count",
+      "window": {
+        "end_mark": "after_interrupts",
+        "start_mark": "interrupts"
+      }
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-regress-28-neutral-lease-outcome 1",
+      ".companion telemetry mark interrupts",
+      "Interrupt the quest trip three times with a party invite, a repair need and a new duty",
+      ".companion telemetry mark after_interrupts",
+      "Wait for the quest turn-in",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "quest_turned_in",
+      "activity_failed",
+      "activity_interrupted",
+      "counter:lease_outcomes"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Quester",
+      "role": "quester"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-regress-28-neutral-lease-outcome <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 1,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-regress-28-neutral-lease-outcome",
+  "seed": 4690,
+  "spec_version": 1,
+  "title": "Regression #28: neutral lease ends must not count as work failures"
+}

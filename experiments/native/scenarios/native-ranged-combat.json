@@ -1,0 +1,112 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "combat",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A ranged companion fights standard mobs and must manage mana and range. Needs ability and damage counters.",
+  "expected_outcomes": [
+    {
+      "event": "combat_ended",
+      "id": "fought",
+      "min_count": 5
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "mage",
+        "level": 20,
+        "name": "Stage-Ranged",
+        "role": "ranged",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "bot_death",
+      "id": "no_death",
+      "max": 1,
+      "type": "event_max_count"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "name": "ability_success_rate",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "damage_done",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-ranged-combat 1",
+      "Place Stage-Ranged next to 10 level-appropriate mobs",
+      ".companion telemetry mark start",
+      ".companion telemetry mark done",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "combat_engaged",
+      "combat_ended",
+      "bot_death",
+      "counter:abilities",
+      "counter:damage_healing"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Ranged",
+      "role": "ranged"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-ranged-combat <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 1,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-ranged-combat",
+  "seed": 4892,
+  "spec_version": 1,
+  "title": "Ranged DPS: kiting, mana and range"
+}
