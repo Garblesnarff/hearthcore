@@ -30,9 +30,15 @@ DEPLOY_BACKUP_ROOT="${DEPLOY_BACKUP_ROOT:-$HOME/.cache/hearthcore-deploy-backups
 MODE=""
 FORCE=0
 DRY_RUN=0
+INVENTORY=""
+RECOVERY=""
 
-for arg in "$@"; do
+while [[ $# -gt 0 ]]; do
+  arg="$1"; shift
   case "$arg" in
+    --inventory) INVENTORY="${1:?--inventory needs a FILE}"; shift ;;
+    --recovery) RECOVERY="${1:?--recovery needs a DIR}"; shift ;;
+    --verify-mirror) MODE="verify-mirror" ;;
     --mirror-cpp) MODE="mirror-cpp" ;;
     --deploy) MODE="deploy" ;;
     --scan-only) MODE="scan-only" ;;
@@ -43,14 +49,14 @@ for arg in "$@"; do
       exit 0
       ;;
     *)
-      echo "Unknown option: $arg (use --mirror-cpp, --deploy, --scan-only, --force, --dry-run)" >&2
+      echo "Unknown option: $arg (use --mirror-cpp, --verify-mirror, --deploy, --scan-only, --force, --dry-run, --inventory FILE, --recovery DIR)" >&2
       exit 2
       ;;
   esac
 done
 
 if [[ -z "$MODE" ]]; then
-  echo "Usage: $0 [--mirror-cpp | --deploy | --scan-only] [--force] [--dry-run]" >&2
+  echo "Usage: $0 [--mirror-cpp | --verify-mirror | --deploy | --scan-only] [--force] [--dry-run] [--inventory FILE] [--recovery DIR]" >&2
   exit 2
 fi
 
@@ -73,6 +79,13 @@ secret_scan_dir() {
   echo "[sync] Secret scan passed (0 leaks)."
 }
 
+if [[ "$MODE" == "verify-mirror" ]]; then
+  args=()
+  [[ -n "$RECOVERY" ]] && args+=(--recovery "$RECOVERY")
+  [[ -n "$INVENTORY" ]] && args+=(--inventory "$INVENTORY")
+  exec python3 "$REPO_ROOT/ops/native-build/verify-mirror.py" "${args[@]}"
+fi
+
 if [[ "$MODE" == "scan-only" ]]; then
   secret_scan_dir "$REPO_ROOT"
   exit 0
@@ -85,26 +98,56 @@ if [[ "$MODE" == "mirror-cpp" ]]; then
   CPP_FILES=(
     "src/Bot/PlayerbotAI.h"
     "src/Ai/Base/Actions/AcceptInvitationAction.cpp"
+    "src/Ai/Base/Actions/EquipAction.cpp"
+    "src/Ai/Base/Actions/ReleaseSpiritAction.cpp"
+    "src/Ai/Base/Actions/FollowActions.cpp"
     "src/Ai/Base/Actions/ReviveFromCorpseAction.cpp"
     "src/Ai/Base/Actions/GuildBankAction.cpp"
     "src/Ai/Base/Actions/GuildBankAction.h"
     "src/Ai/Base/Actions/LfgActions.cpp"
     "src/Ai/Base/Strategy/CompanionClassStrategy.cpp"
+    "src/Ai/Base/Strategy/CompanionClassStrategy.h"
     "src/Ai/Base/Strategy/CompanionLeadStrategy.h"
     "src/Ai/Base/Strategy/CompanionLeadStrategy.cpp"
     "src/Ai/Base/Strategy/CompanionCraftStrategy.cpp"
+    "src/Ai/Base/Strategy/CompanionCraftStrategy.h"
+    "src/Ai/Base/Strategy/CompanionDutyStrategy.cpp"
+    "src/Ai/Base/Strategy/CompanionDutyStrategy.h"
+    "src/Ai/Base/Strategy/CompanionGatherStrategy.cpp"
+    "src/Ai/Base/Strategy/CompanionGatherStrategy.h"
     "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.cpp"
+    "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.h"
     "src/Script/PlayerbotCommandScript.cpp"
     # Mirrored upstream file with surgical OnPlayerbotCheckLFGQueue patch (Issue #20): review diff against upstream on sync!
     "src/Script/Playerbots.cpp"
   )
+  if [[ -n "$INVENTORY" ]]; then
+    # Authoritative list from the Acer (acer-recover.sh): every file that differs from the upstream pin.
+    # Anything outside src/ cannot be mirrored: fail instead of silently dropping it.
+    [[ -f "$INVENTORY" ]] || { echo "ERROR: inventory file not found: $INVENTORY" >&2; exit 1; }
+    CPP_FILES=()
+    while IFS= read -r rel; do
+      [[ -n "$rel" ]] || continue
+      case "$rel" in
+        src/*..*|*/../*|/*) echo "ERROR: inventory path escapes the tree: $rel" >&2; exit 1 ;;
+        src/*) CPP_FILES+=("$rel") ;;
+        *) echo "ERROR: inventory file outside src/ cannot be mirrored: $rel" >&2; exit 1 ;;
+      esac
+    done < "$INVENTORY"
+    [[ ${#CPP_FILES[@]} -gt 0 ]] || { echo "ERROR: inventory is empty" >&2; exit 1; }
+  else
+    echo "[sync] WARNING: using the built-in file list; completeness against the installed server is NOT verified." >&2
+    echo "[sync]          Run ops/native-build/acer-recover.sh and pass --inventory <out>/module/INVENTORY.txt." >&2
+  fi
   for f in "$MPB_SRC"/src/Bot/Companion*.h "$MPB_SRC"/src/Bot/Companion*.cpp; do
+    [[ -z "$INVENTORY" ]] || break
     [[ -f "$f" ]] || { echo "ERROR: Missing Companion* source in $MPB_SRC/src/Bot" >&2; exit 1; }
     CPP_FILES+=("${f#$MPB_SRC/}")
   done
   for rel in "${CPP_FILES[@]}"; do
     src="$MPB_SRC/$rel"
     [[ -f "$src" ]] || { echo "ERROR: Missing required source file: $src" >&2; exit 1; }
+    [[ ! -L "$src" ]] || { echo "ERROR: refusing to mirror a symlink (would copy its target): $src" >&2; exit 1; }
     mkdir -p "$STAGE/mod-playerbots-companions/$(dirname "$rel")"
     cp "$src" "$STAGE/mod-playerbots-companions/$rel"
   done
@@ -181,6 +224,9 @@ PYEOF
 
   cp -r "$STAGE/mod-playerbots-companions/." "$REPO_ROOT/mod-playerbots-companions/"
   echo "[sync] Mirrored ${#CPP_FILES[@]} C++ files (AC=$AC_SHA, MPB=$MPB_SHA)."
+  vargs=(); [[ -n "$INVENTORY" ]] && vargs+=(--inventory "$INVENTORY")
+  python3 "$REPO_ROOT/ops/native-build/verify-mirror.py" "${vargs[@]}" || {
+    echo "ERROR: mirror verification FAILED after sync (see above). The mirror is incomplete or inconsistent." >&2; exit 1; }
   exit 0
 fi
 
