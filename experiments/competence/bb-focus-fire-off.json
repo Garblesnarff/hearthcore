@@ -1,0 +1,155 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "combat",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Three mobs, one marked primary. Expected: all damage dealers pick the primary target and stop damage on a target that is nearly dead. Arm: blackboard off. DEFINITION ONLY, NOT EXECUTED. NATIVE-ONLY; asserted events are proposed in docs/intel/COMPETENCE_EVENTS.md; blackboard is not wired into the server yet. UNVERIFIED.",
+  "expected_outcomes": [
+    {
+      "event": "target_switch_to_marked_kill_target",
+      "id": "ev_focus",
+      "min_count": 3,
+      "within_sec": 15
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 80,
+        "name": "Synth-Tank",
+        "role": "tank",
+        "spec": "protection",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 80,
+        "name": "Synth-Healer",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "druid",
+        "level": 80,
+        "name": "Synth-Healer2",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 80,
+        "name": "Synth-Dps1",
+        "role": "ranged",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 80,
+        "name": "Synth-Dps2",
+        "role": "melee",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "overkill_cast",
+      "id": "no_overkill_waste",
+      "max": 4,
+      "type": "event_max_count"
+    },
+    {
+      "event": "dps_stalled",
+      "id": "no_dps_stall",
+      "type": "event_absent"
+    },
+    {
+      "event": "party_wipe",
+      "id": "no_party_wipe",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 300,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Synth-Healer",
+      "role": "healer"
+    },
+    {
+      "character": "Synth-Healer2",
+      "role": "healer"
+    },
+    {
+      "character": "Synth-Dps1",
+      "role": "ranged"
+    },
+    {
+      "character": "Synth-Dps2",
+      "role": "melee"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Flat open-world test area with no other players or hostile spawns within 100 yards.",
+      "id": "open_area"
+    },
+    {
+      "description": "Three level-80 elite test mobs spawned by a GM script at a fixed point; damage curve is fixed by the scenario seed.",
+      "id": "scripted_pack"
+    },
+    {
+      "description": "All characters are synthetic and equipped by an explicit test fixture; no live character is used.",
+      "id": "gear_synthetic"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Blackboard.Enable": "0"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "bb-focus-fire-off",
+  "seed": 6102,
+  "spec_version": 1,
+  "title": "Blackboard: shared kill order and damage stop (off)"
+}
