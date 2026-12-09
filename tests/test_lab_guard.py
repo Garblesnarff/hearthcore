@@ -14,8 +14,27 @@ class Guard(unittest.TestCase):
     def test_refuses_production_shapes(self):
         for h, p, d in [("10.1.2.3", 33306, "lab_x"), ("127.0.0.1", 3306, "lab_x"), ("127.0.0.1", 33306, "acore_characters"),
                         ("ac-database", 33306, "lab_x"), ("127.0.0.1", 8787, "lab_x"), ("127.0.0.1", 33306, "characters"),
-                        ("acer-host", 33306, "lab_x"), ("10.0.0.5", 33306, "lab_x")]:
+                        ("acer-host", 33306, "lab_x"), ("10.0.0.5", 33306, "lab_x"),
+                        ("localhost", 33306, "lab_x"), ("hc-lab-x.example.com", 33306, "lab_x")]:
             self.assertTrue(lab_guard.check(h, p, d), (h, p, d))
+
+    def test_refuses_sql_and_newline_injection_in_db_name(self):
+        for bad_db in [
+            "lab_x`; DROP DATABASE acore_characters; -- ",
+            "lab_x\n",
+            "lab_X",
+            "lab_",
+            "lab_" + "a" * 41,
+        ]:
+            self.assertTrue(lab_guard.check("127.0.0.1", 33306, bad_db), repr(bad_db))
+
+    def test_reset_dry_run_does_not_call_mysql(self):
+        r = subprocess.run(
+            ["bash", str(LAB / "reset.sh"), "--dry-run", "127.0.0.1", "33306", "lab_dm", "/tmp/fix"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("DRY-RUN", r.stdout)
 
     def test_cli_exit_codes(self):
         run = lambda *a: subprocess.run([sys.executable, str(LAB / "lab_guard.py"), *a], capture_output=True).returncode

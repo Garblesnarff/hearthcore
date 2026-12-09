@@ -7,7 +7,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 python3 "$HERE/lab_guard.py" "$1" "$2" "$3" || exit 2
 mkdir -p "$4"
 for t in characters companion_events companion_proposals; do
-  MYSQL_PWD="${LAB_DB_PASSWORD:-}" mysql -h "$1" -P "$2" -u "${LAB_DB_USER:-root}" -D "$3" --batch \
+  MYSQL_PWD="${LAB_DB_PASSWORD:-}" mysql --protocol=TCP -h "$1" -P "$2" -u "${LAB_DB_USER:-lab_ro}" -D "$3" --batch \
     -e "SET SESSION TRANSACTION READ ONLY; START TRANSACTION; SELECT * FROM \`$t\`; COMMIT;" > "$4/$t.tsv"
 done
 echo "extracted read-only from $3 into $4"

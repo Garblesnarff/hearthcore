@@ -9,25 +9,32 @@ from __future__ import annotations
 import ipaddress, re, sys
 
 LAB_PORTS = range(33300, 33400)
+LAB_DB = re.compile(r"\Alab_[a-z0-9_]{1,40}\Z")
+LAB_HOST = re.compile(r"\Ahc-lab-[a-z0-9-]{1,40}\Z")
 PROD_NAME = re.compile(r"^(acore_|ac-|acer)", re.I)
 
 
 def check(host: str, port: int, database: str) -> list[str]:
     bad: list[str] = []
+    if "\n" in host or "\r" in host:
+        bad.append(f"host {host!r} contains newline")
     h = host.strip().lower()
-    try:
-        ip = ipaddress.ip_address(h)
-        if not ip.is_loopback:
-            bad.append(f"host {host} is not loopback")
-    except ValueError:
-        if not h.startswith("hc-lab-") and h != "localhost":
-            bad.append(f"host {host} is not loopback and does not start with hc-lab-")
+    if h == "localhost":
+        bad.append("host 'localhost' uses unix socket in mysql (ignores -P); use 127.0.0.1")
+    else:
+        try:
+            ip = ipaddress.ip_address(h)
+            if not ip.is_loopback:
+                bad.append(f"host {host} is not loopback")
+        except ValueError:
+            if not LAB_HOST.match(h):
+                bad.append(f"host {host!r} is not loopback IP and does not match hc-lab-<name>")
     if PROD_NAME.match(h):
         bad.append(f"host {host} looks like production")
     if port not in LAB_PORTS:
         bad.append(f"port {port} is outside the lab range 33300-33399 (3306/8787 are production)")
-    if not database.startswith("lab_"):
-        bad.append(f"database {database!r} does not start with lab_")
+    if not LAB_DB.match(database):
+        bad.append(f"database {database!r} must match ^lab_[a-z0-9_]{{1,40}}$")
     if PROD_NAME.match(database):
         bad.append(f"database {database!r} looks like production")
     return bad
