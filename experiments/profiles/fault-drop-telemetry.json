@@ -1,0 +1,6 @@
+{
+  "faults": {
+    "drop_telemetry": true
+  },
+  "label": "fault-drop-telemetry"
+}

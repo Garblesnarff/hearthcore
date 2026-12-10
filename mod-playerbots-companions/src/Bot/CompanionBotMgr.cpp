@@ -23,6 +23,7 @@
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
+#include "CompanionTelemetry.h"
 #include "CompanionQuest.h"
 #include "CompanionTransport.h"
 #include "CompanionTrip.h"
@@ -840,6 +841,7 @@ void CompanionBotMgr::Update(uint32 elapsed)
     CompanionQuest::UpdateWorld(elapsed);
     CompanionLife::UpdateWorld(elapsed);   // quest project tables (after the quest-giver spots are loaded)
     CompanionTransport::UpdateWorld(elapsed);   // dock / tram / portal tables once, boat schedule samples
+    CompanionTelemetry::Update(elapsed);   // Crucible: no-op unless a scenario attempt is active
     if (!_classQuestsLoaded)
         LoadClassQuests();
     if (!_questGiverSpotsLoaded)
@@ -929,13 +931,14 @@ void CompanionBotMgr::Update(uint32 elapsed)
                         char const* lockReason = hasDeserter ? "deserter" : (hasLfgCd ? "cooldown" : "");
                         std::fprintf(
                             fp,
-                            "{\"g\":%u,\"m\":%u,\"z\":%u,\"x\":%.1f,\"y\":%.1f,\"hp\":%u,"
+                            "{\"g\":%u,\"m\":%u,\"z\":%u,\"x\":%.1f,\"y\":%.1f,\"pz\":%.1f,\"i\":%u,\"hp\":%u,"
                             "\"d\":%s,\"combat\":%s,\"grp\":%u,\"lfg\":%s,\"spec_tab\":%u,\"roles\":%u,"
                             "\"lfg_eligible\":%s,\"lfg_lock_reason\":\"%s\","
                             "\"xp_eligible\":%s,\"xp_cap_level\":%u,\"xp_cap_state\":\"%s\","
                             "\"xp_fail_closed\":%s,\"xp_owner_override\":%s",
                             p->GetGUID().GetCounter(), p->GetMapId(), p->GetZoneId(),
-                            p->GetPositionX(), p->GetPositionY(), isDead ? 0u : p->GetHealth(),
+                            p->GetPositionX(), p->GetPositionY(), p->GetPositionZ(), p->GetInstanceId(),
+                            isDead ? 0u : p->GetHealth(),
                             isDead ? "true" : "false",
                             inCombat ? "true" : "false",
                             grpId,
@@ -2061,6 +2064,33 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
                                                   GO_FLAG_INTERACT_COND);
                 }
             };
+            // Crucible (#213, RESEARCH_PLAN section 16 item 5): a closed door in reach that the opener check below would
+            // reject is recorded as "near". It is an observation, not proof that the door blocked the route, and this
+            // search never uses or opens anything. Runs only during an active telemetry attempt.
+            if (CompanionTelemetry::Active())
+            {
+                struct ClosedDoorNearCheck
+                {
+                    Player const* _bot;
+                    float _range;
+                    decltype(isUnlockedLock) _unlocked;
+                    bool operator()(GameObject* go) const
+                    {
+                        if (!go || !go->isSpawned() || go->GetGoType() != GAMEOBJECT_TYPE_DOOR ||
+                            go->GetGoState() != GO_STATE_READY || !_bot->IsWithinDistInMap(go, _range))
+                            return false;
+                        bool const lockedTemplate = go->GetGOInfo() && !_unlocked(go->GetGOInfo()->GetLockId());
+                        return lockedTemplate || go->HasGameObjectFlag(GO_FLAG_LOCKED | GO_FLAG_NOT_SELECTABLE |
+                                                                       GO_FLAG_INTERACT_COND);
+                    }
+                };
+                std::list<GameObject*> closedDoors;
+                ClosedDoorNearCheck nearCheck{bot, DOOR_INTERACT_RANGE, isUnlockedLock};
+                Acore::GameObjectListSearcher<ClosedDoorNearCheck> nearSearcher(bot, closedDoors, nearCheck);
+                Cell::VisitObjects(bot, nearSearcher, DOOR_INTERACT_RANGE);
+                for (GameObject const* go : closedDoors)
+                    CompanionTelemetry::OnDoorNear(bot, go);
+            }
             std::list<GameObject*> gos;
             UnlockedDoorOrLeverCheck check{bot, DOOR_INTERACT_RANGE, isUnlockedLock};
             Acore::GameObjectListSearcher<UnlockedDoorOrLeverCheck> searcher(bot, gos, check);
@@ -2324,6 +2354,7 @@ void CompanionBotMgr::CheckCombatStuck(PlayerbotAI* botAI, Player* bot, bool gro
              "to={:.1f},{:.1f},{:.1f} zone={} attackers={} maxAttLevel={} action={}",
              bot->GetName(), cdec.combatSec, cdec.noProgressSec, cdec.reason, bot->GetMapId(), fromX, fromY, fromZ,
              toX, toY, toZ, bot->GetZoneId(), attackers, maxAttLevel, teleported ? "teleport" : "clear");
+    CompanionTelemetry::OnStuck(bot, "combat");
     if (teleported)
         SendMilestone(botAI, "unstuck", "I was stuck in a fight, so I left it and went to the nearest graveyard.");
 }
@@ -2731,6 +2762,7 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
             sdec.action == CompanionUnstuckLogic::StationaryAction::EmergencyTeleport ||
             sdec.action == CompanionUnstuckLogic::StationaryAction::LoopGuardSoftReset)
         {
+            CompanionTelemetry::OnStuck(bot, "idle");
             if (bot->GetVehicle())
                 bot->ExitVehicle();
             uint32 stuckQuest = 0;

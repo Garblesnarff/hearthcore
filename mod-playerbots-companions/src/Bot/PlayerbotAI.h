@@ -401,6 +401,8 @@ public:
     void HandleMasterOutgoingPacket(WorldPacket const& packet);
     void HandleTeleportAck();
     void ChangeEngine(BotState type);
+    // GroupCombatReact: a healer keeps the combat engine (and its heal triggers) while another group member fights.
+    bool ShouldHoldCombatEngineForGroup();
     void ChangeEngineOnCombat();
     void ChangeEngineOnNonCombat();
     void DoNextAction(bool minimal = false);

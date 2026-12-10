@@ -1,0 +1,169 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "dungeon",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Pull must not start before the healer reports ready (issues #35, #39).",
+  "expected_outcomes": [
+    {
+      "event": "healer_ready",
+      "id": "healer_ready"
+    },
+    {
+      "event": "tank_pull",
+      "id": "pull",
+      "within_sec": 300
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Synth-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 20,
+        "name": "Synth-Heal",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 20,
+        "name": "Synth-Dps1",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 20,
+        "name": "Synth-Dps2",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "hunter",
+        "level": 20,
+        "name": "Synth-Dps3",
+        "role": "damage",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "after": "tank_pull",
+      "before": "healer_ready",
+      "id": "ready_before_pull",
+      "type": "event_order"
+    },
+    {
+      "event": "pull_without_healer",
+      "id": "no_blind_pull",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 600,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "min": 512.0,
+      "name": "mem_avail_mib_min",
+      "required": true
+    }
+  ],
+  "participants": [
+    {
+      "character": "Synth-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Synth-Heal",
+      "role": "healer"
+    },
+    {
+      "character": "Synth-Dps1",
+      "role": "damage"
+    },
+    {
+      "character": "Synth-Dps2",
+      "role": "damage"
+    },
+    {
+      "character": "Synth-Dps3",
+      "role": "damage"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "All five roles present and in instance",
+      "id": "full_roster"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Coop.Enabled": "1",
+      "AiPlayerbot.Companion.Coop.EnabledDungeonMaps": "36",
+      "AiPlayerbot.Companion.Coop.MaxManagedGroups": "1"
+    },
+    "environments": [
+      "synthetic",
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "tank-pull-healer-ready",
+  "seed": 1702,
+  "spec_version": 1,
+  "synthetic": {
+    "duration_sec": 300,
+    "events": [
+      {
+        "jitter": 30,
+        "t": 20,
+        "type": "healer_ready"
+      },
+      {
+        "jitter": 20,
+        "t": 90,
+        "type": "tank_pull"
+      }
+    ],
+    "perf": {
+      "bots": 5,
+      "mem_avail_mib": 1800,
+      "rss_mib": 2000,
+      "tick_mean_ms": 12,
+      "tick_sd_ms": 2
+    }
+  },
+  "title": "Tank pull gated on healer readiness"
+}

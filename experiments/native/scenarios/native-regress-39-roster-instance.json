@@ -1,0 +1,186 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "dungeon",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "A member is offline, and a second copy of the same map exists. No pull may happen until the roster is complete in the same instance. Issue #39.",
+  "expected_outcomes": [
+    {
+      "event": "bot_logout",
+      "id": "member_left",
+      "window": {
+        "end_mark": "member_back",
+        "start_mark": "member_offline"
+      }
+    },
+    {
+      "event": "bot_login",
+      "id": "member_returned",
+      "window": {
+        "start_mark": "member_back"
+      }
+    },
+    {
+      "event": "dungeon_entered",
+      "id": "entered"
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Stage-Tank",
+        "role": "tank",
+        "synthetic": true
+      },
+      {
+        "class": "priest",
+        "level": 20,
+        "name": "Stage-Heal",
+        "role": "healer",
+        "synthetic": true
+      },
+      {
+        "class": "mage",
+        "level": 20,
+        "name": "Stage-Dps1",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "rogue",
+        "level": 20,
+        "name": "Stage-Dps2",
+        "role": "damage",
+        "synthetic": true
+      },
+      {
+        "class": "hunter",
+        "level": 20,
+        "name": "Stage-Dps3",
+        "role": "damage",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "tank_pull",
+      "id": "no_pull_incomplete",
+      "type": "event_absent",
+      "window": {
+        "end_mark": "member_back",
+        "start_mark": "member_offline"
+      }
+    },
+    {
+      "event": "pull_without_healer",
+      "id": "no_blind_pull",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 1800,
+  "metrics": [
+    {
+      "name": "party_wipes",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "deaths",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "stuck_events",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-regress-39-roster-instance 1",
+      "Enter Deadmines with the party; start a second unrelated party in another copy of the map",
+      ".companion telemetry mark member_offline",
+      "GM logs one party member out (not the healer)",
+      "Wait 60 s with a pullable mob in range",
+      ".companion telemetry mark member_back",
+      "GM logs the member in again",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "tank_pull",
+      "bot_logout",
+      "bot_login",
+      "dungeon_entered",
+      "scenario_mark"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Tank",
+      "role": "tank"
+    },
+    {
+      "character": "Stage-Heal",
+      "role": "healer"
+    },
+    {
+      "character": "Stage-Dps1",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps2",
+      "role": "damage"
+    },
+    {
+      "character": "Stage-Dps3",
+      "role": "damage"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-regress-39-roster-instance <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 5,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-regress-39-roster-instance",
+  "seed": 4622,
+  "spec_version": 1,
+  "title": "Regression #39: complete roster and exact instance before a pull"
+}

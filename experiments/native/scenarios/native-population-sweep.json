@@ -1,0 +1,122 @@
+{
+  "artifacts": {
+    "dir_template": "{scenario_id}/{run_id}"
+  },
+  "category": "performance",
+  "classification": {
+    "on_timeout": "legitimate_gameplay_failure"
+  },
+  "description": "Cost at 5, 25 and 50 bots. Needs a hearthcore.benchmark artifact per point (point-<n>/benchmark.json). Per-decision cost needs the decision_cost counter.",
+  "expected_outcomes": [
+    {
+      "event": "bot_login",
+      "id": "logged_in",
+      "min_count": 5
+    }
+  ],
+  "initial_state": {
+    "characters": [
+      {
+        "class": "warrior",
+        "level": 20,
+        "name": "Stage-Load",
+        "role": "load",
+        "synthetic": true
+      }
+    ]
+  },
+  "invariants": [
+    {
+      "event": "party_wipe",
+      "id": "no_wipe",
+      "type": "event_absent"
+    }
+  ],
+  "max_duration_sec": 3600,
+  "metrics": [
+    {
+      "max": 45.0,
+      "name": "tick_p99_ms",
+      "required": true
+    },
+    {
+      "name": "worldserver_cpu_pct_mean",
+      "report_only": true,
+      "required": false
+    },
+    {
+      "name": "worldserver_rss_mib_mean",
+      "report_only": true,
+      "required": false
+    }
+  ],
+  "native": {
+    "assertions_note": "Assertions read native telemetry only; a synthetic or unmarked run never satisfies them.",
+    "gm_setup": [
+      ".companion telemetry begin native-population-sweep 1",
+      "For each point: log in N staging bots, run 10 minutes with hearthcore.benchmark sampling, then end",
+      ".companion telemetry mark start",
+      ".companion telemetry mark done",
+      ".companion telemetry end"
+    ],
+    "telemetry_required": [
+      "bot_login",
+      "bot_logout",
+      "counter:activity"
+    ]
+  },
+  "participants": [
+    {
+      "character": "Stage-Load",
+      "role": "load"
+    }
+  ],
+  "preconditions": [
+    {
+      "description": "Isolated staging realm; no live characters; telemetry enabled",
+      "id": "staging"
+    },
+    {
+      "description": "GM ran '.companion telemetry begin native-population-sweep <attempt>' before the first step",
+      "id": "begin"
+    }
+  ],
+  "requires": {
+    "config": {
+      "AiPlayerbot.Companion.Telemetry.Enable": "1"
+    },
+    "environments": [
+      "native"
+    ],
+    "game_data": [
+      "dbc",
+      "maps",
+      "vmaps",
+      "mmaps"
+    ],
+    "server_revision": {
+      "core": "any",
+      "hearthcore": "any",
+      "mod_playerbots": "any"
+    }
+  },
+  "safety": {
+    "live_characters": false,
+    "max_bots": 50,
+    "network": "none",
+    "paid_api": false,
+    "production_access": false
+  },
+  "scenario_id": "native-population-sweep",
+  "seed": 4784,
+  "spec_version": 1,
+  "sweep": {
+    "param": "bot_count",
+    "values": [
+      5,
+      25,
+      50
+    ]
+  },
+  "title": "Population sweep: tick cost by bot count"
+}

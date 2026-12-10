@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "suites": [
+    {
+      "id": "solo-leveling",
+      "title": "Solo leveling",
+      "scenarios": [
+        "native-solo-leveling"
+      ]
+    },
+    {
+      "id": "melee",
+      "title": "Melee combat",
+      "scenarios": [
+        "native-melee-combat"
+      ]
+    },
+    {
+      "id": "ranged",
+      "title": "Ranged combat",
+      "scenarios": [
+        "native-ranged-combat"
+      ]
+    },
+    {
+      "id": "hunter-pet",
+      "title": "Hunter pet management",
+      "scenarios": [
+        "native-hunter-pet"
+      ]
+    },
+    {
+      "id": "tank-threat",
+      "title": "Tank threat",
+      "scenarios": [
+        "native-tank-threat"
+      ]
+    },
+    {
+      "id": "multi-target-tanking",
+      "title": "Multi-target tanking",
+      "scenarios": [
+        "native-multi-target-tanking"
+      ]
+    },
+    {
+      "id": "healer-triage",
+      "title": "Healer triage and mana",
+      "scenarios": [
+        "native-healer-triage"
+      ]
+    },
+    {
+      "id": "dungeon-navigation",
+      "title": "Dungeon navigation",
+      "scenarios": [
+        "native-dungeon-navigation"
+      ]
+    },
+    {
+      "id": "five-player-dungeon",
+      "title": "Five-player autonomous dungeon",
+      "scenarios": [
+        "native-five-player-dungeon"
+      ]
+    },
+    {
+      "id": "party-wipe-recovery",
+      "title": "Party wipe and recovery",
+      "scenarios": [
+        "native-party-wipe-recovery"
+      ]
+    },
+    {
+      "id": "quest-nav-stuck",
+      "title": "Quest navigation and stuck recovery",
+      "scenarios": [
+        "native-quest-nav-stuck"
+      ]
+    },
+    {
+      "id": "guild-crafting",
+      "title": "Guild crafting and delivery",
+      "scenarios": [
+        "native-guild-crafting-delivery"
+      ]
+    },
+    {
+      "id": "gear-selection",
+      "title": "Gear selection and upgrade",
+      "scenarios": [
+        "native-gear-selection"
+      ]
+    },
+    {
+      "id": "population-sweep",
+      "title": "Population sweep",
+      "scenarios": [
+        "native-population-sweep"
+      ]
+    }
+  ],
+  "regressions": [
+    {
+      "issue": "35",
+      "scenario": "native-regress-35-healer-readiness"
+    },
+    {
+      "issue": "39",
+      "scenario": "native-regress-39-roster-instance"
+    },
+    {
+      "issue": "43",
+      "scenario": "native-regress-43-unstuck-progress"
+    },
+    {
+      "issue": "29",
+      "scenario": "native-regress-29-lease-lifecycle"
+    },
+    {
+      "issue": "28",
+      "scenario": "native-regress-28-neutral-lease-outcome"
+    },
+    {
+      "issue": "44",
+      "scenario": "native-regress-44-wipe-definition"
+    }
+  ]
+}
