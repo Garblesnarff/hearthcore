@@ -12,8 +12,7 @@ jobs:
           python-version: "3.11"
       - name: Install Lua 5.1 so the Lantern addon tests run instead of skipping
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq lua5.1
+          ops/ci/apt_install.sh lua5.1
           lua5.1 -v
       - run: python -m unittest discover -s tests -v
         env:

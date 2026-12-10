@@ -50,8 +50,7 @@ jobs:
           key: native-syntax-cache-${{ hashFiles('ops/ci/native-syntax-pins.json') }}
       - name: Install build dependencies (configure only, nothing is linked)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends cmake ninja-build g++ libboost-all-dev \
+          ops/ci/apt_install.sh --no-recommends cmake ninja-build g++ libboost-all-dev \
             libmysqlclient-dev libssl-dev libreadline-dev libncurses-dev zlib1g-dev libbz2-dev
       - name: Compile overlay translation units and orphan headers with -fsyntax-only
         run: python ops/ci/native_syntax_gate.py --work .native-syntax-work --jobs 4
