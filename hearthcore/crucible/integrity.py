@@ -119,6 +119,7 @@ class IntegrityReport:
             return "completed"
         f = self.facts
         hard = (f.get("boss_kill") is not None and f["boss_kill"].value is False) or \
+               (f.get("route_bosses") is not None and f["route_bosses"].value is False) or \
                (f.get("exit") is not None and f["exit"].value is False) or \
                (f.get("recovery") is not None and f["recovery"].value is False)
         return "failed" if hard else "unproven"
@@ -441,7 +442,9 @@ def outcome_facts(rows: Sequence[Mapping[str, Any]], ctx: RunContext, *, loot_lo
                                  else f"no recovery shown for {sorted(ctx.participants - back)} after the wipe at seq {last}")
     else:
         facts["recovery"] = Fact(None, [], "not applicable: no wipe in this run")
-    needed = ("boss_kill", "reward", "exit")
+    # When the operator declared a route, the route bosses are required too: a run that kills only the final boss is not the
+    # declared run. With no declared route (route_entries empty) only the final boss is required.
+    needed = ("boss_kill", "reward", "exit") + (("route_bosses",) if "route_bosses" in facts else ())
     vals = [facts[k].value for k in needed]
     unrecovered = bool(wipes) and facts["recovery"].value is not True
     if any(v is False for v in vals) or unrecovered:
@@ -450,7 +453,7 @@ def outcome_facts(rows: Sequence[Mapping[str, Any]], ctx: RunContext, *, loot_lo
         done = None
     else:
         done = True
-    facts["completed_run"] = Fact(done, [], "boss kill + reward + exit all evidenced and no unrecovered wipe" if done else
+    facts["completed_run"] = Fact(done, [], "final boss kill + route bosses (when declared) + reward + exit all evidenced and no unrecovered wipe" if done else
                                   "a boss kill alone never certifies completion; reward, exit and recovery must each be evidenced")
     return facts
 

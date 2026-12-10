@@ -107,6 +107,18 @@ def main(argv: list[str] | None = None) -> int:
     ce.add_argument("capture")
     ce.add_argument("--provenance", choices=("live", "synthetic"), required=True)
     ce.add_argument("--out", required=True)
+    ad = sub.add_parser("analyze-dump", help="analyse a run from a file dump (events.tsv, counters.tsv, dump.json): no database, no network")
+    ad.add_argument("dump_dir")
+    ad.add_argument("--out", required=True, help="capture folder to write (same layout as export-telemetry)")
+    ad.add_argument("--identity", help="identity block JSON (from deadmines-finalize): runs the Deadmines analysis too")
+    ad.add_argument("--participants", default="", help="comma separated guids, used only when there is no identity block")
+    ad.add_argument("--gm-help", choices=("yes", "no"), help="operator declaration, no identity block: did a GM help during the run")
+    ad.add_argument("--human-help", choices=("yes", "no"), help="operator declaration, no identity block: did a human player help")
+    ds = sub.add_parser("dump-sidecar", help="write dump.json for events.tsv + counters.tsv in a dump folder (reads files only)")
+    ds.add_argument("dump_dir")
+    ds.add_argument("--scenario-id", required=True)
+    ds.add_argument("--attempt", type=int, required=True)
+    ds.add_argument("--dumped-at", required=True, help="ISO-8601 UTC time the SELECTs ran, e.g. 2026-12-10T21:00:00Z")
     vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
@@ -212,6 +224,19 @@ def main(argv: list[str] | None = None) -> int:
             Path(a.out).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
             _print({"exported": a.out, "rows": len(doc["rows"]), "contract": doc["contract"]})
             return 0
+        if a.cmd == "dump-sidecar":
+            from .dumpfile import write_sidecar
+            _print({"written": str(write_sidecar(a.dump_dir, a.scenario_id, a.attempt, a.dumped_at))})
+            return 0
+        if a.cmd == "analyze-dump":
+            from .dumpfile import analyze_dump
+            ident = json.loads(Path(a.identity).read_text(encoding="utf-8")) if a.identity else None
+            res = analyze_dump(a.dump_dir, a.out, identity=ident,
+                               participants=frozenset(int(x) for x in a.participants.split(",") if x.strip()),
+                               gm_help=None if a.gm_help is None else a.gm_help == "yes",
+                               human_help=None if a.human_help is None else a.human_help == "yes")
+            _print(res)
+            return 0 if res["valid_and_conclusive"] else 2
         if a.cmd == "verify-target":
             rep = verify_target(os.environ)
             _print({"ok": rep.ok, "problems": rep.problems, "host": rep.host, "port": rep.port, "database": rep.database})

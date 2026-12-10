@@ -354,6 +354,13 @@ def m_boss_only(rows, cnt, ctx):
     return "Every boss dies but nobody leaves the dungeon and no loot_items counter exists: a boss kill alone is not a completed run.", []
 
 
+def m_final_boss_only(rows, cnt, ctx):
+    rows[:] = [r for r in rows if not (r["event_type"] in ("boss_engaged", "boss_killed") and r["val_a"] in ROUTE)]
+    _sync(rows, cnt)
+    return ("Only the final boss dies (the five route bosses were skipped), loot exists, everyone exits: a valid capture, but not the "
+            "declared route, so not a completed run."), []
+
+
 def m_kill_without_reward(rows, cnt, ctx):
     for k in [k for k in cnt if k[1] == "loot_items"]:
         del cnt[k]

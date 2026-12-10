@@ -29,10 +29,24 @@ from .compare import noninferiority
 
 VERDICTS = ("SUPERIOR", "NON_INFERIOR", "INFERIOR", "INCONCLUSIVE", "INVALID")
 _ROOT = Path(__file__).resolve().parents[2]
+# What is in the lock, and why (a file is in when changing it can change a verdict or an integrity result):
+#   compare.py, verdict.py     the statistics and the five verdicts
+#   integrity.py, contract.py  the evidence checks and the capture vocabulary
+#   identity.py, deadmines.py  what a capture is tied to; the analysis that uses the checks
+#   telemetry.py               row loading, stream checks, derived events
+#   capture.py                 builds the identity block (build, config hash, declarations) and the flush-complete test the
+#                              integrity result rests on
+#   dumpfile.py                the file route: decides which dump files are accepted as a capture
+#   isolation.py               decides which database a capture may be read from, so which data can enter the evidence
+#   evidence.py                bundle manifest and ``validate_bundle``, the check that a bundle used this frozen evaluator
+#   stages.json                the predeclared margins and minimum runs
+# Not in: adapters.py (renders views for other packages, decides nothing), runner/executors/spec (workload definition and
+# the synthetic executor, covered by the scenario digest), the shell scripts (they call the guarded commands).
 EVALUATOR_FILES = (
     "hearthcore/crucible/compare.py", "hearthcore/crucible/verdict.py", "hearthcore/crucible/integrity.py",
     "hearthcore/crucible/contract.py", "hearthcore/crucible/identity.py", "hearthcore/crucible/telemetry.py",
-    "hearthcore/crucible/deadmines.py", "experiments/deadmines/stages.json",
+    "hearthcore/crucible/deadmines.py", "hearthcore/crucible/capture.py", "hearthcore/crucible/dumpfile.py",
+    "hearthcore/crucible/isolation.py", "hearthcore/crucible/evidence.py", "experiments/deadmines/stages.json",
 )
 LOCK_PATH = _ROOT / "hearthcore" / "crucible" / "evaluator.lock.json"
 _MAP = {"candidate_better": "SUPERIOR", "non_inferior": "NON_INFERIOR", "candidate_worse": "INFERIOR", "inconclusive": "INCONCLUSIVE"}
@@ -93,6 +107,7 @@ class MetricPlan:
     margin_rel: float | None = None
     lower_better: bool = True
     conditional_on: str | None = None    # judge this metric only on runs where that 0/1 metric is 1 (time to complete a run that completed)
+    rate: bool = False                   # one 0/1 outcome per run (success): judged with the Newcombe/Wilson interval
 
 
 @dataclass(frozen=True)
@@ -116,7 +131,7 @@ def plan_from_spec(spec: Mapping[str, Any]) -> Plan:
     for name, mg in sorted(cmp_spec["margins"].items()):
         guards.append(MetricPlan(name, mg.get("abs"), mg.get("rel"), name in LOWER_BETTER and name not in HIGHER_BETTER,
                                  "full_autonomous_success" if name in CONDITIONAL_ON_SUCCESS else None))
-    return Plan(MetricPlan("full_autonomous_success", margin_abs=float(cmp_spec["success_rate_margin_abs"]), lower_better=False),
+    return Plan(MetricPlan("full_autonomous_success", margin_abs=float(cmp_spec["success_rate_margin_abs"]), lower_better=False, rate=True),
                 tuple(guards), int(cmp_spec["min_runs_per_side"]), float(cmp_spec["alpha"]))
 
 
@@ -144,8 +159,8 @@ def _metric_verdict(mp: MetricPlan, base: Sequence[RunSummary], cand: Sequence[R
     margin = _margin(mp, statistics.fmean(a))
     if margin <= 0:
         return {**row, "verdict": "INCONCLUSIVE", "reason": "the predeclared margin resolves to zero for this baseline: nothing can be shown non-inferior"}
-    res = noninferiority(a, b, margin=margin, lower_better=mp.lower_better, alpha=plan.alpha)
-    row.update({k: res.get(k) for k in ("worse", "upper_bound", "lower_bound", "df", "se")})
+    res = noninferiority(a, b, margin=margin, lower_better=mp.lower_better, alpha=plan.alpha, rate=mp.rate)
+    row.update({k: res.get(k) for k in ("worse", "upper_bound", "lower_bound", "df", "se", "method")})
     row["margin"] = margin
     row["verdict"] = _MAP[res["verdict"]]
     if row["verdict"] == "INCONCLUSIVE":

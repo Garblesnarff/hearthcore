@@ -112,7 +112,8 @@ class NoninferiorityTests(unittest.TestCase):
         self.assertEqual(r["guard_exit"], 3)
 
     def test_clearly_equal_gameplay_with_enough_runs_is_ok(self):
-        r = compare_analyses(side(1, 8), side(100, 8, build="synthetic-rev-b", tick=20.0))
+        # 20 runs per side: 8 of 8 on both sides cannot exclude a 15-point drop in the success rate (Newcombe), 20 of 20 can
+        r = compare_analyses(side(1, 20), side(100, 20, build="synthetic-rev-b", tick=20.0))
         self.assertEqual(r["guard"]["status"], "ok", r["guard"])
 
     def test_missing_metric_in_some_runs_is_inconclusive_not_dropped(self):
@@ -139,7 +140,7 @@ class NoninferiorityTests(unittest.TestCase):
         self.assertEqual(r["guard"]["status"], "block", r["guard"])
 
     def test_severe_degradation_with_enough_runs_is_flagged_worse(self):
-        r = compare_analyses(side(1, 8), side(100, 8, build="synthetic-rev-b", tick=20.0, deaths=6.0))
+        r = compare_analyses(side(1, 10), side(100, 10, build="synthetic-rev-b", tick=20.0, deaths=6.0))   # 10: zero spread is judged from n = 10
         self.assertEqual(r["guard"]["status"], "block")
         self.assertEqual(next(x for x in r["metrics"] if x["metric"] == "deaths")["verdict"], "candidate_worse")
 

@@ -42,8 +42,9 @@ Severity: **invalid** = cannot be evidence; **inconclusive** = cannot be judged;
 | 18 | Missing metric read as zero | `safe_metrics` (capability mask), `verdict` (missing makes the metric INCONCLUSIVE), adapters list absent types | None | `MissingStaysMissing.*`, `test_a_missing_metric_makes_the_verdict_inconclusive_and_is_not_dropped`, `test_counterfactual_zero_would_have_flattered_the_candidate` |
 | 19 | Synthetic mixed with live | `verdict._identity_findings`, `identity.validate_comparison_set`; a synthetic capture never counts as unattended evidence | invalid | `test_synthetic_and_live_are_never_pooled_or_compared`, `test_synthetic_clean_run_never_certifies_anything` |
 | 20 | Candidate equals baseline | same build identity, missing or short revision, mixed revisions, different config hash, duplicate attempt ids | invalid | `InvalidInputs.*` |
-| 21 | Small sample or overlapping interval called "equivalent" | `verdict.decide`: n below 6 per side, interval overlapping the margin, margin of zero | INCONCLUSIVE | `SmallSamplesAndOverlap.*` |
-| 22 | Evaluator edited after seeing the data | `verdict.evaluator_sha256`, `evaluator.lock.json`, hash in every bundle manifest | INVALID | `FrozenEvaluator.*` |
+| 21 | Small sample, overlapping interval or zero spread called "equivalent" | `verdict.decide`: n below 6 per side, interval overlapping the margin, margin of zero. Rates (`rate=True`): Newcombe hybrid score interval from two Wilson intervals. Continuous: a zero-variance side below 10 runs per side is INCONCLUSIVE; zero spread on both sides from 10 runs is judged on the difference and flagged `zero_spread` | INCONCLUSIVE | `SmallSamplesAndOverlap.*`, `test_crucible_rate_verdicts` |
+| 22 | Evaluator edited after seeing the data | `verdict.evaluator_sha256`, `evaluator.lock.json`, hash in every bundle manifest. The lock covers `compare`, `verdict`, `integrity`, `contract`, `identity`, `telemetry`, `deadmines`, `capture`, `dumpfile`, `isolation`, `evidence` and `stages.json` (reasons in `verdict.py`) | INVALID | `FrozenEvaluator.*` |
+| 22a | Real run cannot reach the analysis without a database | `dumpfile.read_dump`: sidecar, sha256 of both files, row counts, exact headers, scenario/attempt on every row; a dump cut off before hashing is caught by the integrity checks. See `DUMP_ROUTE.md` | refuse / invalid | `test_crucible_dumpfile` |
 | 23 | Contract drift | `contract.validate_capture`, versioned export, doc table check | invalid | `test_crucible_contract.Validator.*` |
 
 Wiring: `deadmines.analyze_capture` now runs `integrity.check_run` next to its older checks, and `compare_analyses` returns a `verdict` (one of five) with the evaluator hash next to the legacy `guard`/`guard_exit`. Behaviour change inherited from #214: lost rows and accumulator drops are now `invalid_evidence` (were `missing_telemetry`); two tests were updated.
@@ -51,8 +52,34 @@ Wiring: `deadmines.analyze_capture` now runs `integrity.check_run` next to its o
 ### Removal verification (mutation check, run on this branch after the reconcile with #283)
 
 For 14 new or changed checks I neutralised the check in a scratch copy and ran the whole `test_crucible*.py` set. A mutant is killed when a test other than the four evaluator-lock tests fails. All 14 were killed: `integrity_counter_missing`, `end_identity_missing`, legacy-is-unproven, `_seq_max` against the stored maximum, `boot=` restart, declared realm, `_humans_online_max`, chain pull gate, kill without recorded reward, `loot_items` as reward, partial position, the `_flushed_rows` fallback, the humans override in `deadmines.analyze_capture`, party signature rebind. One mutant (the `_flushed_rows` fallback) first SURVIVED; `Formats.test_current_run_with_the_old_name_for_handed_to_db_is_accepted_and_still_checked` was added and kills it.
+0. Round 3: 19 more checks were removed one by one with the same method: rate interval, rate direction, Newcombe upper bound, zero-variance threshold, zero-spread branch, route bosses required, route as hard negative, lock covers isolation and capture, `--collect` failure message, and the dump reader (hash, header, row count, torn file, sidecar required, row scope, source, provenance live). All were killed. Two survived at first (the torn-file check, and a mutant pattern that did not apply); the torn-file test was added.
 1. The scratch-copy script is not committed; the method is: copy the tree, edit one `if` or name, run `python -m unittest discover -s tests -p 'test_crucible*.py'`.
 2. The round-1 checks (party rebind by group id, drops, row cap, entry event, clocks, safe-metric mask, loopback rule, read-only filter, minimum runs, provenance, self-comparison, assisted exclusion, frozen evaluator) were removal-checked in round 1 and keep their tests; they were not re-mutated for this update, except party rebind.
+
+## Statistics: method of record
+
+- **Rates** (`rate=True`: one 0/1 outcome per run, today only `full_autonomous_success`; a measured share that happens to be 0 in every run is NOT a rate): Newcombe hybrid score interval for the difference of two proportions, built from two Wilson intervals, one-sided at alpha 0.05 (z = 1.645). It does not collapse at 0% or 100%. Implemented in `compare.noninferiority` without new dependencies. Checked against Newcombe's published example (56/70 vs 48/80).
+- **Continuous metrics**: Welch standard error with a table t quantile. INCONCLUSIVE when a side has zero variance and fewer than 10 runs per side. With zero spread on both sides and 10 or more runs per side (a count that is the same in every run, such as 6 bosses) the verdict rests on the observed difference, is flagged `zero_spread`, and no interval is claimed. Weaker than an interval; the flag stays in the result.
+- **Permutation test** (`compare.perm_pvalue`): not used for any verdict. `compare_runs` uses it only to label the older descriptive rows (`candidate_better`, `candidate_worse`, `no_detectable_difference`). It is a stated cross-check for those labels, not an input to `decide`.
+- **No bootstrap.** An earlier note said the method was a bootstrap. It is not.
+
+Verdicts at the 0.15 success-rate margin, minimum 6 runs per side (tests in `test_crucible_rate_verdicts.py`):
+
+| Baseline vs candidate | Interval for (baseline - candidate), one-sided 95% | Verdict |
+|---|---|---|
+| 6/6 vs 6/6 | (-0.311, 0.311) | INCONCLUSIVE: the margin is not excluded |
+| 0/6 vs 0/6 | (-0.311, 0.311) | INCONCLUSIVE |
+| 0/5 vs 0/5 | not computed | INCONCLUSIVE: fewer than 6 runs |
+| 30/30 vs 30/30 | (-0.083, 0.083) | NON_INFERIOR: the interval excludes 0.15 |
+| 28/30 vs 5/30 | (0.586, 0.861) | INFERIOR |
+| 5/30 vs 28/30 | (-0.861, -0.586) | SUPERIOR |
+| identical times, n = 6 | zero variance | INCONCLUSIVE |
+
+30 of 30 on both sides is NON_INFERIOR because 30 runs per side do exclude a 15-point drop at this confidence. 6 do not.
+
+## Completed run
+
+`completed_run` needs the final boss kill, a reward, an exit after the kill, and no unrecovered wipe. **When the operator declared a route (`route_entries`), the route bosses are required too.** A run that kills only the final boss is a valid capture but not a completed run: `attempt_state` is `failed`. With no declared route only the final boss is required. Tests: `SeparateFacts.test_a_run_that_kills_only_the_final_boss_is_not_a_completed_run`, `test_with_no_declared_route_only_the_final_boss_is_required`.
 
 ## Known gaps (not solved here)
 
@@ -62,6 +89,8 @@ For 14 new or changed checks I neutralised the check in a scratch copy and ran t
 - **Reward evidence is a per-run total.** `loot_items` counts items a companion received while the run was active. It shows that something was received, not which boss dropped it, and a trash drop counts. A legacy run has no reward channel: the fact is `None` (or from the log), never certified.
 - **Many guards, no multiplicity correction.** Each guard metric is tested at alpha 0.05 one-sided. With many guards the chance that one reads INFERIOR by luck is high. It is a veto, so the error is conservative, but an INFERIOR verdict needs a look at which guard fired.
 - **Small-n statistics.** Welch with a table t quantile (df rounded down). No check of normality. Runs are treated as independent: carry-over between runs (bot gear, quest state, server warm-up) is not modelled.
+- **The read-only filter lets `load_file()` and `GET_LOCK` through.** It is a statement filter, not a privilege system. It runs only against a lab target. Use a database account without FILE privilege.
+- **`export-telemetry` selects 12 columns** (`telemetry.fetch_telemetry`, master's file, not edited here), so the database route drops `x`, `y`, `z`. The file route keeps them.
 - **The evaluator hash is not a signature.** Someone can change the code and the lock together. Review it in git. It does not cover the Python version, the native build or the database.
 - **Clock skew** between worldserver and log files is bounded by a fixed window (120 s), not measured.
 - **`_handed_to_db` counts rows handed to the async queue** (`CompanionTelemetry.cpp:675`: `st.flushed + gBuffer.Pending()`), not rows the database acknowledged, so it cannot detect a failed asynchronous insert. The stored-row count against `_emitted` and `_seq_max` is what catches that.

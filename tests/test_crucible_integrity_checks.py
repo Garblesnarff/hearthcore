@@ -218,6 +218,26 @@ class SeparateFacts(unittest.TestCase):
         self.assertFalse(f["exit"].value)
         self.assertFalse(f["completed_run"].value)
 
+    def test_a_run_that_kills_only_the_final_boss_is_not_a_completed_run(self):
+        fx, rep = run("final_boss_only", "live")
+        f = rep.facts
+        self.assertTrue(f["boss_kill"].value)
+        self.assertTrue(f["reward"].value and f["exit"].value)
+        self.assertFalse(f["route_bosses"].value)
+        self.assertIn("missing route bosses", f["route_bosses"].note)
+        self.assertFalse(f["completed_run"].value)
+        self.assertFalse(rep.certifies_completed_run)
+        self.assertEqual(rep.attempt_state, "failed")          # a valid capture of an attempt that skipped the declared route
+
+    def test_with_no_declared_route_only_the_final_boss_is_required(self):
+        fx = load("final_boss_only")
+        ctx = context(fx["context"])
+        ctx.route_entries = frozenset()
+        ctx.provenance = "live"
+        rep = I.check_run(fx["rows"], fx["counters"], ctx)
+        self.assertNotIn("route_bosses", rep.facts)
+        self.assertTrue(rep.facts["completed_run"].value)
+
     def test_kill_without_recorded_reward_is_not_a_certified_completion(self):
         fx, rep = run("kill_without_reward", "live")
         self.assertTrue(rep.facts["boss_kill"].value)

@@ -62,12 +62,18 @@ TXT
     cfgs=(); for f in ${HEARTHCORE_CONFIG_FILES:?HEARTHCORE_CONFIG_FILES}; do cfgs+=(--config-file "$f"); done
     ok=0
     for i in 1 2 3 4 5 6; do
-      bash ops/crucible/export-telemetry.sh "$scenario" "$attempt" "$out" || true
+      # An export failure is reported, not hidden. We keep going only because the flush check below fails when the
+      # export is missing or short, and the final warning plus the analysis then mark the capture incomplete.
+      if ! bash ops/crucible/export-telemetry.sh "$scenario" "$attempt" "$out"; then
+        echo "export-telemetry FAILED (try $i of 6). Continuing only to the flush check: the capture stays INCOMPLETE unless a later try succeeds." >&2
+      fi
       if py deadmines-flush-check "$out"; then ok=1; break; fi
       echo "telemetry not complete yet (try $i of 6); waiting for the server's asynchronous flush" >&2
       sleep 10
     done
-    [ $ok = 1 ] || echo "warning: telemetry never matched the producer's row count; the analysis will report it as incomplete" >&2
+    if [ $ok != 1 ]; then
+      echo "WARNING: telemetry never matched the producer's row count (or the export kept failing). This capture is INCOMPLETE: the analysis will report it as invalid or inconclusive." >&2
+    fi
     pos=(); [ -f "$out/live_positions.jsonl" ] && { mv "$out/live_positions.jsonl" "$out/live_positions.raw"; pos=(--positions "$out/live_positions.raw"); }
     py deadmines-finalize --out "$out" --participants "$parts" --build-revision "$rev" "${cfgs[@]}" \
       --log-utc-offset-minutes "$off" ${pos[@]+"${pos[@]}"}

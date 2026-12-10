@@ -7,8 +7,12 @@
   "hearthcore/crucible/identity.py",
   "hearthcore/crucible/telemetry.py",
   "hearthcore/crucible/deadmines.py",
+  "hearthcore/crucible/capture.py",
+  "hearthcore/crucible/dumpfile.py",
+  "hearthcore/crucible/isolation.py",
+  "hearthcore/crucible/evidence.py",
   "experiments/deadmines/stages.json"
  ],
- "reason": "wire _humans_online_max into deadmines analysis; reconcile with #283",
- "sha256": "9868ec3a03ffa6db9ca8e8ee563e732564c5dab48f41c5467a8f63e3b452ce51"
+ "reason": "round 3: rate flag, zero-spread rule at n>=10, route bosses required, lock covers capture/dumpfile/isolation/evidence",
+ "sha256": "d37edc0b79997d74f07f45b7449079765e24d44e644ca125bd4c57216a244a80"
 }

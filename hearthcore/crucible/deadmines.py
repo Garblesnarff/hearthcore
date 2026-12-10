@@ -601,7 +601,8 @@ def compare_analyses(baseline: list[dict[str, Any]], candidate: list[dict[str, A
             row["reason"] = f"fewer than {min_runs} valid runs per side: non-inferiority cannot be shown"
             row["observed_degradation_beyond_margin"] = worse >= margin
             return row
-        row.update(noninferiority(a, b, margin=margin, lower_better=lower, alpha=alpha))
+        row.update(noninferiority(a, b, margin=margin, lower_better=lower, alpha=alpha,
+                                  rate=(name == "full_autonomous_success_rate")))
         return row
 
     # success rate is itself a gameplay metric with its own predeclared margin

@@ -1,0 +1,73 @@
+# Analysing a real run from files (no database)
+
+**BLUF:** Lane A (the Acer agent) dumps one attempt with two read-only SELECTs and a checksum step. Crucible reads the files. Crucible never connects to the production database for this route and has no code that does.
+
+**Who runs what.** Lane A runs the dump commands below on the Acer. Crucible does not. Crucible runs `analyze-dump` on the copied files, on any machine, with no database and no network.
+
+## Files
+
+One new directory per attempt, for example `dump-deadmines-autonomous-1/`:
+
+| File | Content |
+|---|---|
+| `events.tsv` | Header row, then one line per `companion_telemetry_events` row, `ORDER BY seq`. |
+| `counters.tsv` | Header row, then one line per `companion_telemetry_counters` row. |
+| `dump.json` | Sidecar: `schema` (`crucible-dump/1`), `scenario_id`, `attempt_id`, `source` (must be `acer-production`), `dumped_at` (ISO-8601 UTC), `events_file`, `counters_file`, `events_rows`, `counters_rows`, `events_sha256`, `counters_sha256`. |
+
+Format is `mysql --batch` output: tab separated, a header row, NULL written as `NULL` (legal only in `x`, `y`, `z`), and `\t`, `\n`, `\r`, `\0`, `\\` escaped in text.
+
+Header row, exact column order of master's tables (`ops/sql/companion_schema.sql`):
+
+- `events.tsv`: `id, scenario_id, attempt_id, seq, ts_ms, event_type, guid, group_id, instance_id, map_id, val_a, val_b, detail, x, y, z`.
+- `counters.tsv`: `scenario_id, attempt_id, guid, counter_key, value`.
+
+The reader refuses a different header or order.
+
+## Read-only commands for Lane A
+
+Replace `SCENARIO` and `ATTEMPT`. Use the read-only account and option file Lane A already uses for reads. Write no password on the command line. Do not use `INTO OUTFILE` or `INTO DUMPFILE`: the output goes to a file on the Acer through the shell, not through the server. Do not pass `--skip-column-names` (the header row is required).
+
+```
+mkdir dump-SCENARIO-ATTEMPT        # a new, empty directory
+mysql --defaults-extra-file=<read-only option file> --batch <characters database> \
+  --execute "SELECT id, scenario_id, attempt_id, seq, ts_ms, event_type, guid, group_id, instance_id, map_id, val_a, val_b, detail, x, y, z FROM companion_telemetry_events WHERE scenario_id = 'SCENARIO' AND attempt_id = ATTEMPT ORDER BY seq" \
+  > dump-SCENARIO-ATTEMPT/events.tsv
+
+mysql --defaults-extra-file=<read-only option file> --batch <characters database> \
+  --execute "SELECT scenario_id, attempt_id, guid, counter_key, value FROM companion_telemetry_counters WHERE scenario_id = 'SCENARIO' AND attempt_id = ATTEMPT ORDER BY guid, counter_key" \
+  > dump-SCENARIO-ATTEMPT/counters.tsv
+```
+
+Each statement is one SELECT with a `WHERE` on `scenario_id` and `attempt_id`. Nothing writes to the database. Run both after `.companion telemetry end` (the end writes the integrity counters). Then write the sidecar. This step reads the two files only:
+
+```
+python3 -m hearthcore.crucible dump-sidecar dump-SCENARIO-ATTEMPT --scenario-id SCENARIO --attempt ATTEMPT --dumped-at 2026-12-10T21:00:00Z
+```
+
+If Crucible's code is not on the Acer, build the sidecar by hand: `sha256sum` of each file, and the line count minus 1 for each row count.
+
+Copy the directory to the analysis machine.
+
+## Analysis
+
+```
+python3 -m hearthcore.crucible analyze-dump dump-SCENARIO-ATTEMPT --out capture-SCENARIO-ATTEMPT \
+  --participants <guid,guid,...> --gm-help no --human-help no
+# or, with the operator's identity block (the file deadmines-finalize writes), the Deadmines analysis runs too:
+python3 -m hearthcore.crucible analyze-dump dump-SCENARIO-ATTEMPT --out capture-SCENARIO-ATTEMPT --identity identity.json
+```
+
+What it does, in order:
+1. Reads `dump.json`. Refuses a missing sidecar, another schema, a `source` that is not `acer-production`.
+2. Checks both file hashes and row counts against the sidecar, the exact headers, every number, and that every row belongs to the sidecar's scenario and attempt. Any failure stops the analysis (exit 1) and writes nothing.
+3. Builds the same capture object `export-telemetry` builds and writes the same folder layout (`telemetry.jsonl`, `capture.json`). Provenance is recorded as `live`. The sidecar hashes go into `capture.json`.
+4. Validates against the contract (`DATA_CONTRACT.md`), runs the integrity checks (`EVIDENCE_INTEGRITY.md`), and with an identity block the Deadmines analysis.
+
+Exit 0: valid and conclusive. Exit 2: the capture is invalid or inconclusive (for example rows missing, or nobody declared whether help was given). Exit 1: the dump was refused.
+
+## What this proves and does not prove
+
+- Proves: the files are the ones the sidecar describes and have not changed since the sidecar was written.
+- Does not prove: that the dump is the whole table. A SELECT cut off before the sidecar was written passes the hash check. The integrity checks then catch it (`missing_rows`, `seq_max_mismatch`, `no_run_end`). This is tested.
+- Does not prove: that the sidecar's author told the truth about `source`. `acer-production` is a label.
+- `export-telemetry` (database route, lab target only) selects the 12 original columns. This route also carries `x`, `y`, `z`.

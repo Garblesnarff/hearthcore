@@ -13,6 +13,7 @@ from .spec import LOWER_IS_BETTER, PERF_METRICS, REPORT_ONLY_METRICS
 
 MIN_N = 3
 MIN_RUNS_NONINF = 6  # runs per side below which no non-inferiority claim is made
+ZERO_VARIANCE_MIN_N = 10  # a continuous metric with a zero-variance side needs at least this many runs per side to be judged at all
 
 
 def _metric_values(runs: list[dict], name: str, point) -> list[float]:
@@ -27,7 +28,10 @@ def _metric_values(runs: list[dict], name: str, point) -> list[float]:
 
 
 def perm_pvalue(a: list[float], b: list[float], *, seed: int = 0, max_exact: int = 20000, mc: int = 20000) -> float:
-    """Two-sided permutation test on the difference of means. Exact when feasible, else seeded Monte Carlo."""
+    """Two-sided permutation test on the difference of means. Exact when feasible, else seeded Monte Carlo.
+
+    NOT the method of record for a verdict. ``compare_runs`` uses it only to label a legacy descriptive row
+    (``candidate_better`` / ``candidate_worse`` / ``no_detectable_difference``); ``noninferiority`` decides non-inferiority."""
     obs = abs(statistics.fmean(a) - statistics.fmean(b))
     pool, na = a + b, len(a)
     from math import comb
@@ -67,33 +71,29 @@ def t_quantile(p: float, df: float) -> float:
             + (3 * z ** 7 + 19 * z ** 5 + 17 * z ** 3 - 15 * z) / (384 * d ** 3))
 
 
-def noninferiority(a: list[float], b: list[float], *, margin: float, lower_better: bool, alpha: float = 0.05) -> dict[str, Any]:
-    """Equivalence-style (one-sided TOST) non-inferiority of candidate ``b`` against baseline ``a``.
+def wilson_interval(k: int, n: int, z: float) -> tuple[float, float]:
+    """Wilson score interval for a proportion. Behaves at 0 and n (never collapses to a point)."""
+    p = k / n
+    z2 = z * z
+    centre = (p + z2 / (2 * n)) / (1 + z2 / n)
+    half = z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n)) / (1 + z2 / n)
+    return max(0.0, centre - half), min(1.0, centre + half)
 
-    ``worse`` = candidate minus baseline for lower-is-better, baseline minus candidate for higher-is-better, so a positive
-    ``worse`` is a degradation. H0: worse >= margin. We conclude ``non_inferior`` only when the one-sided (1-alpha) upper
-    confidence bound of ``worse`` is below ``margin``. Absence of a significant difference is NOT enough.
-    ``candidate_worse`` means the lower confidence bound already reaches the margin (confidently beyond it).
-    Welch standard error with the table t quantile. Needs n >= 2 per side, otherwise ``inconclusive``."""
-    if margin <= 0:
-        raise ValueError("a non-inferiority margin must be positive and declared in advance")
-    na, nb = len(a), len(b)
-    ma, mb = statistics.fmean(a), statistics.fmean(b)
-    worse = (mb - ma) if lower_better else (ma - mb)
-    out: dict[str, Any] = {"margin": margin, "worse": round(worse, 6), "alpha": alpha}
-    if na < 2 or nb < 2:
-        return {**out, "verdict": "inconclusive", "reason": "need at least 2 runs per side"}
-    va, vb = statistics.variance(a) / na, statistics.variance(b) / nb
-    se = math.sqrt(va + vb)
-    if se == 0:
-        ub = lb = worse
-        df = float(na + nb - 2)
-    else:
-        df = (va + vb) ** 2 / ((va ** 2) / (na - 1) + (vb ** 2) / (nb - 1))
-        t = t_quantile(1 - alpha, df)
-        ub, lb = worse + t * se, worse - t * se
-    out.update(se=round(se, 6), df=round(df, 2), upper_bound=None if math.isinf(ub) else round(ub, 6),
-               lower_bound=None if math.isinf(lb) else round(lb, 6))
+
+def newcombe_difference(k1: int, n1: int, k2: int, n2: int, z: float) -> tuple[float, float, float]:
+    """Newcombe hybrid score interval (method 10) for p1 - p2, built from two Wilson intervals. Returns (diff, lower, upper)."""
+    p1, p2 = k1 / n1, k2 / n2
+    l1, u1 = wilson_interval(k1, n1, z)
+    l2, u2 = wilson_interval(k2, n2, z)
+    d = p1 - p2
+    return d, d - math.sqrt((p1 - l1) ** 2 + (u2 - p2) ** 2), d + math.sqrt((u1 - p1) ** 2 + (p2 - l2) ** 2)
+
+
+def _is_binary(values: list[float]) -> bool:
+    return all(v in (0.0, 1.0) for v in values)
+
+
+def _verdict_from_bounds(out: dict[str, Any], ub: float, lb: float, margin: float) -> dict[str, Any]:
     if ub < 0:
         out["verdict"] = "candidate_better"
     elif ub < margin:
@@ -104,6 +104,58 @@ def noninferiority(a: list[float], b: list[float], *, margin: float, lower_bette
         out["verdict"] = "inconclusive"
         out["reason"] = "the confidence interval overlaps the margin: more runs or a wider margin is needed"
     return out
+
+
+def noninferiority(a: list[float], b: list[float], *, margin: float, lower_better: bool, alpha: float = 0.05,
+                   rate: bool = False) -> dict[str, Any]:
+    """Equivalence-style (one-sided TOST) non-inferiority of candidate ``b`` against baseline ``a``.
+
+    ``worse`` = candidate minus baseline for lower-is-better, baseline minus candidate for higher-is-better, so a positive
+    ``worse`` is a degradation. H0: worse >= margin. We conclude ``non_inferior`` only when the one-sided (1-alpha) upper
+    confidence bound of ``worse`` is below ``margin``. Absence of a significant difference is NOT enough.
+    ``candidate_worse`` means the lower confidence bound already reaches the margin (confidently beyond it).
+    METHOD OF RECORD. Rates (``rate=True``: one 0/1 outcome per run, such as success): Newcombe hybrid score interval from two Wilson intervals, one-sided at
+    ``alpha`` (behaves at 0% and 100%). Continuous metrics: Welch standard error with the table t quantile. A continuous
+    metric with a zero-variance side and fewer than ZERO_VARIANCE_MIN_N runs per side is ``inconclusive``. With zero spread on
+    BOTH sides at or above that n the verdict rests on the observed difference and is flagged ``zero_spread`` (no interval). Needs n >= 2 per side, otherwise ``inconclusive``."""
+    if margin <= 0:
+        raise ValueError("a non-inferiority margin must be positive and declared in advance")
+    na, nb = len(a), len(b)
+    ma, mb = statistics.fmean(a), statistics.fmean(b)
+    worse = (mb - ma) if lower_better else (ma - mb)
+    out: dict[str, Any] = {"margin": margin, "worse": round(worse, 6), "alpha": alpha}
+    if na < 2 or nb < 2:
+        return {**out, "verdict": "inconclusive", "reason": "need at least 2 runs per side"}
+    if rate:
+        if not (_is_binary(a) and _is_binary(b)):
+            raise ValueError("rate=True needs one 0/1 outcome per run")
+        z = NormalDist().inv_cdf(1 - alpha)
+        ka, kb = int(sum(a)), int(sum(b))
+        # worse = baseline - candidate for a higher-is-better rate, candidate - baseline for a lower-is-better rate
+        d, lo, hi = newcombe_difference(ka, na, kb, nb, z) if not lower_better else newcombe_difference(kb, nb, ka, na, z)
+        out.update(method="newcombe_wilson_one_sided", successes_baseline=ka, successes_candidate=kb, se=None, df=None,
+                   upper_bound=round(hi, 6), lower_bound=round(lo, 6), worse=round(d, 6))
+        return _verdict_from_bounds(out, hi, lo, margin)
+    out["method"] = "welch_t"
+    sa, sb = statistics.variance(a), statistics.variance(b)
+    if (sa == 0 or sb == 0) and min(na, nb) < ZERO_VARIANCE_MIN_N:
+        return {**out, "verdict": "inconclusive", "observed_degradation_beyond_margin": worse >= margin,
+                "reason": f"a side has zero variance with fewer than {ZERO_VARIANCE_MIN_N} runs per side: the spread is not estimable and a point interval would be false precision"}
+    va, vb = sa / na, sb / nb
+    se = math.sqrt(va + vb)
+    if se == 0:
+        # Both sides have zero spread over at least ZERO_VARIANCE_MIN_N runs each: identical values, a deterministic outcome.
+        # There is no estimate of spread, so NO interval is claimed: the verdict rests on the observed difference alone
+        # and is marked ``zero_spread``. Below the threshold the branch above has already returned INCONCLUSIVE.
+        out.update(se=0.0, df=None, upper_bound=round(worse, 6), lower_bound=round(worse, 6), zero_spread=True,
+                   note=f"zero spread on both sides over {min(na, nb)}+ runs: judged on the observed difference, no interval")
+        return _verdict_from_bounds(out, worse, worse, margin)
+    df = (va + vb) ** 2 / ((va ** 2) / (na - 1) + (vb ** 2) / (nb - 1))
+    t = t_quantile(1 - alpha, df)
+    ub, lb = worse + t * se, worse - t * se
+    out.update(se=round(se, 6), df=round(df, 2), upper_bound=None if math.isinf(ub) else round(ub, 6),
+               lower_bound=None if math.isinf(lb) else round(lb, 6))
+    return _verdict_from_bounds(out, ub, lb, margin)
 
 
 # A gameplay verdict that proves nothing about quality. "No significant difference" is one of them: it is also what a

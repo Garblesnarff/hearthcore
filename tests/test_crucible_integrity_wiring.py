@@ -82,5 +82,20 @@ class Wired(unittest.TestCase):
         self.assertTrue(any("cap of 10" in p for p in r["problems"]), r["problems"])
 
 
+class ReviewNits(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_the_lock_covers_every_file_that_can_change_a_verdict_or_an_integrity_result(self):
+        from hearthcore.crucible.verdict import EVALUATOR_FILES
+        for f in ("isolation.py", "capture.py", "evidence.py", "dumpfile.py", "compare.py", "integrity.py"):
+            self.assertIn(f"hearthcore/crucible/{f}", EVALUATOR_FILES)
+
+    def test_collect_reports_an_export_failure_instead_of_hiding_it(self):
+        text = (self.ROOT / "ops" / "crucible" / "run-deadmines.sh").read_text(encoding="utf-8")
+        self.assertNotIn("|| true", text)
+        self.assertIn("export-telemetry FAILED", text)
+        self.assertIn("INCOMPLETE", text)
+
+
 if __name__ == "__main__":
     unittest.main()

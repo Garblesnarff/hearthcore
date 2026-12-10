@@ -128,7 +128,8 @@ class CompareTests(unittest.TestCase):
         # reached "ok" because no gameplay metric differed SIGNIFICANTLY. With 4 runs nothing can differ significantly,
         # so "ok" was reachable by a candidate that is much worse. "ok" now needs a non-inferiority proof against the
         # predeclared margins (comparison block of stages.json), which needs min_runs_per_side (6). 8 runs per side here.
-        r = compare_analyses(self.runs("completed"), self.runs("cheap"))
+        # Round 3: 20 runs per side. 8 of 8 successes on both sides cannot exclude a 15-point drop (Newcombe interval).
+        r = compare_analyses(self.runs("completed", 20), self.runs("cheap", 20))
         self.assertEqual(r["guard"]["status"], "ok", r["guard"])
         self.assertEqual(r["guard_exit"], 0)
         self.assertTrue(any(x["metric"].startswith("tick_diff") and x["verdict"] == "candidate_better" for x in r["metrics"]))

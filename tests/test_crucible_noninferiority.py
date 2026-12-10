@@ -26,8 +26,11 @@ class StatsTests(unittest.TestCase):
         self.assertGreater(t_quantile(0.95, 1.9), t_quantile(0.95, 5))      # df rounds DOWN: conservative
         self.assertTrue(math.isinf(t_quantile(0.9, 2)))                     # no safe value, no claim
 
-    def test_identical_noise_free_runs_are_non_inferior(self):
-        self.assertEqual(noninferiority([0.0] * 8, [0.0] * 8, margin=1.0, lower_better=True)["verdict"], "non_inferior")
+    def test_rate_is_judged_by_the_wilson_based_interval_not_a_point(self):
+        r = noninferiority([0.0] * 8, [0.0] * 8, margin=1.0, lower_better=True, rate=True)
+        self.assertEqual(r["method"], "newcombe_wilson_one_sided")
+        self.assertGreater(r["upper_bound"], 0.0)          # 0 of 8 does not prove a zero rate
+        self.assertEqual(noninferiority([0.0] * 8, [0.0] * 8, margin=1.0, lower_better=True)["verdict"], "inconclusive")   # a value, not a rate
 
     def test_clearly_worse_is_candidate_worse(self):
         r = noninferiority([1, 2, 1, 2, 1, 2, 1, 2], [4, 5, 4, 5, 4, 5, 4, 5], margin=1.0, lower_better=True)
@@ -40,8 +43,9 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(r["verdict"], "inconclusive")
 
     def test_higher_is_better_direction(self):
-        self.assertEqual(noninferiority([100.0] * 8, [60.0] * 8, margin=10.0, lower_better=False)["verdict"], "candidate_worse")
-        self.assertEqual(noninferiority([100.0] * 8, [140.0] * 8, margin=10.0, lower_better=False)["verdict"], "candidate_better")
+        wob = [-0.2, 0.1, 0.0, 0.2, -0.1, 0.0, 0.1, -0.1]
+        self.assertEqual(noninferiority([100.0 + w for w in wob], [60.0 + w for w in wob], margin=10.0, lower_better=False)["verdict"], "candidate_worse")
+        self.assertEqual(noninferiority([100.0 + w for w in wob], [140.0 + w for w in wob], margin=10.0, lower_better=False)["verdict"], "candidate_better")
 
     def test_margin_must_be_positive_and_predeclared(self):
         with self.assertRaises(ValueError):
@@ -60,7 +64,8 @@ class GenericGuardTests(unittest.TestCase):
         self.assertEqual(out["guard"]["status"], "inconclusive", out["guard"])
 
     def test_cost_win_with_margin_and_power_is_ok(self):
-        out = compare_runs(self.baseline(MIN_RUNS_NONINF, 0), self.cheaper(MIN_RUNS_NONINF, 0), margins={"deaths": {"abs": 1.0}})
+        # 10 runs: deaths is 0 in every run (zero spread), which is judged only from 10 runs per side (ZERO_VARIANCE_MIN_N)
+        out = compare_runs(self.baseline(10, 0), self.cheaper(10, 0), margins={"deaths": {"abs": 1.0}})
         self.assertEqual(out["guard"]["status"], "ok", out["guard"])
 
     def test_cost_win_with_severe_degradation_and_power_blocks(self):
