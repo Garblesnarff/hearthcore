@@ -1,0 +1,54 @@
+# fixture: expected_build
+# description: run_start says rev=800273ee, the identity block declares another build.
+# expect: revision_mismatch
+# context: {"attempt_id": 1, "expected_build_revision": "deadbeef", "expected_realm": 1, "final_boss_entry": 639, "gm_intervention": false, "group_id": 7, "human_intervention": false, "instance_id": 55, "map_id": 36, "participants": [101, 102, 103, 104, 105], "provenance": "synthetic", "route_entries": [644, 643, 1763, 646, 647], "scenario_id": "deadmines-autonomous", "window_ms": [1780000000000, 1780001800000]}
+scenario_id	attempt_id	seq	ts_ms	event_type	guid	group_id	instance_id	map_id	val_a	val_b	detail	x	y	z
+deadmines-autonomous	1	1	1780000000000	run_start	0	0	0	0	1	4294967295	schema1|rev=800273ee|core=d01b06014c12|realm=1|boot=1780000000			
+deadmines-autonomous	1	2	1780000001000	party_formed	101	7	0	0	5	0	5f228917bcb3aee5			
+deadmines-autonomous	1	3	1780000001001	party_formed	102	7	0	0	5	0	5f228917bcb3aee5			
+deadmines-autonomous	1	4	1780000001002	party_formed	103	7	0	0	5	0	5f228917bcb3aee5			
+deadmines-autonomous	1	5	1780000001003	party_formed	104	7	0	0	5	0	5f228917bcb3aee5			
+deadmines-autonomous	1	6	1780000001004	party_formed	105	7	0	0	5	0	5f228917bcb3aee5			
+deadmines-autonomous	1	7	1780000005000	dungeon_entered	101	7	55	36	36	55				
+deadmines-autonomous	1	8	1780000005001	dungeon_entered	102	7	55	36	36	55				
+deadmines-autonomous	1	9	1780000005002	dungeon_entered	103	7	55	36	36	55				
+deadmines-autonomous	1	10	1780000005003	dungeon_entered	104	7	55	36	36	55				
+deadmines-autonomous	1	11	1780000005004	dungeon_entered	105	7	55	36	36	55				
+deadmines-autonomous	1	12	1780000020000	tank_pull	101	7	55	36	1001	1	normal	-120.0	-210.5	50.0
+deadmines-autonomous	1	13	1780000060000	boss_engaged	101	7	55	36	644	0				
+deadmines-autonomous	1	14	1780000090000	boss_killed	101	7	55	36	644	0		-100.5	-200.25	50.0
+deadmines-autonomous	1	15	1780000180000	boss_engaged	101	7	55	36	643	0				
+deadmines-autonomous	1	16	1780000210000	boss_killed	101	7	55	36	643	0		-94.5	-200.25	50.0
+deadmines-autonomous	1	17	1780000300000	boss_engaged	101	7	55	36	1763	0				
+deadmines-autonomous	1	18	1780000330000	boss_killed	101	7	55	36	1763	0		-94.5	-200.25	50.0
+deadmines-autonomous	1	19	1780000420000	boss_engaged	101	7	55	36	646	0				
+deadmines-autonomous	1	20	1780000450000	boss_killed	101	7	55	36	646	0		-98.5	-200.25	50.0
+deadmines-autonomous	1	21	1780000540000	boss_engaged	101	7	55	36	647	0				
+deadmines-autonomous	1	22	1780000570000	boss_killed	101	7	55	36	647	0		-97.5	-200.25	50.0
+deadmines-autonomous	1	23	1780000660000	boss_engaged	101	7	55	36	639	0				
+deadmines-autonomous	1	24	1780000690000	boss_killed	101	7	55	36	639	0		-98.5	-200.25	50.0
+deadmines-autonomous	1	25	1780000790000	dungeon_exited	101	7	55	36	36	55				
+deadmines-autonomous	1	26	1780000790001	dungeon_exited	102	7	55	36	36	55				
+deadmines-autonomous	1	27	1780000790002	dungeon_exited	103	7	55	36	36	55				
+deadmines-autonomous	1	28	1780000790003	dungeon_exited	104	7	55	36	36	55				
+deadmines-autonomous	1	29	1780000790004	dungeon_exited	105	7	55	36	36	55				
+deadmines-autonomous	1	30	1780000800000	activity_selected	101	0	0	0	0	0	gather			
+deadmines-autonomous	1	31	1780000800001	activity_selected	102	0	0	0	0	0	gather			
+deadmines-autonomous	1	32	1780000800002	activity_selected	103	0	0	0	0	0	gather			
+deadmines-autonomous	1	33	1780000800003	activity_selected	104	0	0	0	0	0	gather			
+deadmines-autonomous	1	34	1780000800004	activity_selected	105	0	0	0	0	0	gather			
+deadmines-autonomous	1	35	1780000810000	run_end	0	0	0	0	35	0	schema1|rev=800273ee|core=d01b06014c12|realm=1|boot=1780000000			
+#counters
+0	_accum_dropped	0
+0	_counter_overflow	0
+0	_deduped	0
+0	_dropped_ring	0
+0	_dropped_rowcap	0
+0	_dropped_total	0
+0	_emitted	35
+0	_handed_to_db	35
+0	_humans_online_max	0
+0	_rate_limited	0
+0	_seq_max	35
+101	loot_items	3
+103	loot_items	1

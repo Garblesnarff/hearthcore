@@ -13,6 +13,7 @@
 ```bash
 export HEARTHCORE_CRUCIBLE_DATA_DIR=/path/to/your/extracted/data
 export HEARTHCORE_CRUCIBLE_NATIVE=1 HEARTHCORE_CRUCIBLE_ISOLATED=1
+export HEARTHCORE_DB_HOST=127.0.0.1 HEARTHCORE_DB_PORT=<33300-33399> HEARTHCORE_DB_NAME=lab_<name>   # a lab database, positively identified
 bash ops/crucible/preflight-native.sh
 ```
 Stop if it prints `MISSING`.

@@ -33,6 +33,7 @@
    ```bash
    export HEARTHCORE_CRUCIBLE_DATA_DIR=/path/to/your/extracted/data
    export HEARTHCORE_CRUCIBLE_NATIVE=1 HEARTHCORE_CRUCIBLE_ISOLATED=1
+   export HEARTHCORE_DB_HOST=127.0.0.1 HEARTHCORE_DB_PORT=<33300-33399> HEARTHCORE_DB_NAME=lab_<name>   # a lab database, positively identified
    bash ops/crucible/preflight-native.sh
    ```
 5. Point the `HEARTHCORE_DB_*` variables at the **staging** database (host, port, name, user, password).
@@ -62,6 +63,7 @@ Finish with `.companion telemetry end`. If you stop the server before `end`, the
 
 ```bash
 export HEARTHCORE_CRUCIBLE_ISOLATED=1
+export HEARTHCORE_DB_HOST=127.0.0.1 HEARTHCORE_DB_PORT=<33300-33399> HEARTHCORE_DB_NAME=lab_<name>   # a lab database, positively identified
 export CRUCIBLE_REVISIONS="core_sha=<sha> mod_playerbots_sha=<sha> hearthcore_sha=<sha>"
 bash ops/crucible/export-telemetry.sh native-regress-44-wipe-definition 1 out/capture-44 [benchmark.json]
 

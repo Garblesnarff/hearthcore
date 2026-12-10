@@ -11,6 +11,7 @@ from typing import Any
 
 from . import BUNDLE_VERSION, OUTCOMES
 from .spec import canonical_json
+from .verdict import evaluator_sha256, read_lock
 
 SECRET_RE = re.compile(r"(-----BEGIN [A-Z ]*PRIVATE KEY-----|(?i:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*[\"']?[A-Za-z0-9_\-/+]{8,})")
 REQUIRED_FILES = ("manifest.json", "scenario.json", "events.jsonl", "metrics.json", "tests.json", "environment.json")
@@ -53,6 +54,8 @@ def write_bundle(result: dict[str, Any], scenario: dict[str, Any], out_root: str
         "scenario_sha256": result["scenario_sha256"], "executor": result["executor"],
         "synthetic": result["synthetic"], "banner": result["banner"], "build": result["build"],
         "seed": result["seed"], "classification": result["classification"], "reasons": result["reasons"],
+        # frozen-evaluator hash: the code and predeclared spec that produced and will judge this bundle (see verdict.py)
+        "evaluator_sha256": evaluator_sha256(),
         "files": {n: _sha(b) for n, b in files.items()},
     }
     files["manifest.json"] = (canonical_json(manifest) + "\n").encode()
@@ -80,6 +83,15 @@ def validate_bundle(path: str | Path) -> list[str]:
         errs.append("invalid classification")
     if m.get("synthetic") is True and "SYNTHETIC" not in str(m.get("banner")):
         errs.append("synthetic bundle lacks SYNTHETIC banner")
+    ev = m.get("evaluator_sha256")
+    if not (isinstance(ev, str) and len(ev) == 64):
+        errs.append("manifest records no evaluator_sha256: the bundle cannot be tied to a frozen evaluator")
+    else:
+        lock = read_lock()
+        if lock is None:
+            errs.append("no evaluator.lock.json: the evaluator is not frozen")
+        elif lock.get("sha256") != ev:
+            errs.append("evaluator_sha256 differs from the frozen evaluator: the bundle was produced by other code or another predeclared spec")
     for name, h in (m.get("files") or {}).items():
         p = d / name
         if not p.is_file():

@@ -1,0 +1,14 @@
+{
+ "files": [
+  "hearthcore/crucible/compare.py",
+  "hearthcore/crucible/verdict.py",
+  "hearthcore/crucible/integrity.py",
+  "hearthcore/crucible/contract.py",
+  "hearthcore/crucible/identity.py",
+  "hearthcore/crucible/telemetry.py",
+  "hearthcore/crucible/deadmines.py",
+  "experiments/deadmines/stages.json"
+ ],
+ "reason": "wire _humans_online_max into deadmines analysis; reconcile with #283",
+ "sha256": "9868ec3a03ffa6db9ca8e8ee563e732564c5dab48f41c5467a8f63e3b452ce51"
+}

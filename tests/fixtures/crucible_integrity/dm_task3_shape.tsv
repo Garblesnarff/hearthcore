@@ -1,0 +1,69 @@
+# fixture: dm_task3_shape
+# description: SYNTHETIC reduction of dm-task3-277: legacy format, 1 of 6 bosses, 3 wipes, 17 party deaths, aborted. The attempt FAILED; it is not invalid and not completed.
+# expect: 
+# context: {"attempt_id": 1, "expected_build_revision": "800273ee", "expected_realm": null, "final_boss_entry": 639, "gm_intervention": false, "group_id": 1, "human_intervention": false, "instance_id": 1, "map_id": 36, "participants": [1670, 1671, 1672, 1673, 1674], "provenance": "synthetic", "route_entries": [644, 643, 1763, 646, 647], "scenario_id": "deadmines-autonomous", "window_ms": [1780000000000, 1780001800000]}
+scenario_id	attempt_id	seq	ts_ms	event_type	guid	group_id	instance_id	map_id	val_a	val_b	detail	x	y	z
+deadmines-autonomous	1	1	1780000000000	run_start	0	0	0	0	1	4294967295	schema1|rev=800273ee|core=d01b06014c12			
+deadmines-autonomous	1	2	1780000001000	party_formed	1670	1	0	0	5	0	47cd38bc618552c6			
+deadmines-autonomous	1	3	1780000001001	party_formed	1671	1	0	0	5	0	47cd38bc618552c6			
+deadmines-autonomous	1	4	1780000001002	party_formed	1672	1	0	0	5	0	47cd38bc618552c6			
+deadmines-autonomous	1	5	1780000001003	party_formed	1673	1	0	0	5	0	47cd38bc618552c6			
+deadmines-autonomous	1	6	1780000001004	party_formed	1674	1	0	0	5	0	47cd38bc618552c6			
+deadmines-autonomous	1	7	1780000005000	dungeon_entered	1670	1	1	36	36	1				
+deadmines-autonomous	1	8	1780000005001	dungeon_entered	1671	1	1	36	36	1				
+deadmines-autonomous	1	9	1780000005002	dungeon_entered	1672	1	1	36	36	1				
+deadmines-autonomous	1	10	1780000005003	dungeon_entered	1673	1	1	36	36	1				
+deadmines-autonomous	1	11	1780000005004	dungeon_entered	1674	1	1	36	36	1				
+deadmines-autonomous	1	12	1780000020000	tank_pull	1670	1	1	36	1001	1				
+deadmines-autonomous	1	13	1780000055000	tank_pull	1670	1	1	36	1002	1				
+deadmines-autonomous	1	14	1780000090000	tank_pull	1670	1	1	36	1003	1				
+deadmines-autonomous	1	15	1780000100000	boss_engaged	1670	1	1	36	644	0				
+deadmines-autonomous	1	16	1780000145000	boss_killed	1670	1	1	36	644	0		-187.0	-446.0	55.0
+deadmines-autonomous	1	17	1780000160000	boss_engaged	1670	1	1	36	643	0				
+deadmines-autonomous	1	18	1780000400000	bot_death	1670	0	0	0	0	0				
+deadmines-autonomous	1	19	1780000400000	bot_death	1671	0	0	0	0	0				
+deadmines-autonomous	1	20	1780000400000	bot_death	1672	0	0	0	0	0				
+deadmines-autonomous	1	21	1780000400000	bot_death	1673	0	0	0	0	0				
+deadmines-autonomous	1	22	1780000400000	bot_death	1674	0	0	0	0	0				
+deadmines-autonomous	1	23	1780000402000	party_wipe	1670	1	1	36	5	0	evidence_wipe			
+deadmines-autonomous	1	24	1780000460000	dungeon_exited	1670	1	1	36	36	1				
+deadmines-autonomous	1	25	1780000460000	dungeon_exited	1671	1	1	36	36	1				
+deadmines-autonomous	1	26	1780000460000	dungeon_exited	1672	1	1	36	36	1				
+deadmines-autonomous	1	27	1780000460000	dungeon_exited	1673	1	1	36	36	1				
+deadmines-autonomous	1	28	1780000460000	dungeon_exited	1674	1	1	36	36	1				
+deadmines-autonomous	1	29	1780000520000	dungeon_entered	1670	1	1	36	36	1				
+deadmines-autonomous	1	30	1780000520000	dungeon_entered	1671	1	1	36	36	1				
+deadmines-autonomous	1	31	1780000520000	dungeon_entered	1672	1	1	36	36	1				
+deadmines-autonomous	1	32	1780000520000	dungeon_entered	1673	1	1	36	36	1				
+deadmines-autonomous	1	33	1780000520000	dungeon_entered	1674	1	1	36	36	1				
+deadmines-autonomous	1	34	1780000900000	bot_death	1670	0	0	0	0	0				
+deadmines-autonomous	1	35	1780000900000	bot_death	1671	0	0	0	0	0				
+deadmines-autonomous	1	36	1780000900000	bot_death	1672	0	0	0	0	0				
+deadmines-autonomous	1	37	1780000900000	bot_death	1673	0	0	0	0	0				
+deadmines-autonomous	1	38	1780000900000	bot_death	1674	0	0	0	0	0				
+deadmines-autonomous	1	39	1780000902000	party_wipe	1670	1	1	36	5	0	evidence_wipe			
+deadmines-autonomous	1	40	1780000960000	dungeon_exited	1670	1	1	36	36	1				
+deadmines-autonomous	1	41	1780000960000	dungeon_exited	1671	1	1	36	36	1				
+deadmines-autonomous	1	42	1780000960000	dungeon_exited	1672	1	1	36	36	1				
+deadmines-autonomous	1	43	1780000960000	dungeon_exited	1673	1	1	36	36	1				
+deadmines-autonomous	1	44	1780000960000	dungeon_exited	1674	1	1	36	36	1				
+deadmines-autonomous	1	45	1780001020000	dungeon_entered	1670	1	1	36	36	1				
+deadmines-autonomous	1	46	1780001020000	dungeon_entered	1671	1	1	36	36	1				
+deadmines-autonomous	1	47	1780001020000	dungeon_entered	1672	1	1	36	36	1				
+deadmines-autonomous	1	48	1780001020000	dungeon_entered	1673	1	1	36	36	1				
+deadmines-autonomous	1	49	1780001020000	dungeon_entered	1674	1	1	36	36	1				
+deadmines-autonomous	1	50	1780001400000	bot_death	1670	0	0	0	0	0				
+deadmines-autonomous	1	51	1780001400000	bot_death	1671	0	0	0	0	0				
+deadmines-autonomous	1	52	1780001400000	bot_death	1672	0	0	0	0	0				
+deadmines-autonomous	1	53	1780001400000	bot_death	1673	0	0	0	0	0				
+deadmines-autonomous	1	54	1780001400000	bot_death	1674	0	0	0	0	0				
+deadmines-autonomous	1	55	1780001402000	party_wipe	1670	1	1	36	5	0	evidence_wipe			
+deadmines-autonomous	1	56	1780001500000	dungeon_exited	1670	1	1	36	36	1				
+deadmines-autonomous	1	57	1780001500000	dungeon_exited	1671	1	1	36	36	1				
+deadmines-autonomous	1	58	1780001500000	dungeon_exited	1672	1	1	36	36	1				
+deadmines-autonomous	1	59	1780001500000	dungeon_exited	1673	1	1	36	36	1				
+deadmines-autonomous	1	60	1780001500000	dungeon_exited	1674	1	1	36	36	1				
+deadmines-autonomous	1	61	1780001510000	run_end	0	0	0	0	61	0	end			
+#counters
+0	_emitted	61
+0	_flushed_rows	61
