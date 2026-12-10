@@ -75,6 +75,9 @@ src/Bot/CompanionScheduleLogic.h
 src/Bot/CompanionSpendLogic.h
 src/Bot/CompanionStateMergeLogic.h
 src/Bot/CompanionTankPullLogic.h
+src/Bot/CompanionTelemetry.cpp
+src/Bot/CompanionTelemetry.h
+src/Bot/CompanionTelemetryLogic.h
 src/Bot/CompanionTransport.cpp
 src/Bot/CompanionTransport.h
 src/Bot/CompanionTrip.cpp
