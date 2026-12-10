@@ -79,9 +79,12 @@ See `NATIVE_TELEMETRY.md` (events, counters, integrity checks), `NATIVE_HOOKS.md
 - `synthetic` — deterministic from the seed; fault injection via profile (`infra_error`, `drop_telemetry`, `abort_at_sec`, `unsupported`).
 - `native` — without `--capture-dir` it returns `unsupported_environment` with the missing prerequisites and never invents a result. With `--capture-dir` it classifies an exported staging capture (`telemetry.jsonl`, optional `benchmark.json`, `capture.json`).
 - `ingest` — classifies an owner capture (benchmark artifact + `events.jsonl`) with the same checks. See `FIRST_DUNGEON_EXPERIMENT.md`.
+- `deadmines-analyze`, `deadmines-compare` — the autonomous Deadmines experiment (ten stages, evidence source per metric). See `DEADMINES_EXPERIMENT.md`.
 
 ## Limits
 
 - No native scenario driver exists. Real runs need a human or script to drive the staging realm and export events.
 - Native event vocabulary is incomplete: `companion_events` records `boss_kill` but not `healer_ready`, `tank_pull`, `party_wipe` or `dungeon_entered`. Adding them is a follow-up (native C++ change, needs review).
 - Statistics assume independent runs. Repeats on one host share noise.
+
+- Real run without a database: `DUMP_ROUTE.md` (Lane A dumps with read-only SELECTs; `analyze-dump` reads the files).

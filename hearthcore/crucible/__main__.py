@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from .compare import compare_runs
 from .evidence import validate_bundle, write_bundle
 from .executors import NativeExecutor, SyntheticExecutor
 from .ingest import ingest_capture
+from .isolation import IsolationError, guarded_sql, verify_target
 from .runner import run_scenario
 from .spec import SpecError, load_scenario, load_suite
 from .telemetry import dump_capture, fetch_telemetry, readiness
@@ -78,6 +80,46 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--out", required=True)
     g.add_argument("--label", default="capture")
     g.add_argument("--event-map", help="JSON {source_type: crucible_type}; unmapped types pass through unchanged")
+    da = sub.add_parser("deadmines-analyze", help="score one Deadmines capture folder (ten stages, evidence source per metric)")
+    da.add_argument("capture")
+    da.add_argument("--out", help="write analysis.json here")
+    dc = sub.add_parser("deadmines-compare", help="baseline vs candidate Deadmines captures with the cost-versus-gameplay guard")
+    dc.add_argument("--baseline", nargs="+", required=True)
+    dc.add_argument("--candidate", nargs="+", required=True)
+    db = sub.add_parser("deadmines-begin", help="record the run start boundary and log offsets (before `.companion telemetry begin`)")
+    db.add_argument("--out", required=True)
+    db.add_argument("--playerbots-log", required=True)
+    db.add_argument("--server-log", required=True)
+    df = sub.add_parser("deadmines-finalize", help="write the bounded, filtered channels and the identity block")
+    df.add_argument("--out", required=True)
+    df.add_argument("--participants", required=True, help="JSON file: [{guid, role, name}] for the five declared characters")
+    df.add_argument("--build-revision", required=True)
+    df.add_argument("--config-file", action="append", default=[], help="config files whose sha256 forms the configuration hash")
+    df.add_argument("--log-utc-offset-minutes", type=int, required=True)
+    df.add_argument("--positions", help="sampler output (live_positions.jsonl)")
+    df.add_argument("--max-log-bytes", type=int, default=64 * 1024 * 1024)
+    dk = sub.add_parser("deadmines-flush-check", help="exit 0 only if the exported telemetry matches the producer's own row count")
+    dk.add_argument("capture")
+    ev = sub.add_parser("evaluator", help="print the frozen-evaluator status; --write-lock re-freezes it (needs --reason)")
+    ev.add_argument("--write-lock", action="store_true")
+    ev.add_argument("--reason", default="")
+    ce = sub.add_parser("contract-export", help="read an exported capture folder and write a versioned contract document")
+    ce.add_argument("capture")
+    ce.add_argument("--provenance", choices=("live", "synthetic"), required=True)
+    ce.add_argument("--out", required=True)
+    ad = sub.add_parser("analyze-dump", help="analyse a run from a file dump (events.tsv, counters.tsv, dump.json): no database, no network")
+    ad.add_argument("dump_dir")
+    ad.add_argument("--out", required=True, help="capture folder to write (same layout as export-telemetry)")
+    ad.add_argument("--identity", help="identity block JSON (from deadmines-finalize): runs the Deadmines analysis too")
+    ad.add_argument("--participants", default="", help="comma separated guids, used only when there is no identity block")
+    ad.add_argument("--gm-help", choices=("yes", "no"), help="operator declaration, no identity block: did a GM help during the run")
+    ad.add_argument("--human-help", choices=("yes", "no"), help="operator declaration, no identity block: did a human player help")
+    ds = sub.add_parser("dump-sidecar", help="write dump.json for events.tsv + counters.tsv in a dump folder (reads files only)")
+    ds.add_argument("dump_dir")
+    ds.add_argument("--scenario-id", required=True)
+    ds.add_argument("--attempt", type=int, required=True)
+    ds.add_argument("--dumped-at", required=True, help="ISO-8601 UTC time the SELECTs ran, e.g. 2026-12-10T21:00:00Z")
+    vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
     a = ap.parse_args(argv)
@@ -125,7 +167,8 @@ def main(argv: list[str] | None = None) -> int:
             return out["guard_exit"]
         if a.cmd == "export-telemetry":
             from ..bridge import run_sql  # lazy: only this command talks to a database
-            cap = fetch_telemetry(a.scenario_id, a.attempt, lambda q: run_sql(q))
+            sql = guarded_sql(os.environ, run_sql)  # identity-verified target, single SELECT only
+            cap = fetch_telemetry(a.scenario_id, a.attempt, sql)
             cap["meta"].update(dict(kv.split("=", 1) for kv in a.revision if "=" in kv))
             if a.benchmark:
                 cap["benchmark"] = json.loads(Path(a.benchmark).read_text())
@@ -152,11 +195,84 @@ def main(argv: list[str] | None = None) -> int:
             res["bundle"] = str(write_bundle(res, sc, a.out))
             _print({**_brief(res), "bundle": res["bundle"]})
             return 0 if res["classification"] == "success" else 2
+        if a.cmd == "deadmines-analyze":
+            from .deadmines import analyze_capture
+            res = analyze_capture(a.capture)
+            if a.out:
+                Path(a.out).mkdir(parents=True, exist_ok=True)
+                (Path(a.out) / "analysis.json").write_text(json.dumps(res, indent=1, sort_keys=True, default=str) + "\n")
+            _print({k: res[k] for k in ("evidence_level", "completion_state", "outcome_class", "channels_present")}
+                   | {"stages": {x["id"]: x["verdict"] for x in res["stages"]}, "metrics": res["metrics"]})
+            return 0 if res["outcome_class"] == "success" else 2
+        if a.cmd == "deadmines-compare":
+            from .deadmines import analyze_capture, compare_analyses
+            out = compare_analyses([analyze_capture(x) for x in a.baseline], [analyze_capture(x) for x in a.candidate])
+            _print(out)
+            return out["guard_exit"]
+        if a.cmd == "evaluator":
+            from .verdict import evaluator_status, write_lock
+            if a.write_lock:
+                write_lock(a.reason)
+            st = evaluator_status()
+            _print(st)
+            return 0 if st["frozen"] else 8
+        if a.cmd == "contract-export":
+            from .contract import export_capture
+            from .telemetry import load_capture
+            cap = load_capture(a.capture)
+            doc = export_capture(cap["rows"], cap["counters"], provenance=a.provenance, meta=cap["meta"])
+            Path(a.out).write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+            _print({"exported": a.out, "rows": len(doc["rows"]), "contract": doc["contract"]})
+            return 0
+        if a.cmd == "dump-sidecar":
+            from .dumpfile import write_sidecar
+            _print({"written": str(write_sidecar(a.dump_dir, a.scenario_id, a.attempt, a.dumped_at))})
+            return 0
+        if a.cmd == "analyze-dump":
+            from .dumpfile import analyze_dump
+            ident = json.loads(Path(a.identity).read_text(encoding="utf-8")) if a.identity else None
+            res = analyze_dump(a.dump_dir, a.out, identity=ident,
+                               participants=frozenset(int(x) for x in a.participants.split(",") if x.strip()),
+                               gm_help=None if a.gm_help is None else a.gm_help == "yes",
+                               human_help=None if a.human_help is None else a.human_help == "yes")
+            _print(res)
+            return 0 if res["valid_and_conclusive"] else 2
+        if a.cmd == "verify-target":
+            rep = verify_target(os.environ)
+            _print({"ok": rep.ok, "problems": rep.problems, "host": rep.host, "port": rep.port, "database": rep.database})
+            return 0 if rep.ok else 6
+        if a.cmd == "deadmines-begin":
+            verify_target(os.environ).require()
+            from .capture import begin
+            _print(begin(a.out, playerbots_log=a.playerbots_log, server_log=a.server_log))
+            return 0
+        if a.cmd == "deadmines-finalize":
+            verify_target(os.environ).require()
+            import hashlib
+            from .capture import CaptureError, env_flag, finalize
+            if not a.config_file:
+                raise CaptureError("pass at least one --config-file: the configuration hash must cover the config that ran")
+            h = hashlib.sha256()
+            for f in sorted(a.config_file):
+                h.update(hashlib.sha256(Path(f).read_bytes()).hexdigest().encode())
+            ident = finalize(a.out, participants=json.loads(Path(a.participants).read_text()), build_revision=a.build_revision,
+                             config_hash=h.hexdigest(), gm_intervention=env_flag("HEARTHCORE_GM_INTERVENTION"),
+                             human_intervention=env_flag("HEARTHCORE_HUMAN_INTERVENTION"),
+                             log_utc_offset_minutes=a.log_utc_offset_minutes, positions_src=a.positions,
+                             max_log_bytes=a.max_log_bytes)
+            _print({"identity": {k: v for k, v in ident.items() if k != "participants"},
+                    "channels": {k: v["status"] for k, v in ident["channels"].items()}})
+            return 0
+        if a.cmd == "deadmines-flush-check":
+            from .capture import flush_complete
+            ok, why = flush_complete(a.capture)
+            _print({"complete": ok, "reason": why})
+            return 0 if ok else 7
         if a.cmd == "bundle-validate":
             errs = validate_bundle(a.path)
             _print({"ok": not errs, "errors": errs})
             return 1 if errs else 0
-    except (SpecError, ValueError, OSError) as exc:
+    except (SpecError, ValueError, OSError, RuntimeError) as exc:  # IsolationError is a RuntimeError
         print(f"error: {exc}", file=sys.stderr)
         return 1
     return 1

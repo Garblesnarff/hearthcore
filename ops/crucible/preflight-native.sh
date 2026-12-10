@@ -10,7 +10,8 @@ need "HEARTHCORE_CRUCIBLE_DATA_DIR set" '[ -n "$data" ]'
 for d in dbc maps vmaps mmaps; do need "client data: $data/$d" '[ -n "$data" ] && [ -d "$data/$d" ] && [ -n "$(ls -A "$data/$d" 2>/dev/null | head -1)" ]'; done
 need "staging flag HEARTHCORE_CRUCIBLE_NATIVE=1" '[ "${HEARTHCORE_CRUCIBLE_NATIVE:-}" = 1 ]'
 need "worldserver process running" 'pgrep -x worldserver >/dev/null'
-need "NOT the production host (set HEARTHCORE_CRUCIBLE_ISOLATED=1 to confirm this is a disposable realm)" '[ "${HEARTHCORE_CRUCIBLE_ISOLATED:-}" = 1 ]'
+root=$(cd "$(dirname "$0")/../.." && pwd)
+need "database target positively identified as a lab database (127.0.0.1, port 33300-33399, lab_*; HEARTHCORE_CRUCIBLE_ISOLATED=1 is only an extra confirmation)" '(cd "$root" && python3 -m hearthcore.crucible verify-target >/dev/null 2>&1)'
 need "python3 >= 3.11" 'python3 -c "import sys; sys.exit(sys.version_info<(3,11))"'
 need "Coop.Enabled is documented as staging-only (read docs/crucible/FIRST_DUNGEON_EXPERIMENT.md)" 'true'
 [ "$fail" = 0 ] && echo "preflight passed" || echo "preflight FAILED: do not start the experiment"
