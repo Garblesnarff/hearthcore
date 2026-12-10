@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "CompanionHeirloomPolicy.h"
@@ -271,6 +272,9 @@ public:
     };
     void ReloadSchedules();
     bool IsScheduledOnline(std::string const& name, Player const* bot = nullptr) const;
+    // Lab hold (#284): true when the companion's schedule shift group is listed in
+    // AiPlayerbot.Companion.LabHold.ShiftGroups (comma list, default empty = off).
+    bool IsLabHeld(std::string const& name) const;
     std::string ScheduleSummary() const;
 
     static constexpr uint32 SYNC_INTERVAL_SECONDS = 10;
@@ -312,6 +316,8 @@ private:
     CompanionOwnerXpCap::OwnerRegistry _ownerRegistry;          // authoritative primary + secondary owner state (under _stateMutex)
     std::unordered_map<std::string, CompanionOwnerXpCap::OwnerResolutionState> _lastLoggedOwnerState; // world-thread transition log dedup
     std::unordered_map<std::string, ScheduleEntry> _schedules;  // lower bot name -> play schedule (under _stateMutex)
+    std::unordered_set<std::string> _labHoldGroups;  // lower shift groups held still while ungrouped (under _stateMutex)
+    void LoadLabHoldConfig();
     bool _schedulesLoaded = false;
     bool _scheduleMissingLogged = false;
     uint32 _scheduleTimer = 0;

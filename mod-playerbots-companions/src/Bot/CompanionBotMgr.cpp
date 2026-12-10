@@ -1113,8 +1113,39 @@ CompanionOwnerXpCap::OwnerXpCapConfig CompanionBotMgr::CurrentXpCapConfig() cons
     return cfg;
 }
 
+void CompanionBotMgr::LoadLabHoldConfig()
+{
+    std::unordered_set<std::string> groups;
+    std::string const raw = sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.LabHold.ShiftGroups", "", false);
+    size_t at = 0;
+    while (at <= raw.size())
+    {
+        size_t const comma = raw.find(',', at);
+        std::string const item = Lower(Trim(raw.substr(at, comma == std::string::npos ? std::string::npos : comma - at)));
+        if (!item.empty())
+            groups.insert(item);
+        if (comma == std::string::npos)
+            break;
+        at = comma + 1;
+    }
+    std::lock_guard<std::mutex> lock(_stateMutex);
+    if (groups != _labHoldGroups)
+        LOG_INFO("playerbots", "Companion lab hold: {} shift group(s) held while ungrouped ('{}')", groups.size(), raw);
+    _labHoldGroups.swap(groups);
+}
+
+bool CompanionBotMgr::IsLabHeld(std::string const& name) const
+{
+    std::lock_guard<std::mutex> lock(_stateMutex);
+    if (_labHoldGroups.empty())
+        return false;
+    auto it = _schedules.find(Lower(name));
+    return it != _schedules.end() && _labHoldGroups.count(Lower(it->second.shiftGroup)) > 0;
+}
+
 void CompanionBotMgr::RefreshOwnerLevel(bool forceAll)
 {
+    LoadLabHoldConfig();  // re-read with the other live options so `.reload config` applies it
     // Re-read config options silently (showLogs=false prevents missing-property log spam) so `.reload config`
     // and owner reassignments take effect without restarting worldserver (Issue #31).
     std::string const primaryName = Trim(sConfigMgr->GetOption<std::string>("AiPlayerbot.CompanionOwner", _ownerName, false));
@@ -2687,6 +2718,33 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
                             bot->GetOrientation());
             return;
         }
+    }
+
+    // Lab hold (#284, opt-in): a companion whose shift group is listed in AiPlayerbot.Companion.LabHold.ShiftGroups
+    // stands still while ungrouped: no duties, quests, gathering, grinding or roaming, and no unstuck teleports. A test
+    // party then starts every run where and as it was left. Queueing is unaffected: native LFG joins are sent from
+    // CompanionBrain::TickCoopLfgOnWorldThread, and a grouped bot never reaches this point. The coop path strips
+    // "stay" again when the group forms.
+    if (IsLabHeld(bot->GetName()))
+    {
+        bool const drift = botAI->HasStrategy("new rpg", BOT_STATE_NON_COMBAT) ||
+                           botAI->HasStrategy("quest", BOT_STATE_NON_COMBAT) ||
+                           botAI->HasStrategy("gather", BOT_STATE_NON_COMBAT) ||
+                           botAI->HasStrategy("grind", BOT_STATE_NON_COMBAT) ||
+                           botAI->HasStrategy("companion duty", BOT_STATE_NON_COMBAT) ||
+                           botAI->HasStrategy("companion quest", BOT_STATE_NON_COMBAT) ||
+                           botAI->HasStrategy("follow", BOT_STATE_NON_COMBAT) ||
+                           !botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT);
+        if (drift)
+        {
+            LOG_INFO("playerbots", "Companion {}: lab hold, duties off while ungrouped", bot->GetName());
+            botAI->ChangeStrategy("-follow,-new rpg,-quest,-gather,-grind,-companion duty,-companion quest,+stay",
+                                  BOT_STATE_NON_COMBAT);
+        }
+        botAI->SetCompanionMode(PlayerbotAI::COMPANION_AUTONOMY);
+        if (botAI->GetMaster() != owner)
+            botAI->SetMaster(owner);
+        return;
     }
 
     // Autonomy keeps the owner as master while the owner is online, so the owner's "summon" and whispered commands

@@ -23,8 +23,8 @@
     "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.cpp": "6f9dd308484d364fd8096c67e1390d243df2d1bbeb68414464755fd125145e6e",
     "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.h": "e4c3744cff029334f2765d9ac98820518fad6aa813ead10ba580f887f8f40744",
     "src/Bot/CompanionBankPickupLogic.h": "8cc167db42851b75cd9a704a303359efdd09a01dfc35b16da137a71279bb0f20",
-    "src/Bot/CompanionBotMgr.cpp": "45e417b00c15d130e5b2c1e1bb467e79e4fa23aa24d487abffc288880a27c127",
-    "src/Bot/CompanionBotMgr.h": "c096a1d0706132eb08d5cce5699001edf01e1dea6727a44033e6fdd09a654025",
+    "src/Bot/CompanionBotMgr.cpp": "2073d42bc01adad700ce80df9e163513e8d129ad8111bd6d74da22546a6e7f63",
+    "src/Bot/CompanionBotMgr.h": "ea8947c8fb90ab468f8f03bf3b1fd197e2655bf74d6745fe1b9c535d78943865",
     "src/Bot/CompanionBrain.cpp": "b810c675cf00a88000a0ce75aab731e7eb3fa632536d48d19320c2354ad667bc",
     "src/Bot/CompanionBrain.h": "5477e9764f3a4ddfc0ecbd2b2128ad769626490a4c47c7192d56b5ca08c7f96d",
     "src/Bot/CompanionCoopAdmissionLogic.h": "0330435c0d46b602aeb9733025278c3af25dce4c416c680db9cda19673d941d4",
@@ -92,7 +92,7 @@
     "src/Script/PlayerbotCommandScript.cpp": "0636899e240f1f8d59fe390f05323880b362a777bab574ceeeee446babafd034",
     "src/Script/Playerbots.cpp": "aef791a87499d6ca957ed13a83b402ce4a2f721616337e7e9b7bb1a1e82330b9"
   },
-  "mod_playerbots_sha": "5e772385",
+  "mod_playerbots_sha": "6940845a",
   "mod_playerbots_upstream_base": "7bae1b5c",
-  "synced_at": "2026-12-10T02:10:34Z"
+  "synced_at": "2026-12-10T16:11:16Z"
 }
