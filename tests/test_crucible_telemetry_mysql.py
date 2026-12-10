@@ -72,6 +72,24 @@ class TelemetryMySQLTests(unittest.TestCase):
                        "AND table_name IN ('companion_telemetry_events','companion_telemetry_counters');", expected_cols=1)
         self.assertEqual(int(rows[0][0]), 2)
 
+    def test_migration_upgrades_a_table_created_without_xyz(self):
+        # The first 004 created the table without x, y, z; CREATE TABLE IF NOT EXISTS alone would leave it so and the
+        # native INSERT (which names x, y, z) would fail on every batch. The guarded ADD COLUMN must upgrade it.
+        text = MIGRATION.read_text(encoding="utf-8")
+        create = text[text.index("CREATE TABLE IF NOT EXISTS `companion_telemetry_events`"):]
+        create = create[:create.index(";") + 1]
+        old = "\n".join(ln for ln in create.splitlines() if not ln.strip().startswith(("`x`", "`y`", "`z`")))
+        self.assertNotIn("`x` float", old)
+        run_sql("DROP TABLE IF EXISTS companion_telemetry_events;")
+        run_sql(old)
+        cols = "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() " \
+               "AND table_name = 'companion_telemetry_events' AND column_name IN ('x','y','z');"
+        self.assertEqual(int(run_sql(cols, expected_cols=1)[0][0]), 0)
+        run_sql(text)
+        self.assertEqual(int(run_sql(cols, expected_cols=1)[0][0]), 3)
+        run_sql(text)   # and again: idempotent
+        self.assertEqual(int(run_sql(cols, expected_cols=1)[0][0]), 3)
+
     def test_builder_sql_runs_accumulates_and_is_read_back_clean(self):
         ins, up1, up2 = self._statements()
         run_sql(ins)
