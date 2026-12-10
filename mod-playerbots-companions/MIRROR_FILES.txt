@@ -63,6 +63,7 @@ src/Bot/CompanionQuest.h
 src/Bot/CompanionQuestCleanupLogic.h
 src/Bot/CompanionQuestRewardLogic.h
 src/Bot/CompanionQuestSelectionLogic.h
+src/Bot/CompanionReagentIndexLogic.h
 src/Bot/CompanionRelationshipEvidenceLogic.h
 src/Bot/CompanionRepairLogic.h
 src/Bot/CompanionReserveLogic.h
