@@ -3250,6 +3250,33 @@ void CompanionBrain::FlushCoopGroupMutations()
                      "[CompanionCoop] {} opportunity #{} (rev {}) to native {}group {} ({} members)",
                      req.isLfgRebind ? "Rebound" : "Bound", req.opportunityId, req.revision,
                      req.snap.isLfg ? "LFG " : "", req.snap.groupId, req.snap.members.size());
+            // Issue #284 diagnostic: who ran this attempt. name:class:level:average item level/slots counted (shirt and
+            // tabard excluded). Logged once per bind, so a run's party strength is on record next to its outcome.
+            std::string roster;
+            for (auto const& nm : req.snap.members)
+            {
+                Player* m = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(nm.guid));
+                if (!m)
+                {
+                    roster += " " + std::to_string(nm.guid) + ":offline";
+                    continue;
+                }
+                uint32 sum = 0, n = 0;
+                for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+                {
+                    if (slot == EQUIPMENT_SLOT_BODY || slot == EQUIPMENT_SLOT_TABARD)
+                        continue;
+                    if (Item* it = m->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                        if (ItemTemplate const* t = it->GetTemplate())
+                        {
+                            sum += t->ItemLevel;
+                            ++n;
+                        }
+                }
+                roster += Acore::StringFormat(" {}:c{}:l{}:ilvl{:.1f}/{}", m->GetName(), uint32(m->getClass()),
+                                              uint32(m->GetLevel()), n ? float(sum) / float(n) : 0.0f, n);
+            }
+            LOG_INFO("playerbots", "[CompanionCoop] roster opp #{} (rev {}):{}", req.opportunityId, req.revision, roster);
         }
         else
         {

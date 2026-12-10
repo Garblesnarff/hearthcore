@@ -465,6 +465,15 @@ struct FarCache
 // Per-companion state tables guarded by gStateMutex (declared above ReadyToPull).
 std::unordered_map<uint32, FarCache> gFarCache;        // low guid -> last far search
 std::unordered_map<uint32, uint32> gWaitLog;           // low guid -> seconds of the last "waiting for group" line
+// Issue #284 diagnostic: which branch of the lead pull action last ran for this tank, when, and which members the
+// far-walk check waived as "ahead". Printed on the "lead decision" line; logging only, never read by a decision.
+struct LeadBranchNote
+{
+    char const* kind = "none";
+    uint32 atSec = 0;
+    std::string waived;
+};
+std::unordered_map<uint32, LeadBranchNote> gLeadBranch;
 std::unordered_map<uint32, ObjectGuid> gLastAttack;    // low guid -> last attack target (empty = follow tank)
 std::unordered_map<uint32, ObjectGuid> gNotYetSaid;    // low guid -> skull already refused with "Not yet."
 std::unordered_map<uint32, ObjectGuid> gChainLogged;   // low guid -> skull already logged as a chain pull
@@ -906,9 +915,21 @@ Unit* FarPull(PlayerbotAI* botAI)
     return found;
 }
 
+void NoteLeadBranch(Player* bot, char const* kind, std::string waived = std::string())
+{
+    if (!bot)
+        return;
+    std::lock_guard<std::mutex> lock(gStateMutex);
+    LeadBranchNote& n = gLeadBranch[bot->GetGUID().GetCounter()];
+    n.kind = kind;
+    n.atSec = static_cast<uint32>(GameTime::GetUptime().count());
+    n.waived = std::move(waived);
+}
+
 // True when any party member slot is absent from the exact instance, transferring, or more than GroupRange
-// from the bot (the tank waits for the group before a far pull; Issue #39).
-bool GroupMemberBehind(Player* bot, Unit const* target = nullptr)
+// from the bot (the tank waits for the group before a far pull; Issue #39). `waivedAhead` (diagnostic, #284) gets the
+// names of members skipped because they are ahead toward the target.
+bool GroupMemberBehind(Player* bot, Unit const* target = nullptr, std::string* waivedAhead = nullptr)
 {
     Group* group = bot ? bot->GetGroup() : nullptr;
     if (!group || !bot->IsInWorld())
@@ -932,7 +953,15 @@ bool GroupMemberBehind(Player* bot, Unit const* target = nullptr)
             continue;
         if (target && CompanionPullReadinessLogic::IsMemberAheadTowardTarget(
                           isHealer, isOwner, member->IsAlive(), member->GetDistance(target), tankDistToTarget))
+        {
+            if (waivedAhead && dist > groupRange)   // only a waiver that changed the answer is worth reporting
+            {
+                if (!waivedAhead->empty())
+                    *waivedAhead += "+";
+                *waivedAhead += member->GetName() + Acore::StringFormat(":{:.0f}", dist);
+            }
             continue;
+        }
         if (dist > groupRange)
             return true;
     }
@@ -2291,12 +2320,22 @@ private:
         bool const lead = CompanionLead::IsGroupLead(bot);
         float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
         bool const peek = CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
+        LeadBranchNote branch;
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto it = gLeadBranch.find(low);
+            if (it != gLeadBranch.end())
+                branch = it->second;
+        }
         LOG_INFO("playerbots",
                  "[Companion] {} lead decision: target={} targetDist={:.1f} lead={} ownerGrouped={} peek={} "
-                 "wp=({:.1f},{:.1f},{:.1f}) pos=({:.1f},{:.1f},{:.1f}) combat={}",
+                 "wp=({:.1f},{:.1f},{:.1f}) pos=({:.1f},{:.1f},{:.1f}) combat={} engine={} form={} branch={}@{}s "
+                 "waived={}",
                  bot->GetName(), pullTarget ? pullTarget->GetName() : std::string("none"),
                  pullTarget ? bot->GetDistance(pullTarget) : 0.0f, lead, ownerGrouped, peek, wpX, wpY, wpZ,
-                 bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsInCombat());
+                 bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsInCombat(),
+                 botAI->GetState() == BOT_STATE_COMBAT ? "combat" : botAI->GetState() == BOT_STATE_NON_COMBAT ? "noncombat" : "dead", static_cast<uint32>(bot->GetShapeshiftForm()), branch.kind,
+                 branch.atSec ? nowSec - branch.atSec : 0, branch.waived.empty() ? std::string("-") : branch.waived);
     }
 };
 
@@ -2381,8 +2420,11 @@ public:
                         regroupHealer && regroupHealer->IsAlive() && SameExactInstance(bot, regroupHealer) &&
                         (!bot->IsWithinLOSInMap(regroupHealer) || bot->GetDistance(regroupHealer) > tetherRange);
                     if (needsRegroup)
+                    {
+                        NoteLeadBranch(bot, "healer_regroup");
                         return MoveTo(bot->GetMapId(), regroupHealer->GetPositionX(), regroupHealer->GetPositionY(),
                                       regroupHealer->GetPositionZ());
+                    }
                     std::lock_guard<std::mutex> lock(gStateMutex);
                     gHealerTether[bot->GetGUID().GetCounter()].regroupHealerGuid.Clear();
                 }
@@ -2394,6 +2436,7 @@ public:
             {
                 if (GroupMemberBehind(bot))
                 {
+                    NoteLeadBranch(bot, "hold_behind");
                     LogWaitingOnce(bot);
                     return true;
                 }
@@ -2403,14 +2446,19 @@ public:
                     float const tetherRange = sPlayerbotAIConfig.companionLeadHealerTetherRange;
                     if (regroupHealer &&
                         (!bot->IsWithinLOSInMap(regroupHealer) || bot->GetDistance(regroupHealer) > tetherRange))
+                    {
+                        NoteLeadBranch(bot, "healer_regroup");
                         return MoveTo(bot->GetMapId(), regroupHealer->GetPositionX(), regroupHealer->GetPositionY(),
                                       regroupHealer->GetPositionZ());
+                    }
+                    NoteLeadBranch(bot, "hold_tether");
                     return true;
                 }
                 float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
                 if (CompanionBrain::NextCoopProgressionWaypoint(bot, wpX, wpY, wpZ))
                 {
                     bool const moved = MoveTo(bot->GetMapId(), wpX, wpY, wpZ);
+                    NoteLeadBranch(bot, "waypoint");
                     LogWaypoint(bot, wpX, wpY, wpZ, moved);
                     return moved;
                 }
@@ -2419,8 +2467,10 @@ public:
         }
 
         float pullRange = sPlayerbotAIConfig.companionLeadPullRange;
-        if (far && GroupMemberBehind(bot, target))
+        std::string waivedAhead;
+        if (far && GroupMemberBehind(bot, target, &waivedAhead))
         {
+            NoteLeadBranch(bot, "hold_behind_far");
             LogWaitingOnce(bot);
             return true;   // hold position while the group catches up
         }
@@ -2434,6 +2484,7 @@ public:
         }
         if (stalled)
         {
+            NoteLeadBranch(bot, "set_aside");
             // Note() is true once per block, so this is said once.
             botAI->SayToParty("I cannot reach " + std::string(target->GetName()) + ", skipping it.");
             CompanionTelemetry::OnNavFailure(bot, "pull_unreachable", target);
@@ -2442,7 +2493,11 @@ public:
             return false;
         }
         if (far && bot->GetDistance(target) > pullRange)
+        {
+            NoteLeadBranch(bot, "far_walk", waivedAhead);   // waived: members skipped as "ahead" (#220), name:yd
             return ReachCombatTo(target, pullRange - 5.0f);
+        }
+        NoteLeadBranch(bot, far ? "far_pull" : "near_pull", waivedAhead);
 
         if (Group* group = bot->GetGroup())
         {
@@ -2496,8 +2551,9 @@ public:
                         std::lock_guard<std::mutex> lock(pullOpenerMutex);
                         lastBuffAttemptMs[buffKey] = nowMs;
                     }
-                    LOG_INFO("playerbots", "[Companion] {} tank pull: kind=self_buff spell={} target={} dist={:.1f}",
-                             bot->GetName(), spell, target->GetName(), bot->GetDistance(target));
+                    LOG_INFO("playerbots", "[Companion] {} tank pull: kind=self_buff spell={} target={} dist={:.1f} form={}",
+                             bot->GetName(), spell, target->GetName(), bot->GetDistance(target),
+                             static_cast<uint32>(bot->GetShapeshiftForm()));
                 };
                 if (inBearForm && !botAI->CanCastSpell(slot.castSpell, bot))
                 {
@@ -2538,8 +2594,8 @@ public:
         if (logFallback)
         {
             LOG_INFO("playerbots",
-                     "[Companion] {} tank pull: kind=ranged_cap_melee_fallback target={} dist={:.1f}",
-                     bot->GetName(), target->GetName(), dist);
+                     "[Companion] {} tank pull: kind=ranged_cap_melee_fallback target={} dist={:.1f} form={}",
+                     bot->GetName(), target->GetName(), dist, static_cast<uint32>(bot->GetShapeshiftForm()));
         }
 
         // Druid tank with Faerie Fire (Feral): shift back into Bear/Dire Bear Form BEFORE walking toward a pack
@@ -2582,8 +2638,9 @@ public:
                                                                               targetRawGuid, nowMs);
                 }
                 LOG_INFO("playerbots",
-                         "[Companion] {} tank pull: kind=opener spell={} target={} dist={:.1f} attempt={}",
-                         bot->GetName(), spell, target->GetName(), dist, attempt);
+                         "[Companion] {} tank pull: kind=opener spell={} target={} dist={:.1f} attempt={} form={}",
+                         bot->GetName(), spell, target->GetName(), dist, attempt,
+                         static_cast<uint32>(bot->GetShapeshiftForm()));   // form before the cast (ShapeshiftForm)
             };
             for (auto const& opener :
                  CompanionTankPullLogic::TankPullOpeners(bot->getClass(), dist, nearbyHostiles, inBearForm, knowsFff))

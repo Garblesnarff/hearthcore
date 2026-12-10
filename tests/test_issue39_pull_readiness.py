@@ -176,8 +176,8 @@ class TestIssue39PullReadiness(unittest.TestCase):
         self.assertIn("group->GetMemberSlots()", text[eng_idx : eng_idx + 500])
         behind_idx = text.find("bool GroupMemberBehind(")
         self.assertNotEqual(behind_idx, -1)
-        self.assertIn("group->GetMemberSlots()", text[behind_idx : behind_idx + 600])
-        self.assertIn("SameExactInstance(bot, member)", text[behind_idx : behind_idx + 600])
+        self.assertIn("group->GetMemberSlots()", text[behind_idx : behind_idx + 800])
+        self.assertIn("SameExactInstance(bot, member)", text[behind_idx : behind_idx + 800])
 
 
 if __name__ == "__main__":
