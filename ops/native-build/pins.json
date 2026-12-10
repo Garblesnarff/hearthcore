@@ -1,0 +1,37 @@
+{
+  "schema": "hearthcore.native-build.pins/1",
+  "description": "Pinned upstream BASE revisions for the modified worldserver. Source of truth: docs/native-build/ACER_SOURCE_INVENTORY.md. The installed fork commits (core 94c6c2265, module 13634514) are not on any remote; they are base + native-patches/core/*.patch + the module diffs in that document.",
+  "core": {
+    "url": "https://github.com/mod-playerbots/azerothcore-wotlk",
+    "sha": "7f12e89ee5f467a50e62eba1d525eac7dc953d03",
+    "subject": "Merge pull request #254 from mod-playerbots/test-staging",
+    "confidence": "documented",
+    "evidence": "ACER_SOURCE_INVENTORY.md section 2 (base for the 7 installer patch commits). Full SHA fetched from the remote and checked."
+  },
+  "module": {
+    "url": "https://github.com/mod-playerbots/mod-playerbots",
+    "path": "modules/mod-playerbots",
+    "sha": "7bae1b5c58c76a0aa20381155edc08096d1485b2",
+    "subject": "Merge pull request #2804 from mod-playerbots/test-staging",
+    "confidence": "documented",
+    "evidence": "ACER_SOURCE_INVENTORY.md section 3 (base for the committed range 7bae1b5c..13634514). Full SHA fetched from the remote and checked."
+  },
+  "overlay": {
+    "dir": "mod-playerbots-companions",
+    "copy_root": "src",
+    "note": "The overlay is a mirror of the files that differ from the module pin (ops/sync-monorepo.sh --mirror-cpp). Verify with ops/sync-monorepo.sh --verify-mirror."
+  },
+  "cmake": {
+    "generator": "Ninja",
+    "flags": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DTOOLS_BUILD=none",
+      "-DSCRIPTS=static",
+      "-DAPPS_BUILD=world-only",
+      "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+    ]
+  },
+  "owner_confirm": [
+    "bash ops/native-build/acer-recover.sh --out ~/hearthcore-recovery   # one read-only command, see the header of the script"
+  ]
+}

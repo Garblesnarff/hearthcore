@@ -18,7 +18,7 @@ Evidence levels used below:
 | Full hearthcore suite (`python3 -m unittest discover -s tests`) | run before commit (see PR) | unit test |
 | `ops/sync-monorepo.sh --scan-only` | 0 leaks | scan |
 
-Not done in step 1: no AutoResearch loop run, no benchmark run, no full 730-test AutoResearch suite. PR #218 reports 730 tests on its own branch; that was not re-run here.
+Not done in step 1: no AutoResearch loop run, no benchmark run, no full 730-test AutoResearch suite. The 730-test figure came from the old combined branch and is not valid on master; see `PILOT_RESULTS.md` for the measured count.
 
 ## 2. Measured costs
 
