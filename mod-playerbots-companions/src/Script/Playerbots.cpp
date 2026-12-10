@@ -251,6 +251,7 @@ public:
     {
         if (!player || !item || count == 0)
             return;
+        CompanionTelemetry::OnLootItem(player, count);   // Crucible: no-op unless a telemetry run is active
         if (Item const* live = FindLiveLootItem(player, item))
             CompanionBrain::OnCoopLootReceived(player, live->GetEntry(), count);
     }
@@ -260,6 +261,7 @@ public:
     {
         if (!player || !item || count == 0)
             return;
+        CompanionTelemetry::OnLootItem(player, count);   // Crucible: no-op unless a telemetry run is active
         if (Item const* live = FindLiveLootItem(player, item))
             CompanionBrain::OnCoopLootReceived(player, live->GetEntry(), count);
     }

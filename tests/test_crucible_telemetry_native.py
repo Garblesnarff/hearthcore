@@ -145,7 +145,9 @@ int main() {
       Event e2 = e1; e2.hasPos = true; e2.x = -100.25f; e2.y = 12.5f; e2.z = 3.0f;
       CHECK(BuildEventInsert({e2}, "s1", 1).find("'b',-100.25,12.50,3.00)") != std::string::npos);
       Event e3 = e1; e3.hasPos = true; e3.x = 0.0f / 0.0f; e3.y = 1.0f; e3.z = 2.0f;   // NaN never reaches SQL
-      CHECK(BuildEventInsert({e3}, "s1", 1).find("'b',NULL,1.00,2.00)") != std::string::npos);
+      CHECK(BuildEventInsert({e3}, "s1", 1).find("'b',NULL,NULL,NULL)") != std::string::npos);   // all three or none
+      Event e4 = e1; e4.hasPos = true; e4.x = 1.0f; e4.y = 2.0e8f; e4.z = 3.0f;
+      CHECK(BuildEventInsert({e4}, "s1", 1).find("'b',NULL,NULL,NULL)") != std::string::npos);
       CHECK(FormatPos(-12345.64f, 1.0f, -0.05f) == "-12345.6,1.0,-0.1" || FormatPos(-12345.64f, 1.0f, -0.05f) == "-12345.6,1.0,-0.0");
       CHECK(PartyKeyInput({40, 5, 12, 5}) == "5,12,40");   // sorted as integers, unique, decimal
       CHECK(PartyKeyInput({}).empty());
@@ -169,6 +171,18 @@ int main() {
       std::string up = BuildCounterUpsert(rows, "scn", 1);
       CHECK(up.find("ON DUPLICATE KEY UPDATE `companion_telemetry_counters`.`value` = `companion_telemetry_counters`.`value` + new_row.`value`") != std::string::npos);
       CHECK(BuildCounterUpsert({}, "scn", 1).empty()); }
+    { CounterSet cs;                                // integrity counters: a zero is written, once
+      cs.AddAlways(0, "_dropped_total", 0); cs.Add(0, "_plain_zero", 0); cs.AddAlways(0, "_emitted", 4);
+      auto d1 = cs.DrainDeltas();
+      CHECK(d1.size() == 2);
+      bool zero = false, four = false;
+      for (auto const& r : d1) { zero |= (r.key == "_dropped_total" && r.delta == 0); four |= (r.key == "_emitted" && r.delta == 4); }
+      CHECK(zero && four);
+      CHECK(cs.DrainDeltas().empty());              // forced once, not every flush
+      Config c; c.enabled = true; c.ringCapacity = 8; c.dedupWindowMs = 0; c.perGuidTypePerMin = 100; Buffer b(c);
+      CHECK(b.LastSeq() == 0);
+      b.Push(ev(EventType::BotDeath, 1, 0, ""), 10); b.Push(ev(EventType::BotDeath, 2, 0, ""), 20);
+      CHECK(b.LastSeq() == 2); b.ResetRun(); CHECK(b.LastSeq() == 0); }
 
     CHECK(ValidScenarioId("tank-pull_1.a")); CHECK(!ValidScenarioId("ab")); CHECK(!ValidScenarioId("Bad Id")); CHECK(!ValidScenarioId("x'--"));
     CHECK(ValidMarkLabel("healer_drained")); CHECK(!ValidMarkLabel("a b")); CHECK(!ValidMarkLabel(""));

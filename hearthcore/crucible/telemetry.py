@@ -213,9 +213,14 @@ def validate_stream(rows: list[dict[str, Any]], counters: dict[tuple[int, str], 
             rep.warnings.append(f"{counters[(0, key)]} non-milestone event(s) were {what} by the producer: counts of pulls, "
                                 "deaths, stuck, navigation and activity events are lower bounds")
     emitted = counters.get((0, "_emitted"))
-    flushed = counters.get((0, "_flushed_rows"))
+    # Rows handed to the async DB queue (not acknowledged by the DB). Older producers wrote it as _flushed_rows.
+    flushed = counters.get((0, "_handed_to_db"), counters.get((0, "_flushed_rows")))
     if emitted is not None and flushed is not None and flushed != emitted:
-        rep.problems.append(f"producer emitted {emitted} rows but only {flushed} were flushed to the database")
+        rep.problems.append(f"producer emitted {emitted} rows but only {flushed} were handed to the database")
+    seq_max = counters.get((0, "_seq_max"))
+    if seq_max is not None and ordered and seq_max != max(_i(r.get("seq")) for r in ordered):
+        rep.problems.append(f"producer's last seq is {seq_max}, database's highest seq is "
+                            f"{max(_i(r.get('seq')) for r in ordered)}: rows are missing at the end")
     if emitted is None:
         rep.problems.append("integrity counter _emitted missing (run was not closed with 'telemetry end')")
     elif emitted != len(ordered):

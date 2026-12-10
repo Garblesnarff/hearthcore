@@ -43,21 +43,21 @@ Text is sanitised before it reaches SQL: quotes, backslash, braces, backtick, `;
 
 | Event | Emitter | `a` | `b` | `detail` |
 |---|---|---|---|---|
-| `run_start` | `telemetry begin` | schema version (1) | capability mask | `schema1\|rev=<AiPlayerbot.Companion.Telemetry.BuildRevision or unset>\|core=<core git hash, 12>` (build identity) |
-| `run_end` | `telemetry end` | rows emitted | rows dropped | `end` |
+| `run_start` | `telemetry begin` | schema version (1) | capability mask | `schema1\|rev=<AiPlayerbot.Companion.Telemetry.BuildRevision or unset>\|core=<core git hash, 12>\|realm=<RealmID>\|boot=<process start, epoch s>` (build identity; module revision cut to 24 chars) |
+| `run_end` | `telemetry end` | rows emitted | rows dropped (= `_dropped_total`) | the same build identity string as `run_start` (a different `boot=` means a restart inside the attempt; producers before this change wrote `end`) |
 | `bot_login` / `bot_logout` | poll | login: `1` if after run start, `0` if already online | — | `poll` |
 | `bot_death` | `CompanionLead::NoteDeath` (any companion death) | — | — | — |
 | `activity_selected` | `CompanionDuty` adopt | — | — | duty name |
 | `activity_completed` / `_failed` / `_interrupted` | `CompanionDuty::CompleteDuty` | — | — | duty name |
 | `combat_engaged` / `combat_ended` | poll | engaged: group size; ended: `1` alive, `0` dead | — | — |
-| `tank_pull` | tank pull action or chain pull action, once per target | target creature entry | normal: last pull-gate readiness `1` ready, `0` not ready, `-1` unknown; chain: `1` (the chain check passed) | `normal` or `chain` |
+| `tank_pull` | tank pull action or chain pull action, once per target | target creature entry | normal: last pull-gate readiness `1` ready, `0` not ready, `-1` unknown; chain: `-1` (the normal gate gave no verdict; producers before this change wrote `1`) | `normal` or `chain` (x, y, z = the tank) |
 | `healer_ready` / `healer_not_ready` | pull gate, edge only | `1`/`0` | — | `pull_gate` |
 | `party_formed` / `party_disbanded` | poll; `party_formed` also when the same group's membership changes | group size | formed: `0` new group, `1` same group with a new composition | formed: party signature = first 16 hex of SHA-256 over the sorted member low guids joined by `,` (RESEARCH_PLAN section 16 item 8) |
 | `dungeon_entered` | poll | map id | instance id | — |
 | `dungeon_exited` | poll | map id | instance id | — |
 | `boss_engaged` | `OnPlayerEnterCombat` (a member enters combat with a boss creature; 30 s dedup per boss) | boss creature entry | — | — |
 | `boss_killed` | `CompanionLead::NoteBossKill` | boss creature entry | — | — (x, y, z = the boss) |
-| `party_wipe` | master's #199 `EvaluateInstanceDeathForWipe` via `CompanionLife::OnPlayerDeath` | group size | — | `evidence_wipe` |
+| `party_wipe` | master's #199 `EvaluateInstanceDeathForWipe` via `CompanionLife::OnPlayerDeath` | group size | — | `evidence_wipe` (x, y, z = the last member to die) |
 | `stuck_detected` | combat watchdog or idle unstick | — | — | `combat` or `idle` |
 | `nav_failure` | tank cannot reach a pull target (directed) | target entry | kind: `1` pull_unreachable, `2` other | `tx,ty,tz` of the target (x, y, z = the bot, the "from" end) |
 | `door_near` | lead door scan in a dungeon, out of combat: a closed door in 15 yd that the opener rejects (locked); never opens it; once per (bot, door) per attempt | door GO entry | lock id | `near` (an observation, NOT proof that the door blocked the route; x, y, z = the bot) |
@@ -67,7 +67,7 @@ Text is sanitised before it reaches SQL: quotes, backslash, braces, backtick, `;
 | `scenario_mark` | `telemetry mark` | — | — | label |
 | `craft_failed`, `lfg_admitted` | **no emitter yet** (`lfg_admitted` is a master log line; see `logchannel.py`) | | | |
 
-`group_id`, `instance_id` and `map_id` are filled from the player when the event has one. The nullable `x`, `y`, `z` columns are filled only where the table says so, otherwise NULL.
+`group_id`, `instance_id` and `map_id` are filled from the player when the event has one. The nullable `x`, `y`, `z` columns are filled only where the table says so, otherwise NULL. A position is all three values or none: if one is not finite, all three are NULL.
 
 The 3 s `live_positions.json` snapshot (not telemetry, always on) now also carries `"pz"` (position z; `"z"` stays the zone id) and `"i"` (instance id, 0 outside an instance) for companions. A wipe row without both a group id and an instance id is flagged as ambiguous (issue #44).
 
@@ -75,11 +75,12 @@ The 3 s `live_positions.json` snapshot (not telemetry, always on) now also carri
 
 ## Counters
 
-`counter_key` is per guid. Guid `0` holds integrity counters (`_emitted`, `_deduped`, `_rate_limited`, `_dropped_ring`, `_dropped_rowcap`, `_counter_overflow`, `_flushed_rows`); they are never gameplay evidence.
+`counter_key` is per guid. Guid `0` holds integrity counters (`_emitted`, `_deduped`, `_rate_limited`, `_dropped_ring`, `_dropped_rowcap`, `_dropped_total`, `_counter_overflow`, `_accum_dropped`, `_handed_to_db`, `_seq_max`, `_humans_online_max`), written at `run_end` **even when 0**; they are never gameplay evidence. `_handed_to_db` counts rows given to the async DB queue, which does not acknowledge them: the exporter compares it with the stored rows (older producers wrote it as `_flushed_rows`, still read). `_seq_max` is the highest `seq` handed out: a lower stored maximum means rows are missing at the end. `_humans_online_max` is the most real players (no PlayerbotAI) seen in one 2 s poll; `0` records the attempt as unattended.
 
 | Key | Meaning | Emitted now |
 |---|---|---|
 | `nav_yards` | yards walked between 2 s polls (a jump over 100 yd is not walking) | yes |
+| `loot_items` | items a companion received from loot or a won roll during the attempt (PlayerScript loot hooks) | yes |
 | `act:<duty>:sel` / `:done` / `:fail` / `:int` | activity outcomes per duty | yes |
 | `spell:<id>:attempt` / `:ok` / `:fail` | ability use | **hook missing** |
 | `damage_done`, `pet_damage_done`, `damage_taken`, `damage_taken_creature`, `heal_done` | totals per member (UnitScript `OnDamage`/`OnHeal`; `heal_done` is effective healing) | yes (bit 35) |

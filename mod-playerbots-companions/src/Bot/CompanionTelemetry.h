@@ -38,6 +38,7 @@ void OnPullReadiness(Player* tank, bool ready);           // edge only: emits on
 // b = readiness: normal pull = last pull-gate result (1 ready, 0 not, -1 unknown); chain pull = 1 (its own chain check
 // passed). detail = "normal" or "chain" so a chain pull never carries the normal gate's stale value as its own.
 void OnTankPull(Player* tank, Unit* target, bool chain);
+void OnLootItem(Player* p, uint32 count);                  // counter loot_items per companion (loot and roll wins)
 void OnActivitySelected(uint32 lowGuid, std::string const& name);
 void OnActivityEnd(uint32 lowGuid, std::string const& name, uint8 how);  // 0 done, 1 failed, 2 interrupted
 void OnStuck(Player* bot, char const* kind);

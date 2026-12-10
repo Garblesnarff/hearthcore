@@ -26,6 +26,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 #include <iterator>
 #include <unordered_map>
@@ -284,6 +285,7 @@ public:
     Stats const& GetStats() const { return _stats; }
     size_t Pending() const { return _ring.size(); }
     uint64_t AcceptedThisRun() const { return _acceptedRun; }
+    uint64_t LastSeq() const { return _seq; }  // highest seq handed out this run (the exporter's _seq_max)
 
     void ResetRun()
     {
@@ -434,6 +436,16 @@ public:
         it->second += delta;
     }
 
+    // Like Add, but the key is written at the next drain even when its value is 0, so that a zero is a recorded fact
+    // and not a missing row (integrity counters at run_end).
+    void AddAlways(uint32_t guid, std::string const& rawKey, int64_t delta)
+    {
+        Add(guid, rawKey, delta);
+        auto k = std::make_pair(guid, SanitizeText(rawKey, MAX_COUNTER_KEY_LEN));
+        if (_values.count(k))
+            _force.insert(k);
+    }
+
     // Returns the increments since the last drain; the set keeps its keys (so the cap is per run).
     std::vector<Row> DrainDeltas()
     {
@@ -441,7 +453,8 @@ public:
         for (auto& kv : _values)
         {
             int64_t const d = kv.second - _flushed[kv.first];
-            if (d != 0)
+            bool const forced = _force.erase(kv.first) > 0;  // erase in every case: a forced key is written once
+            if (d != 0 || forced)
             {
                 out.push_back(Row{kv.first.first, kv.first.second, d});
                 _flushed[kv.first] = kv.second;
@@ -460,12 +473,14 @@ public:
     {
         _values.clear();
         _flushed.clear();
+        _force.clear();
         _overflow = 0;
     }
 
 private:
     std::map<std::pair<uint32_t, std::string>, int64_t> _values;
     std::map<std::pair<uint32_t, std::string>, int64_t> _flushed;
+    std::set<std::pair<uint32_t, std::string>> _force;
     size_t _maxKeys = 4096;
     uint64_t _overflow = 0;
 };
@@ -625,9 +640,10 @@ inline std::string PosSql(Event const& e)
         std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(v));
         return std::string(buf);
     };
-    if (!e.hasPos)
-        return "NULL,NULL,NULL";
-    return one(e.x) + "," + one(e.y) + "," + one(e.z);
+    std::string const x = one(e.x), y = one(e.y), z = one(e.z);
+    if (!e.hasPos || x == "NULL" || y == "NULL" || z == "NULL")
+        return "NULL,NULL,NULL";  // all three or none: a partial position is not a position
+    return x + "," + y + "," + z;
 }
 
 inline std::string BuildEventInsert(std::vector<Event> const& events, std::string const& scenario, uint32_t attempt)

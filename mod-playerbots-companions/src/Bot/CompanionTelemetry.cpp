@@ -5,6 +5,7 @@
 #include "CompanionTelemetryLogic.h"
 #include "Config.h"
 #include "Creature.h"
+#include "GameTime.h"
 #include "CryptoHash.h"
 #include "GameObject.h"
 #include "GitRevision.h"
@@ -15,10 +16,12 @@
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "PlayerbotAI.h"
 #include "Spell.h"
 #include "SpellInfo.h"
 #include "Unit.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -54,6 +57,7 @@ std::unordered_map<uint32, std::pair<float, float>> gPos;
 bool gConfigLoaded = false;
 CT::Config gCfg;
 uint32 gPollAccumMs = 0;
+uint32 gHumansMax = 0;  // most real (non-bot) players seen online in one poll this attempt (world thread only)
 
 uint64 NowMs()
 {
@@ -148,7 +152,8 @@ std::string PartySignature(Group* g)
     return out;
 }
 
-// Build identity for run_start: the module revision set at deploy time plus the core revision baked into the binary.
+// Build identity for run_start and run_end: the module revision set at deploy time, the core revision baked into the
+// binary, the realm, and the process start (epoch s). A restart inside an attempt shows as a different boot= value.
 std::string RevisionTag()
 {
     std::string mod = sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.Telemetry.BuildRevision", "", false);
@@ -157,7 +162,9 @@ std::string RevisionTag()
     std::string core = GitRevision::GetHash();
     if (core.size() > 12)
         core.resize(12);
-    return "schema1|rev=" + mod.substr(0, 40) + "|core=" + core;
+    return "schema1|rev=" + mod.substr(0, 24) + "|core=" + core +
+           "|realm=" + std::to_string(sConfigMgr->GetOption<uint32>("RealmID", 1)) +
+           "|boot=" + std::to_string(static_cast<uint64>(GameTime::GetStartTime().count()));
 }
 
 // Caller holds gMutex.
@@ -228,9 +235,12 @@ void Poll()
     std::unordered_set<uint32> seen;
     HashMapHolder<Player>::MapType const& players = ObjectAccessor::GetPlayers();  // same pattern as live_positions
     bool const baseline = gSnap.empty();  // first poll of a run: logins here were already online
+    uint32 humans = 0;
     for (auto const& kv : players)
     {
         Player* p = kv.second;
+        if (p && p->IsInWorld() && IsRealPlayer(p))
+            ++humans;  // no PlayerbotAI: a person at a client ("unattended" is then a recorded fact)
         if (!p || !p->IsInWorld() || !sCompanionBotMgr.IsCompanion(p))
             continue;
         uint32 const guid = p->GetGUID().GetCounter();
@@ -296,6 +306,7 @@ void Poll()
         gPos[guid] = pos;
         gSnap[guid] = cur;
     }
+    gHumansMax = std::max(gHumansMax, humans);
     for (auto it = gSnap.begin(); it != gSnap.end();)
     {
         if (!seen.count(it->first))
@@ -355,7 +366,7 @@ void OnPartyWipe(Player* lastDead)
     if (!Active() || !lastDead)
         return;
     Group* g = lastDead->GetGroup();
-    PushFor(CT::EventType::PartyWipe, lastDead, g ? g->GetMembersCount() : 0, 0, "evidence_wipe");
+    PushForAtBot(CT::EventType::PartyWipe, lastDead, g ? g->GetMembersCount() : 0, 0, "evidence_wipe");  // x,y,z = last dead
 }
 
 void OnBossKilled(Player* killer, Creature* boss)
@@ -393,14 +404,22 @@ void OnTankPull(Player* tank, Unit* target, bool chain)
             return;  // same target: one event per pull, not per tick
         gTankTarget[guid] = raw;
         if (chain)
-            readiness = 1;  // the chain check (not the normal pull gate) allowed this pull
+            readiness = -1;  // the normal pull gate gave no verdict: the chain check allowed this pull
         else
         {
             bool last = false;
             readiness = gReady.Peek(guid, last) ? (last ? 1 : 0) : -1;
         }
     }
-    PushFor(CT::EventType::TankPull, tank, target->GetEntry(), readiness, chain ? "chain" : "normal");
+    PushForAtBot(CT::EventType::TankPull, tank, target->GetEntry(), readiness, chain ? "chain" : "normal");  // x,y,z = tank
+}
+
+void OnLootItem(Player* p, uint32 count)
+{
+    if (!Active() || !p || !count || !sCompanionBotMgr.IsCompanion(p))
+        return;
+    std::lock_guard<std::mutex> lock(gMutex);
+    gCounters.Add(p->GetGUID().GetCounter(), "loot_items", static_cast<int64>(count));
 }
 
 void OnActivitySelected(uint32 lowGuid, std::string const& name)
@@ -600,6 +619,7 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
             gBossEngagedMs.clear();
             gDoorNearSeen.clear();
             gLegPathLast.clear();
+            gHumansMax = 0;
             gScenario = a[1];
             gAttempt = attempt;
             gLastFlushMs = NowMs();
@@ -634,22 +654,27 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
             st = gBuffer.GetStats();
         }
         Push(CT::EventType::RunEnd, 0, 0, 0, 0, static_cast<int64>(st.emitted), static_cast<int64>(st.droppedRing + st.droppedRowCap),
-             "end");
+             RevisionTag());  // same build identity as run_start: a different boot= means a restart inside the attempt
         // Close the gate right after run_end: no hook adds rows or counter deltas from here on. Then drain the combat
         // accumulator once more: deltas added between the final Poll() and now would otherwise be lost silently.
         gActive.store(false, std::memory_order_relaxed);
         DrainAccumulator();
         std::lock_guard<std::mutex> lock(gMutex);
         st = gBuffer.GetStats();
-        // Integrity counters let the exporter prove that nothing was silently lost.
-        gCounters.Add(0, "_accum_dropped", static_cast<int64>(gAccum.Dropped()));
-        gCounters.Add(0, "_emitted", static_cast<int64>(st.emitted));
-        gCounters.Add(0, "_deduped", static_cast<int64>(st.deduped));
-        gCounters.Add(0, "_rate_limited", static_cast<int64>(st.rateLimited));
-        gCounters.Add(0, "_dropped_ring", static_cast<int64>(st.droppedRing));
-        gCounters.Add(0, "_dropped_rowcap", static_cast<int64>(st.droppedRowCap));
-        gCounters.Add(0, "_counter_overflow", static_cast<int64>(gCounters.Overflow()));
-        gCounters.Add(0, "_flushed_rows", static_cast<int64>(st.flushed + gBuffer.Pending()));
+        // Integrity counters let the exporter prove that nothing was silently lost. Written even when 0: a zero is a fact.
+        // _handed_to_db counts rows given to the async DB queue; the DB does not acknowledge them, so the exporter
+        // compares it with COUNT(*) of the stored rows.
+        gCounters.AddAlways(0, "_accum_dropped", static_cast<int64>(gAccum.Dropped()));
+        gCounters.AddAlways(0, "_emitted", static_cast<int64>(st.emitted));
+        gCounters.AddAlways(0, "_deduped", static_cast<int64>(st.deduped));
+        gCounters.AddAlways(0, "_rate_limited", static_cast<int64>(st.rateLimited));
+        gCounters.AddAlways(0, "_dropped_ring", static_cast<int64>(st.droppedRing));
+        gCounters.AddAlways(0, "_dropped_rowcap", static_cast<int64>(st.droppedRowCap));
+        gCounters.AddAlways(0, "_dropped_total", static_cast<int64>(st.droppedRing + st.droppedRowCap));  // = run_end.val_b
+        gCounters.AddAlways(0, "_counter_overflow", static_cast<int64>(gCounters.Overflow()));
+        gCounters.AddAlways(0, "_handed_to_db", static_cast<int64>(st.flushed + gBuffer.Pending()));
+        gCounters.AddAlways(0, "_seq_max", static_cast<int64>(gBuffer.LastSeq()));
+        gCounters.AddAlways(0, "_humans_online_max", static_cast<int64>(gHumansMax));
         FlushLocked(true);
         handler->PSendSysMessage("Telemetry run ended: emitted={} deduped={} rate_limited={} dropped={}", st.emitted,
                                  st.deduped, st.rateLimited, st.droppedRing + st.droppedRowCap);

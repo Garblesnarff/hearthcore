@@ -16,7 +16,7 @@ def row(seq, etype, guid=0, a=0, b=0):
 
 def stream(extra=()):
     rows = [row(1, "run_start", 0, TELEMETRY_SCHEMA_VERSION, MASK), row(2, "bot_login", 5), row(3, "run_end")]
-    return rows, {(0, "_emitted"): 3, (0, "_flushed_rows"): 3, **dict(extra)}
+    return rows, {(0, "_emitted"): 3, (0, "_handed_to_db"): 3, (0, "_seq_max"): 3, **dict(extra)}
 
 
 class IntegrityTests(unittest.TestCase):
@@ -47,8 +47,18 @@ class IntegrityTests(unittest.TestCase):
         self.assertTrue(all("lower bounds" in w for w in rep.warnings))
 
     def test_unflushed_rows_are_a_problem(self):
-        rows, c = stream({(0, "_flushed_rows"): 2})
-        self.assertTrue(any("flushed" in p for p in validate_stream(rows, c).problems))
+        rows, c = stream({(0, "_handed_to_db"): 2})
+        self.assertTrue(any("handed to the database" in p for p in validate_stream(rows, c).problems))
+
+    def test_legacy_flushed_rows_counter_is_still_read(self):
+        rows, c = stream()
+        del c[(0, "_handed_to_db")]
+        c[(0, "_flushed_rows")] = 2
+        self.assertTrue(any("handed to the database" in p for p in validate_stream(rows, c).problems))
+
+    def test_seq_max_beyond_stored_rows_is_a_problem(self):
+        rows, c = stream({(0, "_seq_max"): 5})
+        self.assertTrue(any("last seq" in p for p in validate_stream(rows, c).problems))
 
 
 if __name__ == "__main__":
