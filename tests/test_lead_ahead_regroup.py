@@ -68,7 +68,7 @@ class TestLeadAheadRegroup(unittest.TestCase):
     def test_wiring_in_lead_strategy(self) -> None:
         lead = LEAD_CPP.read_text(encoding="utf-8")
         self.assertIn("IsMemberAheadTowardTarget", lead)
-        self.assertIn("GroupMemberBehind(bot, target)", lead)
+        self.assertRegex(lead, r"GroupMemberBehind\(bot, target[,)]")   # the far walk passes the target (#220)
         self.assertIn("FarPullSortScore", lead)
         self.assertIn("FAR_CANDIDATE_SCAN", lead)
         self.assertIn("reachableChecked", lead)
