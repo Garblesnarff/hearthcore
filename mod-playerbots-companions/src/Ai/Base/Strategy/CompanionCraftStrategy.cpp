@@ -23,6 +23,7 @@
 #include "CompanionCraft.h"
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
+#include "CompanionLeaseLogic.h"
 #include "CompanionLife.h"
 #include "CompanionQuest.h"
 #include "CompanionRoute.h"
@@ -181,6 +182,7 @@ public:
                 CompanionRestoreWeapons(botAI);
             if (run.session && run.started)
                 LogSessionEnd(bot, run, "lease-gone", "the lease ended the session");
+            ClearTravelState(low);
             CompanionCraft::ClearRun(low, duty);
             return false;
         }
@@ -209,6 +211,44 @@ private:
         CompanionLease::Progress(low, run.step * STEP_PROGRESS + done - distance);
     }
 
+    // Net-progress travel keep-alive (CompanionLeaseLogic::ShouldKeepTravelAlive): keeps lease alive on net
+    // progress toward destDist or bounded terrain/aggro detours, while oscillation without net progress still stalls.
+    static std::mutex& TravelMutex()
+    {
+        static std::mutex m;
+        return m;
+    }
+    static std::unordered_map<uint32, CompanionLeaseLogic::TravelProgressState>& TravelStates()
+    {
+        static std::unordered_map<uint32, CompanionLeaseLogic::TravelProgressState> s;
+        return s;
+    }
+    static std::unordered_map<uint32, uint32>& SkinLastPreySec()
+    {
+        static std::unordered_map<uint32, uint32> s;
+        return s;
+    }
+    static void ClearTravelState(uint32 low)
+    {
+        std::lock_guard<std::mutex> lock(TravelMutex());
+        TravelStates().erase(low);
+        SkinLastPreySec().erase(low);
+    }
+
+    void NoteTravelMovement(Player* bot, uint32 low, float destDist)
+    {
+        if (!bot || !bot->IsInWorld())
+            return;
+        bool keepAlive = false;
+        {
+            std::lock_guard<std::mutex> lock(TravelMutex());
+            keepAlive = CompanionLeaseLogic::ShouldKeepTravelAlive(
+                TravelStates()[low], bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), destDist);
+        }
+        if (keepAlive)
+            CompanionLease::KeepAlive(low);
+    }
+
     // Walks to a spawn (bank, vendor) and finds it. 1: in interaction range (found set), 0: walking, -1: failed.
     int ApproachSpawn(Player* bot, uint32 low, CompanionCraft::Run const& run, CompanionCraft::Place const& place,
                       WorldObject*& found)
@@ -220,6 +260,7 @@ private:
         if (dist > CompanionDuty::FAR_SEARCH_YARDS)
         {
             Progress(low, run, dist);
+            NoteTravelMovement(bot, low, dist);
             if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
                 return 0;
             float wx = place.x, wy = place.y, wz = place.z;
@@ -301,6 +342,7 @@ private:
         uint32 const now = NowSec();
         if (!run.started)
         {
+            ClearTravelState(low);
             run.started = true;
             run.startSec = now;
             run.skillStart.clear();
@@ -948,6 +990,7 @@ private:
             return true;
         }
         run.valid = false;   // not saved again
+        ClearTravelState(low);
         Finish(low, "craft", success, reason, text);
         return false;
     }
@@ -989,6 +1032,7 @@ private:
         LOG_INFO("playerbots",
                  "Companion {}: gather-farm end item={} have={}/{} nodes={} reason={} note={}",
                  bot->GetName(), run.gatherItem, have, run.gatherTargetCount, run.gatheredNodes, reason, text);
+        ClearTravelState(low);
         Finish(low, "gather", success, reason, text);
         run.valid = false;
         return false;
@@ -1151,6 +1195,7 @@ private:
         uint32 const now = NowSec();
         if (!run.started)
         {
+            ClearTravelState(low);
             run.started = true;
             run.startSec = now;
             run.stepStartSec = now;
@@ -1188,16 +1233,48 @@ private:
 
             if (!bot->IsInCombat())
             {
-                // 1. Skin any nearby skinnable corpse first!
+                // WotLK Skinning requirement: lvl <= 10 -> 1; lvl <= 20 -> (lvl-10)*10; lvl > 20 -> lvl*5.
+                auto skinReq = [](uint32 lvl) -> uint32 {
+                    if (lvl <= 10)
+                        return 1u;
+                    return lvl <= 20 ? (lvl - 10u) * 10u : lvl * 5u;
+                };
+                uint32 const curSkin = bot->GetSkillValue(SKILL_SKINNING);
+                uint32 const maxMobLvl = std::min<uint32>(
+                    curSkin < 100 ? std::max<uint32>(10u, curSkin / 10u + 10u) : curSkin / 5u,
+                    static_cast<uint32>(bot->GetLevel()) + 2u);
+
+                // Throttle the 110 yd grid scan to once per 2s to avoid per-tick cell visits.
+                static std::mutex scanMutex;
+                static std::unordered_map<uint32, uint32> lastScanMs;
+                uint32 const nowMs = getMSTime();
+                bool doScan = false;
+                {
+                    std::lock_guard<std::mutex> lock(scanMutex);
+                    uint32& last = lastScanMs[low];
+                    if (!last || getMSTimeDiff(last, nowMs) >= 2000u)
+                    {
+                        last = nowMs;
+                        doScan = true;
+                    }
+                }
+
                 std::list<Creature*> corpses;
-                Acore::AnyUnitInObjectRangeCheck ccheck(bot, 70.0f);
-                Acore::CreatureListSearcher<Acore::AnyUnitInObjectRangeCheck> csearcher(bot, corpses, ccheck);
-                Cell::VisitObjects(bot, csearcher, 70.0f);
+                if (doScan)
+                {
+                    Acore::AnyUnitInObjectRangeCheck ccheck(bot, 110.0f);
+                    Acore::CreatureListSearcher<Acore::AnyUnitInObjectRangeCheck> csearcher(bot, corpses, ccheck);
+                    Cell::VisitObjects(bot, csearcher, 110.0f);
+                }
+
+                // 1. Skin any nearby skinnable corpse that meets SkinningReq first!
                 Creature* skinTarget = nullptr;
                 float skinDist = 999.0f;
                 for (Creature* cr : corpses)
                 {
                     if (!cr || cr->IsAlive() || !cr->HasUnitFlag(UNIT_FLAG_SKINNABLE))
+                        continue;
+                    if (curSkin < skinReq(cr->GetLevel()))
                         continue;
                     LootObject loot(bot, cr->GetGUID());
                     if (loot.IsEmpty() || !loot.IsLootPossible(bot))
@@ -1211,6 +1288,10 @@ private:
                 }
                 if (skinTarget)
                 {
+                    {
+                        std::lock_guard<std::mutex> lock(TravelMutex());
+                        SkinLastPreySec()[low] = now;
+                    }
                     CompanionLease::Progress(low, run.gatheredNodes * 500.0f - skinDist);
                     if (skinDist > INTERACTION_DISTANCE - 1.5f)
                     {
@@ -1235,18 +1316,18 @@ private:
                 float const spotDist = bot->GetDistance(run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
                 if (spotDist <= 220.0f)
                 {
-                    uint32 const curSkin = bot->GetPureSkillValue(SKILL_SKINNING);
-                    uint32 const maxMobLvl = std::max<uint32>(10, curSkin / 5 + 4);
                     Creature* prey = nullptr;
                     float preyDist = 999.0f;
                     for (Creature* cr : corpses)
                     {
                         if (!cr || !cr->IsAlive() || cr->IsCritter() || cr->IsPet() || cr->IsTotem() ||
-                            !bot->IsValidAttackTarget(cr) || bot->IsFriendlyTo(cr))
+                            cr->isElite() || !bot->IsValidAttackTarget(cr) || bot->IsFriendlyTo(cr))
+                            continue;
+                        if (cr->hasLootRecipient() && !cr->isTappedBy(bot))
                             continue;
                         if (cr->GetCreatureType() != CREATURE_TYPE_BEAST)
                             continue;
-                        if (cr->GetLevel() > maxMobLvl)
+                        if (cr->GetLevel() > maxMobLvl || curSkin < skinReq(cr->GetLevel()))
                             continue;
                         CreatureTemplate const* cinfo = cr->GetCreatureTemplate();
                         if (!cinfo || !cinfo->SkinLootId)
@@ -1260,6 +1341,10 @@ private:
                     }
                     if (prey)
                     {
+                        {
+                            std::lock_guard<std::mutex> lock(TravelMutex());
+                            SkinLastPreySec()[low] = now;
+                        }
                         CompanionLease::KeepAlive(low);
                         context->GetValue<Unit*>("current target")->Set(prey);
                         if (preyDist > 25.0f)
@@ -1268,11 +1353,51 @@ private:
                             botAI->DoSpecificAction("attack", Event(), true);
                         return true;
                     }
+                    if (!doScan)
+                        return true;
+
+                    // Exit cleanly if no skinnable beast is found for 3 minutes at this hunting ground.
+                    uint32 lastPrey = 0;
+                    {
+                        std::lock_guard<std::mutex> lock(TravelMutex());
+                        uint32& lp = SkinLastPreySec()[low];
+                        if (!lp)
+                            lp = now;
+                        lastPrey = lp;
+                    }
+                    if (now > lastPrey && now - lastPrey >= 180u)
+                        return EndGatherFarm(bot, low, run, have > run.gatherStartCount,
+                                             have > run.gatherStartCount ? "done" : "fail:no-node", "no beasts found");
+
+                    // Patrol a safe rotating ring around the hunting ground (danger, path, and water checked).
+                    static constexpr float kPatrolOffsets[4][2] = {
+                        {85.0f, 0.0f}, {0.0f, 85.0f}, {-85.0f, 0.0f}, {0.0f, -85.0f}
+                    };
+                    uint32 const baseIdx = (now / 25u) % 4u;
+                    for (uint32 k = 0; k < 4u; ++k)
+                    {
+                        uint32 const idx = (baseIdx + k) % 4u;
+                        float const px = run.gatherSpot.x + kPatrolOffsets[idx][0];
+                        float const py = run.gatherSpot.y + kPatrolOffsets[idx][1];
+                        float const pzRaw = bot->GetMap()->GetHeight(bot->GetPhaseMask(), px, py, run.gatherSpot.z + 5.0f);
+                        float const pz = pzRaw > INVALID_HEIGHT ? pzRaw : run.gatherSpot.z;
+                        if (bot->GetMap()->IsInWater(bot->GetPhaseMask(), px, py, pz, bot->GetCollisionHeight()))
+                            continue;
+                        if (sCompanionBotMgr.IsPointTooDangerous(bot, run.gatherSpot.mapId, px, py, pz) ||
+                            sCompanionBotMgr.IsPathTooDangerous(bot, run.gatherSpot.mapId, px, py, pz))
+                            continue;
+                        CompanionLease::KeepAlive(low);
+                        MoveTo(run.gatherSpot.mapId, px, py, pz);
+                        return true;
+                    }
+                    MoveTo(run.gatherSpot.mapId, run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
+                    return true;
                 }
             }
 
             float const dist = bot->GetDistance(run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
             CompanionLease::Progress(low, run.gatheredNodes * 500.0f - dist);
+            NoteTravelMovement(bot, low, dist);
             if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
                 return true;
             float wx = run.gatherSpot.x, wy = run.gatherSpot.y, wz = run.gatherSpot.z;
@@ -1339,6 +1464,7 @@ private:
         }
 
         CompanionLease::Progress(low, run.gatheredNodes * 500.0f - dist);
+        NoteTravelMovement(bot, low, dist);
         if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
             return true;
         float wx = run.gatherSpot.x, wy = run.gatherSpot.y, wz = run.gatherSpot.z;
@@ -1355,6 +1481,7 @@ private:
         uint32 const now = NowSec();
         if (!run.started)
         {
+            ClearTravelState(low);
             run.started = true;
             run.startSec = now;
             run.stepStartSec = now;
