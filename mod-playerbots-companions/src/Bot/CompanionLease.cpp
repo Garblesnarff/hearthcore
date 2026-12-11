@@ -200,9 +200,9 @@ void EndLocked(LeaseState& st, std::string const& reason, CompanionLease::Outcom
     {
         DestStats& dest = st.dests[info.dest.key];
         dest.activity = ActivityOf(info.owner);
+        uint32 const cautionTtl = CompanionLeaseLogic::CautionTtlFor(dest.activity, reason);
         CompanionLeaseLogic::RecordDestOutcome(dest, ToLogicOutcome(outcome), reason, CooldownSeconds(), RetryBudget(),
-                                               CompanionLeaseLogic::DEFAULT_CAUTION_TTL_SEC,
-                                               info.policy.cooldownOnSuccess, now, st.lastLevel);
+                                               cautionTtl, info.policy.cooldownOnSuccess, now, st.lastLevel);
         fails = dest.fails;
     }
 

@@ -21,6 +21,66 @@ namespace CompanionLeaseLogic
 {
 inline constexpr std::uint32_t DEFAULT_DANGER_WINDOW_SEC = 600;       // 10m rolling danger/death window
 inline constexpr std::uint32_t DEFAULT_CAUTION_TTL_SEC = 14400;       // 4h durable learned caution TTL
+inline constexpr std::uint32_t PROFESSION_CAUTION_TTL_SEC = 1800;     // 30m bounded caution for gather/craft leases
+
+// Selects durable caution TTL for a failed lease destination:
+// gather/craft travel stalls use a 30m retry window, while danger/death ("danger", "pause-cap",
+// "corpse-camp-escape") always keep the full 4h caution TTL so bots do not repeatedly run back into lethal areas.
+inline std::uint32_t CautionTtlFor(std::string const& activity, std::string const& reason)
+{
+    if ((activity == "gather" || activity == "craft") && reason != "danger" && reason != "pause-cap" &&
+        reason != "corpse-camp-escape")
+        return PROFESSION_CAUTION_TTL_SEC;
+    return DEFAULT_CAUTION_TTL_SEC;
+}
+
+// Pure net-progress travel keep-alive state for long-distance gather/craft travel.
+// Keeps a lease alive on genuine net progress toward the destination (destDist improves by >= 15 yd)
+// or for at most MAX_DETOUR_HOPS (3) 25 yd anchor hops during a terrain/aggro detour.
+// Oscillating between two points without improving destDist exhausts detourHops and still stalls cleanly.
+struct TravelProgressState
+{
+    std::uint32_t mapId = 0;
+    float anchorX = 0.0f;
+    float anchorY = 0.0f;
+    float bestDestDist = 0.0f;
+    std::uint32_t detourHops = 0;
+    bool initialized = false;
+};
+
+inline constexpr float TRAVEL_ANCHOR_STEP = 25.0f;
+inline constexpr float TRAVEL_NET_GAIN = 15.0f;
+inline constexpr std::uint32_t TRAVEL_MAX_DETOUR_HOPS = 3;
+
+inline bool ShouldKeepTravelAlive(TravelProgressState& st, std::uint32_t mapId, float x, float y, float destDist)
+{
+    if (!st.initialized || st.mapId != mapId)
+    {
+        st = {mapId, x, y, destDist, 0, true};
+        return false;
+    }
+    if (destDist + TRAVEL_NET_GAIN <= st.bestDestDist)
+    {
+        st.bestDestDist = destDist;
+        st.anchorX = x;
+        st.anchorY = y;
+        st.detourHops = 0;
+        return true;
+    }
+    float const dx = x - st.anchorX;
+    float const dy = y - st.anchorY;
+    if (dx * dx + dy * dy >= TRAVEL_ANCHOR_STEP * TRAVEL_ANCHOR_STEP)
+    {
+        st.anchorX = x;
+        st.anchorY = y;
+        if (st.detourHops < TRAVEL_MAX_DETOUR_HOPS)
+        {
+            ++st.detourHops;
+            return true;
+        }
+    }
+    return false;
+}
 inline constexpr std::uint32_t DEFAULT_DEST_EVICT_TTL_SEC = 21600;    // 6h stale destination eviction TTL
 inline constexpr std::uint32_t DEFAULT_LOG_EVICT_TTL_SEC = 3600;      // 1h rate-limit log key eviction TTL
 inline constexpr std::size_t MAX_DESTS_PER_BOT = 64;
