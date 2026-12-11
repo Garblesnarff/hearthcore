@@ -15,7 +15,9 @@
 #include "Define.h"
 #include "ObjectGuid.h"
 
+class Item;
 class Player;
+class SpellInfo;
 struct ItemTemplate;
 
 // Companion professions (brain phase 2): the CRAFT and FISH duties, the material flow through the guild bank
@@ -121,9 +123,10 @@ public:
         bool smelting = false;
         bool keepWhenGrey = false;   // ordered gear, verified work order, or needed intermediate: finished even when grey
         uint64 boundOrderId = 0;     // exact guild work-order ID backing demand-driven production (Issue #32)
-        // B8: an item-targeted spell (Milling, Prospecting): one cast per 5-stack of the material, the results come
-        // from the loot window (milling_loot_template / prospecting_loot_template). product = 0.
+        // B8: an item-targeted spell (Milling, Prospecting, Disenchant): results come from the loot window. product = 0.
         bool targetItem = false;
+        bool disenchantItem = false;     // SPELL_EFFECT_DISENCHANT: 1 unbound BoE green per cast
+        bool enchantItem = false;        // SPELL_EFFECT_ENCHANT_ITEM: targets equipped item, consumes reagents
         std::vector<uint32> lootItems;   // possible results (targetItem)
         uint32 gap = 0;
         float need = 0.0f;
@@ -311,6 +314,10 @@ public:
     // World thread or own map thread. True iff bot has an active learned recipe spell (optionally under
     // requiredSkill) that creates itemEntry (Issue #51).
     static bool KnowsRecipeForItem(Player* bot, uint32 itemEntry, uint32 requiredSkill = 0);
+
+    // Target item helpers for Enchanting (SPELL_EFFECT_ENCHANT_ITEM) and Disenchanting (SPELL_EFFECT_DISENCHANT).
+    static Item* FindEnchantTarget(Player* bot, SpellInfo const* info);
+    static Item* FindDisenchantTarget(Player* bot, uint32 entry, uint32 enchantSkill);
 
     // --- hooks -----------------------------------------------------------------------------------------------------
     // CompanionBrain::ClassifyItem: a material of the bot's pending or running plan stays in the bags. During a craft

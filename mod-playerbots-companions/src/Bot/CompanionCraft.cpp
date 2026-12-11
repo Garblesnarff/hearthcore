@@ -39,6 +39,7 @@
 #include "GameObject.h"
 #include "GameTime.h"
 #include "GuildMgr.h"
+#include "Bag.h"
 #include "Item.h"
 #include "ItemTemplate.h"
 #include "Log.h"
@@ -82,6 +83,7 @@ bool IsCraftSkill(uint32 skillId)
     {
         case SKILL_ALCHEMY:
         case SKILL_BLACKSMITHING:
+        case SKILL_ENCHANTING:
         case SKILL_ENGINEERING:
         case SKILL_INSCRIPTION:
         case SKILL_JEWELCRAFTING:
@@ -1356,6 +1358,7 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         }
     }
 
+    uint32 disenchantSpell = 0;
     for (auto const& [spellId, playerSpell] : bot->GetSpellMap())
     {
         if (!playerSpell || playerSpell->State == PLAYERSPELL_REMOVED || !playerSpell->Active)
@@ -1365,12 +1368,17 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
             continue;
         uint32 product = 0;
         uint32 outputPerCast = 1;
+        bool isEnchantItem = false;
         for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
         {
             if (info->Effects[i].Effect == SPELL_EFFECT_MILLING)
                 feeders.emplace_back(spellId, true);
             else if (info->Effects[i].Effect == SPELL_EFFECT_PROSPECTING)
                 feeders.emplace_back(spellId, false);
+            else if (info->Effects[i].Effect == SPELL_EFFECT_DISENCHANT && !disenchantSpell)
+                disenchantSpell = spellId;
+            else if (info->Effects[i].Effect == SPELL_EFFECT_ENCHANT_ITEM && info->EquippedItemClass != -1)
+                isEnchantItem = true;
             else if (info->Effects[i].Effect == SPELL_EFFECT_CREATE_ITEM && info->Effects[i].ItemType && !product)
             {
                 product = info->Effects[i].ItemType;
@@ -1385,8 +1393,10 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         }
         if (forcedFeeder)
             continue;   // GM test hook: only the feeder below
-        if (!product)
+        if (!product && !isEnchantItem)
             continue;
+        if (product)
+            isEnchantItem = false;
         SkillLineAbilityEntry const* ability = nullptr;
         SkillLineAbilityMapBounds const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
         for (auto it = bounds.first; it != bounds.second; ++it)
@@ -1453,6 +1463,7 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         r.yellowAt = ability->TrivialSkillLineRankLow;
         r.greyAt = ability->TrivialSkillLineRankHigh;
         r.product = product;
+        r.enchantItem = isEnchantItem;
         r.smelting = smelting;
         r.keepWhenGrey = ddec.keepWhenGrey;
         r.boundOrderId = ddec.boundOrderId;
@@ -1620,16 +1631,27 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         }
         r.source = std::string("bags") + (usesBank ? "+bank" : "") + (buy.empty() ? "" : "+vendor");
 
-        ItemPosCountVec dest;
-        if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, product, 1) != EQUIP_ERR_OK)
+        if (isEnchantItem)
         {
-            ++noMaterials;
-            if (firstMissing.empty())
-                firstMissing = "bags full";
-            continue;
+            if (!FindEnchantTarget(bot, info))
+            {
+                ++noTool;
+                continue;
+            }
+        }
+        else
+        {
+            ItemPosCountVec dest;
+            if (bot->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, product, 1) != EQUIP_ERR_OK)
+            {
+                ++noMaterials;
+                if (firstMissing.empty())
+                    firstMissing = "bags full";
+                continue;
+            }
         }
 
-        r.partyUse = PartyUse(sObjectMgr->GetItemTemplate(product));
+        r.partyUse = product ? PartyUse(sObjectMgr->GetItemTemplate(product)) : false;
         uint32 colorScore = color == Color::Orange ? 3 : color == Color::Yellow ? 2 : color == Color::Green ? 1 : 0;
         bool oreInBags = false;
         bool allGuideMats = true;
@@ -1777,6 +1799,76 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         r.need = needOf(gap, skillId);
         r.valid = r.need > 0.0f;
         consider(r);
+    }
+
+    // Disenchanting (SPELL_EFFECT_DISENCHANT): disenchant unbound BoE uncommon (green) armor/weapons in bags
+    // to produce Enchanting dust/essences/shards and level Enchanting 1-50.
+    if (disenchantSpell && !forcedFeeder && bot->HasSkill(SKILL_ENCHANTING) &&
+        FreeSlots(bot) >= MIN_FREE_SLOTS_TARGET &&
+        !(at && at->skip.count(disenchantSpell)) &&
+        CompanionLease::MayTry(low, "recipe:" + std::to_string(disenchantSpell)))
+    {
+        SpellInfo const* deInfo = sSpellMgr->GetSpellInfo(disenchantSpell);
+        uint32 const enchSkill = bot->GetSkillValue(SKILL_ENCHANTING);
+        std::unordered_map<uint32, uint32> deCounts;
+        auto scanDe = [&](Item* item)
+        {
+            if (!item || item->IsSoulBound())
+                return;
+            ItemTemplate const* proto = item->GetTemplate();
+            if (!proto || proto->Quality != ITEM_QUALITY_UNCOMMON || !proto->DisenchantID ||
+                proto->RequiredDisenchantSkill > enchSkill || proto->StartQuest != 0 ||
+                proto->Bonding == BIND_QUEST_ITEM)
+                return;
+            if (proto->Class != ITEM_CLASS_ARMOR && proto->Class != ITEM_CLASS_WEAPON)
+                return;
+            if (IsPlannedMaterial(low, item->GetEntry()))
+                return;
+            deCounts[item->GetEntry()] += item->GetCount();
+        };
+        for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+            scanDe(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+        for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+            if (Bag* bag = bot->GetBagByPos(bagSlot))
+                for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+                    scanDe(bag->GetItemByPos(i));
+
+        uint32 bestDeEntry = 0;
+        uint32 bestDeCount = 0;
+        for (auto const& [entry, cnt] : deCounts)
+        {
+            if (cnt > bestDeCount)
+            {
+                bestDeEntry = entry;
+                bestDeCount = cnt;
+            }
+        }
+        if (deInfo && bestDeEntry && bestDeCount > 0)
+        {
+            uint32 const gap = std::max<uint32>(20u, SkillGap(bot, SKILL_ENCHANTING));
+            Recipe r;
+            r.spellId = disenchantSpell;
+            r.spellName = SpellName(deInfo);
+            r.skillId = SKILL_ENCHANTING;
+            r.skillName = SkillName(SKILL_ENCHANTING);
+            r.color = Color::Green;
+            r.skillValue = bot->GetPureSkillValue(SKILL_ENCHANTING);
+            r.skillMax = bot->GetPureMaxSkillValue(SKILL_ENCHANTING);
+            r.targetItem = true;
+            r.disenchantItem = true;
+            r.crafts = std::min(batch, bestDeCount);
+            Material m;
+            m.entry = bestDeEntry;
+            m.perCraft = 1;
+            m.inBags = bestDeCount;
+            r.materials.push_back(m);
+            r.source = "bags";
+            r.gap = gap;
+            r.rank = 900.0f + std::min(r.crafts, 10u) * 0.5f;   // DE greens first to generate dust/essences
+            r.need = std::max(needOf(gap, SKILL_ENCHANTING), 55.0f);
+            r.valid = r.need > 0.0f;
+            consider(r);
+        }
     }
 
     if (perSkill)
@@ -2947,6 +3039,47 @@ void CompanionCraft::SaveRun(uint32 lowGuid, Run const& run)
         st.gather = run;
     else
         st.craft = run;
+}
+
+Item* CompanionCraft::FindEnchantTarget(Player* bot, SpellInfo const* info)
+{
+    if (!bot || !info)
+        return nullptr;
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (item && item->IsFitToSpellRequirements(info))
+            return item;
+    }
+    return nullptr;
+}
+
+Item* CompanionCraft::FindDisenchantTarget(Player* bot, uint32 entry, uint32 enchantSkill)
+{
+    if (!bot)
+        return nullptr;
+    auto matches = [&](Item* item) -> bool
+    {
+        if (!item || item->IsSoulBound())
+            return false;
+        if (entry && item->GetEntry() != entry)
+            return false;
+        ItemTemplate const* proto = item->GetTemplate();
+        if (!proto || proto->Quality != ITEM_QUALITY_UNCOMMON || !proto->DisenchantID ||
+            proto->RequiredDisenchantSkill > enchantSkill || proto->StartQuest != 0 ||
+            proto->Bonding == BIND_QUEST_ITEM)
+            return false;
+        return proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON;
+    };
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        if (Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot); matches(item))
+            return item;
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+        if (Bag* bag = bot->GetBagByPos(bagSlot))
+            for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+                if (Item* item = bag->GetItemByPos(i); matches(item))
+                    return item;
+    return nullptr;
 }
 
 void CompanionCraft::ClearRun(uint32 lowGuid, std::string const& duty)
