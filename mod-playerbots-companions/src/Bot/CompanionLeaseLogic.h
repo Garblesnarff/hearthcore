@@ -21,6 +21,7 @@ namespace CompanionLeaseLogic
 {
 inline constexpr std::uint32_t DEFAULT_DANGER_WINDOW_SEC = 600;       // 10m rolling danger/death window
 inline constexpr std::uint32_t DEFAULT_CAUTION_TTL_SEC = 14400;       // 4h durable learned caution TTL
+inline constexpr std::uint32_t PROFESSION_CAUTION_TTL_SEC = 1800;     // 30m bounded caution for gather/craft leases
 inline constexpr std::uint32_t DEFAULT_DEST_EVICT_TTL_SEC = 21600;    // 6h stale destination eviction TTL
 inline constexpr std::uint32_t DEFAULT_LOG_EVICT_TTL_SEC = 3600;      // 1h rate-limit log key eviction TTL
 inline constexpr std::size_t MAX_DESTS_PER_BOT = 64;

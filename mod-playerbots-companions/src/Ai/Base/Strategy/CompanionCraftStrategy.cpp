@@ -209,6 +209,47 @@ private:
         CompanionLease::Progress(low, run.step * STEP_PROGRESS + done - distance);
     }
 
+    // Keeps a long-distance craft/gather travel lease alive while the bot is genuinely moving across the world
+    // (including terrain/aggro detours where straight-line Euclidean distance temporarily increases), without
+    // fooling stall detection when oscillating in place (< 25 yd from rolling anchor).
+    void NoteTravelMovement(Player* bot, uint32 low)
+    {
+        if (!bot || !bot->IsInWorld())
+            return;
+        struct TravelAnchor
+        {
+            uint32 mapId = 0;
+            float x = 0.0f;
+            float y = 0.0f;
+        };
+        static std::mutex anchorMutex;
+        static std::unordered_map<uint32, TravelAnchor> anchors;
+        uint32 const mapId = bot->GetMapId();
+        float const x = bot->GetPositionX();
+        float const y = bot->GetPositionY();
+        bool moved = false;
+        {
+            std::lock_guard<std::mutex> lock(anchorMutex);
+            auto it = anchors.find(low);
+            if (it == anchors.end() || it->second.mapId != mapId)
+            {
+                anchors[low] = {mapId, x, y};
+            }
+            else
+            {
+                float const dx = x - it->second.x;
+                float const dy = y - it->second.y;
+                if (dx * dx + dy * dy >= 25.0f * 25.0f)
+                {
+                    it->second = {mapId, x, y};
+                    moved = true;
+                }
+            }
+        }
+        if (moved)
+            CompanionLease::KeepAlive(low);
+    }
+
     // Walks to a spawn (bank, vendor) and finds it. 1: in interaction range (found set), 0: walking, -1: failed.
     int ApproachSpawn(Player* bot, uint32 low, CompanionCraft::Run const& run, CompanionCraft::Place const& place,
                       WorldObject*& found)
@@ -220,6 +261,7 @@ private:
         if (dist > CompanionDuty::FAR_SEARCH_YARDS)
         {
             Progress(low, run, dist);
+            NoteTravelMovement(bot, low);
             if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
                 return 0;
             float wx = place.x, wy = place.y, wz = place.z;
@@ -1079,9 +1121,9 @@ private:
             {
                 // 1. Skin any nearby skinnable corpse first!
                 std::list<Creature*> corpses;
-                Acore::AnyUnitInObjectRangeCheck ccheck(bot, 70.0f);
+                Acore::AnyUnitInObjectRangeCheck ccheck(bot, 110.0f);
                 Acore::CreatureListSearcher<Acore::AnyUnitInObjectRangeCheck> csearcher(bot, corpses, ccheck);
-                Cell::VisitObjects(bot, csearcher, 70.0f);
+                Cell::VisitObjects(bot, csearcher, 110.0f);
                 Creature* skinTarget = nullptr;
                 float skinDist = 999.0f;
                 for (Creature* cr : corpses)
@@ -1157,11 +1199,24 @@ private:
                             botAI->DoSpecificAction("attack", Event(), true);
                         return true;
                     }
+                    // No live beast within 110 yd right now: patrol a rotating ring around the hunting ground
+                    // instead of standing frozen on run.gatherSpot until the 120s lease stall fires.
+                    static constexpr float kPatrolOffsets[4][2] = {
+                        {85.0f, 0.0f}, {0.0f, 85.0f}, {-85.0f, 0.0f}, {0.0f, -85.0f}
+                    };
+                    uint32 const idx = (now / 25u) % 4u;
+                    float const px = run.gatherSpot.x + kPatrolOffsets[idx][0];
+                    float const py = run.gatherSpot.y + kPatrolOffsets[idx][1];
+                    float const pz = bot->GetMap()->GetHeight(bot->GetPhaseMask(), px, py, run.gatherSpot.z + 5.0f);
+                    NoteTravelMovement(bot, low);
+                    MoveTo(run.gatherSpot.mapId, px, py, pz > INVALID_HEIGHT ? pz : run.gatherSpot.z);
+                    return true;
                 }
             }
 
             float const dist = bot->GetDistance(run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
             CompanionLease::Progress(low, run.gatheredNodes * 500.0f - dist);
+            NoteTravelMovement(bot, low);
             if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
                 return true;
             float wx = run.gatherSpot.x, wy = run.gatherSpot.y, wz = run.gatherSpot.z;
@@ -1228,6 +1283,7 @@ private:
         }
 
         CompanionLease::Progress(low, run.gatheredNodes * 500.0f - dist);
+        NoteTravelMovement(bot, low);
         if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
             return true;
         float wx = run.gatherSpot.x, wy = run.gatherSpot.y, wz = run.gatherSpot.z;

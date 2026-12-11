@@ -219,8 +219,8 @@ ObjectGuid Scan(PlayerbotAI* botAI)
     if (need && bot->GetFreeInventorySpace() < NEED_MIN_FREE_SLOTS)
         return ObjectGuid();
 
-    // Corpses first: they despawn.
-    if (bot->HasSkill(SKILL_SKINNING) && !needAny)
+    // Corpses first: they despawn. Always skin nearby corpses even when Leatherworking/Tailoring has gather needs.
+    if (bot->HasSkill(SKILL_SKINNING))
     {
         float const skinRange = CompanionCraft::Option("AiPlayerbot.Companion.Gather.SkinRange", DEFAULT_SKIN_RANGE);
         std::list<Unit*> corpses;
