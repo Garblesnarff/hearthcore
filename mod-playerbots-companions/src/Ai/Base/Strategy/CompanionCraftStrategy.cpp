@@ -182,6 +182,7 @@ public:
                 CompanionRestoreWeapons(botAI);
             if (run.session && run.started)
                 LogSessionEnd(bot, run, "lease-gone", "the lease ended the session");
+            ClearTravelState(low);
             CompanionCraft::ClearRun(low, duty);
             return false;
         }
@@ -341,6 +342,7 @@ private:
         uint32 const now = NowSec();
         if (!run.started)
         {
+            ClearTravelState(low);
             run.started = true;
             run.startSec = now;
             run.skillStart.clear();
@@ -1082,6 +1084,7 @@ private:
         uint32 const now = NowSec();
         if (!run.started)
         {
+            ClearTravelState(low);
             run.started = true;
             run.startSec = now;
             run.stepStartSec = now;
@@ -1242,7 +1245,7 @@ private:
                     if (!doScan)
                         return true;
 
-                    // Exit cleanly if no skinnable beast is found for 5 minutes at this hunting ground.
+                    // Exit cleanly if no skinnable beast is found for 3 minutes at this hunting ground.
                     uint32 lastPrey = 0;
                     {
                         std::lock_guard<std::mutex> lock(TravelMutex());
@@ -1251,7 +1254,7 @@ private:
                             lp = now;
                         lastPrey = lp;
                     }
-                    if (now > lastPrey && now - lastPrey >= 300u)
+                    if (now > lastPrey && now - lastPrey >= 180u)
                         return EndGatherFarm(bot, low, run, have > run.gatherStartCount,
                                              have > run.gatherStartCount ? "done" : "fail:no-node", "no beasts found");
 
@@ -1272,9 +1275,11 @@ private:
                         if (sCompanionBotMgr.IsPointTooDangerous(bot, run.gatherSpot.mapId, px, py, pz) ||
                             sCompanionBotMgr.IsPathTooDangerous(bot, run.gatherSpot.mapId, px, py, pz))
                             continue;
+                        CompanionLease::KeepAlive(low);
                         MoveTo(run.gatherSpot.mapId, px, py, pz);
                         return true;
                     }
+                    MoveTo(run.gatherSpot.mapId, run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
                     return true;
                 }
             }
@@ -1365,6 +1370,7 @@ private:
         uint32 const now = NowSec();
         if (!run.started)
         {
+            ClearTravelState(low);
             run.started = true;
             run.startSec = now;
             run.stepStartSec = now;

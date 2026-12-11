@@ -25,8 +25,10 @@ int main()
     CHECK(CautionTtlFor("craft", "stall") == PROFESSION_CAUTION_TTL_SEC);
     CHECK(CautionTtlFor("gather", "danger") == DEFAULT_CAUTION_TTL_SEC);
     CHECK(CautionTtlFor("gather", "pause-cap") == DEFAULT_CAUTION_TTL_SEC);
+    CHECK(CautionTtlFor("gather", "corpse-camp-escape") == DEFAULT_CAUTION_TTL_SEC);
     CHECK(CautionTtlFor("craft", "danger") == DEFAULT_CAUTION_TTL_SEC);
     CHECK(CautionTtlFor("craft", "pause-cap") == DEFAULT_CAUTION_TTL_SEC);
+    CHECK(CautionTtlFor("craft", "corpse-camp-escape") == DEFAULT_CAUTION_TTL_SEC);
     CHECK(CautionTtlFor("quest", "stall") == DEFAULT_CAUTION_TTL_SEC);
 
     // 2. 3 stall failures on gather use 30m bounded caution and expire cleanly

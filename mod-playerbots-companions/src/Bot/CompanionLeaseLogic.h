@@ -24,11 +24,12 @@ inline constexpr std::uint32_t DEFAULT_CAUTION_TTL_SEC = 14400;       // 4h dura
 inline constexpr std::uint32_t PROFESSION_CAUTION_TTL_SEC = 1800;     // 30m bounded caution for gather/craft leases
 
 // Selects durable caution TTL for a failed lease destination:
-// gather/craft travel stalls use a 30m retry window, while danger/death ("danger", "pause-cap")
-// always keep the full 4h caution TTL so bots do not repeatedly run back into lethal areas.
+// gather/craft travel stalls use a 30m retry window, while danger/death ("danger", "pause-cap",
+// "corpse-camp-escape") always keep the full 4h caution TTL so bots do not repeatedly run back into lethal areas.
 inline std::uint32_t CautionTtlFor(std::string const& activity, std::string const& reason)
 {
-    if ((activity == "gather" || activity == "craft") && reason != "danger" && reason != "pause-cap")
+    if ((activity == "gather" || activity == "craft") && reason != "danger" && reason != "pause-cap" &&
+        reason != "corpse-camp-escape")
         return PROFESSION_CAUTION_TTL_SEC;
     return DEFAULT_CAUTION_TTL_SEC;
 }
