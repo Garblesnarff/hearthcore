@@ -31,18 +31,19 @@ inline constexpr std::uint32_t kSkillCooking = 185;
 inline constexpr std::uint32_t kSkillMining = 186;
 inline constexpr std::uint32_t kSkillTailoring = 197;
 inline constexpr std::uint32_t kSkillEngineering = 202;
+inline constexpr std::uint32_t kSkillEnchanting = 333;
 inline constexpr std::uint32_t kSkillFirstAid = 129;
 inline constexpr std::uint32_t kSkillJewelcrafting = 755;
 inline constexpr std::uint32_t kSkillInscription = 773;
 
-// Exact copy of the set in the original IsCraftSkill (CompanionCraft.cpp:79-97 on master d0b3d4b; cases at lines 83-92).
-// Enchanting is left out on purpose (its spells target an item). Herbalism, Skinning and Fishing are not craft skills.
+// Exact copy of the set in IsCraftSkill (CompanionCraft.cpp). Herbalism, Skinning and Fishing are not craft skills.
 inline bool IsCraftSkillId(std::uint32_t skillId)
 {
     switch (skillId)
     {
         case kSkillAlchemy:
         case kSkillBlacksmithing:
+        case kSkillEnchanting:
         case kSkillEngineering:
         case kSkillInscription:
         case kSkillJewelcrafting:

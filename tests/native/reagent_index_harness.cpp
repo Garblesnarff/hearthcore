@@ -13,7 +13,7 @@ using namespace CompanionReagentIndexLogic;
 // Independent literal copy of the craft set (ids from hearthcore/guides.py), NOT taken from the header under test.
 static bool OracleIsCraftSkill(std::uint32_t id)
 {
-    static const std::uint32_t ids[] = {164, 165, 171, 185, 186, 197, 202, 129, 755, 773};
+    static const std::uint32_t ids[] = {164, 165, 171, 185, 186, 197, 202, 333, 129, 755, 773};
     for (std::uint32_t v : ids)
         if (v == id)
             return true;
