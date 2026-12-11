@@ -3064,7 +3064,7 @@ void CompanionCraft::SaveRun(uint32 lowGuid, Run const& run)
 namespace
 {
 std::mutex gEnchantStateMutex;
-std::unordered_map<uint32, std::unordered_set<uint32>> gSelfAppliedEnchants;
+std::unordered_map<uint32, std::unordered_set<uint64>> gSelfAppliedEnchants;  // key: (itemGuid << 32) | enchantId
 std::unordered_map<uint32, uint32> gSessionDisenchants;
 }  // namespace
 
@@ -3085,21 +3085,23 @@ uint32 CompanionCraft::MaxDisenchantsPerSession()
     return v > 0.0f ? static_cast<uint32>(v) : 0u;
 }
 
-void CompanionCraft::NoteSelfAppliedEnchant(uint32 lowGuid, uint32 enchantId)
+void CompanionCraft::NoteSelfAppliedEnchant(uint32 lowGuid, uint32 itemGuid, uint32 enchantId)
 {
-    if (!lowGuid || !enchantId)
+    if (!lowGuid || !itemGuid || !enchantId)
         return;
+    uint64 const key = (static_cast<uint64>(itemGuid) << 32) | static_cast<uint64>(enchantId);
     std::lock_guard<std::mutex> lock(gEnchantStateMutex);
-    gSelfAppliedEnchants[lowGuid].insert(enchantId);
+    gSelfAppliedEnchants[lowGuid].insert(key);
 }
 
-bool CompanionCraft::IsSelfAppliedEnchant(uint32 lowGuid, uint32 enchantId)
+bool CompanionCraft::IsSelfAppliedEnchant(uint32 lowGuid, uint32 itemGuid, uint32 enchantId)
 {
-    if (!lowGuid || !enchantId)
+    if (!lowGuid || !itemGuid || !enchantId)
         return false;
+    uint64 const key = (static_cast<uint64>(itemGuid) << 32) | static_cast<uint64>(enchantId);
     std::lock_guard<std::mutex> lock(gEnchantStateMutex);
     auto it = gSelfAppliedEnchants.find(lowGuid);
-    return it != gSelfAppliedEnchants.end() && it->second.count(enchantId) > 0;
+    return it != gSelfAppliedEnchants.end() && it->second.count(key) > 0;
 }
 
 uint32 CompanionCraft::SessionDisenchantCount(uint32 lowGuid)
@@ -3127,7 +3129,9 @@ Item* CompanionCraft::FindEnchantTarget(Player* bot, SpellInfo const* info)
         if (!item)
             continue;
         uint32 const curEnch = item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT);
-        slots.push_back({slot, item->IsFitToSpellRequirements(info), curEnch, IsSelfAppliedEnchant(low, curEnch)});
+        uint32 const itemGuid = item->GetGUID().GetCounter();
+        slots.push_back(
+            {slot, item->IsFitToSpellRequirements(info), curEnch, IsSelfAppliedEnchant(low, itemGuid, curEnch)});
     }
     int const picked = CompanionEnchantLogic::PickSelfEnchantSlot(true, slots);
     if (picked < 0)

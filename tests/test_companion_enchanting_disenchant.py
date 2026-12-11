@@ -135,11 +135,13 @@ class TestCompanionEnchantingAndDisenchant(unittest.TestCase):
         # Self-enchant checks PERM_ENCHANTMENT_SLOT via CompanionEnchantLogic::PickSelfEnchantSlot
         self.assertIn("item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT)", craft_cpp)
         self.assertIn("CompanionEnchantLogic::PickSelfEnchantSlot(true, slots)", craft_cpp)
-        # Audit logs + OnCraftMade hook in strategy
+        # Audit logs + GUID-verified self-enchant recording + no false work-order production credit on disenchant
         self.assertIn("craft disenchant start spell=", strat)
         self.assertIn("craft self-enchant spell=", strat)
-        self.assertIn("CompanionCraft::NoteSelfAppliedEnchant(low, newEnch)", strat)
+        self.assertIn("CompanionCraft::NoteSelfAppliedEnchant(low, audit.guid, newEnch)", strat)
         self.assertIn("CompanionCraft::NoteDisenchantDone(low)", strat)
+        de_block = strat[strat.index("if (r.disenchantItem)") : strat.index("if (r.disenchantItem)") + 700]
+        self.assertNotIn("OnCraftMade", de_block)
 
 
 if __name__ == "__main__":

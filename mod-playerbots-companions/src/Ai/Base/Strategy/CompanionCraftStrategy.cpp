@@ -687,14 +687,11 @@ private:
                 if (r.disenchantItem)
                 {
                     CompanionCraft::NoteDisenchantDone(low);
-                    static std::atomic<uint64> sDeCallbackSeq{1};
-                    uint64 const cbId = sDeCallbackSeq.fetch_add(1, std::memory_order_relaxed);
                     ItemTemplate const* deProto = sObjectMgr->GetItemTemplate(entry);
                     LOG_INFO("playerbots",
                              "Companion {}: craft disenchant spell={} target=\"{}\" entry={} n={}/{} skill={} value={}->{}",
                              bot->GetName(), r.spellId, deProto ? deProto->Name1 : std::string("unknown"), entry,
                              run.crafted, r.crafts, r.skillId, run.skillBefore, bot->GetPureSkillValue(r.skillId));
-                    CompanionLife::OnCraftMade(bot, entry, deProto ? deProto->Name1 : "Disenchant", r.skillId, 1, cbId);
                 }
                 else
                 {
@@ -808,10 +805,11 @@ private:
                             sPendingEnchant.erase(it);
                         }
                     }
-                    Item* slotItem = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, audit.slot);
-                    uint32 const newEnch = slotItem ? slotItem->GetEnchantmentId(PERM_ENCHANTMENT_SLOT) : 0u;
-                    if (newEnch)
-                        CompanionCraft::NoteSelfAppliedEnchant(low, newEnch);
+                    Item* slotItem = audit.guid ? bot->GetItemByPos(INVENTORY_SLOT_BAG_0, audit.slot) : nullptr;
+                    bool const sameItem = (slotItem && slotItem->GetGUID().GetCounter() == audit.guid);
+                    uint32 const newEnch = sameItem ? slotItem->GetEnchantmentId(PERM_ENCHANTMENT_SLOT) : 0u;
+                    if (sameItem && newEnch != 0)
+                        CompanionCraft::NoteSelfAppliedEnchant(low, audit.guid, newEnch);
                     static std::atomic<uint64> sEnchCallbackSeq{1};
                     uint64 const cbId = sEnchCallbackSeq.fetch_add(1, std::memory_order_relaxed);
                     ++run.crafted;

@@ -319,8 +319,8 @@ public:
     static bool SelfEnchantEnabled();
     static bool DisenchantEnabled();
     static uint32 MaxDisenchantsPerSession();
-    static void NoteSelfAppliedEnchant(uint32 lowGuid, uint32 enchantId);
-    static bool IsSelfAppliedEnchant(uint32 lowGuid, uint32 enchantId);
+    static void NoteSelfAppliedEnchant(uint32 lowGuid, uint32 itemGuid, uint32 enchantId);
+    static bool IsSelfAppliedEnchant(uint32 lowGuid, uint32 itemGuid, uint32 enchantId);
     static uint32 SessionDisenchantCount(uint32 lowGuid);
     static void NoteDisenchantDone(uint32 lowGuid);
     static Item* FindEnchantTarget(Player* bot, SpellInfo const* info);
