@@ -16,7 +16,8 @@ import subprocess
 import sys
 
 PATTERNS = ["mod-playerbots-companions/*", "native-patches/*", "ops/ci/native_syntax_gate.py",
-            "ops/ci/native_paths_changed.py", "ops/ci/native-syntax-pins.json", ".github/workflows/native-syntax.yml"]
+            "ops/ci/native_paths_changed.py", "ops/ci/native-syntax-pins.json", "ops/ci/apt_install.sh",
+            ".github/workflows/native-syntax.yml"]
 
 
 def is_native(path: str) -> bool:
