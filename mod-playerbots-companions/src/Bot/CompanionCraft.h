@@ -315,7 +315,14 @@ public:
     // requiredSkill) that creates itemEntry (Issue #51).
     static bool KnowsRecipeForItem(Player* bot, uint32 itemEntry, uint32 requiredSkill = 0);
 
-    // Target item helpers for Enchanting (SPELL_EFFECT_ENCHANT_ITEM) and Disenchanting (SPELL_EFFECT_DISENCHANT).
+    // Target item & safety helpers for Enchanting (SPELL_EFFECT_ENCHANT_ITEM) and Disenchanting (SPELL_EFFECT_DISENCHANT).
+    static bool SelfEnchantEnabled();
+    static bool DisenchantEnabled();
+    static uint32 MaxDisenchantsPerSession();
+    static void NoteSelfAppliedEnchant(uint32 lowGuid, uint32 enchantId);
+    static bool IsSelfAppliedEnchant(uint32 lowGuid, uint32 enchantId);
+    static uint32 SessionDisenchantCount(uint32 lowGuid);
+    static void NoteDisenchantDone(uint32 lowGuid);
     static Item* FindEnchantTarget(Player* bot, SpellInfo const* info);
     static Item* FindDisenchantTarget(Player* bot, uint32 entry, uint32 enchantSkill);
 

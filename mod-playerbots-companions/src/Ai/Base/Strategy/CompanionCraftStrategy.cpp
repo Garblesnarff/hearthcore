@@ -684,10 +684,25 @@ private:
             {
                 run.castPending = false;
                 ++run.crafted;
-                LOG_INFO("playerbots",
-                         "Companion {}: craft made spell={} item={} n={}/{} skill={} value={}->{} color={}",
-                         bot->GetName(), r.spellId, entry, run.crafted, r.crafts, r.skillId, run.skillBefore,
-                         bot->GetPureSkillValue(r.skillId), r.disenchantItem ? "disenchant" : "target");
+                if (r.disenchantItem)
+                {
+                    CompanionCraft::NoteDisenchantDone(low);
+                    static std::atomic<uint64> sDeCallbackSeq{1};
+                    uint64 const cbId = sDeCallbackSeq.fetch_add(1, std::memory_order_relaxed);
+                    ItemTemplate const* deProto = sObjectMgr->GetItemTemplate(entry);
+                    LOG_INFO("playerbots",
+                             "Companion {}: craft disenchant spell={} target=\"{}\" entry={} n={}/{} skill={} value={}->{}",
+                             bot->GetName(), r.spellId, deProto ? deProto->Name1 : std::string("unknown"), entry,
+                             run.crafted, r.crafts, r.skillId, run.skillBefore, bot->GetPureSkillValue(r.skillId));
+                    CompanionLife::OnCraftMade(bot, entry, deProto ? deProto->Name1 : "Disenchant", r.skillId, 1, cbId);
+                }
+                else
+                {
+                    LOG_INFO("playerbots",
+                             "Companion {}: craft made spell={} item={} n={}/{} skill={} value={}->{} color=target",
+                             bot->GetName(), r.spellId, entry, run.crafted, r.crafts, r.skillId, run.skillBefore,
+                             bot->GetPureSkillValue(r.skillId));
+                }
                 Progress(low, run, 0.0f);
             }
             else if (now - run.castSec < TARGET_WAIT_SECONDS)
@@ -731,6 +746,14 @@ private:
         run.productBefore = bot->GetItemCount(entry, false);
         run.skillBefore = bot->GetPureSkillValue(r.skillId);
         run.castSec = now;
+        if (r.disenchantItem)
+        {
+            ItemTemplate const* deProto = stack->GetTemplate();
+            LOG_INFO("playerbots",
+                     "Companion {}: craft disenchant start spell={} target=\"{}\" entry={} guid={}",
+                     bot->GetName(), r.spellId, deProto ? deProto->Name1 : std::string("unknown"),
+                     stack->GetEntry(), stack->GetGUID().GetCounter());
+        }
         if (botAI->CastSpell(r.spellId, bot, stack))
             run.castPending = true;
         else
@@ -755,6 +778,17 @@ private:
                     break;
                 }
         }
+        static std::mutex sEnchantAuditMutex;
+        struct PendingEnchantAudit
+        {
+            uint8 slot = 0;
+            uint32 entry = 0;
+            uint32 guid = 0;
+            uint32 prevEnch = 0;
+            std::string name;
+        };
+        static std::unordered_map<uint32, PendingEnchantAudit> sPendingEnchant;
+
         if (run.castPending)
         {
             run.castPending = false;
@@ -764,12 +798,31 @@ private:
                 uint32 const nowReagent = trackReagent ? bot->GetItemCount(trackReagent, false) : 0;
                 if (trackReagent && nowReagent < run.productBefore)
                 {
+                    PendingEnchantAudit audit;
+                    {
+                        std::lock_guard<std::mutex> lock(sEnchantAuditMutex);
+                        auto it = sPendingEnchant.find(low);
+                        if (it != sPendingEnchant.end())
+                        {
+                            audit = it->second;
+                            sPendingEnchant.erase(it);
+                        }
+                    }
+                    Item* slotItem = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, audit.slot);
+                    uint32 const newEnch = slotItem ? slotItem->GetEnchantmentId(PERM_ENCHANTMENT_SLOT) : 0u;
+                    if (newEnch)
+                        CompanionCraft::NoteSelfAppliedEnchant(low, newEnch);
+                    static std::atomic<uint64> sEnchCallbackSeq{1};
+                    uint64 const cbId = sEnchCallbackSeq.fetch_add(1, std::memory_order_relaxed);
                     ++run.crafted;
                     CompanionCraft::Color const color = CompanionCraft::ColorFor(skill, r.yellowAt, r.greyAt);
                     LOG_INFO("playerbots",
-                             "Companion {}: craft made spell={} item=0 delta=1 n={}/{} skill={} value={}->{} color={}",
-                             bot->GetName(), r.spellId, run.crafted, r.crafts, r.skillId, run.skillBefore, skill,
+                             "Companion {}: craft self-enchant spell={} target=\"{}\" entry={} guid={} prevEnch={} "
+                             "newEnch={} n={}/{} skill={} value={}->{} color={}",
+                             bot->GetName(), r.spellId, audit.name, audit.entry, audit.guid, audit.prevEnch, newEnch,
+                             run.crafted, r.crafts, r.skillId, run.skillBefore, skill,
                              CompanionCraft::ColorName(color));
+                    CompanionLife::OnCraftMade(bot, 0, r.spellName, r.skillId, 1, cbId);
                     run.productBefore = nowReagent;
                     run.skillBefore = skill;
                 }
@@ -836,6 +889,17 @@ private:
             if (!enchTarget || !trackReagent)
                 return EndCraft(bot, low, run, run.crafted > 0, run.crafted > 0 ? "done" : "fail:target-gone",
                                 "no enchant target");
+            {
+                ItemTemplate const* ep = enchTarget->GetTemplate();
+                std::lock_guard<std::mutex> lock(sEnchantAuditMutex);
+                sPendingEnchant[low] = {
+                    enchTarget->GetSlot(),
+                    enchTarget->GetEntry(),
+                    enchTarget->GetGUID().GetCounter(),
+                    enchTarget->GetEnchantmentId(PERM_ENCHANTMENT_SLOT),
+                    ep ? ep->Name1 : std::string("unknown"),
+                };
+            }
             run.productBefore = bot->GetItemCount(trackReagent, false);
             run.skillBefore = skillNow;
             if (botAI->CastSpell(r.spellId, bot, enchTarget))

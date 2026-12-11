@@ -36,6 +36,7 @@ src/Bot/CompanionDemandReconcileLogic.h
 src/Bot/CompanionDuty.cpp
 src/Bot/CompanionDuty.h
 src/Bot/CompanionElixirLogic.h
+src/Bot/CompanionEnchantLogic.h
 src/Bot/CompanionEquivalence.h
 src/Bot/CompanionEvalContextLogic.h
 src/Bot/CompanionExperienceLogic.h
