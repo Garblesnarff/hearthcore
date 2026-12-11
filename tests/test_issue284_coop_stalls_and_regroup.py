@@ -59,11 +59,12 @@ int main()
         CHECK(u.Note(1, 999, 15.2f, t));
         CHECK(u.Blocked(1, 999, t + 1000));
 
-        // A pause strictly longer than GAP_MS still resets the approach timer.
+        // Review fix #2: GAP_MS (10s) < STALL_MS (12s), so a 13s pause (e.g. healer drinking / ready gate)
+        // resets the approach timer and MUST NOT falsely block the target on the next Note() call.
         CompanionPull::Unreachable u2;
         CHECK(!u2.Note(1, 888, 15.2f, 10000));
-        CHECK(!u2.Note(1, 888, 15.2f, 10000 + CompanionPull::GAP_MS + 1));
-        CHECK(!u2.Blocked(1, 888, 10000 + CompanionPull::GAP_MS + 2));
+        CHECK(!u2.Note(1, 888, 15.2f, 10000 + 13000));
+        CHECK(!u2.Blocked(1, 888, 10000 + 13001));
     }
 
     // 2. Run 2 (#67) regression: non-wipe tank revive at Deadmines entrance while waypoint is at Greenskin (438 yd)
@@ -119,6 +120,25 @@ int main()
         CHECK(ctrl.NextProgressionWaypoint(3, 34, 166.8f, 134.8f, -33.9f, T0 + 25, wx, wy, wz));
         CHECK(std::fabs(wx - 142.644f) < 1.0f);
         CHECK(std::fabs(wy - (-71.8536f)) < 1.0f);
+    }
+
+    // 3b. Review fix #3: A synthetic 300 yd consecutive waypoint step with the tank standing ON the earlier
+    //     waypoint must NOT re-anchor back to the waypoint it is already standing on (prevents infinite loop).
+    {
+        DungeonRouteSpec synth{
+            999,
+            2,
+            "synth_300yd",
+            {
+                {0.0f, 0.0f, 0.0f, 1, "Boss A"},
+                {300.0f, 0.0f, 0.0f, 2, "Boss B"},
+            },
+        };
+        // Tank is standing on Boss A (0,0,0), idx is 1 (Boss B, 300 yd away > 220 yd):
+        // FindReanchorWaypoint must skip idx 0 (dist 0 <= WAYPOINT_ARRIVAL_DIST) and return 1!
+        CHECK(LifecycleController::FindReanchorWaypoint(synth, 1, 0.0f, 0.0f, 0.0f) == 1);
+        // Same if tank is 5 yd from Boss A (still within WAYPOINT_ARRIVAL_DIST = 18 yd):
+        CHECK(LifecycleController::FindReanchorWaypoint(synth, 1, 5.0f, 0.0f, 0.0f) == 1);
     }
 
     // 4. Issue #284 post-wipe regroup: revived members hold (+stay, -follow) until all 5 are back alive in dungeon,
@@ -180,8 +200,8 @@ class TestIssue284CoopStallsAndRegroup(unittest.TestCase):
         # Combat + non-combat tank engagement in bot-only coop
         self.assertIn("Unit* CoopGroupAttacker(PlayerbotAI* botAI)", lead_src)
         self.assertIn('NoteLeadBranch(bot, "coop_engage")', lead_src)
-        # Out-of-LOS pull must move into melee distance, not stop at 18 yd
-        self.assertIn("return ReachCombatTo(target, sPlayerbotAIConfig.meleeDistance);", lead_src)
+        # Out-of-LOS pull keeps 18 yd approach when >18 yd (owner-led warrior Charge) and uses meleeDistance when <=18 yd
+        self.assertIn("return ReachCombatTo(target, dist > 18.0f ? 18.0f : sPlayerbotAIConfig.meleeDistance);", lead_src)
         self.assertNotIn("return ReachCombatTo(target, 18.0f);", lead_src)
         # BotMgr applies +stay during WipeRecovery regroup
         self.assertIn("bool const wantStay = useLifecycle && ldec.wantStayRegroup;", mgr_src)

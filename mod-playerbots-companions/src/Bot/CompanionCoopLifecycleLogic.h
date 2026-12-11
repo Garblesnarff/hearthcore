@@ -683,6 +683,9 @@ public:
         for (std::size_t j = 0; j < idx; ++j)
         {
             float const d = distTo(j);
+            // Never re-anchor to a waypoint we are already standing on (prevents arrived -> ++idx -> re-anchor ping-pong).
+            if (d <= WAYPOINT_ARRIVAL_DIST)
+                continue;
             if (d < bestDist)
             {
                 bestDist = d;
@@ -711,7 +714,9 @@ public:
 
         std::size_t idx = rec.waypointIndex;
         bool walkback = rec.walkbackActive;
-        while (idx < spec->waypoints.size())
+        bool reanchored = false;
+        std::size_t const maxSteps = spec->waypoints.size() * 2 + 1;
+        for (std::size_t step = 0; step < maxSteps && idx < spec->waypoints.size(); ++step)
         {
             DungeonWaypoint const& wp = spec->waypoints[idx];
             bool const killedBoss = (wp.bossEntry != 0 && rec.killedBossEntries.count(wp.bossEntry) > 0);
@@ -730,12 +735,16 @@ public:
                 ++idx;
                 continue;
             }
-            std::size_t const reanchor = FindReanchorWaypoint(*spec, idx, curX, curY, curZ);
-            if (reanchor < idx)
+            if (!reanchored)
             {
-                idx = reanchor;
-                walkback = true;
-                continue;
+                std::size_t const reanchor = FindReanchorWaypoint(*spec, idx, curX, curY, curZ);
+                if (reanchor < idx)
+                {
+                    idx = reanchor;
+                    walkback = true;
+                    reanchored = true;
+                    continue;
+                }
             }
             outX = wp.x;
             outY = wp.y;
@@ -747,8 +756,11 @@ public:
 
     // Mutating advancement called ONLY from CompanionLeadPullAction::Execute!
     bool NextProgressionWaypoint(std::uint32_t groupId, std::uint32_t mapId, float curX, float curY, float curZ,
-                                 std::uint32_t nowSec, float& outX, float& outY, float& outZ)
+                                 std::uint32_t nowSec, float& outX, float& outY, float& outZ,
+                                 bool* outReanchored = nullptr)
     {
+        if (outReanchored)
+            *outReanchored = false;
         auto git = _oppByGroup.find(groupId);
         if (git == _oppByGroup.end())
             return false;
@@ -763,7 +775,9 @@ public:
         if (!spec || spec->waypoints.empty())
             return false;
 
-        while (rec.waypointIndex < spec->waypoints.size())
+        bool reanchored = false;
+        std::size_t const maxSteps = spec->waypoints.size() * 2 + 1;
+        for (std::size_t step = 0; step < maxSteps && rec.waypointIndex < spec->waypoints.size(); ++step)
         {
             DungeonWaypoint const& wp = spec->waypoints[rec.waypointIndex];
             bool const killedBoss = (wp.bossEntry != 0 && rec.killedBossEntries.count(wp.bossEntry) > 0);
@@ -806,12 +820,18 @@ public:
                 if (jumpedAhead)
                     continue;
             }
-            std::size_t const reanchor = FindReanchorWaypoint(*spec, rec.waypointIndex, curX, curY, curZ);
-            if (reanchor < rec.waypointIndex)
+            if (!reanchored)
             {
-                rec.waypointIndex = reanchor;
-                rec.walkbackActive = true;
-                continue;
+                std::size_t const reanchor = FindReanchorWaypoint(*spec, rec.waypointIndex, curX, curY, curZ);
+                if (reanchor < rec.waypointIndex)
+                {
+                    rec.waypointIndex = reanchor;
+                    rec.walkbackActive = true;
+                    reanchored = true;
+                    if (outReanchored)
+                        *outReanchored = true;
+                    continue;
+                }
             }
             outX = wp.x;
             outY = wp.y;

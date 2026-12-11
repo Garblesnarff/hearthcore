@@ -2076,10 +2076,20 @@ bool CompanionBrain::NextCoopProgressionWaypoint(Player const* bot, float& outX,
     if (!group)
         return false;
     uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
-    std::lock_guard<std::mutex> lock(gLifecycleMutex);
-    return gLifecycleController.NextProgressionWaypoint(group->GetGUID().GetCounter(), bot->GetMapId(),
-                                                        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-                                                        now, outX, outY, outZ);
+    bool reanchored = false;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lock(gLifecycleMutex);
+        ok = gLifecycleController.NextProgressionWaypoint(group->GetGUID().GetCounter(), bot->GetMapId(),
+                                                          bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                                                          now, outX, outY, outZ, &reanchored);
+    }
+    if (ok && reanchored)
+    {
+        LOG_INFO("playerbots", "[CompanionCoop] {} waypoint re-anchored to ({:.0f},{:.0f},{:.0f}) (dist={:.0f})",
+                 bot->GetName(), outX, outY, outZ, bot->GetDistance(outX, outY, outZ));
+    }
+    return ok;
 }
 
 CompanionCoopLifecycle::MemberControlDecision CompanionBrain::EvaluateCoopLifecycleMember(

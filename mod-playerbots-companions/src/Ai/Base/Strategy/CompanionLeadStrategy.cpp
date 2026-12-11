@@ -2743,7 +2743,7 @@ public:
             }
         }
         if (!bot->IsWithinLOSInMap(target))
-            return ReachCombatTo(target, sPlayerbotAIConfig.meleeDistance);
+            return ReachCombatTo(target, dist > 18.0f ? 18.0f : sPlayerbotAIConfig.meleeDistance);
         if (dist > 25.0f)
             return ReachCombatTo(target, 20.0f);
         if (!enhanced)

@@ -16,7 +16,7 @@
 namespace CompanionPull
 {
 inline constexpr std::uint32_t STALL_MS = 12000;
-inline constexpr std::uint32_t GAP_MS = 15000;       // a long pause (waiting for the group) restarts it; >3-9s AI ticks do not (#284)
+inline constexpr std::uint32_t GAP_MS = 10000;       // above 3-9s AI tick gaps (#284), strictly below STALL_MS so a pause resets
 inline constexpr std::uint32_t BLOCK_MS = 120000;
 inline constexpr float PROGRESS_YARDS = 3.0f;
 
