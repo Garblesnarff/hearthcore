@@ -704,6 +704,7 @@ private:
         if (bot->IsNonMeleeSpellCast(false) || r.materials.empty())
             return r.materials.empty() ? EndCraft(bot, low, run, false, "fail:no-plan", "no material") : true;
         uint32 const entry = r.materials.front().entry;
+        uint32 const stackNeed = r.disenchantItem ? 1u : TARGET_STACK;
         if (run.castPending)
         {
             ObjectGuid const lootGuid = bot->GetLootGUID();
@@ -721,14 +722,26 @@ private:
                 bot->GetSession()->DoLootRelease(lootGuid);
             }
             uint32 const left = bot->GetItemCount(entry, false);
-            if (left + TARGET_STACK <= run.productBefore)
+            if (left + stackNeed <= run.productBefore)
             {
                 run.castPending = false;
                 ++run.crafted;
-                LOG_INFO("playerbots",
-                         "Companion {}: craft made spell={} item={} n={}/{} skill={} value={}->{} color=target",
-                         bot->GetName(), r.spellId, entry, run.crafted, r.crafts, r.skillId, run.skillBefore,
-                         bot->GetPureSkillValue(r.skillId));
+                if (r.disenchantItem)
+                {
+                    CompanionCraft::NoteDisenchantDone(low);
+                    ItemTemplate const* deProto = sObjectMgr->GetItemTemplate(entry);
+                    LOG_INFO("playerbots",
+                             "Companion {}: craft disenchant spell={} target=\"{}\" entry={} n={}/{} skill={} value={}->{}",
+                             bot->GetName(), r.spellId, deProto ? deProto->Name1 : std::string("unknown"), entry,
+                             run.crafted, r.crafts, r.skillId, run.skillBefore, bot->GetPureSkillValue(r.skillId));
+                }
+                else
+                {
+                    LOG_INFO("playerbots",
+                             "Companion {}: craft made spell={} item={} n={}/{} skill={} value={}->{} color=target",
+                             bot->GetName(), r.spellId, entry, run.crafted, r.crafts, r.skillId, run.skillBefore,
+                             bot->GetPureSkillValue(r.skillId));
+                }
                 Progress(low, run, 0.0f);
             }
             else if (now - run.castSec < TARGET_WAIT_SECONDS)
@@ -744,7 +757,7 @@ private:
             return EndCraft(bot, low, run, true, "done", "batch done");
         if (run.failures >= MAX_CRAFT_FAILURES)
             return EndCraft(bot, low, run, run.crafted > 0, run.crafted > 0 ? "done" : "fail:perform", "casts failed");
-        if (bot->GetItemCount(entry, false) < TARGET_STACK)
+        if (bot->GetItemCount(entry, false) < stackNeed)
             return EndCraft(bot, low, run, run.crafted > 0, run.crafted > 0 ? "done" : "fail:materials",
                             "materials used up");
         if (bot->GetFreeInventorySpace() < MIN_FREE_SLOTS_TARGET)
@@ -755,13 +768,15 @@ private:
             return true;
         }
 
-        Item* stack = FindStack(bot, entry, TARGET_STACK);
+        Item* stack = r.disenchantItem
+                          ? CompanionCraft::FindDisenchantTarget(bot, entry, bot->GetSkillValue(SKILL_ENCHANTING))
+                          : FindStack(bot, entry, stackNeed);
         if (!stack)
         {
-            if (MergeStacks(bot, entry))
+            if (!r.disenchantItem && MergeStacks(bot, entry))
                 return true;
             return EndCraft(bot, low, run, run.crafted > 0, run.crafted > 0 ? "done" : "fail:materials",
-                            "no stack of 5");
+                            r.disenchantItem ? "no disenchant target" : "no stack of 5");
         }
         // Stock looting ("store loot") takes these results too.
         std::set<uint32>& always = context->GetValue<std::set<uint32>&>("always loot list")->Get();
@@ -770,6 +785,14 @@ private:
         run.productBefore = bot->GetItemCount(entry, false);
         run.skillBefore = bot->GetPureSkillValue(r.skillId);
         run.castSec = now;
+        if (r.disenchantItem)
+        {
+            ItemTemplate const* deProto = stack->GetTemplate();
+            LOG_INFO("playerbots",
+                     "Companion {}: craft disenchant start spell={} target=\"{}\" entry={} guid={}",
+                     bot->GetName(), r.spellId, deProto ? deProto->Name1 : std::string("unknown"),
+                     stack->GetEntry(), stack->GetGUID().GetCounter());
+        }
         if (botAI->CastSpell(r.spellId, bot, stack))
             run.castPending = true;
         else
@@ -784,28 +807,89 @@ private:
             return WorkTarget(bot, low, run);
         if (bot->IsNonMeleeSpellCast(false))
             return true;
+        uint32 trackReagent = 0;
+        if (r.enchantItem)
+        {
+            for (CompanionCraft::Material const& m : r.materials)
+                if (!m.tool && m.entry)
+                {
+                    trackReagent = m.entry;
+                    break;
+                }
+        }
+        static std::mutex sEnchantAuditMutex;
+        struct PendingEnchantAudit
+        {
+            uint8 slot = 0;
+            uint32 entry = 0;
+            uint32 guid = 0;
+            uint32 prevEnch = 0;
+            std::string name;
+        };
+        static std::unordered_map<uint32, PendingEnchantAudit> sPendingEnchant;
+
         if (run.castPending)
         {
             run.castPending = false;
-            uint32 const made = bot->GetItemCount(r.product, false);
             uint32 const skill = bot->GetPureSkillValue(r.skillId);
-            if (made > run.productBefore)
+            if (r.enchantItem)
             {
-                static std::atomic<uint64> sCraftCallbackSeq{1};
-                uint32 const producedDelta = made - run.productBefore;
-                uint64 const cbId = sCraftCallbackSeq.fetch_add(1, std::memory_order_relaxed);
-                ++run.crafted;
-                CompanionCraft::Color const color = CompanionCraft::ColorFor(skill, r.yellowAt, r.greyAt);
-                LOG_INFO("playerbots",
-                         "Companion {}: craft made spell={} item={} delta={} n={}/{} skill={} value={}->{} color={}",
-                         bot->GetName(), r.spellId, r.product, producedDelta, run.crafted, r.crafts, r.skillId,
-                         run.skillBefore, skill, CompanionCraft::ColorName(color));
-                CompanionLife::OnCraftMade(bot, r.product, "", r.skillId, producedDelta, cbId);
-                run.productBefore = made;
-                run.skillBefore = skill;
+                uint32 const nowReagent = trackReagent ? bot->GetItemCount(trackReagent, false) : 0;
+                if (trackReagent && nowReagent < run.productBefore)
+                {
+                    PendingEnchantAudit audit;
+                    {
+                        std::lock_guard<std::mutex> lock(sEnchantAuditMutex);
+                        auto it = sPendingEnchant.find(low);
+                        if (it != sPendingEnchant.end())
+                        {
+                            audit = it->second;
+                            sPendingEnchant.erase(it);
+                        }
+                    }
+                    Item* slotItem = audit.guid ? bot->GetItemByPos(INVENTORY_SLOT_BAG_0, audit.slot) : nullptr;
+                    bool const sameItem = (slotItem && slotItem->GetGUID().GetCounter() == audit.guid);
+                    uint32 const newEnch = sameItem ? slotItem->GetEnchantmentId(PERM_ENCHANTMENT_SLOT) : 0u;
+                    if (sameItem && newEnch != 0)
+                        CompanionCraft::NoteSelfAppliedEnchant(low, audit.guid, newEnch);
+                    static std::atomic<uint64> sEnchCallbackSeq{1};
+                    uint64 const cbId = sEnchCallbackSeq.fetch_add(1, std::memory_order_relaxed);
+                    ++run.crafted;
+                    CompanionCraft::Color const color = CompanionCraft::ColorFor(skill, r.yellowAt, r.greyAt);
+                    LOG_INFO("playerbots",
+                             "Companion {}: craft self-enchant spell={} target=\"{}\" entry={} guid={} prevEnch={} "
+                             "newEnch={} n={}/{} skill={} value={}->{} color={}",
+                             bot->GetName(), r.spellId, audit.name, audit.entry, audit.guid, audit.prevEnch, newEnch,
+                             run.crafted, r.crafts, r.skillId, run.skillBefore, skill,
+                             CompanionCraft::ColorName(color));
+                    CompanionLife::OnCraftMade(bot, 0, r.spellName, r.skillId, 1, cbId);
+                    run.productBefore = nowReagent;
+                    run.skillBefore = skill;
+                }
+                else
+                    ++run.failures;
             }
             else
-                ++run.failures;
+            {
+                uint32 const made = bot->GetItemCount(r.product, false);
+                if (made > run.productBefore)
+                {
+                    static std::atomic<uint64> sCraftCallbackSeq{1};
+                    uint32 const producedDelta = made - run.productBefore;
+                    uint64 const cbId = sCraftCallbackSeq.fetch_add(1, std::memory_order_relaxed);
+                    ++run.crafted;
+                    CompanionCraft::Color const color = CompanionCraft::ColorFor(skill, r.yellowAt, r.greyAt);
+                    LOG_INFO("playerbots",
+                             "Companion {}: craft made spell={} item={} delta={} n={}/{} skill={} value={}->{} color={}",
+                             bot->GetName(), r.spellId, r.product, producedDelta, run.crafted, r.crafts, r.skillId,
+                             run.skillBefore, skill, CompanionCraft::ColorName(color));
+                    CompanionLife::OnCraftMade(bot, r.product, "", r.skillId, producedDelta, cbId);
+                    run.productBefore = made;
+                    run.skillBefore = skill;
+                }
+                else
+                    ++run.failures;
+            }
             Progress(low, run, 0.0f);
         }
 
@@ -835,6 +919,33 @@ private:
         if (bot->isMoving())
         {
             bot->StopMoving();
+            return true;
+        }
+
+        if (r.enchantItem)
+        {
+            SpellInfo const* enchInfo = sSpellMgr->GetSpellInfo(r.spellId);
+            Item* enchTarget = CompanionCraft::FindEnchantTarget(bot, enchInfo);
+            if (!enchTarget || !trackReagent)
+                return EndCraft(bot, low, run, run.crafted > 0, run.crafted > 0 ? "done" : "fail:target-gone",
+                                "no enchant target");
+            {
+                ItemTemplate const* ep = enchTarget->GetTemplate();
+                std::lock_guard<std::mutex> lock(sEnchantAuditMutex);
+                sPendingEnchant[low] = {
+                    enchTarget->GetSlot(),
+                    enchTarget->GetEntry(),
+                    enchTarget->GetGUID().GetCounter(),
+                    enchTarget->GetEnchantmentId(PERM_ENCHANTMENT_SLOT),
+                    ep ? ep->Name1 : std::string("unknown"),
+                };
+            }
+            run.productBefore = bot->GetItemCount(trackReagent, false);
+            run.skillBefore = skillNow;
+            if (botAI->CastSpell(r.spellId, bot, enchTarget))
+                run.castPending = true;
+            else
+                ++run.failures;
             return true;
         }
 

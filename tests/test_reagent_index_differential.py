@@ -21,8 +21,8 @@ HEADER = BOT / "CompanionReagentIndexLogic.h"
 HARNESS = ROOT / "tests" / "native" / "reagent_index_harness.cpp"
 CRAFT_CPP = BOT / "CompanionCraft.cpp"
 
-CRAFT = [164, 165, 171, 185, 186, 197, 202, 129, 755, 773]
-NONCRAFT = [333, 182, 393, 356, 999, 0]
+CRAFT = [164, 165, 171, 185, 186, 197, 202, 333, 129, 755, 773]
+NONCRAFT = [182, 393, 356, 999, 0]
 SKILL_NAMES = {164: "BLACKSMITHING", 165: "LEATHERWORKING", 171: "ALCHEMY", 185: "COOKING", 186: "MINING",
                197: "TAILORING", 202: "ENGINEERING", 129: "FIRST_AID", 755: "JEWELCRAFTING", 773: "INSCRIPTION",
                333: "ENCHANTING", 182: "HERBALISM", 393: "SKINNING", 356: "FISHING"}
@@ -37,7 +37,7 @@ def make_case(rng, n_spells, n_items, pool=300, recipe_bias=0.6, flags="random",
     """Return dict(area, skills[(id,has,pure,max)], spells[...], items[...])."""
     area = 1
     sk = []
-    for sid in CRAFT + [333, 182, 393, 356]:
+    for sid in CRAFT + [182, 393, 356]:
         if skills == "none":
             continue
         if skills == "capped":
@@ -122,8 +122,8 @@ def build_cases():
     # spells with many SkillLineAbility rows (12): only the LAST row is an open craft line, so truncation would be caught
     for k in range(6):
         c = make_case(random.Random(70 + k), 40, 60, pool=100, recipe_bias=1.0, flags="none", skills="random")
-        c["skills"] = [(171, 1, 10, 300), (333, 1, 10, 300)]
-        c["spells"] = [(0, 1, 1, [rr + 1 + i, 0, 0, 0, 0, 0, 0, 0], [333, 182, 393, 356, 999, 0, 333, 182, 393, 356, 999] + [171 if (i + k) % 2 else 333])
+        c["skills"] = [(171, 1, 10, 300), (182, 1, 10, 300)]
+        c["spells"] = [(0, 1, 1, [rr + 1 + i, 0, 0, 0, 0, 0, 0, 0], [182, 393, 356, 999, 0, 182, 393, 356, 999, 0, 182] + [171 if (i + k) % 2 else 182])
                        for i, rr in enumerate(range(40))]
         c["items"] = list(range(1, 60))
         cases.append(c)
