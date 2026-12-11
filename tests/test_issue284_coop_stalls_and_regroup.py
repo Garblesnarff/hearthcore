@@ -137,7 +137,7 @@ int main()
         // Tank is standing on Boss A (0,0,0), idx is 1 (Boss B, 300 yd away > 220 yd):
         // FindReanchorWaypoint must skip idx 0 (dist 0 <= WAYPOINT_ARRIVAL_DIST) and return 1!
         CHECK(LifecycleController::FindReanchorWaypoint(synth, 1, 0.0f, 0.0f, 0.0f) == 1);
-        // Same if tank is 5 yd from Boss A (still within WAYPOINT_ARRIVAL_DIST = 18 yd):
+        // Same if tank is 5 yd from Boss A (still within WAYPOINT_ARRIVAL_DIST = 14 yd):
         CHECK(LifecycleController::FindReanchorWaypoint(synth, 1, 5.0f, 0.0f, 0.0f) == 1);
     }
 

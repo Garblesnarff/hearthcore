@@ -330,13 +330,16 @@ class ExportTests(unittest.TestCase):
         def fake(sql):
             seen.append(sql)
             if "companion_telemetry_events" in sql:
-                return [["scn-test", "2", "1", "1000", "run_start", "0", "0", "0", "0", "1", str(MASK), ""]]
+                return [["scn-test", "2", "1", "1000", "run_start", "0", "0", "0", "0", "1", str(MASK), "",
+                         "-16.4", "-383.1", "61.8"]]
             return [["0", "_emitted", "1"]]
 
         cap = fetch_telemetry("scn-test", 2, fake)
         self.assertEqual(len(seen), 2)
         self.assertTrue(all(s.startswith("SELECT") for s in seen))
+        self.assertIn("x, y, z", seen[0])
         self.assertEqual(cap["rows"][0]["event_type"], "run_start")
+        self.assertEqual((cap["rows"][0]["x"], cap["rows"][0]["y"], cap["rows"][0]["z"]), ("-16.4", "-383.1", "61.8"))
         with tempfile.TemporaryDirectory() as t:
             dump_capture(cap, t)
             back = load_capture(t)

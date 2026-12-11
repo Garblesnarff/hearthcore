@@ -350,7 +350,7 @@ def fetch_telemetry(scenario_id: str, attempt_id: int, sql_exec: Callable[[str],
     if not 0 <= attempt <= 2**31:
         raise ValueError("invalid attempt id")
     ev_cols = ("scenario_id", "attempt_id", "seq", "ts_ms", "event_type", "guid", "group_id", "instance_id",
-               "map_id", "val_a", "val_b", "detail")
+               "map_id", "val_a", "val_b", "detail", "x", "y", "z")
     erows = sql_exec(f"SELECT {', '.join(ev_cols)} FROM companion_telemetry_events "
                      f"WHERE scenario_id = '{scenario_id}' AND attempt_id = {attempt} ORDER BY seq")
     crows = sql_exec("SELECT guid, counter_key, value FROM companion_telemetry_counters "

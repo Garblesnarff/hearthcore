@@ -850,7 +850,22 @@ private:
                     Item* slotItem = audit.guid ? bot->GetItemByPos(INVENTORY_SLOT_BAG_0, audit.slot) : nullptr;
                     bool const sameItem = (slotItem && slotItem->GetGUID().GetCounter() == audit.guid);
                     uint32 const newEnch = sameItem ? slotItem->GetEnchantmentId(PERM_ENCHANTMENT_SLOT) : 0u;
-                    if (sameItem && newEnch != 0)
+                    SpellInfo const* enchSpell = sSpellMgr->GetSpellInfo(r.spellId);
+                    uint32 expectedEnch = 0;
+                    if (enchSpell)
+                    {
+                        for (uint8 i = 0; i < MAX_SPELL_EFFECTS; ++i)
+                            if (enchSpell->Effects[i].Effect == SPELL_EFFECT_ENCHANT_ITEM &&
+                                enchSpell->Effects[i].MiscValue > 0)
+                            {
+                                expectedEnch = static_cast<uint32>(enchSpell->Effects[i].MiscValue);
+                                break;
+                            }
+                    }
+                    bool const expectedMatch = expectedEnch ? (newEnch == expectedEnch) : (newEnch != audit.prevEnch);
+                    bool const prevSafe =
+                        (audit.prevEnch == 0 || CompanionCraft::IsSelfAppliedEnchant(low, audit.guid, audit.prevEnch));
+                    if (sameItem && newEnch != 0 && expectedMatch && prevSafe)
                         CompanionCraft::NoteSelfAppliedEnchant(low, audit.guid, newEnch);
                     static std::atomic<uint64> sEnchCallbackSeq{1};
                     uint64 const cbId = sEnchCallbackSeq.fetch_add(1, std::memory_order_relaxed);
