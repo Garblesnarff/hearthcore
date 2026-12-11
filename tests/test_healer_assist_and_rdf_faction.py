@@ -32,9 +32,13 @@ class TestHealerAssistExclusion(unittest.TestCase):
         )
         self.assertRegex(
             src,
-            r"bool\s+wantChain\s*=\s*wantLead\s*&&\s*ownerGroup;",
+            r"bool\s+wantChain\s*=\s*wantLead;",
         )
         self.assertIn('sync("companion chain", wantChain, BOT_STATE_COMBAT);', src)
+        lead_src = LEAD_STRATEGY_CPP.read_text(encoding="utf-8")
+        # Bot-only coop runs must never chain-pull unengaged skull packs; they only engage CoopGroupAttacker.
+        self.assertIn("if (bot && !sCompanionBotMgr.IsGroupedWithOwner(bot))", lead_src)
+        self.assertIn("CoopGroupAttacker(botAI)", lead_src)
 
     def test_lead_strategy_helpers_exclude_healers(self) -> None:
         src = LEAD_STRATEGY_CPP.read_text(encoding="utf-8")

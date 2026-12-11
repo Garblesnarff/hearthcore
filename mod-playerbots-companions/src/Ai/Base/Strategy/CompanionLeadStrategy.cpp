@@ -2277,6 +2277,57 @@ bool SetLeadFromOwner(PlayerbotAI* botAI, Player* from, bool on)
 
 namespace
 {
+// Issue #284: Bot-only coop lead tank helper. When the tank has no living victim (including when stuck in the
+// non-combat engine while another group member is already in combat), return the nearest living hostile creature
+// attacking any same-instance group member (or their guardian pet). Zero effect on owner-led groups.
+Unit* CoopGroupAttacker(PlayerbotAI* botAI)
+{
+    if (!botAI)
+        return nullptr;
+    Player* bot = botAI->GetBot();
+    if (!bot || !bot->IsAlive() || !bot->GetGroup() || !CompanionLead::IsGroupLead(bot))
+        return nullptr;
+    if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+        return nullptr;
+    if (Unit* curVictim = bot->GetVictim(); curVictim && curVictim->IsAlive() && curVictim->IsInWorld())
+        return nullptr;
+
+    Group* group = bot->GetGroup();
+    Unit* best = nullptr;
+    float bestDist = 80.0f;
+    auto consider = [&](Unit* candidate) {
+        if (!candidate || !candidate->IsAlive() || !candidate->IsInWorld() || !candidate->IsCreature())
+            return;
+        if (candidate->GetMap() != bot->GetMap() || candidate->GetInstanceId() != bot->GetInstanceId())
+            return;
+        if (!bot->IsValidAttackTarget(candidate))
+            return;
+        float const d = bot->GetDistance(candidate);
+        if (d < bestDist)
+        {
+            bestDist = d;
+            best = candidate;
+        }
+    };
+    for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
+    {
+        Player* member = itr->GetSource();
+        if (!member || !member->IsInWorld() || !SameExactInstance(bot, member))
+            continue;
+        for (Unit* attacker : member->getAttackers())
+            consider(attacker);
+        if (ObjectGuid petGuid = member->GetPetGUID(); !petGuid.IsEmpty())
+        {
+            if (Unit* pet = ObjectAccessor::GetUnit(*bot, petGuid); pet && pet->IsInWorld())
+            {
+                for (Unit* attacker : pet->getAttackers())
+                    consider(attacker);
+            }
+        }
+    }
+    return best;
+}
+
 class CompanionLeadReadyTrigger : public Trigger
 {
 public:
@@ -2284,6 +2335,8 @@ public:
     bool IsActive() override
     {
         CompanionLead::ClearKillOrderIfIdle(botAI);
+        if (CoopGroupAttacker(botAI) != nullptr)
+            return true;
         Unit* const pullTarget = CompanionLead::PickPullTarget(botAI);
         Player* bot = botAI->GetBot();
         LogLeadDecision(bot, pullTarget);
@@ -2361,6 +2414,9 @@ public:
     bool IsActive() override
     {
         CompanionLead::UpdateKillOrder(botAI);
+        Player* bot = botAI->GetBot();
+        if (bot && !sCompanionBotMgr.IsGroupedWithOwner(bot))
+            return CoopGroupAttacker(botAI) != nullptr;
         std::string refusal;
         Unit* skull = CompanionLead::ChainTarget(botAI, &refusal);
         return (skull && refusal.empty()) || ChainReturnUnit(botAI) != nullptr;
@@ -2396,6 +2452,15 @@ public:
     bool Execute(Event /*event*/) override
     {
         Player* bot = botAI->GetBot();
+        // Issue #284: If a bot-only coop group member is already under attack while the tank is still in
+        // non-combat (e.g. ReadyToPull blocked on member_in_combat), engage immediately to enter combat.
+        if (Unit* attacker = CoopGroupAttacker(botAI))
+        {
+            NoteLeadBranch(bot, "coop_engage");
+            context->GetValue<Unit*>("current target")->Set(attacker);
+            NoteTankAttack(attacker);
+            return Attack(attacker);
+        }
         bool far = false;
         Unit* target = CompanionLead::PickPullTarget(botAI, &far);
         if (!target)
@@ -2678,7 +2743,7 @@ public:
             }
         }
         if (!bot->IsWithinLOSInMap(target))
-            return ReachCombatTo(target, 18.0f);
+            return ReachCombatTo(target, sPlayerbotAIConfig.meleeDistance);
         if (dist > 25.0f)
             return ReachCombatTo(target, 20.0f);
         if (!enhanced)
@@ -2692,6 +2757,8 @@ public:
     }
     bool isUseful() override
     {
+        if (CoopGroupAttacker(botAI) != nullptr)
+            return true;
         if (CompanionLead::PickPullTarget(botAI) != nullptr)
             return true;
         Player* bot = botAI->GetBot();
@@ -2779,6 +2846,17 @@ public:
     bool Execute(Event /*event*/) override
     {
         Player* bot = botAI->GetBot();
+        // Issue #284: Bot-only coop runs NEVER chain-pull unengaged skull targets; in BOT_STATE_COMBAT they
+        // only pick up an active attacker of the group when the tank has no living victim.
+        if (bot && !sCompanionBotMgr.IsGroupedWithOwner(bot))
+        {
+            Unit* attacker = CoopGroupAttacker(botAI);
+            if (!attacker)
+                return false;
+            context->GetValue<Unit*>("current target")->Set(attacker);
+            NoteTankAttack(attacker);
+            return Attack(attacker);
+        }
         std::string refusal;
         Unit* skull = CompanionLead::ChainTarget(botAI, &refusal);
         if (skull && !refusal.empty())
@@ -2819,6 +2897,9 @@ public:
 
     bool isUseful() override
     {
+        Player* bot = botAI->GetBot();
+        if (bot && !sCompanionBotMgr.IsGroupedWithOwner(bot))
+            return CoopGroupAttacker(botAI) != nullptr;
         std::string refusal;
         Unit* skull = CompanionLead::ChainTarget(botAI, &refusal);
         if (skull)

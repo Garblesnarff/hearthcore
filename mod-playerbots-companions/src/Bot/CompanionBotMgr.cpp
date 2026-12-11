@@ -1954,8 +1954,9 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
     bool wantLead = on && lead;
     // Healers must not run "companion assist" (priority 55 AttackAction), which pulls them into DPSing instead of healing.
     bool wantAssist = on && !lead && !PlayerbotAI::IsHeal(bot);
-    // Only chain-pull when grouped with a human owner; autonomous bot-only coop RDF runs pull one pack at a time safely.
-    bool wantChain = wantLead && ownerGroup;
+    // Owner-led runs use "companion chain" to chain-pull skull targets; bot-only coop runs use it in BOT_STATE_COMBAT
+    // strictly to engage active group attackers when the tank has no victim (never chain-pulling unengaged packs; #284).
+    bool wantChain = wantLead;
 
     auto sync = [botAI](char const* name, bool want, BotState state) {
         bool has = botAI->HasStrategy(name, state);
@@ -2608,30 +2609,37 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
             uint32 const effLeaderGuid =
                 useLifecycle ? ldec.effectiveLeaderGuid : group->GetLeaderGUID().GetCounter();
             bool const isEffLeader = (effLeaderGuid != 0 && effLeaderGuid == botLow);
-            bool const wantFollow = !isEffLeader && (effLeaderGuid != 0);
+            bool const wantStay = useLifecycle && ldec.wantStayRegroup;
+            bool const wantFollow =
+                !wantStay && (useLifecycle ? ldec.wantFollowStrategy : (!isEffLeader && effLeaderGuid != 0));
 
             // Dynamic leader/follower strategy & master sync on EVERY tick (handles leader change/loss cleanly,
             // eliminates conflicting solo movement, and keeps +loot active for real boss/quest drops!).
             bool const enteringCoop = (botAI->GetCompanionMode() != PlayerbotAI::COMPANION_COOPERATIVE);
             bool const hasFollow = botAI->HasStrategy("follow", BOT_STATE_NON_COMBAT);
+            bool const hasStay = botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT);
             bool const hasSoloDrift = botAI->HasStrategy("new rpg", BOT_STATE_NON_COMBAT) ||
                                       botAI->HasStrategy("quest", BOT_STATE_NON_COMBAT) ||
                                       botAI->HasStrategy("gather", BOT_STATE_NON_COMBAT) ||
                                       botAI->HasStrategy("grind", BOT_STATE_NON_COMBAT) ||
                                       botAI->HasStrategy("companion duty", BOT_STATE_NON_COMBAT) ||
                                       botAI->HasStrategy("companion quest", BOT_STATE_NON_COMBAT) ||
-                                      botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT) ||
                                       !botAI->HasStrategy("loot", BOT_STATE_NON_COMBAT);
 
-            if (enteringCoop || (useLifecycle && ldec.leaderChanged) || hasSoloDrift || (hasFollow != wantFollow))
+            if (enteringCoop || (useLifecycle && ldec.leaderChanged) || hasSoloDrift || (hasFollow != wantFollow) ||
+                (hasStay != wantStay))
             {
-                if (isEffLeader)
+                if (wantStay)
                     botAI->ChangeStrategy(
-                        "-follow,-stay,-new rpg,-quest,-gather,-grind,-companion duty,-companion quest,+loot",
+                        "+stay,-follow,-new rpg,-quest,-gather,-grind,-companion duty,-companion quest,+loot",
+                        BOT_STATE_NON_COMBAT);
+                else if (wantFollow)
+                    botAI->ChangeStrategy(
+                        "+follow,-stay,-new rpg,-quest,-gather,-grind,-companion duty,-companion quest,+loot",
                         BOT_STATE_NON_COMBAT);
                 else
                     botAI->ChangeStrategy(
-                        "+follow,-stay,-new rpg,-quest,-gather,-grind,-companion duty,-companion quest,+loot",
+                        "-follow,-stay,-new rpg,-quest,-gather,-grind,-companion duty,-companion quest,+loot",
                         BOT_STATE_NON_COMBAT);
             }
             if (enteringCoop)
