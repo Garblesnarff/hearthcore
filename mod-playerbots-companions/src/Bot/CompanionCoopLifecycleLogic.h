@@ -169,6 +169,7 @@ struct MemberControlDecision
     bool isEffectiveLeader = false;
     std::uint32_t effectiveLeaderGuid = 0;
     bool wantFollowStrategy = false;
+    bool wantStayRegroup = false;  // #284: hold revived members at the entrance during WipeRecovery until all 5 are back
     bool wantLootStrategy = true;
     bool stripSoloMovement = true;
     bool allowNewPulls = false;
@@ -633,6 +634,13 @@ public:
 
         // Pulls are allowed ONLY during Traversing when all 5 members are alive & in dungeon!
         dec.allowNewPulls = (rec.phase == RunPhase::Traversing && allAliveInDungeon);
+        // Issue #284: During WipeRecovery, hold every revived in-dungeon member at the entrance until all 5 are
+        // back alive (unless combat starts, which releases stay immediately so the party can defend itself).
+        if (rec.phase == RunPhase::WipeRecovery && in.botInTargetDungeon && !in.botDead && !anyMemberInCombat)
+        {
+            dec.wantStayRegroup = true;
+            dec.wantFollowStrategy = false;
+        }
         dec.action = MemberAction::ContinueRun;
         return dec;
     }
@@ -647,6 +655,44 @@ public:
         if (rit == _runs.end())
             return false;
         return rit->second.phase == RunPhase::Traversing && rit->second.lastAllAliveInDungeon;
+    }
+
+    // Issue #284: When the lead tank revives at the entrance after a non-wipe death while waypointIndex is deep
+    // in the instance (e.g. 438 yd from Deadmines entrance to Greenskin/VanCleef, causing Detour pathType=10),
+    // re-anchor to the nearest earlier waypoint so the tank steps back through pathable intermediate waypoints.
+    static constexpr float WAYPOINT_REANCHOR_DIST = 220.0f;
+    static constexpr float WAYPOINT_REANCHOR_GAIN = 40.0f;
+
+    static std::size_t FindReanchorWaypoint(DungeonRouteSpec const& spec, std::size_t idx, float curX, float curY,
+                                            float curZ)
+    {
+        if (idx == 0 || idx >= spec.waypoints.size())
+            return idx;
+        auto distTo = [&](std::size_t i) -> float {
+            DungeonWaypoint const& w = spec.waypoints[i];
+            float const dx = w.x - curX;
+            float const dy = w.y - curY;
+            float const dz = w.z - curZ;
+            return std::sqrt(dx * dx + dy * dy + dz * dz);
+        };
+        float const curDist = distTo(idx);
+        if (curDist <= WAYPOINT_REANCHOR_DIST)
+            return idx;
+        std::size_t bestIdx = idx;
+        float bestDist = curDist;
+        for (std::size_t j = 0; j < idx; ++j)
+        {
+            float const d = distTo(j);
+            // Never re-anchor to a waypoint we are already standing on (prevents arrived -> ++idx -> re-anchor ping-pong).
+            if (d <= WAYPOINT_ARRIVAL_DIST)
+                continue;
+            if (d < bestDist)
+            {
+                bestDist = d;
+                bestIdx = j;
+            }
+        }
+        return (bestIdx < idx && bestDist + WAYPOINT_REANCHOR_GAIN < curDist) ? bestIdx : idx;
     }
 
     // P2: Strictly READ-ONLY peek for Trigger::IsActive / Action::isUseful (zero state mutation!).
@@ -668,7 +714,9 @@ public:
 
         std::size_t idx = rec.waypointIndex;
         bool walkback = rec.walkbackActive;
-        while (idx < spec->waypoints.size())
+        bool reanchored = false;
+        std::size_t const maxSteps = spec->waypoints.size() * 2 + 1;
+        for (std::size_t step = 0; step < maxSteps && idx < spec->waypoints.size(); ++step)
         {
             DungeonWaypoint const& wp = spec->waypoints[idx];
             bool const killedBoss = (wp.bossEntry != 0 && rec.killedBossEntries.count(wp.bossEntry) > 0);
@@ -687,6 +735,17 @@ public:
                 ++idx;
                 continue;
             }
+            if (!reanchored)
+            {
+                std::size_t const reanchor = FindReanchorWaypoint(*spec, idx, curX, curY, curZ);
+                if (reanchor < idx)
+                {
+                    idx = reanchor;
+                    walkback = true;
+                    reanchored = true;
+                    continue;
+                }
+            }
             outX = wp.x;
             outY = wp.y;
             outZ = wp.z;
@@ -697,8 +756,11 @@ public:
 
     // Mutating advancement called ONLY from CompanionLeadPullAction::Execute!
     bool NextProgressionWaypoint(std::uint32_t groupId, std::uint32_t mapId, float curX, float curY, float curZ,
-                                 std::uint32_t nowSec, float& outX, float& outY, float& outZ)
+                                 std::uint32_t nowSec, float& outX, float& outY, float& outZ,
+                                 bool* outReanchored = nullptr)
     {
+        if (outReanchored)
+            *outReanchored = false;
         auto git = _oppByGroup.find(groupId);
         if (git == _oppByGroup.end())
             return false;
@@ -713,7 +775,9 @@ public:
         if (!spec || spec->waypoints.empty())
             return false;
 
-        while (rec.waypointIndex < spec->waypoints.size())
+        bool reanchored = false;
+        std::size_t const maxSteps = spec->waypoints.size() * 2 + 1;
+        for (std::size_t step = 0; step < maxSteps && rec.waypointIndex < spec->waypoints.size(); ++step)
         {
             DungeonWaypoint const& wp = spec->waypoints[rec.waypointIndex];
             bool const killedBoss = (wp.bossEntry != 0 && rec.killedBossEntries.count(wp.bossEntry) > 0);
@@ -755,6 +819,19 @@ public:
                 }
                 if (jumpedAhead)
                     continue;
+            }
+            if (!reanchored)
+            {
+                std::size_t const reanchor = FindReanchorWaypoint(*spec, rec.waypointIndex, curX, curY, curZ);
+                if (reanchor < rec.waypointIndex)
+                {
+                    rec.waypointIndex = reanchor;
+                    rec.walkbackActive = true;
+                    reanchored = true;
+                    if (outReanchored)
+                        *outReanchored = true;
+                    continue;
+                }
             }
             outX = wp.x;
             outY = wp.y;

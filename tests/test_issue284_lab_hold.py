@@ -44,8 +44,10 @@ class LabHoldTest(unittest.TestCase):
         self.assertNotIn("Lfg", block)
 
     def test_coop_path_strips_stay_when_group_forms(self):
-        self.assertIn('botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT) ||\n                                      '
-                      '!botAI->HasStrategy("loot", BOT_STATE_NON_COMBAT);', CPP)
+        self.assertIn('bool const hasStay = botAI->HasStrategy("stay", BOT_STATE_NON_COMBAT);', CPP)
+        self.assertIn("(hasStay != wantStay)", CPP)
+        self.assertIn('"-follow,-stay,-new rpg,-quest,-gather,-grind,-companion duty,-companion quest,+loot"', CPP)
+        self.assertIn('"+follow,-stay,-new rpg,-quest,-gather,-grind,-companion duty,-companion quest,+loot"', CPP)
 
 
 if __name__ == "__main__":
