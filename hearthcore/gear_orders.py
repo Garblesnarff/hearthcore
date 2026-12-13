@@ -31,11 +31,11 @@ from .gear_ambition import INVTYPE_TO_SLOTS, CatalogItem, can_character_equip_it
 
 GEAR_TAG, MATS_TAG = "[Gear]", "[Mats]"
 BANK_NOTE = "set aside in the guild bank"
-MAX_OPEN_GEAR = 10           # gear and glyph orders being crafted at once
-MAX_OPEN_PER_CRAFTER = 3
-MAX_OPEN_FOCUS = 5           # the focus crafter gets more of the queue
-MAX_BANK_ASSIGNMENTS = 20    # bank gear set aside and not yet collected
-MAX_OPEN_MATS = 8
+MAX_OPEN_GEAR = 18           # gear and glyph orders being crafted at once
+MAX_OPEN_PER_CRAFTER = 5
+MAX_OPEN_FOCUS = 8           # the focus crafter gets more of the queue
+MAX_BANK_ASSIGNMENTS = 30    # bank gear set aside and not yet collected
+MAX_OPEN_MATS = 14
 MAX_MATS_QUANTITY = 40
 RESERVE_SEC = 172800         # the server forgets a delivered order's reservation after 48 hours
 MATS_REPEAT_SEC = 3 * 3600   # a crafter may ask for the same material again this long after it arrived
