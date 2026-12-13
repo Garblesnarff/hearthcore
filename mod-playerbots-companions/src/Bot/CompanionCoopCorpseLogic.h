@@ -17,6 +17,7 @@
 namespace CompanionCoopCorpse
 {
 inline constexpr std::int64_t kWaitForHealerRezSec = 30;
+inline constexpr std::int64_t kMaxCombatWaitForRezSec = 180;
 inline constexpr std::int64_t kCorpseRunDelaySec = 20;
 inline constexpr std::int64_t kTrackerStaleGapSec = 45;
 inline constexpr std::uint32_t kDefaultDeathTimerMaxMs = 6u * 60u * 1000u;
@@ -65,6 +66,7 @@ struct ReleaseInput
     bool inDungeonMap = false;
     bool isGhost = false;
     std::uint32_t aliveSameInstanceMembers = 0;   // excluding self
+    bool aliveSameInstanceInCombat = false;       // true if any alive same-instance party member is still fighting
     std::int64_t deadSeconds = 0;                 // >= 0
 };
 
@@ -76,6 +78,11 @@ inline ReleaseDecision DecideCoopDungeonRelease(ReleaseInput const& in)
     // Full wipe (no alive party members left in this dungeon instance): release right away to corpse-run back in.
     if (in.aliveSameInstanceMembers == 0)
         return ReleaseDecision::ALLOW_RELEASE;
+
+    // Do not release mid-combat while alive party members are still finishing the pull (bounded so stuck combat
+    // cannot strand a corpse forever). Healers cannot cast Resurrection until combat ends.
+    if (in.aliveSameInstanceInCombat && in.deadSeconds < kMaxCombatWaitForRezSec)
+        return ReleaseDecision::WAIT_FOR_REZ;
 
     // Give alive party healer/members a bounded window to cast resurrection before releasing.
     if (in.deadSeconds < kWaitForHealerRezSec)

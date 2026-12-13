@@ -266,6 +266,7 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
     if (botAI->IsCompanion() && group->isLFGGroup() && bot->GetMap() && bot->GetMap()->IsDungeon())
     {
         uint32 aliveSameInstance = 0;
+        bool aliveInCombat = false;
         for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
         {
             Player* member = itr->GetSource();
@@ -273,7 +274,11 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
                 continue;
             if (member->GetMapId() == bot->GetMapId() && member->GetInstanceId() == bot->GetInstanceId() &&
                 member->IsAlive())
+            {
                 ++aliveSameInstance;
+                if (member->IsInCombat())
+                    aliveInCombat = true;
+            }
         }
         CompanionCoopCorpse::ReleaseInput in;
         in.isCompanion = true;
@@ -281,6 +286,7 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
         in.inDungeonMap = true;
         in.isGhost = bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);
         in.aliveSameInstanceMembers = aliveSameInstance;
+        in.aliveSameInstanceInCombat = aliveInCombat;
         int64 const fallbackSec = TrackCoopDeadSeconds(bot->GetGUID().GetCounter(), time(nullptr));
         in.deadSeconds =
             CompanionCoopCorpse::ElapsedDeadSecondsFromDeathTimer(bot->GetDeathTimer(), fallbackSec);

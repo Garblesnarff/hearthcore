@@ -1347,6 +1347,7 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 normalPullables.push_back(unit);
                 float const dist = bot->GetDistance(unit);
                 if (dist > sPlayerbotAIConfig.companionLeadPullRange ||
+                    std::fabs(unit->GetPositionZ() - botZ) > CompanionPullReadinessLogic::MAX_GATHER_LEVEL_DELTA_Z ||
                     !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
                     !bot->IsWithinLOSInMap(unit) || SkipUnmarked(bot, unit))
                     continue;
@@ -2499,15 +2500,48 @@ public:
             if (bot && !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
                 CompanionLead::IsGroupLead(bot) && ReadyToPull(botAI, false))
             {
-                if (GroupMemberBehind(bot))
-                {
-                    NoteLeadBranch(bot, "hold_behind");
-                    LogWaitingOnce(bot);
-                    return true;
-                }
+                bool const behindHold = GroupMemberBehind(bot);
                 Player* regroupHealer = nullptr;
-                if (!CheckHealerTetherForNewPull(botAI, bot->GetGroup(), &regroupHealer))
+                bool const tetherHold = !behindHold && !CheckHealerTetherForNewPull(botAI, bot->GetGroup(), &regroupHealer);
+                if (behindHold || tetherHold)
                 {
+                    // #284: If the tank re-entered at the dungeon entrance while alive party members are ahead
+                    // along the cleared progression route, walk forward to rejoin them instead of freezing at
+                    // the entrance and dragging the whole party backward through the instance.
+                    float rX = 0.0f, rY = 0.0f, rZ = 0.0f;
+                    if (CompanionBrain::NextCoopProgressionWaypoint(bot, rX, rY, rZ))
+                    {
+                        float const tankDistToWp = bot->GetExactDist(rX, rY, rZ);
+                        bool partyAheadOfTank = false;
+                        if (Group* grp = bot->GetGroup(); grp && tankDistToWp > 25.0f)
+                        {
+                            for (GroupReference* itr = grp->GetFirstMember(); itr; itr = itr->next())
+                            {
+                                Player* m = itr->GetSource();
+                                if (!m || m == bot || !m->IsInWorld() || !m->IsAlive() ||
+                                    m->GetMapId() != bot->GetMapId() || m->GetInstanceId() != bot->GetInstanceId())
+                                    continue;
+                                if (m->GetExactDist(rX, rY, rZ) + 20.0f < tankDistToWp)
+                                {
+                                    partyAheadOfTank = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (partyAheadOfTank)
+                        {
+                            bool const moved = MoveTo(bot->GetMapId(), rX, rY, rZ);
+                            NoteLeadBranch(bot, "rejoin_waypoint");
+                            LogWaypoint(bot, rX, rY, rZ, moved);
+                            return moved;
+                        }
+                    }
+                    if (behindHold)
+                    {
+                        NoteLeadBranch(bot, "hold_behind");
+                        LogWaitingOnce(bot);
+                        return true;
+                    }
                     float const tetherRange = sPlayerbotAIConfig.companionLeadHealerTetherRange;
                     if (regroupHealer &&
                         (!bot->IsWithinLOSInMap(regroupHealer) || bot->GetDistance(regroupHealer) > tetherRange))
@@ -2557,7 +2591,9 @@ public:
                      target->GetName(), CompanionPull::BLOCK_MS / 1000);
             return false;
         }
-        if (far && bot->GetDistance(target) > pullRange)
+        if (far && (bot->GetDistance(target) > pullRange ||
+                    std::fabs(target->GetPositionZ() - bot->GetPositionZ()) >
+                        CompanionPullReadinessLogic::MAX_GATHER_LEVEL_DELTA_Z))
         {
             NoteLeadBranch(bot, "far_walk", waivedAhead);   // waived: members skipped as "ahead" (#220), name:yd
             return ReachCombatTo(target, pullRange - 5.0f);
