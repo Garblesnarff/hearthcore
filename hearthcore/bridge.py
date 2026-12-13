@@ -48,7 +48,7 @@ def install_sigterm_handler() -> None:
     except (ValueError, OSError) as exc:
         logger.debug("SIGTERM handler not installed (non-main thread or unsupported OS): %s", exc)
 
-from .budget import BudgetExceeded, BudgetLedger, InvalidWithUsage, ProviderBackoffError
+from .budget import BudgetExceeded, BudgetLedger, InvalidWithUsage, ProviderBackoffError, smart_pacing_enabled
 from .core import Invalid, ROOT, fallback, profile, profiles, snapshot, validate
 from .dungeons import (
     ALL_ROLE_SPELL_IDS,
@@ -2766,6 +2766,11 @@ def run_cycle(
 
     # Validate budget config up front so invalid env vars fail fast (Issue #55)
     budget.configured_caps()
+
+    if smart_pacing_enabled():
+        pacing = budget.pacing_decision(now_ts=now_ts)
+        cfg_model = pacing["planner_model"]
+        cfg_effort = pacing["planner_effort"]
 
     # Check operator kill switch (Issue #59)
     if apply and is_brain_disabled(runtime_dir):

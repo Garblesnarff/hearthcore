@@ -223,6 +223,8 @@ LEVELING_ORDER_CATALOG: list[OrderTemplate] = [
     OrderTemplate(2304, "Light Armor Kit", 6, 165, 1, 1, "kit", 1, "stitch Light Armor Kits to train Leatherworking and buff leveling gear"),
     OrderTemplate(2313, "Medium Armor Kit", 6, 165, 100, 1, "kit", 15, "craft Medium Armor Kits for dungeon tanks and Leatherworking skill-ups"),
     OrderTemplate(4265, "Heavy Armor Kit", 6, 165, 150, 1, "kit", 25, "craft Heavy Armor Kits for level 25+ leveling armor"),
+    OrderTemplate(2996, "Bolt of Linen Cloth", 10, 197, 1, 1, "bolts", 1, "weave Bolts of Linen Cloth to level starter Tailoring and stock bag mats"),
+    OrderTemplate(2997, "Bolt of Woolen Cloth", 10, 197, 75, 1, "bolts", 10, "weave Bolts of Woolen Cloth for Tailoring 75+ and Woolen Bags"),
     OrderTemplate(4238, "Linen Bag", 2, 197, 45, 1, "bag", 1, "stitch Linen Bags for guild alts and Tailoring skill-ups"),
     OrderTemplate(4240, "Woolen Bag", 2, 197, 80, 1, "bag", 12, "stitch Woolen Bags to level Tailoring and expand guild bag space"),
     OrderTemplate(10050, "Mageweave Bag", 2, 197, 225, 1, "bag", 35, "stitch Mageweave Bags for guild crafters and Tailoring 225+"),

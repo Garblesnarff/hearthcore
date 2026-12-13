@@ -41,13 +41,15 @@ struct DisenchantCandidate
 // - CompanionBrain::ClassifyItem already classified the item as SELL (vendor trash), protecting
 //   work-order deliveries, commissioned gear, mail-received items, owner-protected items, upgrades,
 //   enchanted items, and BoE greens kept for other companions.
-// - Unbound, unequipped, non-unique (maxCount == 0), non-quest, uncommon armor/weapon within skill.
+// - Unequipped, non-unique (maxCount == 0), non-quest, uncommon armor/weapon within skill.
+//   (Note: ClassifyItem == SELL only fires for already-obsolete, non-upgrade, non-enchanted,
+//   non-refundable soulbound greens about to be vendored, so soulbound is expected and safe.)
 // - Within the per-session disenchant cap.
 inline bool CanDisenchantItem(DisenchantCandidate const& c)
 {
     if (!c.featureEnabled || !c.classifiedAsSell)
         return false;
-    if (c.isSoulbound || c.isEquipped || c.isQuestItem || c.isPlannedMaterial)
+    if (c.isEquipped || c.isQuestItem || c.isPlannedMaterial)
         return false;
     if (c.maxCount > 0)
         return false;

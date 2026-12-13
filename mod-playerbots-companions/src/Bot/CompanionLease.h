@@ -190,6 +190,9 @@ public:
     // - OnLevelUp reconsiders retry-exhausted destinations when character gains a level.
     static void OnLogout(uint32 lowGuid);
     static void OnLevelUp(uint32 lowGuid, uint32 newLevel);
+    // Any thread. Clears non-danger stall/cooldown entries after an idle-unstuck teleport changes geometry
+    // (preserves dangerHistory and all danger/death cautions).
+    static void ClearStallCooldownsOnTeleport(uint32 lowGuid);
 
     // Any thread. Copy of the current lease (active = false when none).
     static Info Current(uint32 lowGuid);

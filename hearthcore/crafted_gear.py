@@ -224,14 +224,28 @@ def best_armor(class_id: int, level: int, every_class: bool | None = None) -> in
     return {5: 1, 6: 4, 8: 1, 9: 1, 11: 2}.get(class_id, 0)
 
 
-def bot_would_wear(member: Member, item: CatalogItem, items: dict[int, CatalogItem]) -> bool:
-    """The server's companion equip rules (CompanionBotMgr::CanEquip): armour type and never replacing an heirloom."""
+def armor_type_allowed(member: Member, item: CatalogItem) -> bool:
+    """True when item's armor subclass is on the companion's ArmorTypes list (or item is not body armor)."""
+    if item.item_class != 4 or item.inventory_type not in _BODY_ARMOR:
+        return True
+    best = best_armor(member.class_id, member.level)
+    return any((t == "best" and best and item.item_subclass == best) or _ARMOR_TOKENS.get(t) == item.item_subclass
+               for t in member.armor)
+
+
+def bot_would_wear(member: Member, item: CatalogItem, items: dict[int, CatalogItem],
+                   *, allow_empty_slot_fallback: bool = True) -> bool:
+    """The server's companion equip rules (CompanionBotMgr::CanEquip): armour type (with Engineering
+    goggles & optional empty-slot lower-armor fallback) and never replacing an heirloom."""
+    candidates = INVTYPE_TO_SLOTS.get(item.inventory_type, ())
     if item.item_class == 4 and item.inventory_type in _BODY_ARMOR:
         best = best_armor(member.class_id, member.level)
-        if not any((t == "best" and best and item.item_subclass == best) or _ARMOR_TOKENS.get(t) == item.item_subclass
-                   for t in member.armor):
+        armor_ok = armor_type_allowed(member, item)
+        is_eng_goggles = (item.inventory_type == 1 and item.required_skill == 202 and member.skills.get(202, 0) > 0)
+        slot_empty = (allow_empty_slot_fallback and bool(best) and 1 <= item.item_subclass < best
+                      and bool(candidates) and all(slot not in member.equipped for slot in candidates))
+        if not (armor_ok or is_eng_goggles or slot_empty):
             return False
-    candidates = INVTYPE_TO_SLOTS.get(item.inventory_type, ())
     return not any((worn := member.equipped.get(slot)) and (old := items.get(worn[0])) and old.quality == HEIRLOOM
                    for slot in candidates)
 
@@ -333,7 +347,7 @@ def suggest_gear(members: list[Member], recipes: dict[int, Recipe], items: dict[
                 continue
             if item.required_skill and wearer.skills.get(item.required_skill, 0) < item.required_skill_rank:
                 continue
-            if not wearer.owner and not bot_would_wear(wearer, item, items):
+            if not wearer.owner and not bot_would_wear(wearer, item, items, allow_empty_slot_fallback=False):
                 continue
             for slot in INVTYPE_TO_SLOTS[item.inventory_type]:
                 legal, _ = can_character_equip_item(

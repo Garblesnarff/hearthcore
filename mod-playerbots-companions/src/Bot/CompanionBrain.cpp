@@ -625,7 +625,8 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     dctx.isRefundable = item->IsRefundable();
     dctx.isOwnerProtected = CompanionClass::IsKeepItem(bot, proto->ItemId);
     dctx.isNeededTankShield = ctx->tankKeepsShield && CompanionBotMgr::IsShield(proto);
-    dctx.isUsableByBotClass = dctx.isEquipment && sCompanionBotMgr.ArmorTypeAllowed(bot, proto) &&
+    dctx.isUsableByBotClass = dctx.isEquipment &&
+                              (sCompanionBotMgr.ArmorTypeAllowed(bot, proto) || sCompanionBotMgr.CanEquip(bot, proto)) &&
                               (proto->Class != ITEM_CLASS_WEAPON || bot->CanUseItem(proto) == EQUIP_ERR_OK ||
                                proto->RequiredLevel > bot->GetLevel());
     dctx.isGuildBankTransferable = CompanionLife::IsGuildBankTransferable(proto);

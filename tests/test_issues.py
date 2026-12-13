@@ -362,7 +362,7 @@ class IssueRegressionTests(unittest.TestCase):
 
             # 1. Thinking tokens must NOT be double-counted (already part of output_tokens)
             c1 = estimate_cost_usd("claude-sonnet-5-5", 1000, 500)
-            self.assertAlmostEqual(c1, (1000 * 3.0 + 500 * 15.0) / 1_000_000.0, places=6)
+            self.assertAlmostEqual(c1, (1000 * 2.0 + 500 * 10.0) / 1_000_000.0, places=6)
 
             # 2. Rejected JSON/invalid goal response MUST still record billable usage!
             world = _sample_world()
@@ -402,13 +402,13 @@ class IssueRegressionTests(unittest.TestCase):
 
             # 4. Concurrent atomic reservations against tight monthly cap -> never overspend!
             tight_ledger = BudgetLedger(Path(tmp) / "tight.db")
-            # Each sonnet reserve (~1250 in + 1600 out) is ~$0.02775; cap at $0.06 allows exactly 2
+            # Each sonnet reserve (~1250 in + 1600 out) is ~$0.0185; cap at $0.04 allows exactly 2
             def try_reserve(_i):
                 try:
                     tight_ledger.reserve(
                         caller="planner", model="claude-sonnet-5-5",
                         est_input_tokens=1000, max_output_tokens=1600,
-                        now_ts=1_800_000_000, monthly_usd_cap=0.06, daily_call_cap=100,
+                        now_ts=1_800_000_000, monthly_usd_cap=0.04, daily_call_cap=100,
                     )
                     return True
                 except BudgetExceeded:

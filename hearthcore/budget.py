@@ -30,9 +30,11 @@ logger = logging.getLogger("hearthcore.budget")
 # USD per 1M tokens: (input, output, cache_write, cache_read)
 MODEL_PRICING: dict[str, tuple[float, float, float, float]] = {
     "opus": (15.0, 75.0, 18.75, 1.50),
-    "sonnet": (3.0, 15.0, 3.75, 0.30),
-    "haiku": (1.0, 5.0, 1.25, 0.10),
+    "sonnet": (2.0, 10.0, 2.50, 0.10),
+    "haiku": (0.10, 0.50, 0.125, 0.01),
+    "haiku_long": (0.50, 2.50, 0.625, 0.05),
 }
+HAIKU_LONG_CONTEXT_THRESHOLD = 100_000
 MOST_EXPENSIVE_PRICING = MODEL_PRICING["opus"]
 DEFAULT_DAILY_CALL_CAP = 500
 DEFAULT_CREDIT_USD = 98.0
@@ -56,7 +58,7 @@ class InvalidWithUsage(Invalid):
         self.meta: dict[str, Any] = meta or {}
 
 
-def pricing_for_model(model_name: str) -> tuple[float, float, float, float]:
+def pricing_for_model(model_name: str, input_tokens: int = 0) -> tuple[float, float, float, float]:
     """Return (input, output, cache_write, cache_read) USD/1M; unknown models use highest tier."""
     ml = (model_name or "").lower()
     if "opus" in ml:
@@ -64,6 +66,8 @@ def pricing_for_model(model_name: str) -> tuple[float, float, float, float]:
     if "sonnet" in ml:
         return MODEL_PRICING["sonnet"]
     if "haiku" in ml:
+        if int(input_tokens) > HAIKU_LONG_CONTEXT_THRESHOLD:
+            return MODEL_PRICING["haiku_long"]
         return MODEL_PRICING["haiku"]
     return MOST_EXPENSIVE_PRICING
 
@@ -76,7 +80,8 @@ def estimate_cost_usd(
     cache_read_tokens: int = 0,
 ) -> float:
     """Compute USD cost without double-counting thinking_tokens (already included in output_tokens)."""
-    in_r, out_r, cw_r, cr_r = pricing_for_model(model_name)
+    total_input = max(0, int(input_tokens)) + max(0, int(cache_creation_tokens)) + max(0, int(cache_read_tokens))
+    in_r, out_r, cw_r, cr_r = pricing_for_model(model_name, input_tokens=total_input)
     total = (
         max(0, int(input_tokens)) * in_r
         + max(0, int(output_tokens)) * out_r
@@ -154,33 +159,104 @@ def _parse_int_env(name: str, default: int) -> int:
     return val
 
 
+def smart_pacing_enabled() -> bool:
+    """Return True when HEARTHCORE_SMART_PACING is enabled (1/true/yes/on)."""
+    raw = (os.getenv("HEARTHCORE_SMART_PACING") or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def recommend_pacing(
+    remaining_usd: float,
+    days_left: int,
+    *,
+    reserve_buffer: float = 0.10,
+) -> dict[str, Any]:
+    """Choose non-wasteful model & effort tiers from remaining cycle budget and days until reset.
+
+    Never increases call frequency; strictly upgrades reasoning quality (Quartermaster first,
+    then individual planners) when surplus headroom exists before the monthly credit reset.
+    """
+    eff_days = max(1, int(days_left))
+    usable = max(0.0, float(remaining_usd)) * max(0.0, 1.0 - float(reserve_buffer))
+    daily_allowance = round(usable / eff_days, 4)
+
+    if daily_allowance < 0.25:
+        tier = "conserve"
+        planner_model, planner_effort = "claude-haiku-5-5", "low"
+        qm_model, qm_effort = "claude-haiku-5-5", "low"
+    elif daily_allowance < 0.60:
+        tier = "economy"
+        planner_model, planner_effort = "claude-haiku-5-5", "medium"
+        qm_model, qm_effort = "claude-haiku-5-5", "medium"
+    elif daily_allowance < 1.40:
+        tier = "boost_qm"
+        planner_model, planner_effort = "claude-haiku-5-5", "high"
+        qm_model, qm_effort = "claude-sonnet-5-5", "medium"
+    elif daily_allowance < 2.50:
+        tier = "full_sonnet"
+        planner_model, planner_effort = "claude-sonnet-5-5", "medium"
+        qm_model, qm_effort = "claude-sonnet-5-5", "high"
+    else:
+        tier = "max_quality"
+        planner_model, planner_effort = "claude-sonnet-5-5", "high"
+        qm_model, qm_effort = "claude-sonnet-5-5", "high"
+
+    return {
+        "enabled": smart_pacing_enabled(),
+        "tier": tier,
+        "daily_allowance_usd": round(daily_allowance, 2),
+        "days_left": eff_days,
+        "planner_model": planner_model,
+        "planner_effort": planner_effort,
+        "quartermaster_model": qm_model,
+        "quartermaster_effort": qm_effort,
+    }
+
+
 def _day_key(ts: int) -> str:
     """Unified UTC day key (YYYY-MM-DD)."""
     return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
 
 
-def _month_key(ts: int, credit_reset: str | None = None) -> str:
-    """Unified UTC billing-period key aligned with HEARTHCORE_CREDIT_RESET (YYYY-MM-DD) when set."""
+def billing_period_window(ts: int, credit_reset: str | None = None) -> tuple[str, str, int]:
+    """Return (period_start_iso, next_reset_iso, days_left) in UTC aligned with HEARTHCORE_CREDIT_RESET."""
     dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+    today_d = dt.date()
     reset_str = (credit_reset if credit_reset is not None else os.getenv("HEARTHCORE_CREDIT_RESET", "")).strip()
     if reset_str:
         try:
             reset_dt = datetime.strptime(reset_str, "%Y-%m-%d")
             reset_day = reset_dt.day
-            year, month = dt.year, dt.month
-            last_dom = calendar.monthrange(year, month)[1]
-            eff_day = min(reset_day, last_dom)
-            if dt.day < eff_day:
-                if month == 1:
-                    year -= 1
-                    month = 12
-                else:
-                    month -= 1
-                eff_day = min(reset_day, calendar.monthrange(year, month)[1])
-            return f"{year:04d}-{month:02d}-{eff_day:02d}"
+            year, month = today_d.year, today_d.month
+            eff_day = min(reset_day, calendar.monthrange(year, month)[1])
+            if today_d.day < eff_day:
+                next_d = today_d.replace(day=eff_day)
+                py, pm = (year - 1, 12) if month == 1 else (year, month - 1)
+                start_d = datetime(py, pm, min(reset_day, calendar.monthrange(py, pm)[1]), tzinfo=timezone.utc).date()
+            else:
+                start_d = today_d.replace(day=eff_day)
+                ny, nm = (year + 1, 1) if month == 12 else (year, month + 1)
+                next_d = datetime(ny, nm, min(reset_day, calendar.monthrange(ny, nm)[1]), tzinfo=timezone.utc).date()
+            return start_d.isoformat(), next_d.isoformat(), max(0, (next_d - today_d).days)
         except ValueError as exc:
             logger.warning("Ignoring unparseable credit_reset %r: %s", credit_reset, exc)
-    return dt.strftime("%Y-%m")
+    start_d = today_d.replace(day=1)
+    ny, nm = (today_d.year + 1, 1) if today_d.month == 12 else (today_d.year, today_d.month + 1)
+    next_d = datetime(ny, nm, 1, tzinfo=timezone.utc).date()
+    return start_d.isoformat(), next_d.isoformat(), max(0, (next_d - today_d).days)
+
+
+def _month_key(ts: int, credit_reset: str | None = None) -> str:
+    """Unified UTC billing-period key aligned with HEARTHCORE_CREDIT_RESET (YYYY-MM-DD) when set."""
+    reset_str = (credit_reset if credit_reset is not None else os.getenv("HEARTHCORE_CREDIT_RESET", "")).strip()
+    if reset_str:
+        try:
+            datetime.strptime(reset_str, "%Y-%m-%d")
+            period_start, _, _ = billing_period_window(ts, credit_reset=reset_str)
+            return period_start
+        except ValueError as exc:
+            logger.warning("Ignoring unparseable credit_reset %r: %s", credit_reset, exc)
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m")
 
 
 class BudgetLedger:
@@ -576,15 +652,20 @@ class BudgetLedger:
             settled = float(m_row["settled_usd"] or 0.0)
             reserved = float(m_row["reserved_usd"] or 0.0)
             committed = round(settled + reserved, 4)
+            remaining = round(max(0.0, m_cap - committed), 2)
+            _, next_reset, days_left = billing_period_window(ts, credit_reset=credit_reset)
+            pacing = recommend_pacing(remaining, days_left)
             return {
                 "month_key": mkey,
                 "day_key": dkey,
                 "timezone": "UTC",
+                "reset_date": next_reset,
+                "days_left": days_left,
                 "monthly_cap_usd": round(m_cap, 2),
                 "monthly_settled_usd": round(settled, 4),
                 "monthly_reserved_usd": round(reserved, 4),
                 "monthly_committed_usd": committed,
-                "monthly_remaining_usd": round(max(0.0, m_cap - committed), 2),
+                "monthly_remaining_usd": remaining,
                 "daily_call_cap": d_cap,
                 "daily_calls": int(d_row["attempted"] or 0),
                 "daily_billed_calls": int(d_row["billed"] or 0),
@@ -593,7 +674,12 @@ class BudgetLedger:
                 "month_rejected": int(m_row["rej_cnt"] or 0),
                 "month_uncertain": int(m_row["unc_cnt"] or 0),
                 "month_errors": int(m_row["err_cnt"] or 0),
+                "pacing": pacing,
                 "provider_state": self.provider_state("anthropic", now_ts=ts),
             }
         finally:
             conn.close()
+
+    def pacing_decision(self, now_ts: int | None = None, credit_reset: str | None = None) -> dict[str, Any]:
+        """Return the current smart-pacing recommendation based on live cycle budget."""
+        return self.summary(now_ts=now_ts, credit_reset=credit_reset)["pacing"]
