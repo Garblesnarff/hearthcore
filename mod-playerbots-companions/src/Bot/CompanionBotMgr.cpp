@@ -1547,7 +1547,22 @@ bool CompanionBotMgr::CanEquip(Player* player, ItemTemplate const* proto) const
 {
     if (!player || !proto)
         return false;
-    if (!ArmorTypeAllowed(player, proto))
+    std::vector<uint8> const rawSlots = CandidateSlots(player, proto);
+    bool const isEngGoggles = (proto->Class == ITEM_CLASS_ARMOR && proto->InventoryType == INVTYPE_HEAD &&
+                               proto->RequiredSkill == SKILL_ENGINEERING && player->HasSkill(SKILL_ENGINEERING));
+    bool emptySlotFallback = !rawSlots.empty() && proto->Class == ITEM_CLASS_ARMOR;
+    if (emptySlotFallback)
+    {
+        for (uint8 slot : rawSlots)
+        {
+            if (player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot) != nullptr)
+            {
+                emptySlotFallback = false;
+                break;
+            }
+        }
+    }
+    if (!ArmorTypeAllowed(player, proto) && !isEngGoggles && !emptySlotFallback)
         return false;
     // Tank shield rule: no off-hand weapon or held item while the tank owns a shield. A shield may replace a weapon
     // (even an heirloom) in the off hand.
@@ -1558,7 +1573,6 @@ bool CompanionBotMgr::CanEquip(Player* player, ItemTemplate const* proto) const
 
     // Issue #36: Evaluate actual legal equipment transition across candidate slots (rings, trinkets, DW)
     // and guard against indirect offhand displacement by non-Titan's-Grip two-hand weapons.
-    std::vector<uint8> const rawSlots = CandidateSlots(player, proto);
     if (rawSlots.empty())
         return true; // Preserve non-equipment items (bags, ammo, quivers) that FindEquipSlot does not map here.
 

@@ -40,6 +40,48 @@ class TestEconomyTailoringAndKeldaUnstuck(unittest.TestCase):
         mgr_cpp = (MIRROR / "src/Bot/CompanionBotMgr.cpp").read_text(encoding="utf-8")
         self.assertIn("CompanionCraft::ClearSessionDisenchants(lowGuid);", mgr_cpp)
         self.assertGreaterEqual(mgr_cpp.count("CompanionLease::ClearStallCooldownsOnTeleport(low);"), 2)
+        self.assertIn("isEngGoggles", mgr_cpp)
+        self.assertIn("emptySlotFallback", mgr_cpp)
+
+    def test_engineering_goggles_and_empty_slot_fallback(self) -> None:
+        from hearthcore.crafted_gear import Member, bot_would_wear
+        from hearthcore.gear_ambition import CatalogItem
+
+        goggles = CatalogItem(
+            entry=4385, name="Green Tinted Goggles", item_class=4, item_subclass=1,
+            inventory_type=1, quality=2, item_level=30, required_level=0,
+            required_skill=202, required_skill_rank=150, armor=39, bonding=0,
+            stats={"stamina": 8, "spirit": 7},
+        )
+        cloth_helm = CatalogItem(
+            entry=7048, name="Azure Silk Hood", item_class=4, item_subclass=1,
+            inventory_type=1, quality=2, item_level=29, required_level=24,
+            armor=38, bonding=0, stats={"intellect": 6},
+        )
+        mail_helm = CatalogItem(
+            entry=3837, name="Green Iron Helm", item_class=4, item_subclass=3,
+            inventory_type=1, quality=2, item_level=29, required_level=24,
+            armor=169, bonding=0, stats={"stamina": 4, "spirit": 10},
+        )
+        items = {4385: goggles, 7048: cloth_helm, 3837: mail_helm}
+
+        # Warrior with empty head slot: allowed to wear temporary cloth helm AND goggles
+        vance_empty = Member(
+            guid=1648, name="Vance", class_id=1, race_id=1, level=27, role="melee",
+            owner=False, armor=("best",), skills={202: 150}, skill_max={202: 225},
+            known=set(), equipped={}, held={},
+        )
+        self.assertTrue(bot_would_wear(vance_empty, cloth_helm, items))
+        self.assertTrue(bot_would_wear(vance_empty, goggles, items))
+
+        # Warrior with Mail helm already equipped: rejects cloth helm, still allows Engineering goggles
+        vance_helmed = Member(
+            guid=1648, name="Vance", class_id=1, race_id=1, level=27, role="melee",
+            owner=False, armor=("best",), skills={202: 150}, skill_max={202: 225},
+            known=set(), equipped={"head": (3837, False)}, held={},
+        )
+        self.assertFalse(bot_would_wear(vance_helmed, cloth_helm, items))
+        self.assertTrue(bot_would_wear(vance_helmed, goggles, items))
 
 
 if __name__ == "__main__":

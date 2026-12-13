@@ -225,13 +225,18 @@ def best_armor(class_id: int, level: int, every_class: bool | None = None) -> in
 
 
 def bot_would_wear(member: Member, item: CatalogItem, items: dict[int, CatalogItem]) -> bool:
-    """The server's companion equip rules (CompanionBotMgr::CanEquip): armour type and never replacing an heirloom."""
+    """The server's companion equip rules (CompanionBotMgr::CanEquip): armour type (with Engineering
+    goggles & empty-slot fallback) and never replacing an heirloom."""
+    candidates = INVTYPE_TO_SLOTS.get(item.inventory_type, ())
     if item.item_class == 4 and item.inventory_type in _BODY_ARMOR:
         best = best_armor(member.class_id, member.level)
-        if not any((t == "best" and best and item.item_subclass == best) or _ARMOR_TOKENS.get(t) == item.item_subclass
-                   for t in member.armor):
+        armor_ok = any((t == "best" and best and item.item_subclass == best) or _ARMOR_TOKENS.get(t) == item.item_subclass
+                       for t in member.armor)
+        is_eng_goggles = (item.inventory_type == 1 and item.required_skill == 202 and member.skills.get(202, 0) > 0)
+        slot_empty = (bool(best) and 1 <= item.item_subclass < best and bool(candidates)
+                      and all(slot not in member.equipped for slot in candidates))
+        if not (armor_ok or is_eng_goggles or slot_empty):
             return False
-    candidates = INVTYPE_TO_SLOTS.get(item.inventory_type, ())
     return not any((worn := member.equipped.get(slot)) and (old := items.get(worn[0])) and old.quality == HEIRLOOM
                    for slot in candidates)
 
