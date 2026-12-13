@@ -23,6 +23,7 @@ src/Bot/CompanionBotMgr.cpp
 src/Bot/CompanionBotMgr.h
 src/Bot/CompanionBrain.cpp
 src/Bot/CompanionBrain.h
+src/Bot/CompanionChatFilterLogic.h
 src/Bot/CompanionCoopAdmissionLogic.h
 src/Bot/CompanionCoopAuthLogic.h
 src/Bot/CompanionCoopCorpseLogic.h

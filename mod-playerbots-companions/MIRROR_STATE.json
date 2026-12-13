@@ -1,6 +1,6 @@
 {
   "azerothcore_sha": "d01b06014",
-  "file_count": 91,
+  "file_count": 92,
   "file_sha256": {
     "src/Ai/Base/Actions/AcceptInvitationAction.cpp": "9a6791903fc94e6d9077468e5f57b96bc07e163574de1e8b138b6b9ef1b6c781",
     "src/Ai/Base/Actions/EquipAction.cpp": "d9423c836d3b79af12c593fe4bc8b2c499f18237805a92847121fc248417816f",
@@ -25,8 +25,9 @@
     "src/Bot/CompanionBankPickupLogic.h": "8cc167db42851b75cd9a704a303359efdd09a01dfc35b16da137a71279bb0f20",
     "src/Bot/CompanionBotMgr.cpp": "398ada19f247d2d9e78c21881c622bed40be770a92c183e2cd205e0b6720cefa",
     "src/Bot/CompanionBotMgr.h": "ea8947c8fb90ab468f8f03bf3b1fd197e2655bf74d6745fe1b9c535d78943865",
-    "src/Bot/CompanionBrain.cpp": "cea6dda3906a641fe802f38d0250aba5a13c6b9596fd8527304e5385831835cd",
+    "src/Bot/CompanionBrain.cpp": "8078ee8a44027441a65980a5c1e79a475793e62a1b6a8bd1915ac769c7c2c523",
     "src/Bot/CompanionBrain.h": "224556d66deb949fc94485be7b6c1f03579e526c397b5bad994fcdfdd61cbc6b",
+    "src/Bot/CompanionChatFilterLogic.h": "362575607f01547e99425e68ab4803fb8be005d7bf05dfbcea6bfe6af26ad2fc",
     "src/Bot/CompanionCoopAdmissionLogic.h": "0330435c0d46b602aeb9733025278c3af25dce4c416c680db9cda19673d941d4",
     "src/Bot/CompanionCoopAuthLogic.h": "32aeeb428091e7110751a6acc481ec6b0d221e27c7f43fb949a906de3dceace6",
     "src/Bot/CompanionCoopCorpseLogic.h": "fce9356e3b0645d7aa34414608fd8e576f1589b3620d24897f9e71c7db42f561",
