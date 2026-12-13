@@ -1264,7 +1264,10 @@
   document.querySelectorAll("#model-switch .ms-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const m = btn.dataset.model;
-      postBrainApi("/api/brain/model", { model: m }, `Switched companion planner to ${fmtModelShort(m)}`);
+      const msg = m === "auto"
+        ? "Enabled Smart Budget Pacer (Auto)"
+        : `Switched companion planner to ${fmtModelShort(m)} (manual)`;
+      postBrainApi("/api/brain/model", { model: m }, msg);
     });
   });
   if ($("btn-run-brain")) {
@@ -1315,10 +1318,19 @@
     const daysLeft = Number(bal.days_left || 0);
     const resetLbl = bal.reset_date || "2026-12-02";
 
-    // Highlight active model toggle button
+    const pacing = bal.pacing || (ab.budget && ab.budget.pacing) || null;
+    const pacingOn = !!(pacing && pacing.enabled);
+
+    // Highlight active model toggle button (Auto when smart pacing is active)
     document.querySelectorAll("#model-switch .ms-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.model === ab.model);
+      b.classList.toggle("active", pacingOn ? b.dataset.model === "auto" : b.dataset.model === ab.model);
     });
+
+    const pacingLine = pacing
+      ? (pacingOn
+          ? `<div class="brain-kpi-sub" style="color:#9cc2ff">Auto-pace: <b>${esc(pacing.tier)}</b> ($${Number(pacing.daily_allowance_usd || 0).toFixed(2)}/d) · Bots ${esc(fmtModelShort(pacing.planner_model))} (${esc(pacing.planner_effort)}) · QM ${esc(fmtModelShort(pacing.quartermaster_model))} (${esc(pacing.quartermaster_effort)})</div>`
+          : `<div class="brain-kpi-sub muted">Manual model · Auto-pace ready (${esc(pacing.tier)}, $${Number(pacing.daily_allowance_usd || 0).toFixed(2)}/d)</div>`)
+      : "";
 
     const statsRows = (ab.model_stats || [])
       .map(
@@ -1332,7 +1344,8 @@
         <div class="brain-kpi-label">API Credit Baseline vs Budget</div>
         <div class="brain-kpi-val mono" style="color:var(--green)">~$${credRem.toFixed(2)} <span class="muted">/ $${credTot.toFixed(0)}</span></div>
         <div class="bar-bg" style="margin-top:4px"><div class="bar-fill" style="width:${credPct}%;background:var(--green)"></div></div>
-        <div class="brain-kpi-sub">~$${credSpent.toFixed(2)} est · Cap $${Number((ab.budget && ab.budget.monthly_cap_usd) || 85).toFixed(0)}/mo · resets ${esc(resetLbl)} (${daysLeft}d)</div>
+        <div class="brain-kpi-sub">~$${credSpent.toFixed(2)} est · Cap $${Number((ab.budget && ab.budget.monthly_cap_usd) || 25).toFixed(0)}/mo · resets ${esc(resetLbl)} (${daysLeft}d)</div>
+        ${pacingLine}
       </div>
       <div class="brain-kpi">
         <div class="brain-kpi-label">Daily Safety Cap</div>
