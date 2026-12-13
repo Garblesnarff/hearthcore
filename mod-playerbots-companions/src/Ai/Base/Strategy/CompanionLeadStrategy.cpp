@@ -1347,7 +1347,8 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 normalPullables.push_back(unit);
                 float const dist = bot->GetDistance(unit);
                 if (dist > sPlayerbotAIConfig.companionLeadPullRange ||
-                    std::fabs(unit->GetPositionZ() - botZ) > CompanionPullReadinessLogic::MAX_GATHER_LEVEL_DELTA_Z ||
+                    CompanionPullReadinessLogic::ShouldDeferNearPullForElevation(
+                        sCompanionBotMgr.IsGroupedWithOwner(bot), unit->GetPositionZ() - botZ) ||
                     !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
                     !bot->IsWithinLOSInMap(unit) || SkipUnmarked(bot, unit))
                     continue;
@@ -2508,12 +2509,26 @@ public:
                     // #284: If the tank re-entered at the dungeon entrance while alive party members are ahead
                     // along the cleared progression route, walk forward to rejoin them instead of freezing at
                     // the entrance and dragging the whole party backward through the instance.
+                    bool anyHostileNearTank = bot->IsInCombat();
+                    if (!anyHostileNearTank)
+                    {
+                        GuidVector possible = botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get();
+                        for (ObjectGuid g : possible)
+                        {
+                            Unit* u = botAI->GetUnit(g);
+                            if (u && IsPullable(bot, u) && bot->GetDistance(u) <= 25.0f)
+                            {
+                                anyHostileNearTank = true;
+                                break;
+                            }
+                        }
+                    }
                     float rX = 0.0f, rY = 0.0f, rZ = 0.0f;
-                    if (CompanionBrain::NextCoopProgressionWaypoint(bot, rX, rY, rZ))
+                    if (!anyHostileNearTank && CompanionBrain::NextCoopProgressionWaypoint(bot, rX, rY, rZ))
                     {
                         float const tankDistToWp = bot->GetExactDist(rX, rY, rZ);
-                        bool partyAheadOfTank = false;
-                        if (Group* grp = bot->GetGroup(); grp && tankDistToWp > 25.0f)
+                        float minMemberDist = tankDistToWp;
+                        if (Group* grp = bot->GetGroup())
                         {
                             for (GroupReference* itr = grp->GetFirstMember(); itr; itr = itr->next())
                             {
@@ -2521,14 +2536,11 @@ public:
                                 if (!m || m == bot || !m->IsInWorld() || !m->IsAlive() ||
                                     m->GetMapId() != bot->GetMapId() || m->GetInstanceId() != bot->GetInstanceId())
                                     continue;
-                                if (m->GetExactDist(rX, rY, rZ) + 20.0f < tankDistToWp)
-                                {
-                                    partyAheadOfTank = true;
-                                    break;
-                                }
+                                minMemberDist = std::min(minMemberDist, m->GetExactDist(rX, rY, rZ));
                             }
                         }
-                        if (partyAheadOfTank)
+                        if (CompanionPullReadinessLogic::ShouldRejoinPartyAhead(
+                                tankDistToWp, minMemberDist, anyHostileNearTank))
                         {
                             bool const moved = MoveTo(bot->GetMapId(), rX, rY, rZ);
                             NoteLeadBranch(bot, "rejoin_waypoint");
@@ -2591,12 +2603,19 @@ public:
                      target->GetName(), CompanionPull::BLOCK_MS / 1000);
             return false;
         }
-        if (far && (bot->GetDistance(target) > pullRange ||
-                    std::fabs(target->GetPositionZ() - bot->GetPositionZ()) >
-                        CompanionPullReadinessLogic::MAX_GATHER_LEVEL_DELTA_Z))
+        if (far && bot->GetDistance(target) > pullRange)
         {
             NoteLeadBranch(bot, "far_walk", waivedAhead);   // waived: members skipped as "ahead" (#220), name:yd
             return ReachCombatTo(target, pullRange - 5.0f);
+        }
+        // #284: Bot-only elevation walk: MoveTo follows Detour navmesh down the ramp instead of ReachCombatTo's
+        // 3D distance check; out-of-LOS targets continue to the #291 approach path.
+        if (CompanionPullReadinessLogic::ShouldWalkDownToElevation(
+                sCompanionBotMgr.IsGroupedWithOwner(bot), far, bot->IsWithinLOSInMap(target),
+                target->GetPositionZ() - bot->GetPositionZ()))
+        {
+            NoteLeadBranch(bot, "dz_walk", waivedAhead);
+            return MoveTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
         }
         NoteLeadBranch(bot, far ? "far_pull" : "near_pull", waivedAhead);
 
