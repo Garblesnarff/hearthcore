@@ -237,7 +237,8 @@ void StallLocked(LeaseState& st, uint32 now)
     {
         DestStats const& dest = st.dests[key];
         fails = dest.fails;
-        until = fails >= RetryBudget() ? std::string("session") : std::to_string(dest.cooldownUntilSec);
+        until = fails >= RetryBudget() ? ("caution:" + std::to_string(dest.cautionUntilSec))
+                                       : std::to_string(dest.cooldownUntilSec);
     }
     LOG_INFO("playerbots", "Companion {}: lease stall owner={} dest={} noProgressFor={}s fails={} cooldownUntil={}",
              st.name, owner, key.empty() ? "none" : key, noProgress, fails, until);
@@ -595,6 +596,26 @@ void CompanionLease::OnLevelUp(uint32 lowGuid, uint32 newLevel)
         return;
     it->second.lastLevel = newLevel;
     CompanionLeaseLogic::ReconsiderOnLevelUp(it->second.dests, newLevel);
+}
+
+void CompanionLease::ClearStallCooldownsOnTeleport(uint32 lowGuid)
+{
+    if (!lowGuid)
+        return;
+    std::lock_guard<std::mutex> lock(gLeaseMutex);
+    auto it = gLeases.find(lowGuid);
+    if (it == gLeases.end())
+        return;
+    auto& dests = it->second.dests;
+    for (auto dit = dests.begin(); dit != dests.end();)
+    {
+        std::string const& r = dit->second.lastReason;
+        bool const isDanger = (r == "danger" || r == "pause-cap" || r == "corpse-camp-escape");
+        if (!isDanger)
+            dit = dests.erase(dit);
+        else
+            ++dit;
+    }
 }
 
 namespace

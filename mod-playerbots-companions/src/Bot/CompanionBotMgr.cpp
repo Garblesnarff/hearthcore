@@ -2295,6 +2295,7 @@ void CompanionBotMgr::OnCompanionLogout(uint32 lowGuid)
         CompanionUnstuckLogic::ResetCombatClockOnLogout(it->second);
     if (auto it = _motionWatch.find(lowGuid); it != _motionWatch.end())
         CompanionUnstuckLogic::ResetStationaryClockOnLogout(it->second);
+    CompanionCraft::ClearSessionDisenchants(lowGuid);
 }
 
 // Progress-aware combat stuck recovery (Issue #43): never interrupts a long productive fight (e.g. elite/boss)
@@ -2876,7 +2877,8 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
                              bot->GetName(), sdec.reason, sdec.stuckForSec, bot->GetMapId(), bot->GetPositionX(),
                              bot->GetPositionY(), bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY);
                     bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-                    bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ, 0.0f);
+                    if (bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ, 0.0f))
+                        CompanionLease::ClearStallCooldownsOnTeleport(low);
                     return;
                 }
                 if (GraveyardStruct const* grave = sGraveyard->GetClosestGraveyard(bot, bot->GetTeamId()))
@@ -2890,7 +2892,8 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
                                  bot->GetName(), sdec.reason, sdec.stuckForSec, bot->GetMapId(), bot->GetPositionX(),
                                  bot->GetPositionY(), grave->Map, grave->x, grave->y);
                         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-                        bot->TeleportTo(grave->Map, grave->x, grave->y, grave->z, 0.0f);
+                        if (bot->TeleportTo(grave->Map, grave->x, grave->y, grave->z, 0.0f))
+                            CompanionLease::ClearStallCooldownsOnTeleport(low);
                         return;
                     }
                 }
