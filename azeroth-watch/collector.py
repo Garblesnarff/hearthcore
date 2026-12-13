@@ -918,14 +918,27 @@ class AzerothCollector:
         }
         ai_plans_by_slug: Dict[str, Dict[str, Any]] = {}
 
+        try:
+            if _HC_ROOT not in sys.path:
+                sys.path.insert(0, _HC_ROOT)
+            from hearthcore.budget import estimate_cost_usd as _hc_cost_usd
+            from hearthcore.budget import recommend_pacing as _hc_recommend_pacing
+        except Exception:
+            _hc_cost_usd = None
+            _hc_recommend_pacing = None
+
         def _cost_usd(model_name: str, in_t: int, out_t: int) -> float:
+            if _hc_cost_usd is not None:
+                return _hc_cost_usd(model_name, in_t, out_t)
             ml = (model_name or "").lower()
             if "opus" in ml:
                 ir, or_ = 15.0, 75.0
             elif "sonnet" in ml:
                 ir, or_ = 2.0, 10.0
-            else:
+            elif "haiku" in ml:
                 ir, or_ = 0.10, 0.50
+            else:
+                ir, or_ = 15.0, 75.0
             return (in_t * ir + out_t * or_) / 1_000_000.0
 
         # Read ONLY non-secret display config from .env + dashboard_overrides.env (never touches ANTHROPIC_API_KEY)
@@ -1126,26 +1139,28 @@ class AzerothCollector:
                         ).fetchall():
                             spent_today += _cost_usd(qtr[0], int(qtr[1]), int(qtr[2]))
 
-                    # Current billing-cycle spend & daily burn (from authoritative api_ledger when present,
-                    # otherwise filtered to period_start_str so balance resets each billing cycle).
+                    # Current billing-cycle spend & daily burn (exact same formula as BudgetLedger.summary():
+                    # ok/rejected/reconciled at actual_usd + reserved/uncertain at reserved_usd).
                     today_utc_key = today_utc.isoformat()
                     has_ledger = conn.execute(
                         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='api_ledger'"
                     ).fetchone()[0] > 0
                     if has_ledger:
                         spent_cycle = float(conn.execute(
-                            "SELECT COALESCE(SUM(actual_usd), 0.0) FROM api_ledger "
-                            "WHERE day_key >= ? AND status IN ('ok', 'rejected', 'uncertain')",
+                            "SELECT COALESCE(SUM(CASE WHEN status IN ('ok','rejected','reconciled') THEN actual_usd "
+                            "WHEN status IN ('reserved','uncertain') THEN reserved_usd ELSE 0.0 END), 0.0) "
+                            "FROM api_ledger WHERE day_key >= ?",
                             (period_start_str,),
                         ).fetchone()[0] or 0.0)
                         spent_today = float(conn.execute(
-                            "SELECT COALESCE(SUM(actual_usd), 0.0) FROM api_ledger "
-                            "WHERE day_key = ? AND status IN ('ok', 'rejected', 'uncertain')",
+                            "SELECT COALESCE(SUM(CASE WHEN status IN ('ok','rejected','reconciled') THEN actual_usd "
+                            "WHEN status IN ('reserved','uncertain') THEN reserved_usd ELSE 0.0 END), 0.0) "
+                            "FROM api_ledger WHERE day_key = ?",
                             (today_utc_key,),
                         ).fetchone()[0] or 0.0)
                         days_active = int(conn.execute(
                             "SELECT COUNT(DISTINCT day_key) FROM api_ledger "
-                            "WHERE day_key >= ? AND status IN ('ok', 'rejected', 'uncertain')",
+                            "WHERE day_key >= ? AND status IN ('ok', 'rejected', 'reconciled', 'reserved', 'uncertain')",
                             (period_start_str,),
                         ).fetchone()[0] or 1)
                     else:
@@ -1174,42 +1189,50 @@ class AzerothCollector:
                         ).fetchone()[0] or 1)
                     daily_burn = spent_cycle / max(1, days_active)
 
+                    cap_usd = (
+                        float(env_pub["HEARTHCORE_MONTHLY_BUDGET_USD"])
+                        if env_pub.get("HEARTHCORE_MONTHLY_BUDGET_USD")
+                        else round(max(1.0, min(85.0, credit_total * 0.88)), 2) if credit_total > 0 else 0.0
+                    )
                     remaining_cycle = round(max(0.0, credit_total - spent_cycle), 2)
+                    remaining_cap = round(max(0.0, cap_usd - spent_cycle), 2)
                     pacing_on = (env_pub.get("HEARTHCORE_SMART_PACING") or "").strip().lower() in ("1", "true", "yes", "on")
-                    eff_days = max(1, int(days_left))
-                    daily_allow = round((remaining_cycle * 0.90) / eff_days, 2)
-                    if daily_allow < 0.25:
-                        p_tier, p_pm, p_pe, p_qm, p_qe = "conserve", "claude-haiku-5-5", "low", "claude-haiku-5-5", "low"
-                    elif daily_allow < 0.60:
-                        p_tier, p_pm, p_pe, p_qm, p_qe = "economy", "claude-haiku-5-5", "medium", "claude-haiku-5-5", "medium"
-                    elif daily_allow < 1.40:
-                        p_tier, p_pm, p_pe, p_qm, p_qe = "boost_qm", "claude-haiku-5-5", "high", "claude-sonnet-5-5", "medium"
-                    elif daily_allow < 2.50:
-                        p_tier, p_pm, p_pe, p_qm, p_qe = "full_sonnet", "claude-sonnet-5-5", "medium", "claude-sonnet-5-5", "high"
+                    if _hc_recommend_pacing is not None:
+                        pacing_info = _hc_recommend_pacing(remaining_cap, days_left)
+                        pacing_info["enabled"] = pacing_on
                     else:
-                        p_tier, p_pm, p_pe, p_qm, p_qe = "max_quality", "claude-sonnet-5-5", "high", "claude-sonnet-5-5", "high"
-                    pacing_info = {
-                        "enabled": pacing_on,
-                        "tier": p_tier,
-                        "daily_allowance_usd": daily_allow,
-                        "days_left": eff_days,
-                        "planner_model": p_pm,
-                        "planner_effort": p_pe,
-                        "quartermaster_model": p_qm,
-                        "quartermaster_effort": p_qe,
-                    }
+                        eff_days = max(1, int(days_left))
+                        daily_allow = round((remaining_cap * 0.90) / eff_days, 2)
+                        if daily_allow < 0.25:
+                            p_tier, p_pm, p_pe, p_qm, p_qe = "conserve", "claude-haiku-5-5", "low", "claude-haiku-5-5", "low"
+                        elif daily_allow < 0.60:
+                            p_tier, p_pm, p_pe, p_qm, p_qe = "economy", "claude-haiku-5-5", "medium", "claude-haiku-5-5", "medium"
+                        elif daily_allow < 1.40:
+                            p_tier, p_pm, p_pe, p_qm, p_qe = "boost_qm", "claude-haiku-5-5", "high", "claude-sonnet-5-5", "medium"
+                        elif daily_allow < 2.50:
+                            p_tier, p_pm, p_pe, p_qm, p_qe = "full_sonnet", "claude-sonnet-5-5", "medium", "claude-sonnet-5-5", "high"
+                        else:
+                            p_tier, p_pm, p_pe, p_qm, p_qe = "max_quality", "claude-sonnet-5-5", "high", "claude-sonnet-5-5", "high"
+                        pacing_info = {
+                            "enabled": pacing_on,
+                            "tier": p_tier,
+                            "daily_allowance_usd": daily_allow,
+                            "days_left": eff_days,
+                            "planner_model": p_pm,
+                            "planner_effort": p_pe,
+                            "quartermaster_model": p_qm,
+                            "quartermaster_effort": p_qe,
+                        }
                     if pacing_on:
-                        ai_brain["model"] = p_pm
-                        ai_brain["effort"] = p_pe
+                        ai_brain["model"] = pacing_info["planner_model"]
+                        ai_brain["effort"] = pacing_info["planner_effort"]
 
                     if isinstance(ai_brain.get("budget"), dict):
-                        if env_pub.get("HEARTHCORE_MONTHLY_BUDGET_USD"):
-                            cap_override = float(env_pub["HEARTHCORE_MONTHLY_BUDGET_USD"])
-                            ai_brain["budget"]["monthly_cap_usd"] = round(cap_override, 2)
-                            ai_brain["budget"]["monthly_committed_usd"] = round(spent_cycle, 4)
-                            ai_brain["budget"]["monthly_settled_usd"] = round(spent_cycle, 4)
-                            ai_brain["budget"]["monthly_remaining_usd"] = round(max(0.0, cap_override - spent_cycle), 2)
-                            ai_brain["budget"]["month_key"] = period_start_str
+                        ai_brain["budget"]["monthly_cap_usd"] = round(cap_usd, 2)
+                        ai_brain["budget"]["monthly_committed_usd"] = round(spent_cycle, 4)
+                        ai_brain["budget"]["monthly_settled_usd"] = round(spent_cycle, 4)
+                        ai_brain["budget"]["monthly_remaining_usd"] = remaining_cap
+                        ai_brain["budget"]["month_key"] = period_start_str
                         ai_brain["budget"]["pacing"] = pacing_info
 
                     ai_brain["est_cost_usd"] = round(spent_today, 4)
@@ -1220,6 +1243,7 @@ class AzerothCollector:
                         "remaining_usd": remaining_cycle,
                         "daily_burn_usd": round(daily_burn, 3),
                         "reset_date": next_reset_str,
+                        "reset_tz": "00:00 UTC",
                         "days_left": days_left,
                         "pacing": pacing_info,
                     }

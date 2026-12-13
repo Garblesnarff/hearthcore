@@ -1344,7 +1344,7 @@
         <div class="brain-kpi-label">API Credit Baseline vs Budget</div>
         <div class="brain-kpi-val mono" style="color:var(--green)">~$${credRem.toFixed(2)} <span class="muted">/ $${credTot.toFixed(0)}</span></div>
         <div class="bar-bg" style="margin-top:4px"><div class="bar-fill" style="width:${credPct}%;background:var(--green)"></div></div>
-        <div class="brain-kpi-sub">~$${credSpent.toFixed(2)} est · Cap $${Number((ab.budget && ab.budget.monthly_cap_usd) || 25).toFixed(0)}/mo · resets ${esc(resetLbl)} (${daysLeft}d)</div>
+        <div class="brain-kpi-sub">~$${credSpent.toFixed(2)} est · Cap $${Number((ab.budget && ab.budget.monthly_cap_usd) || 25).toFixed(0)}/mo · resets ${esc(resetLbl)} 00:00 UTC (${daysLeft}d)</div>
         ${pacingLine}
       </div>
       <div class="brain-kpi">

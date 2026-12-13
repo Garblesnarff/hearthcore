@@ -30,7 +30,7 @@ logger = logging.getLogger("hearthcore.budget")
 # USD per 1M tokens: (input, output, cache_write, cache_read)
 MODEL_PRICING: dict[str, tuple[float, float, float, float]] = {
     "opus": (15.0, 75.0, 18.75, 1.50),
-    "sonnet": (2.0, 10.0, 2.50, 0.20),
+    "sonnet": (2.0, 10.0, 2.50, 0.10),
     "haiku": (0.10, 0.50, 0.125, 0.01),
     "haiku_long": (0.50, 2.50, 0.625, 0.05),
 }
