@@ -66,8 +66,8 @@ struct ReleaseInput
     bool inDungeonMap = false;
     bool isGhost = false;
     std::uint32_t aliveSameInstanceMembers = 0;   // excluding self
-    bool aliveSameInstanceInCombat = false;       // true if any alive same-instance party member is still fighting
     std::int64_t deadSeconds = 0;                 // >= 0
+    bool aliveSameInstanceInCombat = false;       // true if any alive same-instance party member is still fighting
 };
 
 inline ReleaseDecision DecideCoopDungeonRelease(ReleaseInput const& in)

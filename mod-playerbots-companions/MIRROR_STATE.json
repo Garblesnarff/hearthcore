@@ -29,7 +29,7 @@
     "src/Bot/CompanionBrain.h": "5477e9764f3a4ddfc0ecbd2b2128ad769626490a4c47c7192d56b5ca08c7f96d",
     "src/Bot/CompanionCoopAdmissionLogic.h": "0330435c0d46b602aeb9733025278c3af25dce4c416c680db9cda19673d941d4",
     "src/Bot/CompanionCoopAuthLogic.h": "32aeeb428091e7110751a6acc481ec6b0d221e27c7f43fb949a906de3dceace6",
-    "src/Bot/CompanionCoopCorpseLogic.h": "ace33e2be1f6c8c66b41bf5d61ff318d286070ca3329cd3f44402b5a24c47537",
+    "src/Bot/CompanionCoopCorpseLogic.h": "1858e1cf87cc9318f26b17a3c84c079cf78a048c5f6157eb5a322ee68857be1c",
     "src/Bot/CompanionCoopDrainLogic.h": "2aaabe071ae0cf90a0096e920811b9f1333b1022122cd6e873b206e21d688b3e",
     "src/Bot/CompanionCoopLifecycleLogic.h": "3f5cbdaf2b8e77c06281e7c18e852fe897d9b46bd5e8314ebd12b36b0e250237",
     "src/Bot/CompanionCraft.cpp": "23ea8b103bf8a16dce56feb9deb98eeb8ebe134321a08e5c94bc2ab84e0a2ece",
