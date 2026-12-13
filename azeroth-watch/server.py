@@ -891,13 +891,21 @@ def make_handler(
 
             if path == "/api/brain/model":
                 model = str(body.get("model") or "").strip()
+                if model == "auto":
+                    _update_env_file("HEARTHCORE_SMART_PACING", "1", settings_path)
+                    _trigger_collector_refresh()
+                    _audit_log(ip, path, 200, "model=auto(smart_pacing=1)", audit_path=audit_path)
+                    resp = json.dumps({"ok": True, "model": "auto", "smart_pacing": True}).encode("utf-8")
+                    self._send_bytes(200, "application/json; charset=utf-8", resp)
+                    return
                 if model not in ALLOWED_MODELS:
                     self._send_bytes(400, "application/json; charset=utf-8", b'{"ok":false,"error":"Unsupported model"}')
                     return
                 _update_env_file("ANTHROPIC_MODEL", model, settings_path)
+                _update_env_file("HEARTHCORE_SMART_PACING", "0", settings_path)
                 _trigger_collector_refresh()
-                _audit_log(ip, path, 200, f"model={model}", audit_path=audit_path)
-                resp = json.dumps({"ok": True, "model": model}).encode("utf-8")
+                _audit_log(ip, path, 200, f"model={model}(smart_pacing=0)", audit_path=audit_path)
+                resp = json.dumps({"ok": True, "model": model, "smart_pacing": False}).encode("utf-8")
                 self._send_bytes(200, "application/json; charset=utf-8", resp)
                 return
 
