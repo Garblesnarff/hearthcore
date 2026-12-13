@@ -14,6 +14,7 @@ from .crafted_gear import (
     Member,
     Recipe,
     Suggestion,
+    armor_type_allowed,
     bot_will_craft,
     bot_would_wear,
     dbc_dir,
@@ -99,7 +100,7 @@ def plan_bank_assignments(members: list[Member], items: dict[int, CatalogItem],
             taken_copies[order["item_entry"]] = taken_copies.get(order["item_entry"], 0) + 1
             waiting += 1
 
-    options: list[tuple[float, int, int, str, Member]] = []     # (gain, bank index, item, slot, wearer)
+    options: list[tuple[bool, float, int, int, str, Member]] = []     # (primary_armor, gain, bank index, item, slot, wearer)
     for index, (entry, _) in enumerate(bank_rows):
         item = items.get(entry)
         if item is None or item.inventory_type not in INVTYPE_TO_SLOTS or item.bonding == 1:
@@ -113,6 +114,7 @@ def plan_bank_assignments(members: list[Member], items: dict[int, CatalogItem],
                 continue
             if not bot_would_wear(wearer, item, items):
                 continue
+            primary_armor = armor_type_allowed(wearer, item)
             for slot in INVTYPE_TO_SLOTS[item.inventory_type]:
                 legal, _reason = can_character_equip_item(
                     item, class_id=wearer.class_id, race_id=wearer.race_id, faction="alliance", level=wearer.level,
@@ -125,7 +127,7 @@ def plan_bank_assignments(members: list[Member], items: dict[int, CatalogItem],
                 # The server only lets ordered gear be replaced by a higher item level, so never order a step down.
                 if unsure or gain < 3.0 or (replaced and replaced.item_level > item.item_level):
                     continue
-                options.append((gain, index, entry, slot, wearer))
+                options.append((primary_armor, gain, index, entry, slot, wearer))
 
     out: list[dict[str, Any]] = []
     used: set[int] = set()
@@ -134,7 +136,8 @@ def plan_bank_assignments(members: list[Member], items: dict[int, CatalogItem],
             if count and bank_entry == entry and index not in used:
                 used.add(index)
                 count -= 1
-    for gain, index, entry, slot, wearer in sorted(options, key=lambda o: (-o[0], o[1], o[4].name)):
+    # Companions whose ArmorTypes match the item take precedence over empty-slot lower-armor fallback.
+    for _primary, gain, index, entry, slot, wearer in sorted(options, key=lambda o: (not o[0], -o[1], o[2], o[5].name)):
         group = (wearer.guid, _slot_group(slot))
         if index in used or group in busy or (wearer.guid, entry) in held_for:
             continue

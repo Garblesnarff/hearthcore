@@ -1550,7 +1550,10 @@ bool CompanionBotMgr::CanEquip(Player* player, ItemTemplate const* proto) const
     std::vector<uint8> const rawSlots = CandidateSlots(player, proto);
     bool const isEngGoggles = (proto->Class == ITEM_CLASS_ARMOR && proto->InventoryType == INVTYPE_HEAD &&
                                proto->RequiredSkill == SKILL_ENGINEERING && player->HasSkill(SKILL_ENGINEERING));
-    bool emptySlotFallback = !rawSlots.empty() && proto->Class == ITEM_CLASS_ARMOR;
+    uint32 const bestArmor = BestArmorSubclass(player->getClass(), player->GetLevel());
+    bool emptySlotFallback = !rawSlots.empty() && proto->Class == ITEM_CLASS_ARMOR &&
+                             IsBodyArmorInvType(proto->InventoryType) && bestArmor > 0 &&
+                             proto->SubClass >= ITEM_SUBCLASS_ARMOR_CLOTH && proto->SubClass < bestArmor;
     if (emptySlotFallback)
     {
         for (uint8 slot : rawSlots)

@@ -610,7 +610,8 @@ void CompanionLease::ClearStallCooldownsOnTeleport(uint32 lowGuid)
     for (auto dit = dests.begin(); dit != dests.end();)
     {
         std::string const& r = dit->second.lastReason;
-        bool const isDanger = (r == "danger" || r == "pause-cap" || r == "corpse-camp-escape");
+        bool const isDanger =
+            (r == "danger" || r == "pause-cap" || r == "corpse-camp-escape" || r == "unsafe-route");
         if (!isDanger)
             dit = dests.erase(dit);
         else

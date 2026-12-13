@@ -76,7 +76,7 @@ def _needs_of(char: dict[str, Any], bank: dict[int, int], members: list[dict[str
                 continue
             for entry in mats:
                 tpl = ORDER_BY_ENTRY.get(entry)
-                if (tpl and tpl.priority == 1 and tpl.category in ("bars", "bolts") and not held.get(entry, 0)
+                if (tpl and tpl.priority == 1 and tpl.category == "bars" and not held.get(entry, 0)
                         and not bank.get(entry, 0) and _crafter_for(entry, guid, members)):
                     out.append((1, entry, tpl.qty, f"out of {tpl.item_name} for profession training"))
     # 2. Potions, 3. weapon oil and elixirs, 4. bags.

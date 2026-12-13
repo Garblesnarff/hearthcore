@@ -22,9 +22,6 @@ class TestEconomyTailoringAndKeldaUnstuck(unittest.TestCase):
         self.assertEqual(ORDER_BY_ENTRY[2997].min_skill, 75)
         self.assertEqual(ORDER_BY_ENTRY[2997].category, "bolts")
 
-        dist_py = (ROOT / "hearthcore/distribution.py").read_text(encoding="utf-8")
-        self.assertIn('tpl.category in ("bars", "bolts")', dist_py)
-
     def test_first_aid_does_not_hoard_cloth_and_primary_crafts_preferred(self) -> None:
         craft_cpp = (MIRROR / "src/Bot/CompanionCraft.cpp").read_text(encoding="utf-8")
         self.assertIn("it->second->SkillLine != SKILL_FIRST_AID", craft_cpp)
@@ -34,14 +31,19 @@ class TestEconomyTailoringAndKeldaUnstuck(unittest.TestCase):
     def test_emergency_teleport_clears_non_danger_stall_cooldowns_and_logout_clears_de(self) -> None:
         lease_cpp = (MIRROR / "src/Bot/CompanionLease.cpp").read_text(encoding="utf-8")
         self.assertIn("void CompanionLease::ClearStallCooldownsOnTeleport(uint32 lowGuid)", lease_cpp)
-        self.assertIn('r == "danger" || r == "pause-cap" || r == "corpse-camp-escape"', lease_cpp)
+        self.assertIn('r == "danger" || r == "pause-cap" || r == "corpse-camp-escape" || r == "unsafe-route"', lease_cpp)
         self.assertIn('"caution:" + std::to_string(dest.cautionUntilSec)', lease_cpp)
 
         mgr_cpp = (MIRROR / "src/Bot/CompanionBotMgr.cpp").read_text(encoding="utf-8")
         self.assertIn("CompanionCraft::ClearSessionDisenchants(lowGuid);", mgr_cpp)
         self.assertGreaterEqual(mgr_cpp.count("CompanionLease::ClearStallCooldownsOnTeleport(low);"), 2)
         self.assertIn("isEngGoggles", mgr_cpp)
-        self.assertIn("emptySlotFallback", mgr_cpp)
+        self.assertIn("IsBodyArmorInvType(proto->InventoryType) && bestArmor > 0", mgr_cpp)
+
+        brain_cpp = (MIRROR / "src/Bot/CompanionBrain.cpp").read_text(encoding="utf-8")
+        self.assertIn("sCompanionBotMgr.ArmorTypeAllowed(bot, proto) || sCompanionBotMgr.CanEquip(bot, proto)", brain_cpp)
+        # Confirm soulbound upgrades (ITEM_USAGE_EQUIP / ITEM_USAGE_REPLACE) are classified KEEP before SELL
+        self.assertIn("usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE", brain_cpp)
 
     def test_engineering_goggles_and_empty_slot_fallback(self) -> None:
         from hearthcore.crafted_gear import Member, bot_would_wear
@@ -82,6 +84,19 @@ class TestEconomyTailoringAndKeldaUnstuck(unittest.TestCase):
         )
         self.assertFalse(bot_would_wear(vance_helmed, cloth_helm, items))
         self.assertTrue(bot_would_wear(vance_helmed, goggles, items))
+
+        # Bank precedence: cloth caster takes cloth helm before warrior with empty head slot
+        from hearthcore.gear_orders import plan_bank_assignments
+        caster = Member(
+            guid=1633, name="Pooferz", class_id=8, race_id=7, level=27, role="damage",
+            owner=False, armor=("cloth",), skills={}, skill_max={},
+            known=set(), equipped={}, held={},
+        )
+        orders = plan_bank_assignments(
+            [vance_empty, caster], items, bank_rows=[(7048, 1)], active=[],
+        )
+        self.assertEqual(len(orders), 1)
+        self.assertEqual(orders[0]["requester_name"], "Pooferz")
 
 
 if __name__ == "__main__":
