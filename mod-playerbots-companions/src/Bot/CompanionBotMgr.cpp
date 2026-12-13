@@ -3013,4 +3013,20 @@ void CompanionBotMgr::EnsureClassSpells(Player* player)
             }
         }
     }
+
+    // 3. All Companion Enchanters: ensure stock WotLK Apprentice Enchanting auto-learned starter spells
+    // (Enchant Bracer - Minor Health 7418, Enchant Chest - Minor Health 7420, Runed Copper Rod 7421,
+    // Disenchant 13262) are present when SKILL_ENCHANTING was granted without LearnDefaultSkill.
+    if (player->HasSkill(SKILL_ENCHANTING))
+    {
+        static constexpr uint32 kEnchantStarterSpells[] = {7418, 7420, 7421, 13262};
+        for (uint32 spellId : kEnchantStarterSpells)
+        {
+            if (!player->HasSpell(spellId))
+            {
+                player->learnSpell(spellId);
+                LOG_INFO("playerbots", "Companion {} starter Enchanting spell {} taught", player->GetName(), spellId);
+            }
+        }
+    }
 }

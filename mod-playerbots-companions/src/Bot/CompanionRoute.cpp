@@ -93,11 +93,11 @@ static constexpr RoadNode gRoadNodes[] = {
     {0, -8902.6f, -162.6f, 82.0f, {1, -1, -1, -1}},              // 0: Northshire Abbey
     {0, -9044.6f, -46.0f, 88.4f, {0, 2, -1, -1}},                // 1: Northshire Gate (Falkhaan)
     {0, -9250.0f, 15.0f, 65.0f, {1, 3, -1, -1}},                 // 2: Northshire-Goldshire Road Bend
-    {0, -9465.5f, 74.0f, 56.8f, {2, 4, 6, 7}},                   // 3: Goldshire Crossroads (Marshal Dughan)
+    {0, -9465.5f, 74.0f, 56.8f, {2, 4, 6, 28}},                  // 3: Goldshire Crossroads (Marshal Dughan)
     {0, -9220.0f, 320.0f, 74.0f, {3, 5, -1, -1}},                // 4: Stormwind Road Midpoint
     {0, -8954.0f, 521.0f, 96.5f, {4, -1, -1, -1}},               // 5: Stormwind City Gates (Marcus Jonathan)
     {0, -9662.8f, 694.3f, 36.9f, {3, -1, -1, -1}},               // 6: Westfall Bridge (Deputy Rainer)
-    {0, -9610.2f, -1032.1f, 41.3f, {3, 8, -1, -1}},              // 7: Eastvale Road (Guard Thomas)
+    {0, -9610.2f, -1032.1f, 41.3f, {28, 8, -1, -1}},             // 7: Eastvale Road (Guard Thomas)
     {0, -9469.8f, -1289.2f, 41.2f, {7, 9, -1, -1}},              // 8: Eastvale Logging Camp
     {0, -9411.5f, -2263.3f, 67.4f, {8, -1, -1, -1}},             // 9: Redridge Bridge (Guard Ashlock)
 
@@ -124,13 +124,15 @@ static constexpr RoadNode gRoadNodes[] = {
     {530, -4039.4f, -13773.7f, 75.3f, {24, 26, -1, -1}},         // 25: Ammen Gate (Proenitus)
     {530, -4158.3f, -12483.1f, 45.5f, {25, 27, -1, -1}},         // 26: Azure Watch Crossroads
     {530, -4010.0f, -11885.0f, 15.0f, {26, -1, -1, -1}},         // 27: Exodar Approach Road
+    // --- Map 0: Elwynn Forest mid-road (Goldshire <-> Eastvale, keeps Stormwind exits within ROAD_MAX_FACTOR) ---
+    {0, -9490.0f, -550.0f, 57.0f, {3, 7, -1, -1}},               // 28: Elwynn Road Midpoint (Tower of Azora)
 };
 
 constexpr int NUM_ROAD_NODES = static_cast<int>(sizeof(gRoadNodes) / sizeof(gRoadNodes[0]));
 constexpr float ROAD_MIN_LEG_YD = 160.0f;
 constexpr float ROAD_ATTACH_MAX_YD = 420.0f;
 constexpr float ROAD_ARRIVE_YD = 32.0f;
-constexpr float ROAD_MAX_FACTOR = 1.65f;
+constexpr float ROAD_MAX_FACTOR = 2.15f;
 
 float RoadDist2d(float x1, float y1, float x2, float y2)
 {
