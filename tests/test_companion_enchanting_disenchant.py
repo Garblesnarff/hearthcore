@@ -50,7 +50,9 @@ int main()
     { auto c = ValidSellGreen(); c.classifiedAsSell = false; CHECK(!CanDisenchantItem(c)); }
 
     // 4. Soulbound, equipped, quest, planned material, unique (maxCount > 0) -> all blocked
-    { auto c = ValidSellGreen(); c.isSoulbound = true; CHECK(!CanDisenchantItem(c)); }
+    // Soulbound & SELL -> allowed (obsolete vendor-bound green); soulbound & NOT SELL -> refused
+    { auto c = ValidSellGreen(); c.isSoulbound = true; c.classifiedAsSell = true; CHECK(CanDisenchantItem(c)); }
+    { auto c = ValidSellGreen(); c.isSoulbound = true; c.classifiedAsSell = false; CHECK(!CanDisenchantItem(c)); }
     { auto c = ValidSellGreen(); c.isEquipped = true; CHECK(!CanDisenchantItem(c)); }
     { auto c = ValidSellGreen(); c.isQuestItem = true; CHECK(!CanDisenchantItem(c)); }
     { auto c = ValidSellGreen(); c.isPlannedMaterial = true; CHECK(!CanDisenchantItem(c)); }
