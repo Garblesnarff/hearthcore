@@ -8,6 +8,7 @@
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
 #include "CompanionCoopCorpseLogic.h"
+#include "CompanionBotMgr.h"
 #include "Corpse.h"
 #include "Event.h"
 #include "GameGraveyard.h"
@@ -27,17 +28,35 @@ namespace
 {
     std::mutex gCoopDeathWaitMutex;
     std::unordered_map<uint32, CompanionCoopCorpse::BoundedWaitSample> gCoopDeathWaitStart;
+    std::unordered_map<uint32, int64> gCoopCombatEndedAt;
 
     void ClearCoopDeathWait(uint32 lowGuid)
     {
         std::lock_guard<std::mutex> lock(gCoopDeathWaitMutex);
         gCoopDeathWaitStart.erase(lowGuid);
+        gCoopCombatEndedAt.erase(lowGuid);
     }
 
     int64 TrackCoopDeadSeconds(uint32 lowGuid, time_t now)
     {
         std::lock_guard<std::mutex> lock(gCoopDeathWaitMutex);
         return CompanionCoopCorpse::AdvanceWaitSample(gCoopDeathWaitStart[lowGuid], static_cast<int64>(now));
+    }
+
+    int64 TrackCoopPostCombatSeconds(uint32 lowGuid, bool aliveInCombat, time_t now)
+    {
+        std::lock_guard<std::mutex> lock(gCoopDeathWaitMutex);
+        if (aliveInCombat)
+        {
+            gCoopCombatEndedAt[lowGuid] = 0;   // mark combat observed while dead; timer starts once combat ends
+            return -1;
+        }
+        auto it = gCoopCombatEndedAt.find(lowGuid);
+        if (it == gCoopCombatEndedAt.end())
+            return -1;
+        if (it->second == 0)
+            it->second = static_cast<int64>(now);
+        return std::max<int64>(0, static_cast<int64>(now) - it->second);
     }
 
     // Wintergrasp and other outdoor Battlefields are NOT Battlegrounds, so Player::InBattleground()
@@ -266,6 +285,8 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
     if (botAI->IsCompanion() && group->isLFGGroup() && bot->GetMap() && bot->GetMap()->IsDungeon())
     {
         uint32 aliveSameInstance = 0;
+        bool aliveInCombat = false;
+        bool aliveRezCapable = false;
         for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
         {
             Player* member = itr->GetSource();
@@ -273,17 +294,30 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
                 continue;
             if (member->GetMapId() == bot->GetMapId() && member->GetInstanceId() == bot->GetInstanceId() &&
                 member->IsAlive())
+            {
                 ++aliveSameInstance;
+                if (member->IsInCombat())
+                    aliveInCombat = true;
+                uint8 const cls = member->getClass();
+                if (cls == CLASS_PRIEST || cls == CLASS_PALADIN || cls == CLASS_SHAMAN || cls == CLASS_DRUID)
+                    aliveRezCapable = true;
+            }
         }
+        time_t const nowTime = time(nullptr);
+        uint32 const lowGuid = bot->GetGUID().GetCounter();
         CompanionCoopCorpse::ReleaseInput in;
         in.isCompanion = true;
         in.inLfgGroup = true;
         in.inDungeonMap = true;
         in.isGhost = bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);
         in.aliveSameInstanceMembers = aliveSameInstance;
-        int64 const fallbackSec = TrackCoopDeadSeconds(bot->GetGUID().GetCounter(), time(nullptr));
+        in.aliveSameInstanceInCombat = aliveInCombat;
+        in.botOnlyCoopGroup = !sCompanionBotMgr.IsGroupedWithOwner(bot);
+        in.aliveRezCapableInInstance = aliveRezCapable;
+        int64 const fallbackSec = TrackCoopDeadSeconds(lowGuid, nowTime);
         in.deadSeconds =
             CompanionCoopCorpse::ElapsedDeadSecondsFromDeathTimer(bot->GetDeathTimer(), fallbackSec);
+        in.postCombatSeconds = TrackCoopPostCombatSeconds(lowGuid, aliveInCombat, nowTime);
         auto const dec = CompanionCoopCorpse::DecideCoopDungeonRelease(in);
         if (dec == CompanionCoopCorpse::ReleaseDecision::WAIT_FOR_REZ)
             return false;

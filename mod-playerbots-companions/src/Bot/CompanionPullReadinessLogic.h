@@ -50,6 +50,27 @@ struct RosterMember
 
 static constexpr float MAX_GATHER_LEVEL_DELTA_Z = 8.0f;
 
+// #284: Bot-only elevation pull guards (never alter owner-led / Brannoc pulls).
+inline bool ShouldDeferNearPullForElevation(bool isGroupedWithOwner, float deltaZ)
+{
+    return !isGroupedWithOwner && std::fabs(deltaZ) > MAX_GATHER_LEVEL_DELTA_Z;
+}
+
+// #284: When a bot-only far-pull target is in LOS but on another floor (|dz| > 8 yd, e.g. Deadmines
+// Foundry floor below walkway), walk down via navmesh MoveTo instead of sniping over the railing.
+// Out-of-LOS targets fall through to the #291 approach path.
+inline bool ShouldWalkDownToElevation(bool isGroupedWithOwner, bool far, bool inLos, float deltaZ)
+{
+    return !isGroupedWithOwner && far && inLos && std::fabs(deltaZ) > MAX_GATHER_LEVEL_DELTA_Z;
+}
+
+// #284: Solo-revived tank at dungeon entrance rejoins alive party ahead along cleared route
+// only when no pullable hostile is adjacent to the tank.
+inline bool ShouldRejoinPartyAhead(float tankDistToWp, float minMemberDistToWp, bool anyHostileNearTank)
+{
+    return !anyHostileNearTank && tankDistToWp > 25.0f && (minMemberDistToWp + 20.0f) < tankDistToWp;
+}
+
 inline float GatherWaiverRange(float groupRangeYards)
 {
     return std::max<float>(groupRangeYards * 1.5f, 50.0f);
