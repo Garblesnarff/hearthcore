@@ -8,6 +8,7 @@
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
 #include "CompanionCoopCorpseLogic.h"
+#include "CompanionBotMgr.h"
 #include "Corpse.h"
 #include "Event.h"
 #include "GameGraveyard.h"
