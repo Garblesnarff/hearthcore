@@ -11,6 +11,7 @@ from hearthcore.budget import (
     billing_period_window,
     estimate_cost_usd,
     pricing_for_model,
+    recommend_pacing,
 )
 
 
@@ -55,6 +56,36 @@ class TestApiPricingAndBillingCycle(unittest.TestCase):
         ts_feb15 = int(datetime.datetime(2027, 2, 15, 12, 0, tzinfo=datetime.timezone.utc).timestamp())
         start3, nxt3, days_left3 = billing_period_window(ts_feb15, credit_reset="2026-12-30")
         self.assertEqual((start3, nxt3, days_left3), ("2027-01-30", "2027-02-28", 13))
+
+    def test_recommend_pacing_tiers(self) -> None:
+        # Conserve: $2 remaining over 15 days -> usable $1.80 -> $0.12/day
+        p1 = recommend_pacing(2.0, 15)
+        self.assertEqual(p1["tier"], "conserve")
+        self.assertEqual((p1["planner_model"], p1["planner_effort"]), ("claude-haiku-5-5", "low"))
+        self.assertEqual((p1["quartermaster_model"], p1["quartermaster_effort"]), ("claude-haiku-5-5", "low"))
+
+        # Economy: $7 remaining over 15 days -> usable $6.30 -> $0.42/day
+        p2 = recommend_pacing(7.0, 15)
+        self.assertEqual(p2["tier"], "economy")
+        self.assertEqual((p2["planner_model"], p2["planner_effort"]), ("claude-haiku-5-5", "medium"))
+
+        # Boost QM: $19.68 remaining over 17 days -> usable $17.71 -> $1.04/day
+        p3 = recommend_pacing(19.68, 17)
+        self.assertEqual(p3["tier"], "boost_qm")
+        self.assertEqual((p3["planner_model"], p3["planner_effort"]), ("claude-haiku-5-5", "high"))
+        self.assertEqual((p3["quartermaster_model"], p3["quartermaster_effort"]), ("claude-sonnet-5-5", "medium"))
+
+        # Full Sonnet: $16 remaining over 8 days -> usable $14.40 -> $1.80/day
+        p4 = recommend_pacing(16.0, 8)
+        self.assertEqual(p4["tier"], "full_sonnet")
+        self.assertEqual((p4["planner_model"], p4["planner_effort"]), ("claude-sonnet-5-5", "medium"))
+        self.assertEqual((p4["quartermaster_model"], p4["quartermaster_effort"]), ("claude-sonnet-5-5", "high"))
+
+        # Max Quality: $15 remaining over 4 days -> usable $13.50 -> $3.38/day
+        p5 = recommend_pacing(15.0, 4)
+        self.assertEqual(p5["tier"], "max_quality")
+        self.assertEqual((p5["planner_model"], p5["planner_effort"]), ("claude-sonnet-5-5", "high"))
+        self.assertEqual((p5["quartermaster_model"], p5["quartermaster_effort"]), ("claude-sonnet-5-5", "high"))
 
 
 if __name__ == "__main__":

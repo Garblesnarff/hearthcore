@@ -942,7 +942,7 @@ class AzerothCollector:
                             ek = ek.strip()
                             if ek in ("ANTHROPIC_MODEL", "ANTHROPIC_EFFORT", "HEARTHCORE_DAILY_CALL_CAP",
                                       "HEARTHCORE_CREDIT_USD", "HEARTHCORE_CREDIT_RESET",
-                                      "HEARTHCORE_MONTHLY_BUDGET_USD"):
+                                      "HEARTHCORE_MONTHLY_BUDGET_USD", "HEARTHCORE_SMART_PACING"):
                                 env_pub[ek] = ev.strip().strip('"').strip("'")
         except Exception:
             pass
@@ -1174,6 +1174,34 @@ class AzerothCollector:
                         ).fetchone()[0] or 1)
                     daily_burn = spent_cycle / max(1, days_active)
 
+                    remaining_cycle = round(max(0.0, credit_total - spent_cycle), 2)
+                    pacing_on = (env_pub.get("HEARTHCORE_SMART_PACING") or "").strip().lower() in ("1", "true", "yes", "on")
+                    eff_days = max(1, int(days_left))
+                    daily_allow = round((remaining_cycle * 0.90) / eff_days, 2)
+                    if daily_allow < 0.25:
+                        p_tier, p_pm, p_pe, p_qm, p_qe = "conserve", "claude-haiku-5-5", "low", "claude-haiku-5-5", "low"
+                    elif daily_allow < 0.60:
+                        p_tier, p_pm, p_pe, p_qm, p_qe = "economy", "claude-haiku-5-5", "medium", "claude-haiku-5-5", "medium"
+                    elif daily_allow < 1.40:
+                        p_tier, p_pm, p_pe, p_qm, p_qe = "boost_qm", "claude-haiku-5-5", "high", "claude-sonnet-5-5", "medium"
+                    elif daily_allow < 2.50:
+                        p_tier, p_pm, p_pe, p_qm, p_qe = "full_sonnet", "claude-sonnet-5-5", "medium", "claude-sonnet-5-5", "high"
+                    else:
+                        p_tier, p_pm, p_pe, p_qm, p_qe = "max_quality", "claude-sonnet-5-5", "high", "claude-sonnet-5-5", "high"
+                    pacing_info = {
+                        "enabled": pacing_on,
+                        "tier": p_tier,
+                        "daily_allowance_usd": daily_allow,
+                        "days_left": eff_days,
+                        "planner_model": p_pm,
+                        "planner_effort": p_pe,
+                        "quartermaster_model": p_qm,
+                        "quartermaster_effort": p_qe,
+                    }
+                    if pacing_on:
+                        ai_brain["model"] = p_pm
+                        ai_brain["effort"] = p_pe
+
                     if isinstance(ai_brain.get("budget"), dict):
                         if env_pub.get("HEARTHCORE_MONTHLY_BUDGET_USD"):
                             cap_override = float(env_pub["HEARTHCORE_MONTHLY_BUDGET_USD"])
@@ -1182,16 +1210,18 @@ class AzerothCollector:
                             ai_brain["budget"]["monthly_settled_usd"] = round(spent_cycle, 4)
                             ai_brain["budget"]["monthly_remaining_usd"] = round(max(0.0, cap_override - spent_cycle), 2)
                             ai_brain["budget"]["month_key"] = period_start_str
+                        ai_brain["budget"]["pacing"] = pacing_info
 
                     ai_brain["est_cost_usd"] = round(spent_today, 4)
                     ai_brain["balance"] = {
                         "credit_total_usd": round(credit_total, 2),
                         "spent_total_usd": round(spent_cycle, 4),
                         "spent_today_usd": round(spent_today, 4),
-                        "remaining_usd": round(max(0.0, credit_total - spent_cycle), 2),
+                        "remaining_usd": remaining_cycle,
                         "daily_burn_usd": round(daily_burn, 3),
                         "reset_date": next_reset_str,
                         "days_left": days_left,
+                        "pacing": pacing_info,
                     }
                     ai_brain["all_time"] = {
                         "plans": all_plans,

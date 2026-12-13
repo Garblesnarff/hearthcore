@@ -159,6 +159,60 @@ def _parse_int_env(name: str, default: int) -> int:
     return val
 
 
+def smart_pacing_enabled() -> bool:
+    """Return True when HEARTHCORE_SMART_PACING is enabled (1/true/yes/on)."""
+    raw = (os.getenv("HEARTHCORE_SMART_PACING") or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def recommend_pacing(
+    remaining_usd: float,
+    days_left: int,
+    *,
+    reserve_buffer: float = 0.10,
+) -> dict[str, Any]:
+    """Choose non-wasteful model & effort tiers from remaining cycle budget and days until reset.
+
+    Never increases call frequency; strictly upgrades reasoning quality (Quartermaster first,
+    then individual planners) when surplus headroom exists before the monthly credit reset.
+    """
+    eff_days = max(1, int(days_left))
+    usable = max(0.0, float(remaining_usd)) * max(0.0, 1.0 - float(reserve_buffer))
+    daily_allowance = round(usable / eff_days, 4)
+
+    if daily_allowance < 0.25:
+        tier = "conserve"
+        planner_model, planner_effort = "claude-haiku-5-5", "low"
+        qm_model, qm_effort = "claude-haiku-5-5", "low"
+    elif daily_allowance < 0.60:
+        tier = "economy"
+        planner_model, planner_effort = "claude-haiku-5-5", "medium"
+        qm_model, qm_effort = "claude-haiku-5-5", "medium"
+    elif daily_allowance < 1.40:
+        tier = "boost_qm"
+        planner_model, planner_effort = "claude-haiku-5-5", "high"
+        qm_model, qm_effort = "claude-sonnet-5-5", "medium"
+    elif daily_allowance < 2.50:
+        tier = "full_sonnet"
+        planner_model, planner_effort = "claude-sonnet-5-5", "medium"
+        qm_model, qm_effort = "claude-sonnet-5-5", "high"
+    else:
+        tier = "max_quality"
+        planner_model, planner_effort = "claude-sonnet-5-5", "high"
+        qm_model, qm_effort = "claude-sonnet-5-5", "high"
+
+    return {
+        "enabled": smart_pacing_enabled(),
+        "tier": tier,
+        "daily_allowance_usd": round(daily_allowance, 2),
+        "days_left": eff_days,
+        "planner_model": planner_model,
+        "planner_effort": planner_effort,
+        "quartermaster_model": qm_model,
+        "quartermaster_effort": qm_effort,
+    }
+
+
 def _day_key(ts: int) -> str:
     """Unified UTC day key (YYYY-MM-DD)."""
     return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
@@ -598,15 +652,20 @@ class BudgetLedger:
             settled = float(m_row["settled_usd"] or 0.0)
             reserved = float(m_row["reserved_usd"] or 0.0)
             committed = round(settled + reserved, 4)
+            remaining = round(max(0.0, m_cap - committed), 2)
+            _, next_reset, days_left = billing_period_window(ts, credit_reset=credit_reset)
+            pacing = recommend_pacing(remaining, days_left)
             return {
                 "month_key": mkey,
                 "day_key": dkey,
                 "timezone": "UTC",
+                "reset_date": next_reset,
+                "days_left": days_left,
                 "monthly_cap_usd": round(m_cap, 2),
                 "monthly_settled_usd": round(settled, 4),
                 "monthly_reserved_usd": round(reserved, 4),
                 "monthly_committed_usd": committed,
-                "monthly_remaining_usd": round(max(0.0, m_cap - committed), 2),
+                "monthly_remaining_usd": remaining,
                 "daily_call_cap": d_cap,
                 "daily_calls": int(d_row["attempted"] or 0),
                 "daily_billed_calls": int(d_row["billed"] or 0),
@@ -615,7 +674,12 @@ class BudgetLedger:
                 "month_rejected": int(m_row["rej_cnt"] or 0),
                 "month_uncertain": int(m_row["unc_cnt"] or 0),
                 "month_errors": int(m_row["err_cnt"] or 0),
+                "pacing": pacing,
                 "provider_state": self.provider_state("anthropic", now_ts=ts),
             }
         finally:
             conn.close()
+
+    def pacing_decision(self, now_ts: int | None = None, credit_reset: str | None = None) -> dict[str, Any]:
+        """Return the current smart-pacing recommendation based on live cycle budget."""
+        return self.summary(now_ts=now_ts, credit_reset=credit_reset)["pacing"]

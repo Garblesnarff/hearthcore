@@ -38,6 +38,7 @@ from .budget import (
     InvalidWithUsage,
     ProviderBackoffError,
     extract_usage_meta,
+    smart_pacing_enabled,
 )
 from .core import Invalid
 from .distribution import fetch_distribution_state, need_order_statements, plan_need_orders
@@ -361,6 +362,11 @@ def call_claude_quartermaster(
         ledger = BudgetLedger(budget_db_path or default_budget_db_path())
     if ledger is not None:
         ledger.check_provider_available("anthropic", now_ts=now_ts)
+        if model is None and smart_pacing_enabled():
+            pacing = ledger.pacing_decision(now_ts=now_ts)
+            use_model = pacing["quartermaster_model"]
+            if effort is None:
+                use_effort = pacing["quartermaster_effort"]
 
     system = (
         "You are the Guild Quartermaster strategist for Hearthguard, a 40-character Alliance WoW WotLK 3.3.5a "
