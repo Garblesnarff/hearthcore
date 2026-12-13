@@ -3052,6 +3052,20 @@ def run_cycle(
             if apply:
                 if not failed or planned:
                     store.set_meta("last_success_at", str(now_ts))
+                try:
+                    from .chatter import chat_feature_enabled, maybe_enqueue_companion_chat
+                    if chat_feature_enabled():
+                        maybe_enqueue_companion_chat(
+                            db_path=store.path,
+                            budget=budget,
+                            world_ctx=world_ctx,
+                            profiles_by_slug={p["id"]: p for p in all_profiles()},
+                            now_ts=now_ts,
+                            sql_exec=sql_exec,
+                            http_post_fn=http_post_fn,
+                        )
+                except Exception as exc:
+                    logger.warning("companion_chat_outbox skipped: %s: %s", type(exc).__name__, exc)
                 summary = write_active_plans_json(store, now_ts, mem=mem, budget=budget, runtime_dir=runtime_dir)
             else:
                 # Strict shadow isolation (Issue #7): never overwrite active_plans.json!
