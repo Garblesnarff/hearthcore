@@ -30,9 +30,11 @@ logger = logging.getLogger("hearthcore.budget")
 # USD per 1M tokens: (input, output, cache_write, cache_read)
 MODEL_PRICING: dict[str, tuple[float, float, float, float]] = {
     "opus": (15.0, 75.0, 18.75, 1.50),
-    "sonnet": (3.0, 15.0, 3.75, 0.30),
-    "haiku": (1.0, 5.0, 1.25, 0.10),
+    "sonnet": (2.0, 10.0, 2.50, 0.20),
+    "haiku": (0.10, 0.50, 0.125, 0.01),
+    "haiku_long": (0.50, 2.50, 0.625, 0.05),
 }
+HAIKU_LONG_CONTEXT_THRESHOLD = 100_000
 MOST_EXPENSIVE_PRICING = MODEL_PRICING["opus"]
 DEFAULT_DAILY_CALL_CAP = 500
 DEFAULT_CREDIT_USD = 98.0
@@ -56,7 +58,7 @@ class InvalidWithUsage(Invalid):
         self.meta: dict[str, Any] = meta or {}
 
 
-def pricing_for_model(model_name: str) -> tuple[float, float, float, float]:
+def pricing_for_model(model_name: str, input_tokens: int = 0) -> tuple[float, float, float, float]:
     """Return (input, output, cache_write, cache_read) USD/1M; unknown models use highest tier."""
     ml = (model_name or "").lower()
     if "opus" in ml:
@@ -64,6 +66,8 @@ def pricing_for_model(model_name: str) -> tuple[float, float, float, float]:
     if "sonnet" in ml:
         return MODEL_PRICING["sonnet"]
     if "haiku" in ml:
+        if int(input_tokens) > HAIKU_LONG_CONTEXT_THRESHOLD:
+            return MODEL_PRICING["haiku_long"]
         return MODEL_PRICING["haiku"]
     return MOST_EXPENSIVE_PRICING
 
@@ -76,7 +80,8 @@ def estimate_cost_usd(
     cache_read_tokens: int = 0,
 ) -> float:
     """Compute USD cost without double-counting thinking_tokens (already included in output_tokens)."""
-    in_r, out_r, cw_r, cr_r = pricing_for_model(model_name)
+    total_input = max(0, int(input_tokens)) + max(0, int(cache_creation_tokens)) + max(0, int(cache_read_tokens))
+    in_r, out_r, cw_r, cr_r = pricing_for_model(model_name, input_tokens=total_input)
     total = (
         max(0, int(input_tokens)) * in_r
         + max(0, int(output_tokens)) * out_r
@@ -159,28 +164,45 @@ def _day_key(ts: int) -> str:
     return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
 
 
-def _month_key(ts: int, credit_reset: str | None = None) -> str:
-    """Unified UTC billing-period key aligned with HEARTHCORE_CREDIT_RESET (YYYY-MM-DD) when set."""
+def billing_period_window(ts: int, credit_reset: str | None = None) -> tuple[str, str, int]:
+    """Return (period_start_iso, next_reset_iso, days_left) in UTC aligned with HEARTHCORE_CREDIT_RESET."""
     dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+    today_d = dt.date()
     reset_str = (credit_reset if credit_reset is not None else os.getenv("HEARTHCORE_CREDIT_RESET", "")).strip()
     if reset_str:
         try:
             reset_dt = datetime.strptime(reset_str, "%Y-%m-%d")
             reset_day = reset_dt.day
-            year, month = dt.year, dt.month
-            last_dom = calendar.monthrange(year, month)[1]
-            eff_day = min(reset_day, last_dom)
-            if dt.day < eff_day:
-                if month == 1:
-                    year -= 1
-                    month = 12
-                else:
-                    month -= 1
-                eff_day = min(reset_day, calendar.monthrange(year, month)[1])
-            return f"{year:04d}-{month:02d}-{eff_day:02d}"
+            year, month = today_d.year, today_d.month
+            eff_day = min(reset_day, calendar.monthrange(year, month)[1])
+            if today_d.day < eff_day:
+                next_d = today_d.replace(day=eff_day)
+                py, pm = (year - 1, 12) if month == 1 else (year, month - 1)
+                start_d = datetime(py, pm, min(reset_day, calendar.monthrange(py, pm)[1]), tzinfo=timezone.utc).date()
+            else:
+                start_d = today_d.replace(day=eff_day)
+                ny, nm = (year + 1, 1) if month == 12 else (year, month + 1)
+                next_d = datetime(ny, nm, min(reset_day, calendar.monthrange(ny, nm)[1]), tzinfo=timezone.utc).date()
+            return start_d.isoformat(), next_d.isoformat(), max(0, (next_d - today_d).days)
         except ValueError as exc:
             logger.warning("Ignoring unparseable credit_reset %r: %s", credit_reset, exc)
-    return dt.strftime("%Y-%m")
+    start_d = today_d.replace(day=1)
+    ny, nm = (today_d.year + 1, 1) if today_d.month == 12 else (today_d.year, today_d.month + 1)
+    next_d = datetime(ny, nm, 1, tzinfo=timezone.utc).date()
+    return start_d.isoformat(), next_d.isoformat(), max(0, (next_d - today_d).days)
+
+
+def _month_key(ts: int, credit_reset: str | None = None) -> str:
+    """Unified UTC billing-period key aligned with HEARTHCORE_CREDIT_RESET (YYYY-MM-DD) when set."""
+    reset_str = (credit_reset if credit_reset is not None else os.getenv("HEARTHCORE_CREDIT_RESET", "")).strip()
+    if reset_str:
+        try:
+            datetime.strptime(reset_str, "%Y-%m-%d")
+            period_start, _, _ = billing_period_window(ts, credit_reset=reset_str)
+            return period_start
+        except ValueError as exc:
+            logger.warning("Ignoring unparseable credit_reset %r: %s", credit_reset, exc)
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m")
 
 
 class BudgetLedger:

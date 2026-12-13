@@ -8,6 +8,7 @@ Zero impact on ac-worldserver:
 
 from __future__ import annotations
 
+import calendar
 import collections
 import datetime
 import json
@@ -922,9 +923,9 @@ class AzerothCollector:
             if "opus" in ml:
                 ir, or_ = 15.0, 75.0
             elif "sonnet" in ml:
-                ir, or_ = 3.0, 15.0
+                ir, or_ = 2.0, 10.0
             else:
-                ir, or_ = 1.0, 5.0
+                ir, or_ = 0.10, 0.50
             return (in_t * ir + out_t * or_) / 1_000_000.0
 
         # Read ONLY non-secret display config from .env + dashboard_overrides.env (never touches ANTHROPIC_API_KEY)
@@ -940,17 +941,34 @@ class AzerothCollector:
                             ek, ev = ln.split("=", 1)
                             ek = ek.strip()
                             if ek in ("ANTHROPIC_MODEL", "ANTHROPIC_EFFORT", "HEARTHCORE_DAILY_CALL_CAP",
-                                      "HEARTHCORE_CREDIT_USD", "HEARTHCORE_CREDIT_RESET"):
+                                      "HEARTHCORE_CREDIT_USD", "HEARTHCORE_CREDIT_RESET",
+                                      "HEARTHCORE_MONTHLY_BUDGET_USD"):
                                 env_pub[ek] = ev.strip().strip('"').strip("'")
         except Exception:
             pass
 
-        credit_total = float(env_pub.get("HEARTHCORE_CREDIT_USD", "98.0") or 98.0)
-        reset_str = env_pub.get("HEARTHCORE_CREDIT_RESET", "2026-12-02") or "2026-12-02"
+        credit_total = float(env_pub.get("HEARTHCORE_CREDIT_USD", "25.0") or 25.0)
+        reset_str = env_pub.get("HEARTHCORE_CREDIT_RESET", "2026-12-30") or "2026-12-30"
+        today_utc = datetime.datetime.now(datetime.timezone.utc).date()
+        period_start_str = today_utc.replace(day=1).isoformat()
+        next_reset_str = reset_str
         days_left = 0
         try:
             rdt = datetime.date.fromisoformat(reset_str)
-            days_left = max(0, (rdt - datetime.date.today()).days)
+            reset_day = rdt.day
+            y, m = today_utc.year, today_utc.month
+            eff_day = min(reset_day, calendar.monthrange(y, m)[1])
+            if today_utc.day < eff_day:
+                next_d = today_utc.replace(day=eff_day)
+                py, pm = (y - 1, 12) if m == 1 else (y, m - 1)
+                start_d = datetime.date(py, pm, min(reset_day, calendar.monthrange(py, pm)[1]))
+            else:
+                start_d = today_utc.replace(day=eff_day)
+                ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+                next_d = datetime.date(ny, nm, min(reset_day, calendar.monthrange(ny, nm)[1]))
+            period_start_str = start_d.isoformat()
+            next_reset_str = next_d.isoformat()
+            days_left = max(0, (next_d - today_utc).days)
         except Exception:
             pass
 
@@ -1108,17 +1126,71 @@ class AzerothCollector:
                         ).fetchall():
                             spent_today += _cost_usd(qtr[0], int(qtr[1]), int(qtr[2]))
 
-                    days_active = conn.execute("SELECT COUNT(DISTINCT day_key) FROM plans").fetchone()[0] or 1
-                    daily_burn = spent_total / max(1, int(days_active))
+                    # Current billing-cycle spend & daily burn (from authoritative api_ledger when present,
+                    # otherwise filtered to period_start_str so balance resets each billing cycle).
+                    today_utc_key = today_utc.isoformat()
+                    has_ledger = conn.execute(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='api_ledger'"
+                    ).fetchone()[0] > 0
+                    if has_ledger:
+                        spent_cycle = float(conn.execute(
+                            "SELECT COALESCE(SUM(actual_usd), 0.0) FROM api_ledger "
+                            "WHERE day_key >= ? AND status IN ('ok', 'rejected', 'uncertain')",
+                            (period_start_str,),
+                        ).fetchone()[0] or 0.0)
+                        spent_today = float(conn.execute(
+                            "SELECT COALESCE(SUM(actual_usd), 0.0) FROM api_ledger "
+                            "WHERE day_key = ? AND status IN ('ok', 'rejected', 'uncertain')",
+                            (today_utc_key,),
+                        ).fetchone()[0] or 0.0)
+                        days_active = int(conn.execute(
+                            "SELECT COUNT(DISTINCT day_key) FROM api_ledger "
+                            "WHERE day_key >= ? AND status IN ('ok', 'rejected', 'uncertain')",
+                            (period_start_str,),
+                        ).fetchone()[0] or 1)
+                    else:
+                        spent_cycle = 0.0
+                        for pr in conn.execute(
+                            "SELECT model, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) "
+                            "FROM plans WHERE source IN ('anthropic', 'fallback_after_api') AND day_key >= ? GROUP BY model",
+                            (period_start_str,),
+                        ).fetchall():
+                            spent_cycle += _cost_usd(pr[0], int(pr[1]), int(pr[2]))
+                        if has_qm:
+                            period_start_ts = int(datetime.datetime.combine(
+                                datetime.date.fromisoformat(period_start_str),
+                                datetime.time.min,
+                                tzinfo=datetime.timezone.utc,
+                            ).timestamp())
+                            for qr in conn.execute(
+                                "SELECT model, COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0) "
+                                "FROM quartermaster_runs WHERE source = 'anthropic' AND ran_at >= ? GROUP BY model",
+                                (period_start_ts,),
+                            ).fetchall():
+                                spent_cycle += _cost_usd(qr[0], int(qr[1]), int(qr[2]))
+                        days_active = int(conn.execute(
+                            "SELECT COUNT(DISTINCT day_key) FROM plans WHERE day_key >= ?",
+                            (period_start_str,),
+                        ).fetchone()[0] or 1)
+                    daily_burn = spent_cycle / max(1, days_active)
+
+                    if isinstance(ai_brain.get("budget"), dict):
+                        if env_pub.get("HEARTHCORE_MONTHLY_BUDGET_USD"):
+                            cap_override = float(env_pub["HEARTHCORE_MONTHLY_BUDGET_USD"])
+                            ai_brain["budget"]["monthly_cap_usd"] = round(cap_override, 2)
+                            ai_brain["budget"]["monthly_committed_usd"] = round(spent_cycle, 4)
+                            ai_brain["budget"]["monthly_settled_usd"] = round(spent_cycle, 4)
+                            ai_brain["budget"]["monthly_remaining_usd"] = round(max(0.0, cap_override - spent_cycle), 2)
+                            ai_brain["budget"]["month_key"] = period_start_str
 
                     ai_brain["est_cost_usd"] = round(spent_today, 4)
                     ai_brain["balance"] = {
                         "credit_total_usd": round(credit_total, 2),
-                        "spent_total_usd": round(spent_total, 4),
+                        "spent_total_usd": round(spent_cycle, 4),
                         "spent_today_usd": round(spent_today, 4),
-                        "remaining_usd": round(max(0.0, credit_total - spent_total), 2),
+                        "remaining_usd": round(max(0.0, credit_total - spent_cycle), 2),
                         "daily_burn_usd": round(daily_burn, 3),
-                        "reset_date": reset_str,
+                        "reset_date": next_reset_str,
                         "days_left": days_left,
                     }
                     ai_brain["all_time"] = {
