@@ -132,7 +132,7 @@ constexpr int NUM_ROAD_NODES = static_cast<int>(sizeof(gRoadNodes) / sizeof(gRoa
 constexpr float ROAD_MIN_LEG_YD = 160.0f;
 constexpr float ROAD_ATTACH_MAX_YD = 420.0f;
 constexpr float ROAD_ARRIVE_YD = 32.0f;
-constexpr float ROAD_MAX_FACTOR = 2.15f;
+constexpr float ROAD_MAX_FACTOR = 1.65f;
 
 float RoadDist2d(float x1, float y1, float x2, float y2)
 {
