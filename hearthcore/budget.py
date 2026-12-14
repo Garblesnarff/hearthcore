@@ -469,6 +469,13 @@ class BudgetLedger:
         finally:
             conn.close()
 
+    def configured_daily_usd_cap(self) -> float | None:
+        """Return optional HEARTHCORE_DAILY_BUDGET_USD ceiling (None = unset; 0.0 = block; invalid fails fast)."""
+        raw = os.getenv("HEARTHCORE_DAILY_BUDGET_USD")
+        if raw is None or raw.strip() == "":
+            return None
+        return _parse_float_env("HEARTHCORE_DAILY_BUDGET_USD", 0.0)
+
     def reserve(
         self,
         *,
@@ -481,6 +488,7 @@ class BudgetLedger:
         now_ts: int | None = None,
         monthly_usd_cap: float | None = None,
         daily_call_cap: int | None = None,
+        daily_usd_cap: float | None = None,
         credit_reset: str | None = None,
     ) -> int:
         """Atomically reserve budget before making an API request, or raise BudgetExceeded."""
@@ -490,10 +498,13 @@ class BudgetLedger:
         cfg_m_usd, cfg_d_calls = self.configured_caps()
         m_cap = cfg_m_usd if monthly_usd_cap is None else float(monthly_usd_cap)
         d_cap = cfg_d_calls if daily_call_cap is None else int(daily_call_cap)
+        d_usd_cap = self.configured_daily_usd_cap() if daily_usd_cap is None else float(daily_usd_cap)
         if m_cap < 0.0:
             raise Invalid(f"Invalid monthly_usd_cap={m_cap}: must be >= 0")
         if d_cap < 0:
             raise Invalid(f"Invalid daily_call_cap={d_cap}: must be >= 0")
+        if d_usd_cap is not None and d_usd_cap < 0.0:
+            raise Invalid(f"Invalid daily_usd_cap={d_usd_cap}: must be >= 0")
 
         reserve_usd = conservative_max_cost_usd(model, est_input_tokens, max_output_tokens)
 
@@ -522,21 +533,36 @@ class BudgetLedger:
             ).fetchone()
             committed_month = float(row_m["committed_usd"] or 0.0)
 
-            # Daily attempted calls include ok, rejected, uncertain, reserved, AND error (prevents silent retry storms)
+            # Daily attempted calls & daily committed USD (ok/rejected/reconciled actual + reserved/uncertain reserved)
             row_d = conn.execute(
                 """
-                SELECT COUNT(*) AS cnt
+                SELECT
+                    SUM(CASE WHEN status IN ('reserved', 'ok', 'rejected', 'uncertain', 'error') THEN 1 ELSE 0 END) AS cnt,
+                    COALESCE(SUM(
+                        CASE
+                            WHEN status IN ('ok', 'rejected', 'reconciled') THEN actual_usd
+                            WHEN status IN ('reserved', 'uncertain') THEN reserved_usd
+                            ELSE 0.0
+                        END
+                    ), 0.0) AS committed_day_usd
                 FROM api_ledger
-                WHERE day_key = ? AND status IN ('reserved', 'ok', 'rejected', 'uncertain', 'error')
+                WHERE day_key = ?
                 """,
                 (dkey,),
             ).fetchone()
             calls_today = int(row_d["cnt"] or 0)
+            committed_day = float(row_d["committed_day_usd"] or 0.0)
 
             # Cap value 0 unambiguously blocks calls (Issue #55/#56)
             if calls_today >= d_cap:
                 conn.execute("ROLLBACK")
                 raise BudgetExceeded(f"daily_call_cap_reached:{calls_today}/{d_cap}")
+
+            if d_usd_cap is not None and (committed_day + reserve_usd) > d_usd_cap:
+                conn.execute("ROLLBACK")
+                raise BudgetExceeded(
+                    f"daily_budget_cap_reached:{committed_day:.4f}+{reserve_usd:.4f}>{d_usd_cap:.2f}"
+                )
 
             if (committed_month + reserve_usd) > m_cap:
                 conn.execute("ROLLBACK")
@@ -667,6 +693,7 @@ class BudgetLedger:
                 "monthly_committed_usd": committed,
                 "monthly_remaining_usd": remaining,
                 "daily_call_cap": d_cap,
+                "daily_usd_cap": round(d_usd_cap, 2) if (d_usd_cap := self.configured_daily_usd_cap()) is not None else None,
                 "daily_calls": int(d_row["attempted"] or 0),
                 "daily_billed_calls": int(d_row["billed"] or 0),
                 "daily_committed_usd": round(float(d_row["usd"] or 0.0), 4),

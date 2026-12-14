@@ -139,6 +139,45 @@ class TestApiPricingAndBillingCycle(unittest.TestCase):
         self.assertEqual((p5["planner_model"], p5["planner_effort"]), ("claude-sonnet-5-5", "high"))
         self.assertEqual((p5["quartermaster_model"], p5["quartermaster_effort"]), ("claude-sonnet-5-5", "high"))
 
+    def test_daily_usd_guard_in_reserve(self) -> None:
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from hearthcore.budget import BudgetExceeded, BudgetLedger
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = BudgetLedger(Path(tmp) / "brain.db")
+            ts = int(datetime.datetime(2026, 12, 13, 12, 0, tzinfo=datetime.timezone.utc).timestamp())
+            # Each Sonnet reserve (1000 in -> 1250 safe + 1600 out) = $0.0185; daily_usd_cap=0.04 allows 2, blocks 3rd
+            r1 = ledger.reserve(
+                caller="planner", model="claude-sonnet-5-5", est_input_tokens=1000, max_output_tokens=1600,
+                now_ts=ts, monthly_usd_cap=25.0, daily_call_cap=500, daily_usd_cap=0.04,
+            )
+            r2 = ledger.reserve(
+                caller="planner", model="claude-sonnet-5-5", est_input_tokens=1000, max_output_tokens=1600,
+                now_ts=ts, monthly_usd_cap=25.0, daily_call_cap=500, daily_usd_cap=0.04,
+            )
+            self.assertGreater(r2, r1)
+            with self.assertRaises(BudgetExceeded):
+                ledger.reserve(
+                    caller="planner", model="claude-sonnet-5-5", est_input_tokens=1000, max_output_tokens=1600,
+                    now_ts=ts, monthly_usd_cap=25.0, daily_call_cap=500, daily_usd_cap=0.04,
+                )
+            # Next UTC day resets cleanly
+            r3 = ledger.reserve(
+                caller="planner", model="claude-sonnet-5-5", est_input_tokens=1000, max_output_tokens=1600,
+                now_ts=ts + 86400, monthly_usd_cap=25.0, daily_call_cap=500, daily_usd_cap=0.04,
+            )
+            self.assertGreater(r3, r2)
+            # Env HEARTHCORE_DAILY_BUDGET_USD=0 unambiguously blocks
+            with patch.dict(os.environ, {"HEARTHCORE_DAILY_BUDGET_USD": "0"}, clear=False):
+                with self.assertRaises(BudgetExceeded):
+                    ledger.reserve(
+                        caller="planner", model="claude-haiku-5-5", est_input_tokens=500, max_output_tokens=200,
+                        now_ts=ts + 86400, monthly_usd_cap=25.0, daily_call_cap=500,
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
