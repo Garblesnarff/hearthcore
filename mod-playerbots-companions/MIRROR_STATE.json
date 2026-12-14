@@ -37,7 +37,7 @@
     "src/Bot/CompanionCraftDemandLogic.h": "1758d19a70e5c350cb669384c3dc422db8cb64b4eda8296b5e2db1b50c6a649b",
     "src/Bot/CompanionDangerLogic.h": "1455fc859819c4877a493f8f91fbc94b9aad091c96fdb464f3dde924c958d57a",
     "src/Bot/CompanionDemandReconcileLogic.h": "66a57d01dd48afdd75644b6dbdd3ad8efa36da8179acf18f789b72332e46be1c",
-    "src/Bot/CompanionDuty.cpp": "80cd7ad852258da4981b4e518823dba68b81a276489c86b5d5f92d4a013d25fd",
+    "src/Bot/CompanionDuty.cpp": "9315979369fdc00ce9ab0f4fd542aa51eb4572ac2785dde38ea0486979143882",
     "src/Bot/CompanionDuty.h": "df0070843328dc46caadef3f992db8bad9202d1569c444ba37099e1bc9247438",
     "src/Bot/CompanionElixirLogic.h": "c78cdc47dcd4199ce8251200055832311ad2beb745a79701ab80f572895caa12",
     "src/Bot/CompanionEnchantLogic.h": "0a8027a155da0a78426de34d7159d066629063ca3717b8992f5663ee42f8ceaa",

@@ -769,7 +769,7 @@ void TryBuyHunterAmmo(Player* bot, Creature* vendor)
         return;
 
     uint32 bought = 0;
-    for (int tries = 0; tries < 3 && haveAmmo < 600 && bot->GetMoney() >= bestPrice; ++tries)
+    for (int tries = 0; tries < 5 && haveAmmo < 1000 && bot->GetMoney() >= bestPrice; ++tries)
     {
         if (!bot->BuyItemFromVendorSlot(vendor->GetGUID(), bestSlot, bestItem, 1, NULL_BAG, NULL_SLOT))
             break;
@@ -1605,18 +1605,18 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     float fullPct = total ? 100.0f * used / total : 0.0f;
     float fullNeed = std::clamp((fullPct - 50.0f) * 2.0f, 0.0f, 100.0f);
     // A sell or bank need only exists when there is something to sell or bank; fullness alone never creates one.
-    // Exception: a Hunter low on ammo (< 100) actively visits an ammo-selling vendor to restock bullets/arrows
-    // (only when able to hold ammo: either a free bag slot or an existing stack to top up).
+    // Exception: a Hunter low on ammo (< 250) urgently visits an ammo-selling vendor to restock bullets/arrows
+    // (ignoring travel penalty so gather/craft/quest cannot starve a Hunter out of ammo).
     float sellNeed = sellCount ? std::min(100.0f, fullNeed + sellCount) : 0.0f;
     uint32 wantAmmoSub = 0;
     bool hunterNeedsAmmo = false;
     if (bot->getClass() == CLASS_HUNTER && bot->GetMoney() >= 20)
     {
         uint32 const haveAmmo = CountHunterAmmo(bot, wantAmmoSub);
-        if (haveAmmo < 100 && wantAmmoSub != 0 && (bot->GetFreeInventorySpace() > 0 || haveAmmo > 0))
+        if (haveAmmo < 250 && wantAmmoSub != 0 && (bot->GetFreeInventorySpace() > 0 || haveAmmo > 0))
         {
             hunterNeedsAmmo = true;
-            sellNeed = std::max(sellNeed, 75.0f);
+            sellNeed = std::max(sellNeed, 160.0f);
         }
     }
     brk.Mark("bag_scan");
@@ -1736,15 +1736,16 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         // visiting a non-ammo vendor like an armor merchant when out of ammo with sellCount == 0).
         if (!chosenVendor && sellCount > 0)
             chosenVendor = FirstAllowed(low, vendors);
+        float const sellTravelW = hunterNeedsAmmo ? 0.0f : travelW;
         if (chosenVendor)
-            Fill(sell, "sell", sellNeed, sellW, travelW, chosenVendor, bot);
+            Fill(sell, "sell", sellNeed, sellW, sellTravelW, chosenVendor, bot);
         else if (hunterNeedsAmmo)
         {
             // When out of ammo and no nearby vendor carries it, travel to the nearest far vendor that does
             // (falling back to a general vendor only if there are also items to sell).
             CompanionDuty::DutyPoint const ammoSpot = FarAmmoVendor(bot, low, wantAmmoSub, range);
             if (ammoSpot.valid)
-                FillFar(sell, "sell", sellNeed, sellW, travelW, ammoSpot, bot);
+                FillFar(sell, "sell", sellNeed, sellW, sellTravelW, ammoSpot, bot);
             else if (sellCount > 0)
                 FillFar(sell, "sell", sellNeed, sellW, travelW, FarPoint(bot, low, DutyKind::Vendor, range), bot);
             else
