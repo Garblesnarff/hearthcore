@@ -243,6 +243,7 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
     dropped = cnt.get((0, "_dropped_total"))
     seq_max = cnt.get((0, "_seq_max"))
     humans_max = cnt.get((0, "_humans_online_max"))
+    late = [r for r in rows if end is not None and r["seq"] > end["seq"]]  # run-scoped rows that follow the last run_end
     warnings = []
     if dropped:
         warnings.append(f"{dropped} events were dropped by the producer: counts below are lower bounds")
@@ -282,7 +283,8 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
         "spirit_releases": None,
         "not_recorded": [],
         "integrity": {"events": len(rows), "seq_max": seq_max, "dropped_total": dropped, "warnings": warnings,
-                      "humans_online_max": humans_max, "identity": ident or None},
+                      "humans_online_max": humans_max, "identity": ident or None,
+                      "rows_after_run_end": len(late), "boss_entries_before_end": [r["val_a"] for r in rows if r["event_type"] == "boss_killed" and r not in late]},
     }
     for field, etype in _COUNT_EVENTS.items():
         if recorded(etype):

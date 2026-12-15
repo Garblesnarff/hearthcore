@@ -116,10 +116,10 @@ Exit code: 0 = PASS, 1 = FAIL, 2 = cannot decide (UNKNOWN, or the dump is refuse
 | # | Criterion | PASS when | Counter or event used | UNKNOWN when |
 |---|---|---|---|---|
 | 1 | run_start | detail is `schema1\|rev=\|core=\|realm=\|boot=` with all four values (rev is reported) | `run_start.detail` | detail is not a full identity (producer before #283); FAIL when there is no run_start |
-| 2 | run_end | a run_end row exists | `run_end` | no run_end and its mask bit is cleared; FAIL when no run_end and the bit is set |
+| 2 | run_end | a run_end row exists and no event row follows the last run_end | `run_end` | no run_end and its mask bit is cleared; FAIL when no run_end and the bit is set, or when any row follows run_end |
 | 3 | integrity | `_dropped_total` is 0 and `_seq_max` equals the number of events | `_dropped_total`, `_seq_max` | either counter is missing; FAIL on any drop or a mismatch |
 | 4 | no human | `_humans_online_max` is 0 | `_humans_online_max` | the counter is missing; FAIL when above 0 |
-| 5 | all bosses | every route boss has a `boss_killed` row | `boss_killed` (entries from `experiments/deadmines/stages.json`; final boss 639) | bit cleared, or kills missing while events were dropped |
+| 5 | all bosses | every route boss has a `boss_killed` row at or before the last run_end | `boss_killed` (entries from `experiments/deadmines/stages.json`; final boss 639) | bit cleared, or kills missing while events were dropped |
 | 6 | wipes | `party_wipe` count <= `--max-wipes` | `party_wipe` | bit cleared, mask missing or events dropped (a 0 is then only a lower bound) |
 | 7 | no stall | zero `stuck_detected` rows and telemetry state is not `stalled` | `stuck_detected` | bit cleared, mask missing or events dropped |
 | 8 | duration | run_start to run_end <= `--max-minutes` (default 120) | `run_start`, `run_end` timestamps | no run_end |
@@ -128,6 +128,9 @@ Exit code: 0 = PASS, 1 = FAIL, 2 = cannot decide (UNKNOWN, or the dump is refuse
 Notes on the table:
 - **Wipe limit.** The dump does not record the run's own limit. `--max-wipes` defaults to 2 and the output says "default used". The game aborts at the wipe that reaches its limit (`wipeCount >= maxWipes`, default 3), so a run that completes has at most 2 wipes with the game default.
 - **Human.** `_humans_online_max` is the most real (non-bot) players online on the whole server in one poll. A human ONLINE is not the same as a human IN THE GROUP: the dump cannot tell them apart. A value of 0 means nobody was seen in any poll; a login between two polls is not seen.
+- **Rows after run_end.** A `boss_killed` row after `run_end` does not count for criterion 5, and any row after `run_end` is a FAIL in criterion 2.
+- **`--allow-humans-online`.** With the flag, `_humans_online_max` above 0 is UNKNOWN ("human online on the server; group membership is not recorded") instead of FAIL. The overall result is then exit 2, never PASS. In `--set` mode it applies to every run.
+- **Derived stall.** The telemetry state `stalled` is derived from boss and wipe rows. When the `boss_killed` or `party_wipe` bit is cleared or the mask is missing, criterion 7 is UNKNOWN, not FAIL. Real `stuck_detected` rows are still FAIL.
 - **Mask.** A present row proves itself, so a boss kill or a stall row still counts when its bit is cleared. A count of 0 for an event whose bit is cleared or missing is not proof, so that criterion is UNKNOWN.
 - **Set mode.** `--set` prints one row per run, the PASS / FAIL / UNKNOWN counts and the PASS rate with a 95% Wilson interval (`compare.wilson_interval`). UNKNOWN counts as not-PASS in the rate. Below 10 runs it adds: "n runs: this interval is wide; do not compare sets on fewer than 10 runs each". Exit code is 0, except 1 when a dump cannot be read.
 

@@ -39,7 +39,7 @@ IDENT_KEYS = ("rev", "core", "realm", "boot")
 # id, name, rule, event types relied on
 CONTRACT = (
     (1, "run_start", "run_start present, detail parses as schema1|rev=|core=|realm=|boot= (rev is reported)", ("run_start",)),
-    (2, "run_end", "run_end present", ("run_end",)),
+    (2, "run_end", "run_end present and no event row follows the last run_end", ("run_end",)),
     (3, "integrity", "_dropped_total == 0 and _seq_max == number of events; both counters must exist", ()),
     (4, "no human", "_humans_online_max == 0 (max real players online in one poll); counter must exist", ()),
     (5, "all bosses", "every boss of the route (experiments/deadmines/stages.json) has a boss_killed event", ("boss_killed",)),
@@ -74,7 +74,8 @@ def _missing_events(mask: Any, needed: Sequence[str]) -> list[str]:
     return [e for e in needed if e not in can]
 
 
-def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES) -> dict[str, Any]:
+def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
+                  allow_humans_online: bool = False) -> dict[str, Any]:
     """Judge one ``summarize_run`` result. Pure."""
     mask, integ = s["capability_mask"], s["integrity"]
     dropped, seq_max, events = integ["dropped_total"], integ["seq_max"], integ["events"]
@@ -99,8 +100,12 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
         rows.append(_row(1, "run_start", UNKNOWN, f"run_start detail not a full identity: {ident}", CONTRACT[0][2],
                          "run_start exists but its detail is not schema1|rev=|core=|realm=|boot= (producer before #283?)"))
     # 2
-    if s["end"] is not None:
-        rows.append(_row(2, "run_end", PASS, f"run_end at {s['end']}", CONTRACT[1][2]))
+    late = integ.get("rows_after_run_end", 0)
+    if s["end"] is not None and late:
+        rows.append(_row(2, "run_end", FAIL, f"run_end at {s['end']}, {late} event row(s) after it", CONTRACT[1][2],
+                         "rows after run_end: the run is not closed or the dump mixes runs; they are not counted for criterion 5"))
+    elif s["end"] is not None:
+        rows.append(_row(2, "run_end", PASS, f"run_end at {s['end']}, no rows after it", CONTRACT[1][2]))
     elif unproven("run_end"):
         rows.append(_row(2, "run_end", UNKNOWN, "no run_end row", CONTRACT[1][2], unproven("run_end")))
     else:
@@ -121,6 +126,9 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
     if h is None:
         rows.append(_row(4, "no human", UNKNOWN, "_humans_online_max not recorded", CONTRACT[3][2],
                          "counter absent (producer before #283). " + HUMAN_NOTE))
+    elif h > 0 and allow_humans_online:
+        rows.append(_row(4, "no human", UNKNOWN, f"_humans_online_max={h}", CONTRACT[3][2],
+                         "human online on the server; group membership is not recorded (--allow-humans-online). " + HUMAN_NOTE))
     elif h > 0:
         rows.append(_row(4, "no human", FAIL, f"_humans_online_max={h}", CONTRACT[3][2], HUMAN_NOTE))
     else:
@@ -128,7 +136,7 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
                          "no real player was seen in any poll; a login between two polls would not be seen. " + HUMAN_NOTE))
     # 5
     need = boss_names()
-    killed = {b["entry"] for b in s["bosses_killed"]["list"]} if s["bosses_killed"]["count"] is not None else None
+    killed = set(integ["boss_entries_before_end"]) if s["bosses_killed"]["count"] is not None else None  # kills after run_end do not count
     thr5 = CONTRACT[4][2]
     if not need:
         rows.append(_row(5, "all bosses", UNKNOWN, "route spec unreadable", thr5))
@@ -160,8 +168,13 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
     thr7 = CONTRACT[6][2]
     if st is None:
         rows.append(_row(7, "no stall", UNKNOWN, "stuck_detected not recorded", thr7, unproven("stuck_detected")))
-    elif st > 0 or s["telemetry_state"] == "stalled":
+    elif st > 0:
         rows.append(_row(7, "no stall", FAIL, f"stuck_detected={st} telemetry_state={s['telemetry_state']}", thr7))
+    elif s["telemetry_state"] == "stalled" and _missing_events(mask, ("boss_killed", "party_wipe")):
+        rows.append(_row(7, "no stall", UNKNOWN, f"stuck_detected=0 telemetry_state=stalled", thr7,
+                         "the derived 'stalled' state needs boss_killed and party_wipe rows; " + unproven("boss_killed", "party_wipe")))
+    elif s["telemetry_state"] == "stalled":
+        rows.append(_row(7, "no stall", FAIL, f"stuck_detected=0 telemetry_state=stalled", thr7))
     elif lost or unproven("stuck_detected"):
         rows.append(_row(7, "no stall", UNKNOWN, f"stuck_detected={st} (lower bound)", thr7,
                          "events were dropped" if lost else unproven("stuck_detected") + ": a 0 may mean not recorded"))
@@ -193,7 +206,7 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
 
 
 def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
-              log_lines: Sequence[str] | None = None) -> dict[str, Any]:
+              allow_humans_online: bool = False, log_lines: Sequence[str] | None = None) -> dict[str, Any]:
     """Read one dump (through ``summarize_run``) and judge it. Raises ``DumpError`` when the dump is refused."""
     if route not in ROUTES:
         raise ValueError(f"unknown route {route!r}: known routes are {', '.join(ROUTES)}")
@@ -205,7 +218,7 @@ def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int 
         st = overall([r["status"] for r in rows])
         return {"scenario": None, "run_id": None, "build_rev": None, "route": route, "overall": st, "exit_code": EXIT[st], "criteria": rows,
                 "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes}
-    out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes)
+    out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online)
     out["route"] = route
     return out
 

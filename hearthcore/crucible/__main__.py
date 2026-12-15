@@ -133,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     ck.add_argument("--max-minutes", type=float, default=120.0, help="duration limit in minutes (default 120)")
     ck.add_argument("--log", help="Playerbots.log (read with the summary; no criterion depends on it)")
     ck.add_argument("--format", choices=("md", "json"), default="md")
+    ck.add_argument("--allow-humans-online", action="store_true", help="a human online (_humans_online_max > 0) is UNKNOWN, not FAIL: group membership is not recorded; never PASS")
     ck.add_argument("--set", action="store_true", dest="as_set", help="several runs: one row per run, counts, pass rate with 95%% interval; exit 0")
     vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
@@ -282,7 +283,8 @@ def main(argv: list[str] | None = None) -> int:
             results = []
             for d in a.dump_dirs:
                 try:
-                    results.append(RC.check_run(d, route=a.route, max_wipes=a.max_wipes, max_minutes=a.max_minutes, log_lines=log_lines))
+                    results.append(RC.check_run(d, route=a.route, max_wipes=a.max_wipes, max_minutes=a.max_minutes,
+                                              allow_humans_online=a.allow_humans_online, log_lines=log_lines))
                 except DumpError as exc:
                     if a.as_set:
                         raise ValueError(f"{d}: {exc}") from None

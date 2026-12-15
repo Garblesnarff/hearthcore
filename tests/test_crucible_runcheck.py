@@ -26,7 +26,7 @@ def mask_without(*names):
 
 
 def build(attempt=1, *, mask=FULL, bosses=BOSSES, wipes=0, stalls=0, minutes=40, dropped=0, seq_max=None, humans=0, drop_counters=(),
-          run_end=True, ident=IDENT):
+          run_end=True, ident=IDENT, late_boss=None):
     b = Builder(attempt, mask=mask)
     b.rows[0]["detail"] = ident
     for i, e in enumerate(bosses):
@@ -40,6 +40,9 @@ def build(attempt=1, *, mask=FULL, bosses=BOSSES, wipes=0, stalls=0, minutes=40,
     else:
         rows, counters = b.rows, [{"guid": 0, "counter_key": "_dropped_total", "value": dropped},
                                   {"guid": 0, "counter_key": "_seq_max", "value": len(b.rows)}]
+    if late_boss is not None:  # a row after run_end (the counters then need to match)
+        b.ev(minutes * 60 + 5, "boss_killed", TANK, late_boss)
+        counters = [{**c, "value": len(rows)} if c["counter_key"] in ("_emitted", "_seq_max") else c for c in counters]
     counters = [c for c in counters if c["counter_key"] not in drop_counters]
     if humans is not None:
         counters.append({"guid": 0, "counter_key": "_humans_online_max", "value": humans})
@@ -118,6 +121,32 @@ class Criteria(Base):
         self.assertIn("Edwin VanCleef (639)", ev)
         self.assertEqual(self.st(self.check(bosses=(644, 643, 1763), mask=mask_without("boss_killed")), 5), "UNKNOWN")
         self.assertEqual(self.st(self.check(bosses=(644,), dropped=2), 5), "UNKNOWN")  # a drop may hide a kill
+
+    def test_5_kill_after_run_end_does_not_count_and_fails_2(self):
+        r = self.check(bosses=BOSSES[:-1], late_boss=639)
+        self.assertEqual(self.st(r, 5), "FAIL")
+        self.assertIn("Edwin VanCleef (639)", r["criteria"][4]["evidence"])
+        self.assertEqual(self.st(r, 2), "FAIL")
+        self.assertEqual(r["exit_code"], 1)
+        self.assertEqual(self.st(self.check(late_boss=639), 2), "FAIL")  # any late row fails 2
+
+    def test_4_allow_humans_online_is_unknown_never_pass(self):
+        r = RC.check_run(self.dump(humans=2), allow_humans_online=True)
+        self.assertEqual((self.st(r, 4), r["overall"], r["exit_code"]), ("UNKNOWN", "UNKNOWN", 2))
+        self.assertIn("human online on the server; group membership is not recorded", r["criteria"][3]["note"])
+        r = RC.check_run(self.dump(humans=0), allow_humans_online=True)
+        self.assertEqual(r["exit_code"], 0)
+        r = RC.check_run(self.dump(humans=2, wipes=9), allow_humans_online=True)
+        self.assertEqual(r["exit_code"], 1)
+
+    def test_7_derived_stalled_state_is_unknown_when_bit_cleared(self):
+        r = self.check(bosses=(), mask=mask_without("boss_killed"))
+        self.assertEqual(r["criteria"][6]["evidence"], "stuck_detected=0 telemetry_state=stalled")
+        self.assertEqual(self.st(r, 7), "UNKNOWN")
+        self.assertEqual(self.st(self.check(bosses=(), mask=mask_without("stuck_detected")), 7), "UNKNOWN")
+        self.assertEqual(self.st(self.check(bosses=(), mask=0), 7), "UNKNOWN")
+        self.assertEqual(self.st(self.check(bosses=()), 7), "FAIL")  # bits set: derived state is trustworthy
+        self.assertEqual(self.st(self.check(bosses=(), stalls=1, mask=mask_without("boss_killed")), 7), "FAIL")
 
     def test_6_wipes(self):
         self.assertEqual(self.st(self.check(wipes=2), 6), "PASS")
@@ -198,6 +227,14 @@ class Cli(Base):
         rc, _, err = self.cli(self.dump(), self.dump())
         self.assertEqual(rc, 1)
         self.assertIn("--set", err)
+
+    def test_cli_allow_humans_online_flag_and_set(self):
+        d = self.dump(humans=3)
+        self.assertEqual(self.cli(d)[0], 1)
+        self.assertEqual(self.cli(d, "--allow-humans-online")[0], 2)
+        rc, out, _ = self.cli("--set", d, self.dump(), "--allow-humans-online", "--format", "json")
+        doc = json.loads(out)
+        self.assertEqual((rc, doc["set"]["unknown"], doc["set"]["pass"]), (0, 1, 1))
 
     def test_set_of_three(self):
         ds = [self.dump(), self.dump(wipes=3), self.dump(humans=None)]
