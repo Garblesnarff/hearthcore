@@ -2524,7 +2524,7 @@ Player* FindCoopTankForAttackedMember(Player* bot)
 
     bool tankHasThreat = false;
     if (Unit* att = ObjectAccessor::GetUnit(*bot, heldAttackerGuid); att && att->IsAlive() && att->IsInWorld())
-        tankHasThreat = (att->GetThreatManager().GetThreat(tank) > 0.0f);
+        tankHasThreat = (att->GetThreatMgr().GetThreat(tank) > 0.0f);
 
     CompanionPullReadinessLogic::CoopMemberMoveInput in;
     in.isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
