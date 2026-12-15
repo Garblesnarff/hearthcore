@@ -2355,6 +2355,33 @@ bool CompanionBrain::NextCoopProgressionWaypoint(Player const* bot, float& outX,
     return ok;
 }
 
+bool CompanionBrain::SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY,
+                                              float& outZ, std::size_t* outWpIdx)
+{
+    if (!bot || !tank || !bot->GetMap() || !bot->GetMap()->IsNonRaidDungeon() ||
+        sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+        return false;
+    auto const* route = CompanionCoopLifecycle::LookupDungeonRoute(bot->GetMapId());
+    if (!route)
+        return false;
+    return CompanionCoopLifecycle::SelectRejoinWaypointTowardsTank(
+        *route, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+        tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(), outX, outY, outZ, outWpIdx);
+}
+
+bool CompanionBrain::SelectCoopPreviousSafeWaypoint(Player const* bot, float& outX, float& outY, float& outZ,
+                                                    std::size_t* outSegmentIdx)
+{
+    if (!bot || !bot->GetMap() || !bot->GetMap()->IsNonRaidDungeon() ||
+        sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+        return false;
+    auto const* route = CompanionCoopLifecycle::LookupDungeonRoute(bot->GetMapId());
+    if (!route)
+        return false;
+    return CompanionCoopLifecycle::SelectPreviousSafeWaypoint(
+        *route, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), outX, outY, outZ, outSegmentIdx);
+}
+
 CompanionCoopLifecycle::MemberControlDecision CompanionBrain::EvaluateCoopLifecycleMember(
     Player const* bot, Group const* group, uint64 opportunityId, uint32 targetMapId, uint32 electedTankLeadGuid)
 {
