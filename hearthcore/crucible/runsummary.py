@@ -86,6 +86,26 @@ def recorded_participants(dump_dir: str | Path) -> frozenset[int]:
     return frozenset(v)
 
 
+def resolve_participants(participants: Iterable[int] | str | None, dump_dir: str | Path) -> tuple[frozenset[int] | None, str]:
+    """``None`` -> ``(None, "none")``; ``"auto"`` -> the party the dump records; guids -> ``(frozenset, "given")``."""
+    if participants is None:
+        return None, "none"
+    if isinstance(participants, str):
+        if participants != "auto":
+            raise ParticipantsError("participants must be guids or 'auto'")
+        return recorded_participants(dump_dir), "auto"
+    return frozenset(participants), "given"
+
+
+def filter_participant_rows(all_rows: Sequence[dict[str, Any]], pset: frozenset[int] | None) -> list[dict[str, Any]]:
+    """The participant filter of every report: with a set, a row with an actor counts only if its guid is in the set.
+    ``boss_killed`` is NEVER filtered (a boss kill counts whoever landed it: pet owner, stray companion or guid 0).
+    Rows with guid 0 have no actor and are kept. Without a set every row is kept."""
+    if pset is None:
+        return list(all_rows)
+    return [r for r in all_rows if r["guid"] == 0 or r["guid"] in pset or r["event_type"] == "boss_killed"]
+
+
 def boss_names() -> dict[int, str]:
     """Boss entry -> name from the Deadmines route spec. Empty when the spec is unreadable (entries are then shown)."""
     try:
@@ -241,19 +261,9 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
     start = next((r for r in rows if r["event_type"] == "run_start"), None)
     if start is None:
         raise SummaryError("the dump has no run_start event: it is not a whole run")
-    if participants is None:
-        pset, pmode = None, "none"
-    elif isinstance(participants, str):
-        if participants != "auto":
-            raise ParticipantsError("participants must be guids or 'auto'")
-        pset, pmode = recorded_participants(dump_dir), "auto"
-    else:
-        pset, pmode = frozenset(participants), "given"
+    pset, pmode = resolve_participants(participants, dump_dir)
     pinfo = _participant_info(all_rows, cap["counters"], pset, pmode)
-    if pset is not None:
-        # boss_killed is NEVER filtered: a boss kill counts whoever landed it (the killer can be a pet owner, a stray companion or
-        # guid 0). Rows of other actors are dropped; guid 0 rows (no actor) are kept.
-        rows = [r for r in all_rows if r["guid"] == 0 or r["guid"] in pset or r["event_type"] == "boss_killed"]
+    rows = filter_participant_rows(all_rows, pset)
     end = next((r for r in reversed(all_rows) if r["event_type"] == "run_end"), None)
     ident = parse_identity(start["detail"]) or {}
     names = boss_names()

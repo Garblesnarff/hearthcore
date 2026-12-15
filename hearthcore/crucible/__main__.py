@@ -128,6 +128,19 @@ def main(argv: list[str] | None = None) -> int:
     sr.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC: keeps only log lines inside each run's window")
     sr.add_argument("--participants", metavar="GUIDS|auto", help="comma separated guids (e.g. 1670,1671,1672,1673,1674): per-actor events count only for them; "
                     "auto = the party the dump records (exit 2 when it records none)")
+    wf = sub.add_parser("wipe-forensics", help="the N seconds before each wipe and near-wipe: combat-entry order vs the tank, pulls, holds, first death (reads files only)")
+    wf.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
+    wf.add_argument("--set", action="store_true", dest="as_set", help="several runs: adds a count of labels over all runs")
+    wf.add_argument("--log", help="Playerbots.log of the run: holds, healer distance, attackers (print 'needs --log' without it)")
+    wf.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC (log local time = UTC + N): needed to place log lines on the dump clock")
+    wf.add_argument("--participants", metavar="GUIDS|auto", help="same filter as summarize-run: comma separated guids, or auto")
+    wf.add_argument("--all-actors", action="store_true", help="accept a dump with more than 5 distinct actor guids without --participants (rows of other companions then count)")
+    wf.add_argument("--tank", type=int, metavar="GUID", help="tank low guid; without it the tank is taken only from tank_pull / nav_failure rows (exit 2 if absent or ambiguous)")
+    wf.add_argument("--tank-name", help="keep only log lines of this bot name (use when the log holds several tanks)")
+    wf.add_argument("--window-seconds", type=float, default=90.0, help="seconds before each wipe to report (default 90)")
+    wf.add_argument("--near-wipe-window", type=float, default=60.0, help="near-wipe rule of summarize-run: seconds between deaths of one fight (default 60)")
+    wf.add_argument("--healer", action="append", type=int, default=[], metavar="GUID", help="healer guid (repeatable): a healer death counts as a near-wipe, as in summarize-run")
+    wf.add_argument("--format", choices=("md", "json"), default="md")
     ck = sub.add_parser("check-run", help="automatic PASS/FAIL/UNKNOWN for one bot-only dungeon run (#17); exit 0/1/2; reads files only")
     ck.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
     ck.add_argument("--route", choices=("deadmines",), default="deadmines")
@@ -286,6 +299,9 @@ def main(argv: list[str] | None = None) -> int:
             whole = summarize_log(log_lines) if log_lines is not None and not per_run else None
             print(format_json(runs, whole) if a.format == "json" else format_markdown(runs, whole), end="" if a.format == "md" else "\n")
             return 0
+        if a.cmd == "wipe-forensics":
+            from .wipe_forensics import run_cli
+            return run_cli(a)
         if a.cmd == "check-run":
             from . import runcheck as RC
             from .dumpfile import DumpError
