@@ -93,6 +93,13 @@ int main() {
         auto d = EvaluateAmmoNeed(in);
         assert(!d.needsAmmo);
     }
+    // 9. DidAmmoPurchaseFail: only true when wantedAmmo && vendorSellsMatchingAmmo && ammoBought == 0
+    {
+        assert(DidAmmoPurchaseFail(true, true, 0));
+        assert(!DidAmmoPurchaseFail(true, false, 0));   // non-ammo vendor must NOT fail or cool down
+        assert(!DidAmmoPurchaseFail(true, true, 200));  // bought ammo -> success
+        assert(!DidAmmoPurchaseFail(false, true, 0));   // did not want ammo
+    }
     return 0;
 }
 """
@@ -106,6 +113,8 @@ int main() {
     def test_duty_cpp_wiring(self) -> None:
         src = (MIRROR / "src" / "Bot" / "CompanionDuty.cpp").read_text(encoding="utf-8")
         self.assertIn("CompanionHunterAmmo::EvaluateAmmoNeed(ain)", src)
+        self.assertIn("CompanionHunterAmmo::DidAmmoPurchaseFail(wantedAmmo, vendorSellsAmmo, ammoBought)", src)
+        self.assertIn("if (!chosenVendor && ammoDec.urgent)", src)
         self.assertIn("HasRoomForMoreAmmo(bot, wantAmmoSub)", src)
         self.assertIn("ammoBuyFailedAt", src)
         self.assertIn("return unsold == 0 && !ammoFailed;", src)

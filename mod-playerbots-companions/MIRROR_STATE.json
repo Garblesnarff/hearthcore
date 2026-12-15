@@ -37,7 +37,7 @@
     "src/Bot/CompanionCraftDemandLogic.h": "1758d19a70e5c350cb669384c3dc422db8cb64b4eda8296b5e2db1b50c6a649b",
     "src/Bot/CompanionDangerLogic.h": "1455fc859819c4877a493f8f91fbc94b9aad091c96fdb464f3dde924c958d57a",
     "src/Bot/CompanionDemandReconcileLogic.h": "66a57d01dd48afdd75644b6dbdd3ad8efa36da8179acf18f789b72332e46be1c",
-    "src/Bot/CompanionDuty.cpp": "c2dde35542f36b00eb227e036cae2b58d6a7ba0b8b5fc0ba479fd01f98c3631a",
+    "src/Bot/CompanionDuty.cpp": "2f05d7b5c671f6c8cc6e92fc1c87bf4e151db45d6bbdaa4af837d6f2c738b851",
     "src/Bot/CompanionDuty.h": "df0070843328dc46caadef3f992db8bad9202d1569c444ba37099e1bc9247438",
     "src/Bot/CompanionElixirLogic.h": "c78cdc47dcd4199ce8251200055832311ad2beb745a79701ab80f572895caa12",
     "src/Bot/CompanionEnchantLogic.h": "0a8027a155da0a78426de34d7159d066629063ca3717b8992f5663ee42f8ceaa",
@@ -46,6 +46,7 @@
     "src/Bot/CompanionExperienceLogic.h": "261586a1ea42fd5f09b1f7acde24a75f65396db5e1760909dbc1fb259416c56d",
     "src/Bot/CompanionHeirloomPolicy.h": "9ba9a2e2040944b7e02d394e72e18d07df041097a88587d4240ee04e78209efb",
     "src/Bot/CompanionHotspotOptLogic.h": "2fcdf429553eb37a4ddb10e71ce66fac33422b3d405f48710e53b2cabb2277c7",
+    "src/Bot/CompanionHunterAmmoLogic.h": "71f0d3d1fedd23837d7f42ba1c10293d60a69ac79062bb238d6c79252eef8e4c",
     "src/Bot/CompanionItemDisposition.h": "2e6ed2b402b45f0f334ae388c5e7be604fb3ff63aafeebbb8269c719f443bc29",
     "src/Bot/CompanionLease.cpp": "e0498fedd3a36ea871e386c9bfc17e253a0f58c77058daee760d081514131b63",
     "src/Bot/CompanionLease.h": "ccd53a7813020a7896fc8b78b1cc6691bc2c45362adecffed7dbd0b7871c3290",
@@ -92,8 +93,7 @@
     "src/Bot/CompanionWorkOrderLogic.h": "0b326891e5520cc63d26456a5d7b35a737ac363fe47186614c8a4b6ea6c137a4",
     "src/Bot/PlayerbotAI.h": "1c546298d778797140d2a8944246aaa20ff97291c4be562c9c4c7ae6783e156e",
     "src/Script/PlayerbotCommandScript.cpp": "0636899e240f1f8d59fe390f05323880b362a777bab574ceeeee446babafd034",
-    "src/Script/Playerbots.cpp": "aef791a87499d6ca957ed13a83b402ce4a2f721616337e7e9b7bb1a1e82330b9",
-    "src/Bot/CompanionHunterAmmoLogic.h": "eebbdde062f80e54eaf1205f1a775194714c8fb2e259705a7785e91c5645a65c"
+    "src/Script/Playerbots.cpp": "aef791a87499d6ca957ed13a83b402ce4a2f721616337e7e9b7bb1a1e82330b9"
   },
   "mod_playerbots_sha": "6940845a",
   "mod_playerbots_upstream_base": "7bae1b5c",

@@ -1781,13 +1781,20 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
                     ammoVendors.push_back(v);
             chosenVendor = FirstAllowed(low, ammoVendors);
         }
+        // When ammo is urgent (< 100) and no nearby vendor sells ammo, try FarAmmoVendor BEFORE falling back
+        // to a nearby non-ammo vendor (urgent means ammo first; junk can be sold at the ammo vendor).
+        CompanionDuty::DutyPoint urgentAmmoSpot;
+        if (!chosenVendor && ammoDec.urgent)
+            urgentAmmoSpot = FarAmmoVendor(bot, low, wantAmmoSub, range);
         // Only fall back to a non-ammo vendor if the bot actually has items to sell (prevents infinite loop
         // visiting a non-ammo vendor like an armor merchant when out of ammo with sellCount == 0).
-        if (!chosenVendor && sellCount > 0)
+        if (!chosenVendor && !urgentAmmoSpot.valid && sellCount > 0)
             chosenVendor = FirstAllowed(low, vendors);
         float const sellTravelW = ammoDec.ignoreTravelPenalty ? 0.0f : travelW;
         if (chosenVendor)
             Fill(sell, "sell", sellNeed, sellW, sellTravelW, chosenVendor, bot);
+        else if (urgentAmmoSpot.valid)
+            FillFar(sell, "sell", sellNeed, sellW, sellTravelW, urgentAmmoSpot, bot);
         else if (hunterNeedsAmmo)
         {
             // When out of ammo and no nearby vendor carries it, travel to the nearest far vendor that does
@@ -2210,19 +2217,14 @@ bool CompanionDuty::PerformDuty(PlayerbotAI* botAI, std::string const& name, Wor
         uint32 ammoSub = 0;
         bool const wantedAmmo = (bot->getClass() == CLASS_HUNTER &&
                                  CountHunterAmmo(bot, ammoSub) < CompanionHunterAmmo::kNormalBelow && ammoSub != 0);
+        bool const vendorSellsAmmo = wantedAmmo && VendorSellsHunterAmmo(bot, vendor, ammoSub);
         uint32 const ammoBought = TryBuyHunterAmmo(bot, vendor);
-        bool ammoFailed = false;
-        if (wantedAmmo)
+        bool const ammoFailed = CompanionHunterAmmo::DidAmmoPurchaseFail(wantedAmmo, vendorSellsAmmo, ammoBought);
+        if (ammoBought > 0 || ammoFailed)
         {
             uint32 const low = bot->GetGUID().GetCounter();
             std::lock_guard<std::mutex> lock(gStateMutex);
-            if (ammoBought > 0)
-                gStates[low].ammoBuyFailedAt = 0;
-            else
-            {
-                gStates[low].ammoBuyFailedAt = NowSec();
-                ammoFailed = true;
-            }
+            gStates[low].ammoBuyFailedAt = ammoBought > 0 ? 0 : NowSec();
         }
         // A vendor that also repairs: repair in the same visit.
         if (vendor->HasNpcFlag(UNIT_NPC_FLAG_REPAIR))

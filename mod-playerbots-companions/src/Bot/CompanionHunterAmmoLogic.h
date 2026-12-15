@@ -63,6 +63,14 @@ inline AmmoNeedDecision EvaluateAmmoNeed(AmmoNeedInput const& in)
 
     return {true, false, kNormalNeed, false};
 }
+
+// Only count an ammo purchase as failed when the bot wanted ammo AND the visited vendor
+// actually sells matching ammo, yet 0 rounds were bought (e.g. out of money or no room).
+// A non-ammo general vendor visited to sell junk must NOT trigger the ammo-failure cooldown.
+inline bool DidAmmoPurchaseFail(bool wantedAmmo, bool vendorSellsMatchingAmmo, std::uint32_t ammoBought)
+{
+    return wantedAmmo && vendorSellsMatchingAmmo && ammoBought == 0;
+}
 }  // namespace CompanionHunterAmmo
 
 #endif
