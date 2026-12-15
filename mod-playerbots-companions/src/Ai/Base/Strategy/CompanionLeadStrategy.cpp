@@ -187,6 +187,8 @@ std::unordered_map<uint32, std::unordered_set<uint32>> gKnownGroupHealers;  // g
 uint32 gLastLeadPruneMs = 0;
 
 std::unordered_map<uint32, uint32> gPreTankLogAt;  // member low guid -> uptime sec of last coop_pre_tank_block log
+std::unordered_map<uint32, uint32> gCoopHealerGateWaitMs;  // tank low guid -> start ms of coop healer pull gate wait
+std::unordered_map<uint32, uint32> gCoopHealerGateLogAt;   // tank low guid -> uptime sec of last coop_pull_healer_gate log
 
 bool GroupInCombat(Group* group, Player const* reference = nullptr)
 {
@@ -669,7 +671,9 @@ bool CheckHealerTetherForNewPull(PlayerbotAI* botAI, Group* group, Player** outR
     bool hasAnyHealerSlot = false;
     Player* healer = FindGroupHealer(bot, group, &hasAnyHealerSlot);
     bool const healerAliveInInstance = healer && healer->IsAlive() && SameExactInstance(bot, healer);
-    float const maxRange = sPlayerbotAIConfig.companionLeadHealerTetherRange;
+    float maxRange = sPlayerbotAIConfig.companionLeadHealerTetherRange;
+    if (!sCompanionBotMgr.IsGroupedWithOwner(bot) && bot->GetMap() && bot->GetMap()->IsDungeon())
+        maxRange = std::min(maxRange, CompanionPullReadinessLogic::COOP_PULL_HEALER_MAX_YARDS);
     float const dist = healerAliveInInstance ? bot->GetDistance(healer) : 999.0f;
     bool const inLos = healerAliveInInstance && bot->IsWithinLOSInMap(healer);
     uint32 const healerMaxMana = healerAliveInInstance ? healer->GetMaxPower(POWER_MANA) : 0u;
@@ -3086,6 +3090,70 @@ public:
             NoteLeadBranch(bot, "dz_walk", waivedAhead);
             return MoveTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
         }
+        // #324 D2: Bot-only coop healer-distance pull gate right before near_pull / far_pull.
+        // Requires living healer within 30 yd and in LOS, with bounded 15 s wait/regroup timeout so runs cannot stall.
+        // Zero effect on owner-led groups.
+        if (!sCompanionBotMgr.IsGroupedWithOwner(bot) && bot->GetMap() && bot->GetMap()->IsDungeon())
+        {
+            Group* group = bot->GetGroup();
+            uint32 const tankLow = bot->GetGUID().GetCounter();
+            uint32 const nowMs = getMSTime();
+            bool hasHealer = false;
+            Player* healer = group ? FindGroupHealer(bot, group, &hasHealer) : nullptr;
+            bool const healerAliveSame = (healer && healer->IsAlive() && SameExactInstance(bot, healer));
+            uint32 waitedMs = 0;
+            {
+                std::lock_guard<std::mutex> lk(gStateMutex);
+                auto it = gCoopHealerGateWaitMs.find(tankLow);
+                if (it != gCoopHealerGateWaitMs.end())
+                    waitedMs = getMSTimeDiff(it->second, nowMs);
+            }
+            CompanionPullReadinessLogic::CoopHealerPullGateInput gin;
+            gin.isGroupedWithOwner = false;
+            gin.inAuthorizedCoopGroup = true;
+            gin.inDungeon = true;
+            gin.hasHealer = hasHealer;
+            gin.healerAliveSameInstance = healerAliveSame;
+            gin.healerDist = healerAliveSame ? bot->GetDistance(healer) : 999.0f;
+            gin.healerInLos = healerAliveSame && bot->IsWithinLOSInMap(healer);
+            gin.waitedMs = waitedMs;
+            CompanionPullReadinessLogic::CoopHealerPullGateDecision gdec =
+                CompanionPullReadinessLogic::EvaluateCoopHealerPullGate(gin);
+            if (!gdec.allowPull)
+            {
+                uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+                bool shouldLog = false;
+                {
+                    std::lock_guard<std::mutex> lk(gStateMutex);
+                    if (gCoopHealerGateWaitMs.find(tankLow) == gCoopHealerGateWaitMs.end())
+                        gCoopHealerGateWaitMs[tankLow] = nowMs;
+                    auto lit = gCoopHealerGateLogAt.find(tankLow);
+                    if (lit == gCoopHealerGateLogAt.end() || nowSec - lit->second >= 10)
+                    {
+                        gCoopHealerGateLogAt[tankLow] = nowSec;
+                        shouldLog = true;
+                    }
+                }
+                if (shouldLog)
+                    LOG_INFO("playerbots",
+                             "[Companion] {} coop_pull_healer_gate reason={} healerDist={:.1f} los={} waitedMs={}",
+                             bot->GetName(), gdec.reason, gin.healerDist, gin.healerInLos ? 1 : 0, waitedMs);
+                NoteLeadBranch(bot, gdec.shouldRegroup ? "coop_healer_regroup" : "coop_healer_hold", waivedAhead);
+                if (gdec.shouldRegroup && healerAliveSame)
+                    return MoveTo(bot->GetMapId(), healer->GetPositionX(), healer->GetPositionY(),
+                                  healer->GetPositionZ());
+                return true;
+            }
+            {
+                std::lock_guard<std::mutex> lk(gStateMutex);
+                gCoopHealerGateWaitMs.erase(tankLow);
+            }
+            if (std::string(gdec.reason) == "wait_timeout")
+                LOG_INFO("playerbots",
+                         "[Companion] {} coop_pull_healer_gate reason=wait_timeout healerDist={:.1f} los={} waitedMs={}",
+                         bot->GetName(), gin.healerDist, gin.healerInLos ? 1 : 0, waitedMs);
+        }
+
         NoteLeadBranch(bot, far ? "far_pull" : "near_pull", waivedAhead);
 
         if (Group* group = bot->GetGroup())
@@ -3645,5 +3713,7 @@ void OnLogout(uint32 lowGuid)
 {
     std::lock_guard<std::mutex> lock(gStateMutex);
     gPreTankLogAt.erase(lowGuid);
+    gCoopHealerGateWaitMs.erase(lowGuid);
+    gCoopHealerGateLogAt.erase(lowGuid);
 }
 }  // namespace CompanionLead
