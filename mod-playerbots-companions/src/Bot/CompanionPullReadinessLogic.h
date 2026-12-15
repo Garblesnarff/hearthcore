@@ -71,12 +71,17 @@ inline bool ShouldRejoinPartyAhead(float tankDistToWp, float minMemberDistToWp, 
     return !anyHostileNearTank && tankDistToWp > 25.0f && (minMemberDistToWp + 20.0f) < tankDistToWp;
 }
 
-// #284: Bot-only coop_engage distance, LOS, healer-proximity, and PackOnPath guard.
-// Prevents a coop tank from charging 20-50 yd through unpulled packs with the healer out of LOS.
-// Zero effect on owner-led groups.
+// #284: Bot-only coop_engage distance, LOS, healer-proximity, PackOnPath, and bounded hold guard.
+// Prevents a coop tank from charging 20-50 yd through unpulled packs with the healer out of LOS,
+// while bounding coop_hold_far to 6 s (or immediate override when healer/low-HP victim is attacked
+// and no pack is on the path). Zero effect on owner-led groups.
 inline constexpr float COOP_ENGAGE_CLOSE_YARDS = 20.0f;
 inline constexpr float COOP_ENGAGE_MID_YARDS = 30.0f;
 inline constexpr float COOP_ENGAGE_HEALER_MAX_YARDS = 25.0f;
+inline constexpr float COOP_MEMBER_RUN_MAX_YARDS = 45.0f;
+inline constexpr float COOP_MEMBER_STOP_YARDS = 12.0f;
+inline constexpr std::uint32_t COOP_HOLD_TIMEOUT_MS = 6000u;
+inline constexpr float COOP_HOLD_EMERGENCY_HP_PCT = 40.0f;
 
 struct CoopEngageInput
 {
@@ -87,6 +92,9 @@ struct CoopEngageInput
     bool hasHealer = false;
     float healerDist = 0.0f;
     bool hasPackOnPath = false;
+    std::uint32_t heldForMs = 0;
+    bool victimIsHealer = false;
+    float victimHealthPct = 100.0f;
 };
 
 struct CoopEngageDecision
@@ -100,10 +108,17 @@ inline CoopEngageDecision EvaluateCoopEngage(CoopEngageInput const& in)
 {
     if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup)
         return {false, "none", "not_coop"};
+    // Never charge through an unengaged pack on the path — even on hold timeout or emergency.
     if (in.hasPackOnPath)
         return {false, "coop_hold_far", "pack_on_path"};
     if (in.attackerDist <= COOP_ENGAGE_CLOSE_YARDS)
         return {true, "coop_engage", "within_20yd"};
+    if (in.victimIsHealer)
+        return {true, "coop_engage", "victim_healer"};
+    if (in.victimHealthPct < COOP_HOLD_EMERGENCY_HP_PCT)
+        return {true, "coop_engage", "victim_low_hp"};
+    if (in.heldForMs >= COOP_HOLD_TIMEOUT_MS)
+        return {true, "coop_engage", "hold_timeout"};
     bool const healerNear = !in.hasHealer || in.healerDist <= COOP_ENGAGE_HEALER_MAX_YARDS;
     if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && in.attackerInLos && healerNear)
         return {true, "coop_engage", "within_30yd_los_healer"};
@@ -114,16 +129,39 @@ inline CoopEngageDecision EvaluateCoopEngage(CoopEngageInput const& in)
     return {false, "coop_hold_far", "too_far"};
 }
 
-// #284: Reversed tether — when a bot-only coop non-tank member is under attack while far
-// from (or out of LOS of) the lead tank, the member moves to the tank so the mob is brought
-// to the tank instead of the tank running through unpulled packs.
-inline bool ShouldAttackedMemberMoveToTank(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool isTank,
-                                           bool hasAttackers, bool tankAliveSameInstance, float distToTank,
-                                           bool tankInLos)
+// #284: Bounded reversed tether — non-healer coop DPS moves to the holding tank (stopping at 12 yd)
+// ONLY when the tank is actively holding in coop_hold_far for an attacker whose victim is this member,
+// the tank has no threat on that mob, the member is not CC'd/casting, and distance is 20..45 yd.
+// Ranged members within 30 yd with LOS to the tank stay and fight. Zero effect on owner-led groups.
+struct CoopMemberMoveInput
 {
-    if (isGroupedWithOwner || !inAuthorizedCoopGroup || isTank || !hasAttackers || !tankAliveSameInstance)
+    bool isGroupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    bool isTank = false;
+    bool isHealer = false;
+    bool isRanged = false;
+    bool tankHoldingForThisMember = false;
+    bool tankHasThreatOnAttacker = false;
+    bool memberCcBlocked = false;    // rooted, feared, stunned, or confused
+    bool memberCasting = false;
+    bool tankAliveSameInstance = false;
+    float distToTank = 0.0f;
+    bool tankInLos = false;
+};
+
+inline bool ShouldAttackedMemberMoveToTank(CoopMemberMoveInput const& in)
+{
+    if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup || in.isTank || in.isHealer)
         return false;
-    return distToTank > COOP_ENGAGE_CLOSE_YARDS || !tankInLos;
+    if (!in.tankHoldingForThisMember || in.tankHasThreatOnAttacker || !in.tankAliveSameInstance)
+        return false;
+    if (in.memberCcBlocked || in.memberCasting)
+        return false;
+    if (in.distToTank <= COOP_ENGAGE_CLOSE_YARDS || in.distToTank > COOP_MEMBER_RUN_MAX_YARDS)
+        return false;
+    if (in.isRanged && in.distToTank <= COOP_ENGAGE_MID_YARDS && in.tankInLos)
+        return false;
+    return true;
 }
 
 inline float GatherWaiverRange(float groupRangeYards)
