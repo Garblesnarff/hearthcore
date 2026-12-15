@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBotMgr.h"
+#include "CompanionBankPickupLogic.h"
 #include "AiFactory.h"
 #include "AiObjectContext.h"
 #include "PlayerbotFactory.h"
@@ -1552,6 +1553,51 @@ bool CompanionBotMgr::ArmorTypeAllowed(Player const* player, ItemTemplate const*
             return true;
         else if (tok == "plate" && proto->SubClass == ITEM_SUBCLASS_ARMOR_PLATE)
             return true;
+    }
+    return false;
+}
+
+bool CompanionBotMgr::HasPreferredArmorGuildmate(Player const* player, ItemTemplate const* proto,
+                                                 std::string* outGuildmateName) const
+{
+    if (!player || !proto)
+        return false;
+    uint32 const guildId = player->GetGuildId();
+    if (!guildId || proto->Class != ITEM_CLASS_ARMOR || !IsBodyArmorInvType(proto->InventoryType))
+        return false;
+    uint32 const selfLow = player->GetGUID().GetCounter();
+    for (std::string const& displayName : _displayNames)
+    {
+        CharacterCacheEntry const* entry = sCharacterCache->GetCharacterCacheByName(displayName);
+        if (!entry || entry->Guid.GetCounter() == selfLow || entry->GuildId != guildId)
+            continue;
+        if (!CompanionBankPickup::GuildmateLevelInArmorWindow(entry->Level, proto->RequiredLevel))
+            continue;
+        if (proto->AllowableClass != -1 &&
+            (static_cast<uint32>(proto->AllowableClass) & (1u << (entry->Class - 1))) == 0)
+            continue;
+        if (proto->AllowableRace != -1 &&
+            (static_cast<uint32>(proto->AllowableRace) & (1u << (entry->Race - 1))) == 0)
+            continue;
+
+        std::vector<std::string> tokens = {"best"};
+        auto it = _armorTypes.find(Lower(entry->Name));
+        if (it != _armorTypes.end())
+            tokens = it->second;
+        uint32 const best = BestArmorSubclass(entry->Class, entry->Level);
+        for (std::string const& tok : tokens)
+        {
+            if ((tok == "best" && best && proto->SubClass == best) ||
+                (tok == "cloth" && proto->SubClass == ITEM_SUBCLASS_ARMOR_CLOTH) ||
+                (tok == "leather" && proto->SubClass == ITEM_SUBCLASS_ARMOR_LEATHER) ||
+                (tok == "mail" && proto->SubClass == ITEM_SUBCLASS_ARMOR_MAIL) ||
+                (tok == "plate" && proto->SubClass == ITEM_SUBCLASS_ARMOR_PLATE))
+            {
+                if (outGuildmateName)
+                    *outGuildmateName = entry->Name;
+                return true;
+            }
+        }
     }
     return false;
 }

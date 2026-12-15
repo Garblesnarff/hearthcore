@@ -36,6 +36,14 @@ inline constexpr std::uint32_t MAX_AMMO_PER_VISIT = 5;
 inline constexpr std::uint32_t MAX_TOOLS_PER_VISIT = 2;
 // A pickup raises the bank duty at most this often, so a refused withdrawal (rank daily limit) cannot loop.
 inline constexpr std::uint32_t RETRY_SECONDS = 1800;
+// Armor-type precedence window (#308 N6): a guildmate blocks the empty-slot lower-armor fallback only when
+// RequiredLevel <= guildmateLevel <= RequiredLevel + 8 (so high-level guildmates never lock out low-level pieces).
+inline constexpr std::uint32_t ARMOR_PRECEDENCE_LEVEL_WINDOW = 8;
+
+inline bool GuildmateLevelInArmorWindow(std::uint32_t guildmateLevel, std::uint32_t requiredLevel)
+{
+    return guildmateLevel >= requiredLevel && guildmateLevel <= requiredLevel + ARMOR_PRECEDENCE_LEVEL_WINDOW;
+}
 
 enum class Kind : std::uint8_t
 {
@@ -78,6 +86,8 @@ struct Candidate
     bool biggerBag = false;       // larger than the smallest equipped general bag
     bool isUpgrade = false;       // item usage says equip / replace
     bool equipAllowed = false;    // companion equip rules (heirlooms, armor type)
+    bool isArmorFallback = false; // true when equipAllowed passed only via empty-slot lower-armor fallback (#308 N6)
+    bool preferredGuildmateCanUse = false; // true when a guild companion whose armor list holds this type can use it
     bool isGlyph = false;
     bool glyphFits = false;       // a matching glyph slot is unlocked and empty
     bool isTool = false;          // a tool one of its professions needs
@@ -110,7 +120,11 @@ inline Kind Decide(Candidate const& c)
     if (c.itemClass == CLASS_CONTAINER)
         return c.subClass == SUBCLASS_GENERAL_BAG && (c.emptyBagSlot || c.biggerBag) ? Kind::Bag : Kind::None;
     if (c.itemClass == CLASS_WEAPON || c.itemClass == CLASS_ARMOR)
+    {
+        if (c.itemClass == CLASS_ARMOR && c.isArmorFallback && c.preferredGuildmateCanUse)
+            return Kind::None;
         return c.isUpgrade && c.equipAllowed ? Kind::Gear : Kind::None;
+    }
     return Kind::None;
 }
 

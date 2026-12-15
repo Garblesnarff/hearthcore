@@ -68,6 +68,9 @@ public:
     // Any thread. Body armour must be the best type the class wears at the level (warrior/paladin: mail under 40,
     // plate from 40; hunter: leather under 40, mail from 40; rogue: leather). Heirlooms are exempt (they scale).
     bool ArmorTypeAllowed(Player const* player, ItemTemplate const* proto) const;
+    // Any thread. True when another companion in the same guild has proto's armor type in its allowed list and can wear it (#308 N6).
+    bool HasPreferredArmorGuildmate(Player const* player, ItemTemplate const* proto,
+                                    std::string* outGuildmateName = nullptr) const;
     // Any thread. True when the equipment slot holds an heirloom (quality 7).
     bool SlotHoldsHeirloom(Player const* player, uint8 slot) const;
     // Any thread. Reads configurable heirloom reevaluation policy (Issue #36).
