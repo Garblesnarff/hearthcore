@@ -168,6 +168,54 @@ inline bool ShouldAttackedMemberMoveToTank(CoopMemberMoveInput const& in)
     return true;
 }
 
+// #284 / #308 N7: Bot-only coop pre-pull pet discipline — keep hunter/warlock pets on REACT_PASSIVE while the
+// lead tank is out-of-combat walking to a pull (preventing hallway/side-pack body-pulls), and restore
+// REACT_DEFENSIVE as soon as the tank engages or the group enters combat. Zero effect on owner-led groups.
+struct CoopPetHoldInput
+{
+    bool isGroupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    bool inDungeon = false;
+    bool tankAliveSameInstance = false;
+    bool tankInCombat = false;
+    bool tankHasAggro = false;
+    bool groupInCombat = false;
+};
+
+inline bool ShouldCoopPetHoldPassive(CoopPetHoldInput const& in)
+{
+    if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup || !in.inDungeon)
+        return false;
+    if (!in.tankAliveSameInstance)
+        return false;
+    return !in.tankInCombat && !in.tankHasAggro && !in.groupInCombat;
+}
+
+// #284 / #308 N7: Bot-only coop pre-pull member hold — non-tank, non-healer members must not engage targets
+// before the lead tank has entered combat / established aggro (unless a mob is already attacking this member).
+// Zero effect on owner-led groups.
+struct CoopPrePullHoldInput
+{
+    bool isGroupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    bool inDungeon = false;
+    bool isTank = false;
+    bool isHealer = false;
+    bool tankAliveSameInstance = false;
+    bool tankInCombat = false;
+    bool tankHasAggro = false;
+    bool memberAttacked = false;
+};
+
+inline bool ShouldCoopMemberHoldPrePull(CoopPrePullHoldInput const& in)
+{
+    if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup || !in.inDungeon || in.isTank || in.isHealer)
+        return false;
+    if (!in.tankAliveSameInstance || in.memberAttacked)
+        return false;
+    return !in.tankInCombat && !in.tankHasAggro;
+}
+
 inline float GatherWaiverRange(float groupRangeYards)
 {
     return std::max<float>(groupRangeYards * 1.5f, 50.0f);

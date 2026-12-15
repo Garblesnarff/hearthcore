@@ -1592,6 +1592,33 @@ Unit* AssistTarget(PlayerbotAI* botAI, std::string* reason)
     if (!group)
         return nullptr;
 
+    // #308 N7: In bot-only coop dungeons, non-tank DPS hold behind the tank until the tank has combat/aggro
+    // (unless a mob is already attacking this member). Zero effect on owner-led groups.
+    if (!sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
+        bot->GetMap() && bot->GetMap()->IsDungeon())
+    {
+        Player* tank = FindCompanionTank(group, bot);
+        bool const tankSame = (tank && tank != bot && SameExactInstance(bot, tank));
+        CompanionPullReadinessLogic::CoopPrePullHoldInput preIn;
+        preIn.isGroupedWithOwner = false;
+        preIn.inAuthorizedCoopGroup = true;
+        preIn.inDungeon = true;
+        preIn.isTank = false;
+        preIn.isHealer = false;
+        preIn.tankAliveSameInstance = tankSame;
+        preIn.tankInCombat = tankSame && tank->IsInCombat();
+        preIn.tankHasAggro =
+            tankSame && (!tank->getAttackers().empty() ||
+                         (tank->GetVictim() && tank->GetVictim()->IsAlive() && tank->GetVictim()->IsInCombat()));
+        preIn.memberAttacked = !bot->getAttackers().empty();
+        if (CompanionPullReadinessLogic::ShouldCoopMemberHoldPrePull(preIn))
+        {
+            if (reason)
+                *reason = "coop_prepull_hold";
+            return nullptr;
+        }
+    }
+
     auto usable = [bot, botAI](Unit* unit) {
         return unit && unit->IsAlive() && unit->IsInWorld() && unit->GetMapId() == bot->GetMapId() &&
                unit->IsCreature() && bot->IsHostileTo(unit) &&
