@@ -1547,7 +1547,25 @@ bool CompanionBotMgr::CanEquip(Player* player, ItemTemplate const* proto) const
 {
     if (!player || !proto)
         return false;
-    if (!ArmorTypeAllowed(player, proto))
+    std::vector<uint8> const rawSlots = CandidateSlots(player, proto);
+    bool const isEngGoggles = (proto->Class == ITEM_CLASS_ARMOR && proto->InventoryType == INVTYPE_HEAD &&
+                               proto->RequiredSkill == SKILL_ENGINEERING && player->HasSkill(SKILL_ENGINEERING));
+    uint32 const bestArmor = BestArmorSubclass(player->getClass(), player->GetLevel());
+    bool emptySlotFallback = !rawSlots.empty() && proto->Class == ITEM_CLASS_ARMOR &&
+                             IsBodyArmorInvType(proto->InventoryType) && bestArmor > 0 &&
+                             proto->SubClass >= ITEM_SUBCLASS_ARMOR_CLOTH && proto->SubClass < bestArmor;
+    if (emptySlotFallback)
+    {
+        for (uint8 slot : rawSlots)
+        {
+            if (player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot) != nullptr)
+            {
+                emptySlotFallback = false;
+                break;
+            }
+        }
+    }
+    if (!ArmorTypeAllowed(player, proto) && !isEngGoggles && !emptySlotFallback)
         return false;
     // Tank shield rule: no off-hand weapon or held item while the tank owns a shield. A shield may replace a weapon
     // (even an heirloom) in the off hand.
@@ -1558,7 +1576,6 @@ bool CompanionBotMgr::CanEquip(Player* player, ItemTemplate const* proto) const
 
     // Issue #36: Evaluate actual legal equipment transition across candidate slots (rings, trinkets, DW)
     // and guard against indirect offhand displacement by non-Titan's-Grip two-hand weapons.
-    std::vector<uint8> const rawSlots = CandidateSlots(player, proto);
     if (rawSlots.empty())
         return true; // Preserve non-equipment items (bags, ammo, quivers) that FindEquipSlot does not map here.
 
@@ -2295,6 +2312,7 @@ void CompanionBotMgr::OnCompanionLogout(uint32 lowGuid)
         CompanionUnstuckLogic::ResetCombatClockOnLogout(it->second);
     if (auto it = _motionWatch.find(lowGuid); it != _motionWatch.end())
         CompanionUnstuckLogic::ResetStationaryClockOnLogout(it->second);
+    CompanionCraft::ClearSessionDisenchants(lowGuid);
 }
 
 // Progress-aware combat stuck recovery (Issue #43): never interrupts a long productive fight (e.g. elite/boss)
@@ -2876,7 +2894,8 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
                              bot->GetName(), sdec.reason, sdec.stuckForSec, bot->GetMapId(), bot->GetPositionX(),
                              bot->GetPositionY(), bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY);
                     bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-                    bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ, 0.0f);
+                    if (bot->TeleportTo(bot->m_homebindMapId, bot->m_homebindX, bot->m_homebindY, bot->m_homebindZ, 0.0f))
+                        CompanionLease::ClearStallCooldownsOnTeleport(low);
                     return;
                 }
                 if (GraveyardStruct const* grave = sGraveyard->GetClosestGraveyard(bot, bot->GetTeamId()))
@@ -2890,7 +2909,8 @@ void CompanionBotMgr::TickBot(PlayerbotAI* botAI)
                                  bot->GetName(), sdec.reason, sdec.stuckForSec, bot->GetMapId(), bot->GetPositionX(),
                                  bot->GetPositionY(), grave->Map, grave->x, grave->y);
                         bot->RemoveAurasWithInterruptFlags(AURA_INTERRUPT_FLAG_TELEPORTED | AURA_INTERRUPT_FLAG_CHANGE_MAP);
-                        bot->TeleportTo(grave->Map, grave->x, grave->y, grave->z, 0.0f);
+                        if (bot->TeleportTo(grave->Map, grave->x, grave->y, grave->z, 0.0f))
+                            CompanionLease::ClearStallCooldownsOnTeleport(low);
                         return;
                     }
                 }

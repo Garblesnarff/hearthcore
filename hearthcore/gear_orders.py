@@ -14,6 +14,7 @@ from .crafted_gear import (
     Member,
     Recipe,
     Suggestion,
+    armor_type_allowed,
     bot_will_craft,
     bot_would_wear,
     dbc_dir,
@@ -31,11 +32,11 @@ from .gear_ambition import INVTYPE_TO_SLOTS, CatalogItem, can_character_equip_it
 
 GEAR_TAG, MATS_TAG = "[Gear]", "[Mats]"
 BANK_NOTE = "set aside in the guild bank"
-MAX_OPEN_GEAR = 10           # gear and glyph orders being crafted at once
-MAX_OPEN_PER_CRAFTER = 3
-MAX_OPEN_FOCUS = 5           # the focus crafter gets more of the queue
-MAX_BANK_ASSIGNMENTS = 20    # bank gear set aside and not yet collected
-MAX_OPEN_MATS = 8
+MAX_OPEN_GEAR = 18           # gear and glyph orders being crafted at once
+MAX_OPEN_PER_CRAFTER = 5
+MAX_OPEN_FOCUS = 8           # the focus crafter gets more of the queue
+MAX_BANK_ASSIGNMENTS = 30    # bank gear set aside and not yet collected
+MAX_OPEN_MATS = 14
 MAX_MATS_QUANTITY = 40
 RESERVE_SEC = 172800         # the server forgets a delivered order's reservation after 48 hours
 MATS_REPEAT_SEC = 3 * 3600   # a crafter may ask for the same material again this long after it arrived
@@ -99,7 +100,7 @@ def plan_bank_assignments(members: list[Member], items: dict[int, CatalogItem],
             taken_copies[order["item_entry"]] = taken_copies.get(order["item_entry"], 0) + 1
             waiting += 1
 
-    options: list[tuple[float, int, int, str, Member]] = []     # (gain, bank index, item, slot, wearer)
+    options: list[tuple[bool, float, int, int, str, Member]] = []     # (primary_armor, gain, bank index, item, slot, wearer)
     for index, (entry, _) in enumerate(bank_rows):
         item = items.get(entry)
         if item is None or item.inventory_type not in INVTYPE_TO_SLOTS or item.bonding == 1:
@@ -113,6 +114,7 @@ def plan_bank_assignments(members: list[Member], items: dict[int, CatalogItem],
                 continue
             if not bot_would_wear(wearer, item, items):
                 continue
+            primary_armor = armor_type_allowed(wearer, item)
             for slot in INVTYPE_TO_SLOTS[item.inventory_type]:
                 legal, _reason = can_character_equip_item(
                     item, class_id=wearer.class_id, race_id=wearer.race_id, faction="alliance", level=wearer.level,
@@ -125,7 +127,7 @@ def plan_bank_assignments(members: list[Member], items: dict[int, CatalogItem],
                 # The server only lets ordered gear be replaced by a higher item level, so never order a step down.
                 if unsure or gain < 3.0 or (replaced and replaced.item_level > item.item_level):
                     continue
-                options.append((gain, index, entry, slot, wearer))
+                options.append((primary_armor, gain, index, entry, slot, wearer))
 
     out: list[dict[str, Any]] = []
     used: set[int] = set()
@@ -134,7 +136,8 @@ def plan_bank_assignments(members: list[Member], items: dict[int, CatalogItem],
             if count and bank_entry == entry and index not in used:
                 used.add(index)
                 count -= 1
-    for gain, index, entry, slot, wearer in sorted(options, key=lambda o: (-o[0], o[1], o[4].name)):
+    # Companions whose ArmorTypes match the item take precedence over empty-slot lower-armor fallback.
+    for _primary, gain, index, entry, slot, wearer in sorted(options, key=lambda o: (not o[0], -o[1], o[2], o[5].name)):
         group = (wearer.guid, _slot_group(slot))
         if index in used or group in busy or (wearer.guid, entry) in held_for:
             continue

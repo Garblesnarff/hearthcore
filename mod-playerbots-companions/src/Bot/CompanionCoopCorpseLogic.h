@@ -17,6 +17,7 @@
 namespace CompanionCoopCorpse
 {
 inline constexpr std::int64_t kWaitForHealerRezSec = 30;
+inline constexpr std::int64_t kMaxCombatWaitForRezSec = 180;
 inline constexpr std::int64_t kCorpseRunDelaySec = 20;
 inline constexpr std::int64_t kTrackerStaleGapSec = 45;
 inline constexpr std::uint32_t kDefaultDeathTimerMaxMs = 6u * 60u * 1000u;
@@ -66,6 +67,10 @@ struct ReleaseInput
     bool isGhost = false;
     std::uint32_t aliveSameInstanceMembers = 0;   // excluding self
     std::int64_t deadSeconds = 0;                 // >= 0
+    bool aliveSameInstanceInCombat = false;       // true if any alive same-instance party member is still fighting
+    bool botOnlyCoopGroup = false;                // true only when NOT grouped with owner
+    bool aliveRezCapableInInstance = false;       // true if an alive Priest/Paladin/Shaman/Druid is in instance
+    std::int64_t postCombatSeconds = -1;          // >= 0 after combat ends while dead; -1 if combat never seen
 };
 
 inline ReleaseDecision DecideCoopDungeonRelease(ReleaseInput const& in)
@@ -76,6 +81,16 @@ inline ReleaseDecision DecideCoopDungeonRelease(ReleaseInput const& in)
     // Full wipe (no alive party members left in this dungeon instance): release right away to corpse-run back in.
     if (in.aliveSameInstanceMembers == 0)
         return ReleaseDecision::ALLOW_RELEASE;
+
+    // Bot-only dungeon groups: do not release mid-combat while an alive rez-capable member is still fighting
+    // (bounded at kMaxCombatWaitForRezSec), and restart the 30s rez window once combat ends so Resurrection can land.
+    if (in.botOnlyCoopGroup && in.aliveRezCapableInInstance)
+    {
+        if (in.aliveSameInstanceInCombat && in.deadSeconds < kMaxCombatWaitForRezSec)
+            return ReleaseDecision::WAIT_FOR_REZ;
+        if (!in.aliveSameInstanceInCombat && in.postCombatSeconds >= 0 && in.postCombatSeconds < kWaitForHealerRezSec)
+            return ReleaseDecision::WAIT_FOR_REZ;
+    }
 
     // Give alive party healer/members a bounded window to cast resurrection before releasing.
     if (in.deadSeconds < kWaitForHealerRezSec)

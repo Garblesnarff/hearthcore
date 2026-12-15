@@ -1669,6 +1669,8 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
                 allGuideMats = false;
         }
         r.rank = colorScore * 100.0f + (r.partyUse ? 20.0f : 0.0f) + r.gap * 0.1f + std::min(crafts, 10u) * 0.5f;
+        if (skillId != SKILL_FIRST_AID && skillId != SKILL_COOKING)
+            r.rank += 40.0f;   // Prefer primary professions (e.g. Tailoring bolts) over secondary skills (First Aid bandages)
         // Guild Life v2 + Native AI Proposal binding (Issue #3/#32):
         // Strongly prioritize an exact C++-validated guild work-order proposal, else verified guild work order.
         if (demand.isProposalBound)
@@ -3038,7 +3040,8 @@ bool CompanionCraft::IsKnownReagent(Player* bot, uint32 entry)
             continue;
         SkillLineAbilityMapBounds const bounds = sSpellMgr->GetSkillLineAbilityMapBounds(spellId);
         for (auto it = bounds.first; it != bounds.second; ++it)
-            if (it->second && IsCraftSkill(it->second->SkillLine) && bot->HasSkill(it->second->SkillLine) &&
+            if (it->second && IsCraftSkill(it->second->SkillLine) && it->second->SkillLine != SKILL_FIRST_AID &&
+                bot->HasSkill(it->second->SkillLine) &&
                 bot->GetPureSkillValue(it->second->SkillLine) < bot->GetPureMaxSkillValue(it->second->SkillLine))
                 return true;
     }
@@ -3139,6 +3142,14 @@ void CompanionCraft::NoteDisenchantDone(uint32 lowGuid)
 {
     std::lock_guard<std::mutex> lock(gEnchantStateMutex);
     ++gSessionDisenchants[lowGuid];
+}
+
+void CompanionCraft::ClearSessionDisenchants(uint32 lowGuid)
+{
+    if (!lowGuid)
+        return;
+    std::lock_guard<std::mutex> lock(gEnchantStateMutex);
+    gSessionDisenchants.erase(lowGuid);
 }
 
 Item* CompanionCraft::FindEnchantTarget(Player* bot, SpellInfo const* info)
