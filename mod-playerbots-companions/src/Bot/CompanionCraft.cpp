@@ -2950,7 +2950,9 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
                 float bestDist = std::numeric_limits<float>::max();
                 for (HuntSpot const& hs : spots)
                 {
-                    if (bot->GetLevel() < hs.minBotLvl || !CompanionLeaseLogic::CanSkinSpot(curSkin, hs.minMobLvl))
+                    if (bot->GetLevel() < hs.minBotLvl)
+                        continue;
+                    if (!CompanionLeaseLogic::CanSkinSpot(curSkin, hs.minMobLvl))
                         continue;
                     float const d = bot->GetDistance(hs.x, hs.y, hs.z);
                     if (d < bestDist &&

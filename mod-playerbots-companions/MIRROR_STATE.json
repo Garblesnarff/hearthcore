@@ -34,7 +34,7 @@
     "src/Bot/CompanionCoopDrainLogic.h": "2aaabe071ae0cf90a0096e920811b9f1333b1022122cd6e873b206e21d688b3e",
     "src/Bot/CompanionCoopGatherLogic.h": "b495dd7469df80bb77014a9df3dd8ee78b8594772de53e01a87df24da7d2c024",
     "src/Bot/CompanionCoopLifecycleLogic.h": "3f5cbdaf2b8e77c06281e7c18e852fe897d9b46bd5e8314ebd12b36b0e250237",
-    "src/Bot/CompanionCraft.cpp": "8602fa1d0b18687195d1432566e453931be4c02261fdeac1549e8bda2aba973a",
+    "src/Bot/CompanionCraft.cpp": "813bf5b87f1efcf0c25ab542223051f77607cc0fdb9e784926e575e5d9e23387",
     "src/Bot/CompanionCraft.h": "ecc7b977c3abdd0c76f0b405b7220cf81349bfc6e816781e14565ad9078811be",
     "src/Bot/CompanionCraftDemandLogic.h": "1758d19a70e5c350cb669384c3dc422db8cb64b4eda8296b5e2db1b50c6a649b",
     "src/Bot/CompanionDangerLogic.h": "1455fc859819c4877a493f8f91fbc94b9aad091c96fdb464f3dde924c958d57a",
