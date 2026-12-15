@@ -78,9 +78,11 @@ inline bool ShouldRejoinPartyAhead(float tankDistToWp, float minMemberDistToWp, 
 inline constexpr float COOP_ENGAGE_CLOSE_YARDS = 20.0f;
 inline constexpr float COOP_ENGAGE_MID_YARDS = 30.0f;
 inline constexpr float COOP_ENGAGE_HEALER_MAX_YARDS = 25.0f;
+inline constexpr float COOP_ENGAGE_OVERRIDE_MAX_YARDS = 60.0f;
 inline constexpr float COOP_MEMBER_RUN_MAX_YARDS = 45.0f;
 inline constexpr float COOP_MEMBER_STOP_YARDS = 12.0f;
 inline constexpr std::uint32_t COOP_HOLD_TIMEOUT_MS = 6000u;
+inline constexpr std::uint32_t COOP_HOLD_FRESH_MS = 500u;
 inline constexpr float COOP_HOLD_EMERGENCY_HP_PCT = 40.0f;
 
 struct CoopEngageInput
@@ -113,6 +115,8 @@ inline CoopEngageDecision EvaluateCoopEngage(CoopEngageInput const& in)
         return {false, "coop_hold_far", "pack_on_path"};
     if (in.attackerDist <= COOP_ENGAGE_CLOSE_YARDS)
         return {true, "coop_engage", "within_20yd"};
+    if (in.attackerDist > COOP_ENGAGE_OVERRIDE_MAX_YARDS)
+        return {false, "coop_hold_far", "too_far"};
     if (in.victimIsHealer)
         return {true, "coop_engage", "victim_healer"};
     if (in.victimHealthPct < COOP_HOLD_EMERGENCY_HP_PCT)
