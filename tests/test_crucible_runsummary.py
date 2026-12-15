@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from hearthcore.crucible import runsummary as RS  # noqa: E402
 from hearthcore.crucible.dumpfile import EVENT_COLUMNS  # noqa: E402
+from hearthcore.crucible.telemetry import EVENT_TYPES, IMPLEMENTED_EVENTS  # noqa: E402
 from hearthcore.crucible.__main__ import main  # noqa: E402
 from test_crucible_dumpfile import resign, write_dump  # noqa: E402
 
@@ -22,9 +23,9 @@ TANK, HEAL, D1, D2, D3 = 101, 102, 103, 104, 105
 
 
 class Builder:
-    def __init__(self, attempt=1, scenario="deadmines-autonomous"):
+    def __init__(self, attempt=1, scenario="deadmines-autonomous", mask=0):
         self.rows, self.attempt, self.scenario = [], attempt, scenario
-        self.ev(0, "run_start", 0, 1, 0, IDENT)
+        self.ev(0, "run_start", 0, 1, mask, IDENT)
 
     def ev(self, t_sec, etype, guid=0, a=0, b=0, detail="", pos=None):
         x, y, z = pos if pos else (None, None, None)
@@ -195,6 +196,107 @@ class Summaries(Base):
         self.cli(d)
         self.assertEqual(before, {p.name: p.read_bytes() for p in d.iterdir()})
         self.assertEqual(sorted(before), ["counters.tsv", "dump.json", "events.tsv"])
+
+
+LEAD = ("2026-05-28 20:30:{s:02d} [Companion] Tank lead decision: target=none targetDist=0.0 lead=true ownerGrouped=true peek=true "
+        "wp=(1,2,3) pos=(1,2,3) combat=false engine=noncombat form=0 branch={b}@3s waived=-")
+NOTES = [
+    "2026-05-28 20:31:00 [Companion] Tank branch=coop_engage dist=12.3 healerDist=8.0 los=1",
+    "2026-05-28 20:31:05 [Companion] Tank branch=coop_hold_far reason=pack_on_path",
+    "2026-05-28 20:31:10 [Companion] Tank branch=coop_hold_far reason=pack_on_path",
+    "2026-05-28 20:31:15 [Companion] Tank branch=coop_hold_far reason=healer_far",
+    "2026-05-28 20:31:20 [Companion] Tank branch=dz_skip target=Miner dz=7.5",
+]
+
+
+class Review(Base):
+    def two_dumps(self):
+        a = write_dump(self.tmp / "a", *self.completed(1).finish(2000))
+        w = Builder(2)
+        w.ev(50, "party_wipe", D1, 5, 0, "evidence_wipe", (1.0, 2.0, 3.0))
+        return a, write_dump(self.tmp / "b", *w.finish(600))
+
+    def test_unknown_counters_are_not_zero_in_totals(self):
+        a = write_dump(self.tmp / "a", *self.completed(1).finish(2000))
+        rows, counters = self.completed(2).finish(2000)
+        b = write_dump(self.tmp / "b", rows, [c for c in counters if c["counter_key"] not in ("_dropped_total", "_seq_max")])
+        t = RS.totals([RS.summarize_run(a), RS.summarize_run(b)])
+        self.assertEqual(t["dropped_total"], "? (1 of 2 unknown)")
+        self.assertEqual(t["bosses_killed"], 6)
+        rc, out, _ = self.cli(a, b)
+        total_row = [ln for ln in out.splitlines() if ln.startswith("| **total")][0]
+        self.assertIn("? (1 of 2 unknown)", total_row)
+
+    def test_two_dumps_one_log_without_offset(self):
+        a, w = self.two_dumps()
+        log = self.tmp / "p.log"
+        log.write_text("2026-05-28 20:30:00 [CompanionCoop] Opportunity #20 finalized as 'completed' (ok)\n"
+                       + "\n".join(LEAD.format(s=i, b="coop_engage") for i in range(3)) + "\n" + "\n".join(NOTES) + "\n")
+        rc, out, _ = self.cli(a, w, "--log", log, "--format", "json")
+        doc = json.loads(out)
+        for r in doc["runs"]:
+            self.assertIsNone(r["branches"])
+            self.assertIsNone(r["log_state"])
+        self.assertEqual(doc["runs"][1]["final_state"], "wiped")  # telemetry state kept
+        self.assertIsNone(doc["totals"]["branches"])
+        self.assertEqual(doc["whole_log"]["branches"], {"coop_engage": 3})
+        rc, out, _ = self.cli(a, w, "--log", log)
+        self.assertIn("whole log, not scoped to a run", out)
+        self.assertEqual(out.count("Lead branches"), 1)
+
+    def test_one_dump_without_offset_is_labelled(self):
+        a, _ = self.two_dumps()
+        log = self.tmp / "p.log"
+        log.write_text(LEAD.format(s=1, b="near_pull") + "\n")
+        rc, out, _ = self.cli(a, "--log", log)
+        self.assertIn("log not scoped to this run (no --log-utc-offset-minutes)", out)
+        self.assertIn("near_pull", out)
+
+    def test_state_disagreement_is_printed(self):
+        _, w = self.two_dumps()
+        log = self.tmp / "p.log"
+        log.write_text("2026-05-28 20:30:00 [CompanionCoop] Opportunity #20 finalized as 'completed' (ok)\n")
+        s = RS.summarize_run(w, log_lines=log.read_text().splitlines())
+        self.assertTrue(s["state_disagree"])
+        self.assertIn("telemetry says wiped", s["final_state"])
+        self.assertIn("log says completed (ok)", s["final_state"])
+        rc, out, _ = self.cli(w, "--log", log)
+        self.assertIn("States DISAGREE", out)
+
+    def test_capability_mask_bit_cleared_prints_not_recorded(self):
+        mask = sum(1 << i for i, n in enumerate(EVENT_TYPES) if n in IMPLEMENTED_EVENTS and n != "stuck_detected")
+        b = Builder(1, mask=mask)
+        b.ev(10, "boss_killed", TANK, 644)
+        d = write_dump(self.tmp / "m", *b.finish(100))
+        s = RS.summarize_run(d)
+        self.assertIsNone(s["stalls"])
+        self.assertEqual(s["not_recorded"], ["stalls"])
+        self.assertEqual(s["bosses_killed"]["count"], 1)
+        rc, out, _ = self.cli(d)
+        self.assertIn("not recorded", out)
+        self.assertNotIn("capability mask missing", out.lower())
+        self.assertEqual(RS.totals([s])["stalls"], "? (1 of 1 unknown)")
+
+    def test_capability_mask_missing_is_said_once_and_counts_kept(self):
+        a, w = self.two_dumps()
+        rc, out, _ = self.cli(a, w)
+        self.assertEqual(out.lower().count("capability mask missing"), 1)
+        self.assertIn("run(s) 1, 2", out)
+        self.assertEqual(RS.summarize_run(a)["stalls"], 1)
+
+    def test_branch_notes_are_a_separate_table_with_reason_split(self):
+        lines = [LEAD.format(s=1, b="coop_engage")] + NOTES
+        notes = RS.count_branch_notes(lines)
+        self.assertEqual(notes["counts"], {"coop_hold_far": 3, "coop_engage": 1, "dz_skip": 1})
+        self.assertEqual(notes["hold_far_reasons"], {"pack_on_path": 2, "healer_far": 1})
+        self.assertEqual(RS.count_branches(lines), {"coop_engage": 1})  # lead-decision samples stay apart
+        a, _ = self.two_dumps()
+        log = self.tmp / "p.log"
+        log.write_text("\n".join(lines) + "\n")
+        rc, out, _ = self.cli(a, "--log", log)
+        self.assertIn("Branch notes (rate-limited log lines)", out)
+        self.assertIn("| pack_on_path | 2 |", out)
+        self.assertEqual(out.count("samples, not occurrences"), 2)
 
 
 class Refusals(Base):

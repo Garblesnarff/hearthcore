@@ -246,18 +246,21 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if res["valid_and_conclusive"] else 2
         if a.cmd == "summarize-run":
             from .logchannel import read_lines
-            from .runsummary import SummaryError, format_json, format_markdown, summarize_run
+            from .runsummary import SummaryError, format_json, format_markdown, summarize_log, summarize_run
             if a.log and not Path(a.log).is_file():
                 raise SummaryError(f"--log file not found: {a.log}")
             log_lines = read_lines(Path(a.log)) if a.log else None
+            # One log shared by several runs can only be split by time: without an offset it is not applied per run.
+            per_run = log_lines is not None and (a.log_utc_offset_minutes is not None or len(a.dump_dirs) == 1)
             runs = []
             for d in a.dump_dirs:
                 try:
                     runs.append(summarize_run(d, log_lines=log_lines, window_s=a.near_wipe_window, healer_guids=a.healer,
-                                              log_utc_offset_minutes=a.log_utc_offset_minutes))
+                                              log_utc_offset_minutes=a.log_utc_offset_minutes, apply_log=per_run))
                 except ValueError as exc:
                     raise SummaryError(f"{d}: {exc}") from None
-            print(format_json(runs) if a.format == "json" else format_markdown(runs), end="" if a.format == "md" else "\n")
+            whole = summarize_log(log_lines) if log_lines is not None and not per_run else None
+            print(format_json(runs, whole) if a.format == "json" else format_markdown(runs, whole), end="" if a.format == "md" else "\n")
             return 0
         if a.cmd == "verify-target":
             rep = verify_target(os.environ)

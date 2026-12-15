@@ -98,3 +98,6 @@ What it cannot know, and says so:
 - Members are shown by guid. Pass `--healer GUID` to count a healer death as a near-wipe; without it only the "2 or more members dead" rule runs.
 - Spirit releases are not in the dump format. The summary prints "not recorded".
 - A `--log` file that holds several runs is counted whole unless `--log-utc-offset-minutes` is given (then only lines inside each run's window count).
+- Counts of an event type whose bit is not set in `run_start.val_b` print "not recorded" and are `?` in the totals row. A mask of 0 prints "capability mask missing" once and keeps the counts. An unknown value is never summed as 0.
+- With several dumps and no `--log-utc-offset-minutes`, the log is NOT applied per run: branch counts print once as "whole log, not scoped to a run" and each run keeps its telemetry state. If telemetry and the log disagree on the final state, both are printed.
+- Lead `branch=<kind>@<N>s` samples and the separate `branch=<kind> key=value` lines (with a `coop_hold_far` split by `reason=`) are two tables. Both are rate-limited in the game, so they are samples, not occurrences.
