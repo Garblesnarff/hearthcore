@@ -1346,10 +1346,32 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                     continue;
                 normalPullables.push_back(unit);
                 float const dist = bot->GetDistance(unit);
-                if (dist > sPlayerbotAIConfig.companionLeadPullRange ||
-                    CompanionPullReadinessLogic::ShouldDeferNearPullForElevation(
-                        sCompanionBotMgr.IsGroupedWithOwner(bot), unit->GetPositionZ() - botZ) ||
-                    !bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
+                if (dist > sPlayerbotAIConfig.companionLeadPullRange)
+                    continue;
+                if (CompanionPullReadinessLogic::ShouldDeferNearPullForElevation(
+                        sCompanionBotMgr.IsGroupedWithOwner(bot), unit->GetPositionZ() - botZ))
+                {
+                    NoteLeadBranch(bot, "dz_skip");
+                    static std::mutex dzLogMutex;
+                    static std::unordered_map<uint32, uint32> dzLogAt;
+                    uint32 const low = bot->GetGUID().GetCounter();
+                    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+                    bool shouldLog = false;
+                    {
+                        std::lock_guard<std::mutex> lk(dzLogMutex);
+                        auto it = dzLogAt.find(low);
+                        if (it == dzLogAt.end() || nowSec - it->second >= 10)
+                        {
+                            dzLogAt[low] = nowSec;
+                            shouldLog = true;
+                        }
+                    }
+                    if (shouldLog)
+                        LOG_INFO("playerbots", "[Companion] {} branch=dz_skip target={} dz={:.1f}", bot->GetName(),
+                                 unit->GetName(), std::fabs(unit->GetPositionZ() - botZ));
+                    continue;
+                }
+                if (!bot->HasInArc(static_cast<float>(M_PI) * 2.0f / 3.0f, unit) ||
                     !bot->IsWithinLOSInMap(unit) || SkipUnmarked(bot, unit))
                     continue;
                 float const score =
@@ -2327,7 +2349,91 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI)
             }
         }
     }
-    return best;
+    if (!best)
+        return nullptr;
+
+    Player* healer = FindGroupHealer(bot, group);
+    CompanionPullReadinessLogic::CoopEngageInput in;
+    in.isGroupedWithOwner = false;
+    in.inAuthorizedCoopGroup = true;
+    in.attackerDist = bestDist;
+    in.attackerInLos = bot->IsWithinLOSInMap(best);
+    in.hasHealer = (healer != nullptr);
+    in.healerDist = healer ? bot->GetDistance(healer) : 0.0f;
+
+    // Never start coop_engage while the tank's path to the attacker passes within aggro range of a
+    // non-combat pack (PackOnPath, same check as FindFarPull). Only run navmesh check within 30 yd.
+    if (in.attackerDist <= CompanionPullReadinessLogic::COOP_ENGAGE_MID_YARDS)
+    {
+        std::vector<Unit*> nonCombatPullables;
+        GuidVector possible = botAI->GetAiObjectContext()->GetValue<GuidVector>("possible targets")->Get();
+        for (ObjectGuid guid : possible)
+        {
+            Unit* other = botAI->GetUnit(guid);
+            if (!other || other == best || other->IsInCombat())
+                continue;
+            if (IsPullable(bot, other))
+                nonCombatPullables.push_back(other);
+        }
+        if (!nonCombatPullables.empty())
+        {
+            PathGenerator path(bot);
+            if (path.CalculatePath(best->GetPositionX(), best->GetPositionY(), best->GetPositionZ(), false) &&
+                !(path.GetPathType() & (PATHFIND_NOPATH | PATHFIND_SHORTCUT | PATHFIND_INCOMPLETE | PATHFIND_NOT_USING_PATH)))
+            {
+                in.hasPackOnPath = (PackOnPath(bot, path.GetPath(), nonCombatPullables, best) != nullptr);
+            }
+        }
+    }
+
+    auto const dec = CompanionPullReadinessLogic::EvaluateCoopEngage(in);
+    NoteLeadBranch(bot, dec.branch);
+    {
+        static std::mutex coopLogMutex;
+        static std::unordered_map<uint32, uint32> coopLogAt;
+        uint32 const low = bot->GetGUID().GetCounter();
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        bool shouldLog = false;
+        {
+            std::lock_guard<std::mutex> lk(coopLogMutex);
+            auto it = coopLogAt.find(low);
+            if (it == coopLogAt.end() || nowSec - it->second >= 5)
+            {
+                coopLogAt[low] = nowSec;
+                shouldLog = true;
+            }
+        }
+        if (shouldLog)
+        {
+            if (dec.allowEngage)
+                LOG_INFO("playerbots", "[Companion] {} branch=coop_engage dist={:.1f} healerDist={:.1f} los={}",
+                         bot->GetName(), in.attackerDist, in.healerDist, in.attackerInLos ? 1 : 0);
+            else
+                LOG_INFO("playerbots", "[Companion] {} branch=coop_hold_far dist={:.1f} healerDist={:.1f} los={} reason={}",
+                         bot->GetName(), in.attackerDist, in.healerDist, in.attackerInLos ? 1 : 0, dec.reason);
+        }
+    }
+    return dec.allowEngage ? best : nullptr;
+}
+
+// #284: Reversed tether — when a bot-only coop non-tank member is under attack while far from (or out of LOS of)
+// the holding lead tank, return the tank so the member brings the mob to the tank. Zero effect on owner-led groups.
+Player* FindCoopTankForAttackedMember(Player* bot)
+{
+    if (!bot || !bot->IsAlive() || !bot->GetGroup())
+        return nullptr;
+    bool const groupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
+    bool const authCoop = sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+    bool const isTank = CompanionLead::IsGroupLead(bot);
+    bool const hasAttackers = !bot->getAttackers().empty();
+    Player* tank = CompanionLead::GroupLead(bot->GetGroup(), bot);
+    bool const tankAliveSame = (tank && tank != bot && tank->IsAlive() && SameExactInstance(bot, tank));
+    float const dist = tankAliveSame ? bot->GetDistance(tank) : 0.0f;
+    bool const los = tankAliveSame && bot->IsWithinLOSInMap(tank);
+    if (!CompanionPullReadinessLogic::ShouldAttackedMemberMoveToTank(
+            groupedWithOwner, authCoop, isTank, hasAttackers, tankAliveSame, dist, los))
+        return nullptr;
+    return tank;
 }
 
 class CompanionLeadReadyTrigger : public Trigger
@@ -2400,6 +2506,8 @@ public:
     CompanionAssistReadyTrigger(PlayerbotAI* botAI) : Trigger(botAI, "companion assist ready") {}
     bool IsActive() override
     {
+        if (FindCoopTankForAttackedMember(botAI->GetBot()) != nullptr)
+            return true;
         std::string reason;
         Unit* target = CompanionLead::AssistTarget(botAI, &reason);
         // Only clear last-attack log to "follow tank" when the group fight actually ended (not on upstream fallback).
@@ -2876,6 +2984,8 @@ public:
 
     bool Execute(Event /*event*/) override
     {
+        if (Player* tank = FindCoopTankForAttackedMember(botAI->GetBot()))
+            return MoveTo(tank, 8.0f);
         std::string reason;
         Unit* target = CompanionLead::AssistTarget(botAI, &reason);
         if (!target)
@@ -2886,6 +2996,8 @@ public:
     }
     bool isUseful() override
     {
+        if (FindCoopTankForAttackedMember(botAI->GetBot()) != nullptr)
+            return true;
         Unit* target = CompanionLead::AssistTarget(botAI);
         return target && botAI->GetBot()->GetVictim() != target;
     }

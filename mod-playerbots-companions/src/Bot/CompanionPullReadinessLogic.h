@@ -71,6 +71,61 @@ inline bool ShouldRejoinPartyAhead(float tankDistToWp, float minMemberDistToWp, 
     return !anyHostileNearTank && tankDistToWp > 25.0f && (minMemberDistToWp + 20.0f) < tankDistToWp;
 }
 
+// #284: Bot-only coop_engage distance, LOS, healer-proximity, and PackOnPath guard.
+// Prevents a coop tank from charging 20-50 yd through unpulled packs with the healer out of LOS.
+// Zero effect on owner-led groups.
+inline constexpr float COOP_ENGAGE_CLOSE_YARDS = 20.0f;
+inline constexpr float COOP_ENGAGE_MID_YARDS = 30.0f;
+inline constexpr float COOP_ENGAGE_HEALER_MAX_YARDS = 25.0f;
+
+struct CoopEngageInput
+{
+    bool isGroupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    float attackerDist = 0.0f;
+    bool attackerInLos = false;
+    bool hasHealer = false;
+    float healerDist = 0.0f;
+    bool hasPackOnPath = false;
+};
+
+struct CoopEngageDecision
+{
+    bool allowEngage = false;
+    char const* branch = "coop_hold_far";
+    char const* reason = "out_of_range";
+};
+
+inline CoopEngageDecision EvaluateCoopEngage(CoopEngageInput const& in)
+{
+    if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup)
+        return {false, "none", "not_coop"};
+    if (in.hasPackOnPath)
+        return {false, "coop_hold_far", "pack_on_path"};
+    if (in.attackerDist <= COOP_ENGAGE_CLOSE_YARDS)
+        return {true, "coop_engage", "within_20yd"};
+    bool const healerNear = !in.hasHealer || in.healerDist <= COOP_ENGAGE_HEALER_MAX_YARDS;
+    if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && in.attackerInLos && healerNear)
+        return {true, "coop_engage", "within_30yd_los_healer"};
+    if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && !in.attackerInLos)
+        return {false, "coop_hold_far", "no_los"};
+    if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && !healerNear)
+        return {false, "coop_hold_far", "healer_too_far"};
+    return {false, "coop_hold_far", "too_far"};
+}
+
+// #284: Reversed tether — when a bot-only coop non-tank member is under attack while far
+// from (or out of LOS of) the lead tank, the member moves to the tank so the mob is brought
+// to the tank instead of the tank running through unpulled packs.
+inline bool ShouldAttackedMemberMoveToTank(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool isTank,
+                                           bool hasAttackers, bool tankAliveSameInstance, float distToTank,
+                                           bool tankInLos)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || isTank || !hasAttackers || !tankAliveSameInstance)
+        return false;
+    return distToTank > COOP_ENGAGE_CLOSE_YARDS || !tankInLos;
+}
+
 inline float GatherWaiverRange(float groupRangeYards)
 {
     return std::max<float>(groupRangeYards * 1.5f, 50.0f);
