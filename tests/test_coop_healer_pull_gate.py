@@ -137,6 +137,8 @@ int main() {
         self.assertIn("gCoopHealerGate.erase(lowGuid)", lead)
         self.assertNotIn("coop_healer_regroup", lead)
         self.assertNotIn("std::min(maxRange, CompanionPullReadinessLogic::COOP_PULL_HEALER_MAX_YARDS)", lead)
+        # Gate must execute BEFORE far_walk so the tank waits where it is before walking off
+        self.assertLess(lead.index("EvaluateCoopHealerPullGate(gin)"), lead.index('NoteLeadBranch(bot, "far_walk"'))
 
 
 if __name__ == "__main__":

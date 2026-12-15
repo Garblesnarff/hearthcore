@@ -3068,40 +3068,11 @@ public:
             return true;   // hold position while the group catches up
         }
 
-        // No ground gained for too long: set this target aside, so the next tick picks another (issue #78).
-        bool stalled = false;
-        {
-            std::lock_guard<std::mutex> lock(gUnreachableMutex);
-            stalled = gUnreachable.Note(bot->GetGUID().GetCounter(), target->GetGUID().GetRawValue(),
-                                        bot->GetDistance(target), getMSTime());
-        }
-        if (stalled)
-        {
-            NoteLeadBranch(bot, "set_aside");
-            // Note() is true once per block, so this is said once.
-            botAI->SayToParty("I cannot reach " + std::string(target->GetName()) + ", skipping it.");
-            CompanionTelemetry::OnNavFailure(bot, "pull_unreachable", target);
-            LOG_INFO("playerbots", "[Companion] {} pull target {} unreachable, set aside for {} s", bot->GetName(),
-                     target->GetName(), CompanionPull::BLOCK_MS / 1000);
-            return false;
-        }
-        if (far && bot->GetDistance(target) > pullRange)
-        {
-            NoteLeadBranch(bot, "far_walk", waivedAhead);   // waived: members skipped as "ahead" (#220), name:yd
-            return ReachCombatTo(target, pullRange - 5.0f);
-        }
-        // #284: Bot-only elevation walk: MoveTo follows Detour navmesh down the ramp instead of ReachCombatTo's
-        // 3D distance check; out-of-LOS targets continue to the #291 approach path.
-        if (CompanionPullReadinessLogic::ShouldWalkDownToElevation(
-                sCompanionBotMgr.IsGroupedWithOwner(bot), far, bot->IsWithinLOSInMap(target),
-                target->GetPositionZ() - bot->GetPositionZ()))
-        {
-            NoteLeadBranch(bot, "dz_walk", waivedAhead);
-            return MoveTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
-        }
-        // #324 D2: Bot-only coop healer-distance pull gate right before near_pull / far_pull.
+        // #324 D2: Bot-only coop healer-distance pull gate — evaluated BEFORE far_walk / dz_walk / near_pull
+        // (and before gUnreachable so waiting for the healer never marks the target unreachable).
         // Single mechanism (tether unchanged): holds in place up to 15 s (or 60 s if healer unavailable),
-        // then remembers per-target release for 30 s so tank never oscillates or stalls. Zero effect on owner-led.
+        // then remembers per-target release until target changes / combat starts (120 s safety bound).
+        // Zero effect on owner-led groups.
         bool const authCoop = !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
         if (authCoop && bot->GetMap() && bot->GetMap()->IsDungeon())
         {
@@ -3112,8 +3083,21 @@ public:
             uint32 const instId = bot->GetInstanceId();
             if (bot->IsInCombat())
             {
-                std::lock_guard<std::mutex> lk(gStateMutex);
-                gCoopHealerGate.erase(tankLow);
+                bool wasHolding = false;
+                {
+                    std::lock_guard<std::mutex> lk(gStateMutex);
+                    auto it = gCoopHealerGate.find(tankLow);
+                    if (it != gCoopHealerGate.end())
+                    {
+                        wasHolding = it->second.wasHolding;
+                        gCoopHealerGate.erase(it);
+                    }
+                }
+                if (wasHolding)
+                    LOG_INFO("playerbots",
+                             "[Companion] {} coop_pull_healer_gate phase=release reason=combat_start healerDist=-1.0 "
+                             "los=0 waitedMs=0",
+                             bot->GetName());
             }
             else
             {
@@ -3124,6 +3108,7 @@ public:
                 uint32 waitedMs = 0;
                 bool releasedSameTarget = false;
                 bool wasHolding = false;
+                bool resetHoldOnTargetChange = false;
                 {
                     std::lock_guard<std::mutex> lk(gStateMutex);
                     CoopHealerGateState& st = gCoopHealerGate[tankLow];
@@ -3134,6 +3119,7 @@ public:
                     }
                     if (st.targetGuid != tgtGuid)
                     {
+                        resetHoldOnTargetChange = st.wasHolding;
                         st.targetGuid = tgtGuid;
                         st.waitingSinceMs = 0;
                         st.wasHolding = false;
@@ -3165,6 +3151,11 @@ public:
                 gin.healerInLos = healerAliveSame && bot->IsWithinLOSInMap(healer);
                 gin.releasedSameTarget = releasedSameTarget;
                 gin.waitedMs = waitedMs;
+                if (resetHoldOnTargetChange)
+                    LOG_INFO("playerbots",
+                             "[Companion] {} coop_pull_healer_gate phase=release reason=target_changed "
+                             "healerDist={:.1f} los={} waitedMs=0",
+                             bot->GetName(), gin.healerDist, gin.healerInLos ? 1 : 0);
                 CompanionPullReadinessLogic::CoopHealerPullGateDecision gdec =
                     CompanionPullReadinessLogic::EvaluateCoopHealerPullGate(gin);
                 if (!gdec.allowPull)
@@ -3217,6 +3208,38 @@ public:
                              "waitedMs={}",
                              bot->GetName(), gdec.reason, gin.healerDist, gin.healerInLos ? 1 : 0, waitedMs);
             }
+        }
+
+        // No ground gained for too long: set this target aside, so the next tick picks another (issue #78).
+        bool stalled = false;
+        {
+            std::lock_guard<std::mutex> lock(gUnreachableMutex);
+            stalled = gUnreachable.Note(bot->GetGUID().GetCounter(), target->GetGUID().GetRawValue(),
+                                        bot->GetDistance(target), getMSTime());
+        }
+        if (stalled)
+        {
+            NoteLeadBranch(bot, "set_aside");
+            // Note() is true once per block, so this is said once.
+            botAI->SayToParty("I cannot reach " + std::string(target->GetName()) + ", skipping it.");
+            CompanionTelemetry::OnNavFailure(bot, "pull_unreachable", target);
+            LOG_INFO("playerbots", "[Companion] {} pull target {} unreachable, set aside for {} s", bot->GetName(),
+                     target->GetName(), CompanionPull::BLOCK_MS / 1000);
+            return false;
+        }
+        if (far && bot->GetDistance(target) > pullRange)
+        {
+            NoteLeadBranch(bot, "far_walk", waivedAhead);   // waived: members skipped as "ahead" (#220), name:yd
+            return ReachCombatTo(target, pullRange - 5.0f);
+        }
+        // #284: Bot-only elevation walk: MoveTo follows Detour navmesh down the ramp instead of ReachCombatTo's
+        // 3D distance check; out-of-LOS targets continue to the #291 approach path.
+        if (CompanionPullReadinessLogic::ShouldWalkDownToElevation(
+                sCompanionBotMgr.IsGroupedWithOwner(bot), far, bot->IsWithinLOSInMap(target),
+                target->GetPositionZ() - bot->GetPositionZ()))
+        {
+            NoteLeadBranch(bot, "dz_walk", waivedAhead);
+            return MoveTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
         }
 
         NoteLeadBranch(bot, far ? "far_pull" : "near_pull", waivedAhead);

@@ -217,7 +217,7 @@ inline bool ShouldRestoreCoopPetOnLoginCrash(bool isCompanion, bool petIsPassive
 inline constexpr float COOP_PULL_HEALER_MAX_YARDS = 30.0f;
 inline constexpr std::uint32_t COOP_PULL_HEALER_WAIT_TIMEOUT_MS = 15000;
 inline constexpr std::uint32_t COOP_PULL_HEALER_UNAVAIL_TIMEOUT_MS = 60000;
-inline constexpr std::uint32_t COOP_PULL_HEALER_RELEASE_TTL_MS = 30000;
+inline constexpr std::uint32_t COOP_PULL_HEALER_RELEASE_TTL_MS = 120000;
 
 struct CoopHealerPullGateInput
 {
