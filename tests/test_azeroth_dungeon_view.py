@@ -83,6 +83,8 @@ class RouteParseTests(unittest.TestCase):
                 "Defias Cannon",
                 "Mr. Smite",
                 "Cookie",
+                "Ship Ramp Lower",
+                "Ship Ramp Upper",
                 "Captain Greenskin",
                 "Edwin VanCleef",
             ],

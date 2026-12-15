@@ -30,8 +30,10 @@ class TestEconomyTailoringAndKeldaUnstuck(unittest.TestCase):
 
     def test_emergency_teleport_clears_non_danger_stall_cooldowns_and_logout_clears_de(self) -> None:
         lease_cpp = (MIRROR / "src/Bot/CompanionLease.cpp").read_text(encoding="utf-8")
+        lease_hdr = (MIRROR / "src/Bot/CompanionLeaseLogic.h").read_text(encoding="utf-8")
         self.assertIn("void CompanionLease::ClearStallCooldownsOnTeleport(uint32 lowGuid)", lease_cpp)
-        self.assertIn('r == "danger" || r == "pause-cap" || r == "corpse-camp-escape" || r == "unsafe-route"', lease_cpp)
+        self.assertIn("CompanionLeaseLogic::ClearStallCooldownOnTeleport(it->second.dests, activeKey, nowSec);", lease_cpp)
+        self.assertIn('r == "danger" || r == "pause-cap" || r == "corpse-camp-escape" || r == "unsafe-route"', lease_hdr)
         self.assertIn('"caution:" + std::to_string(dest.cautionUntilSec)', lease_cpp)
 
         mgr_cpp = (MIRROR / "src/Bot/CompanionBotMgr.cpp").read_text(encoding="utf-8")

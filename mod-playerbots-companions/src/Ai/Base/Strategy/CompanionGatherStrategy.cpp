@@ -683,3 +683,25 @@ void CompanionProfStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     triggers.push_back(new TriggerNode("companion weapons saved",
                                        { NextAction("companion restore weapons", ACTION_EMERGENCY + 5.0f) }));
 }
+
+namespace CompanionGather
+{
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t states = 0, guards = 0, bl = 0, skipLog = 0;
+    {
+        std::lock_guard<std::mutex> lk(gMutex);
+        states = gStates.size();
+        guards = gGuards.size();
+        for (auto const& kv : gStates)
+        {
+            bl += kv.second.blacklist.size();
+            skipLog += kv.second.skipLogged.size();
+        }
+    }
+    out.emplace_back("gather_states", states);
+    out.emplace_back("gather_guards", guards);
+    out.emplace_back("gather_bl", bl);
+    out.emplace_back("gather_skiplog", skipLog);
+}
+}  // namespace CompanionGather

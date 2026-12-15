@@ -72,6 +72,8 @@ public:
     // A boss died, or the owner told the tank to pull.
     void Reset(std::uint32_t instance) { _state.erase(instance); }
 
+    std::size_t Size() const { return _state.size(); }
+
 private:
     struct State
     {
@@ -121,6 +123,9 @@ public:
         auto it = _blocked.find({tank, target});
         return it != _blocked.end() && nowMs - it->second < BLOCK_MS;
     }
+
+    std::size_t BlockedSize() const { return _blocked.size(); }
+    std::size_t ApproachSize() const { return _approach.size(); }
 
 private:
     struct Approach

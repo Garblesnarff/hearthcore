@@ -2534,3 +2534,38 @@ void CompanionDuty::InvalidateBank(uint32 guildId)
     }
     gBankRefreshNow.store(true);
 }
+
+void CompanionDuty::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t states = 0, banks = 0, cons = 0, ordDep = 0, stash = 0, poison = 0;
+    {
+        std::lock_guard<std::mutex> lk(gStateMutex);
+        states = gStates.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gBankMutex);
+        banks = gBanks.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gConsumableMutex);
+        cons = gNextConsumableSec.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gOrderDepositMutex);
+        ordDep = gNextOrderDepositSec.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gStashMutex);
+        stash = gNextStashSec.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gPoisonMutex);
+        poison = gNextPoisonSec.size();
+    }
+    out.emplace_back("duty_states", states);
+    out.emplace_back("duty_banks", banks);
+    out.emplace_back("duty_cons", cons);
+    out.emplace_back("duty_ord_dep", ordDep);
+    out.emplace_back("duty_stash", stash);
+    out.emplace_back("duty_poison", poison);
+}

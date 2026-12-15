@@ -198,6 +198,10 @@ public:
     static bool IsCoopGroupReadyForPull(Group const* group);
     static bool PeekCoopProgressionWaypoint(Player const* bot, float& outX, float& outY, float& outZ);
     static bool NextCoopProgressionWaypoint(Player const* bot, float& outX, float& outY, float& outZ);
+    static bool SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY, float& outZ,
+                                         std::size_t* outWpIdx = nullptr);
+    static bool SelectCoopPreviousSafeWaypoint(Player const* bot, float& outX, float& outY, float& outZ,
+                                               std::size_t* outSegmentIdx = nullptr);
     static CompanionCoopLifecycle::MemberControlDecision EvaluateCoopLifecycleMember(
         Player const* bot, Group const* group, uint64 opportunityId, uint32 targetMapId, uint32 electedTankLeadGuid);
     // World thread only: drives cooperative LFG queue/leave/deferred-proposal & dungeon completion polling safely
@@ -228,6 +232,9 @@ private:
     static std::atomic<uint32> _withdrawCapStacks;
     static std::atomic<float> _searchRange;
     static std::atomic<uint32> _bankMaxStacks;
+
+public:
+    static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 };
 
 #endif

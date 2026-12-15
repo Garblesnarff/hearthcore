@@ -23,6 +23,9 @@
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
+#include "CompanionMail.h"
+#include "CompanionMemStatsLogic.h"
+#include "CompanionRoute.h"
 #include "CompanionTelemetry.h"
 #include "CompanionQuest.h"
 #include "CompanionTransport.h"
@@ -72,6 +75,7 @@
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
+#include "Playerbots.h"
 #include "RandomPlayerbotMgr.h"
 #include "SharedDefines.h"
 #include "SpellInfo.h"
@@ -881,6 +885,15 @@ void CompanionBotMgr::Update(uint32 elapsed)
     {
         _spellTimer = 0;
         SyncLevelSpells();
+    }
+
+    // Diagnostic (#308 N2): every 10 minutes log world counts + companion container sizes (no behavior change).
+    static uint32 sMemStatsTimer = 0;
+    sMemStatsTimer += elapsed;
+    if (sMemStatsTimer >= CompanionMemStatsLogic::MEM_STATS_INTERVAL_MS)
+    {
+        sMemStatsTimer = 0;
+        LogMemoryStats();
     }
 
     // Lightweight 3-second atomic live-position snapshot for Azeroth Watch & Hearthcore bridge
@@ -3049,4 +3062,75 @@ void CompanionBotMgr::EnsureClassSpells(Player* player)
             }
         }
     }
+}
+
+void CompanionBotMgr::LogMemoryStats()
+{
+    CompanionMemStatsLogic::WorldMemCounts w;
+    {
+        HashMapHolder<Player>::MapType const& players = ObjectAccessor::GetPlayers();
+        for (auto const& kv : players)
+        {
+            Player* p = kv.second;
+            if (!p || !p->IsInWorld())
+                continue;
+            if (GET_PLAYERBOT_AI(p) != nullptr)
+                ++w.bots;
+            else
+                ++w.humans;
+        }
+    }
+    sMapMgr->DoForAllMaps([&](Map* map) {
+        if (!map)
+            return;
+        ++w.maps;
+        w.gridsLoaded += map->GetLoadedGridsCount();
+        w.creatures += map->GetObjectsStore().Size<Creature>();
+        w.gameobjects += map->GetObjectsStore().Size<GameObject>();
+    });
+
+    CompanionMemStatsLogic::StatList stats;
+    stats.reserve(96);
+    {
+        std::lock_guard<std::mutex> lk(_stateMutex);
+        stats.emplace_back("mgr_sched", _schedules.size());
+        stats.emplace_back("mgr_labhold", _labHoldGroups.size());
+        stats.emplace_back("mgr_leadmode", _leadMode.size());
+        stats.emplace_back("mgr_combat", _lastGroupCombat.size());
+        stats.emplace_back("mgr_chat", _lastPartyChat.size());
+        stats.emplace_back("mgr_milestone", _lastMilestone.size());
+        stats.emplace_back("mgr_stuck", _combatStuck.size());
+        stats.emplace_back("mgr_motion", _motionWatch.size());
+    }
+    {
+        std::lock_guard<std::mutex> lk(_spotLogMutex);
+        stats.emplace_back("mgr_spotlog", _lastSpotChoice.size());
+    }
+    {
+        std::lock_guard<std::mutex> lk(_questEventMutex);
+        stats.emplace_back("mgr_qaccept", _lastAccept.size());
+        stats.emplace_back("mgr_qturnin", _lastTurnIn.size());
+    }
+    stats.emplace_back("mgr_names", _names.size());
+    stats.emplace_back("mgr_qgivers", _questGiverSpots.size());
+    stats.emplace_back("mgr_qenders", _questEnderSpots.size());
+    stats.emplace_back("mgr_zones", _zoneLevels.size());
+    stats.emplace_back("mgr_coarse", _coarseZoneGrid.size());
+
+    CompanionLease::AppendMemStats(stats);
+    CompanionLead::AppendMemStats(stats);
+    CompanionTelemetry::AppendMemStats(stats);
+    CompanionBrain::AppendMemStats(stats);
+    CompanionCraft::AppendMemStats(stats);
+    CompanionDuty::AppendMemStats(stats);
+    CompanionLife::AppendMemStats(stats);
+    CompanionQuest::AppendMemStats(stats);
+    CompanionRoute::AppendMemStats(stats);
+    CompanionTransport::AppendMemStats(stats);
+    CompanionTrip::AppendMemStats(stats);
+    CompanionGather::AppendMemStats(stats);
+    CompanionClass::AppendMemStats(stats);
+    CompanionMail::AppendMemStats(stats);
+
+    LOG_INFO("playerbots", "{}", CompanionMemStatsLogic::FormatMemStatsLine(w, stats));
 }

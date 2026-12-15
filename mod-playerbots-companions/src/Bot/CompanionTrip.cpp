@@ -894,3 +894,13 @@ bool CompanionTrip::CheckApproach(Player* bot, WorldObject* target, float x, flo
     // (as MoveFarTo judges it); a dead end at a wall or under the floor does not.
     return gap + 5.0f < bot->GetExactDist(target);
 }
+
+void CompanionTrip::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t logs = 0;
+    {
+        std::lock_guard<std::mutex> lk(gLogMutex);
+        logs = gLogStates.size();
+    }
+    out.emplace_back("trip_logs", logs);
+}

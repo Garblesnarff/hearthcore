@@ -54,6 +54,7 @@ src/Bot/CompanionLife.cpp
 src/Bot/CompanionLife.h
 src/Bot/CompanionMail.cpp
 src/Bot/CompanionMail.h
+src/Bot/CompanionMemStatsLogic.h
 src/Bot/CompanionNodeClaimLogic.h
 src/Bot/CompanionOwnerQuestLogic.h
 src/Bot/CompanionOwnerXpCapLogic.h

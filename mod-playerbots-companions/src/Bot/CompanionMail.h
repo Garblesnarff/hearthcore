@@ -9,6 +9,11 @@
 
 #include "ObjectGuid.h"
 
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
 class Player;
 
 // Guild work orders by mail. A crafter walks to a mailbox and mails the finished items to the requester; a companion
@@ -20,6 +25,7 @@ namespace CompanionMail
 float Need(Player* bot);
 // Map thread, at a mailbox: queues the send and collect for the world thread. False when it cannot be queued.
 bool QueueVisit(Player* bot, ObjectGuid mailbox);
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 }  // namespace CompanionMail
 
 #endif

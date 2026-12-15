@@ -349,6 +349,50 @@ inline void PruneLogMap(std::unordered_map<std::string, std::uint32_t>& logs, st
         logs.erase(order[i].second);
 }
 
+// #298 / N4: On idle-unstuck teleport, clear ONLY the single destination that led to the teleport
+// (activeDestKey if non-empty, else the single most recently attempted non-"owner:" destination within
+// fallbackMaxAgeSec), and NEVER clear danger/corpse-camp/unsafe-route cautions.
+// Unrelated cooled-down destinations stay intact.
+inline constexpr std::uint32_t DEFAULT_TELEPORT_FALLBACK_MAX_AGE_SEC = 900u;
+
+inline bool ClearStallCooldownOnTeleport(std::unordered_map<std::string, DestRecord>& dests,
+                                         std::string const& activeDestKey,
+                                         std::uint32_t nowSec = 0,
+                                         std::uint32_t fallbackMaxAgeSec = DEFAULT_TELEPORT_FALLBACK_MAX_AGE_SEC)
+{
+    auto isDangerReason = [](std::string const& r) {
+        return r == "danger" || r == "pause-cap" || r == "corpse-camp-escape" || r == "unsafe-route";
+    };
+
+    if (!activeDestKey.empty())
+    {
+        auto it = dests.find(activeDestKey);
+        if (it == dests.end() || isDangerReason(it->second.lastReason))
+            return false;
+        dests.erase(it);
+        return true;
+    }
+
+    // No active lease key: clear at most the single most-recently-attempted non-"owner:" destination
+    // within fallbackMaxAgeSec (900 s default), provided it is not a danger reason.
+    auto best = dests.end();
+    for (auto it = dests.begin(); it != dests.end(); ++it)
+    {
+        if (it->first.rfind("owner:", 0) == 0)
+            continue;
+        if (it->second.lastAttemptSec == 0)
+            continue;
+        if (nowSec > 0 && (nowSec < it->second.lastAttemptSec || (nowSec - it->second.lastAttemptSec) > fallbackMaxAgeSec))
+            continue;
+        if (best == dests.end() || it->second.lastAttemptSec > best->second.lastAttemptSec)
+            best = it;
+    }
+    if (best == dests.end() || isDangerReason(best->second.lastReason))
+        return false;
+    dests.erase(best);
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Area-and-Time Keyed Danger & Death History (consolidated #67)
 // Survives lease changes and relog; pruned strictly by rolling window TTL.

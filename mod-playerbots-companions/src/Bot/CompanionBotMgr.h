@@ -304,6 +304,7 @@ private:
     void RefreshOwnerLevel(bool forceAll = false);
     CompanionOwnerXpCap::OwnerXpCapConfig CurrentXpCapConfig() const;
     void SyncLevelSpells();
+    void LogMemoryStats();
 
     std::atomic<bool> _configLoaded{false};     // published after the fields below are filled
     bool _classQuestsLoaded = false;

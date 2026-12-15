@@ -1854,3 +1854,26 @@ std::vector<std::string> CompanionTransport::TableLines()
         return {"Transport tables not loaded yet."};
     return gTableLines;
 }
+
+void CompanionTransport::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t samples = 0, runs = 0, force = 0, testNeeds = 0;
+    {
+        std::lock_guard<std::mutex> lk(gSampleMutex);
+        samples = gSamples.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gRunMutex);
+        runs = gRuns.size();
+        force = gForce.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gNeedMutex);
+        testNeeds = gTestNeeds.size();
+    }
+    out.emplace_back("tr_legs", gLegs.size());
+    out.emplace_back("tr_samples", samples);
+    out.emplace_back("tr_runs", runs);
+    out.emplace_back("tr_force", force);
+    out.emplace_back("tr_test_needs", testNeeds);
+}

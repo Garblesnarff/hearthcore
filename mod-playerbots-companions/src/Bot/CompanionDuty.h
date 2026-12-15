@@ -138,6 +138,7 @@ public:
     static uint64 BankStock(uint32 guildId, uint32 entry);
     // Any thread. Drops a guild's snapshot after the bot moved items, until the next refresh.
     static void InvalidateBank(uint32 guildId);
+    static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 };
 
 #endif

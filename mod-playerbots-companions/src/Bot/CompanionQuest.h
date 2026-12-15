@@ -224,6 +224,7 @@ public:
 
     // Any thread. "why" lines of the quest project (GM command / owner chat may append them).
     static std::vector<std::string> WhyLines(uint32 lowGuid);
+    static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 };
 
 #endif
