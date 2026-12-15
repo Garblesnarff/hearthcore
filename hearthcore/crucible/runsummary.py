@@ -50,6 +50,7 @@ class ParticipantsError(ValueError):
 # CompanionTelemetry.cpp: bot_death :361 victim, party_wipe :369 last dead member, boss_killed :377 the killer, stuck_detected :450
 # the stuck bot, nav_failure :460 the tank). Every ``PushFor`` row carries the player's low guid in ``guid`` (:113-119).
 # Rows with guid 0 have no actor: run_start, run_end (CompanionTelemetry.cpp:629-656 push guid 0) and scenario_mark (:690).
+NO_LISTED = "no listed participant appears in the dump: check the list"
 ACTOR_EVENTS = ("bot_death", "party_wipe", "boss_killed", "stuck_detected", "nav_failure")
 _GUID_LIST = re.compile(r"[0-9]{1,10}", re.ASCII)
 AUTO_UNRECORDED = ("--participants auto: this dump does not record the party members of the run. run_start carries only the build identity "
@@ -250,7 +251,9 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
         pset, pmode = frozenset(participants), "given"
     pinfo = _participant_info(all_rows, cap["counters"], pset, pmode)
     if pset is not None:
-        rows = [r for r in all_rows if r["guid"] == 0 or r["guid"] in pset]
+        # boss_killed is NEVER filtered: a boss kill counts whoever landed it (the killer can be a pet owner, a stray companion or
+        # guid 0). Rows of other actors are dropped; guid 0 rows (no actor) are kept.
+        rows = [r for r in all_rows if r["guid"] == 0 or r["guid"] in pset or r["event_type"] == "boss_killed"]
     end = next((r for r in reversed(all_rows) if r["event_type"] == "run_end"), None)
     ident = parse_identity(start["detail"]) or {}
     names = boss_names()
@@ -368,23 +371,34 @@ def _participant_info(all_rows: Sequence[dict[str, Any]], counters: Sequence[dic
     actors = {r["guid"] for r in all_rows if r["guid"] != 0}
     info: dict[str, Any] = {"mode": mode, "guids": None if pset is None else sorted(pset), "rows_total": len(all_rows),
                             "rows_excluded": 0, "excluded_by_type": {}, "counter_rows_excluded": 0, "distinct_actors": len(actors),
-                            "distinct_actors_excluded": 0, "zero_row_guids": [], "notes": [], "warning": None}
+                            "distinct_actors_excluded": 0, "zero_row_guids": [], "notes": [], "warning": None, "listed": None,
+                            "with_rows": None, "none_listed_present": False, "problem": None}
     if pset is None:
         if actors:
             info["warning"] = f"{len(actors)} distinct actors in dump; verdict covers all of them; use --participants"
         return info
     out: dict[str, int] = {}
     for r in all_rows:
-        if r["guid"] != 0 and r["guid"] not in pset:
+        if r["guid"] != 0 and r["guid"] not in pset and r["event_type"] != "boss_killed":
             out[r["event_type"]] = out.get(r["event_type"], 0) + 1
     info["excluded_by_type"] = dict(sorted(out.items(), key=lambda kv: (-kv[1], kv[0])))
     info["rows_excluded"] = sum(out.values())
     info["distinct_actors_excluded"] = len(actors - pset)
     info["counter_rows_excluded"] = sum(1 for c in counters if c["guid"] != 0 and c["guid"] not in pset)
-    info["zero_row_guids"] = sorted(pset - actors)
+    info["zero_row_guids"] = sorted(pset - actors - {c["guid"] for c in counters})
+    info["listed"] = len(pset)
+    info["with_rows"] = len(pset & (actors | {c["guid"] for c in counters}))
+    info["none_listed_present"] = info["with_rows"] == 0
+    if info["none_listed_present"]:
+        info["problem"] = NO_LISTED
+    for r in all_rows:
+        if r["event_type"] == "boss_killed" and r["guid"] != 0 and r["guid"] not in pset:
+            info["notes"].append(f"boss {r['val_a']} killed by non-participant guid {r['guid']} (counted)")
     for g in info["zero_row_guids"]:
         info["notes"].append(f"participant {g} has no event rows in this dump (wrong guid, or the bot never produced an event)")
     for etype in ACTOR_EVENTS:
+        if etype == "boss_killed":
+            continue
         n = sum(1 for r in all_rows if r["event_type"] == etype and r["guid"] == 0)
         if n:
             info["notes"].append(f"{n} {etype} row(s) have guid 0 (no actor): they cannot be attributed to a participant and ARE counted")
@@ -429,7 +443,8 @@ def describe_filter(p: dict[str, Any]) -> str:
         return f"Participant filter: none (all actors); rows excluded: 0 of {p['rows_total']}"
     by = ", ".join(f"{t}={n}" for t, n in p["excluded_by_type"].items()) or "none"
     return (f"Participant filter: {p['mode']} {','.join(map(str, p['guids']))}; rows excluded: {p['rows_excluded']} of {p['rows_total']} "
-            f"({p['distinct_actors_excluded']} other actors; by type: {by}); counter rows excluded: {p['counter_rows_excluded']}")
+            f"({p['distinct_actors_excluded']} other actors; by type: {by}); counter rows excluded: {p['counter_rows_excluded']}; "
+            f"participants with rows: {p['with_rows']} of {p['listed']}")
 
 
 def _xyz(p: list[float] | None) -> str:
@@ -470,6 +485,7 @@ def format_markdown(runs: Sequence[dict[str, Any]], whole_log: dict[str, Any] | 
     lines.append(f"| **total ({t['runs']} runs)** | | | | | {t['duration_min']:g} | | {t['bosses_killed']} | {t['wipes']} | {t['near_wipes']} "
                  f"| {t['deaths']} ({t['null_position']}) | {t['stalls']} | {t['nav_failures']} | {t['events']} | {t['dropped_total']} |")
     lines += [f"WARNING (run {r['run_id']}): {r['participants']['warning']}" for r in runs if r["participants"]["warning"]]
+    lines += [f"WARNING (run {r['run_id']}): {r['participants']['problem']}" for r in runs if r["participants"]["problem"]]
     missing = [str(r["run_id"]) for r in runs if r["capability_mask"] == "missing"]
     if missing:
         lines += ["", f"Capability mask missing (run_start val_b is 0) for run(s) {', '.join(missing)}: counts kept, but a count of 0 may mean 'not recorded'."]

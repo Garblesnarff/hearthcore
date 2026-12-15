@@ -345,11 +345,11 @@ class Participants(Base):
 class LifecycleEvidence(Base):
     def test_parse_strict(self):
         self.assertEqual(RC.parse_lifecycle_state(PET), {"entry": 639, "bosses": 7, "loot": 4})
-        self.assertEqual(RC.parse_lifecycle_state("boss_killed:e639:b7:l4"), {"entry": 639, "bosses": 7, "loot": 4})
-        for bad in ("", "completed", "completed (boss_killed:e639:b7)", "completed (boss_killed:e639:b7:l4", "boss_killed:e639:b7:l4)",
-                    "completed (boss_killed:e639:b7:l4) ", "completed (boss_killed:e639:b-7:l4)", "completed (boss_killed:e63x:b7:l4)",
-                    "aborted (boss_killed:e639:b7:l4)", "lfg_finished:k1:l0", "completed (boss_killed:e639:b7:l4)x", "boss_killed:e:b7:l4",
-                    "completed (boss_killed:e639:b7:l4:l5)", "completed (boss_killed:e\u0666:b7:l4)"):
+        for bad in ("", "completed", "completed (boss_killed:e639:b7)", "completed (boss_killed:e639:b7:l4", "boss_killed:e639:b7:l4",
+                    "boss_killed:e639:b7:l4)", "completed (boss_killed:e639:b7:l4) ", "completed (boss_killed:e639:b-7:l4)",
+                    "completed (boss_killed:e63x:b7:l4)", "aborted (boss_killed:e639:b7:l4)", "lfg_finished:k1:l0",
+                    "completed (boss_killed:e639:b7:l4)x", "completed (boss_killed:e:b7:l4)", "completed (boss_killed:e639:b7:l4:l5)",
+                    "completed (boss_killed:e\u0666:b7:l4)"):
             with self.assertRaises(RC.LifecycleError, msg=bad):
                 RC.parse_lifecycle_state(bad)
 
@@ -373,9 +373,32 @@ class LifecycleEvidence(Base):
         self.assertIn("credited by lifecycle state, telemetry row missing (known defect: kill by pet)", c["evidence"])
         self.assertEqual(r["lifecycle_state"]["bosses"], 7)
 
-    def test_bare_token_also_works(self):
-        r = RC.check_run(self.dump(bosses=MISSING_PET), lifecycle_state="boss_killed:e639:b6:l0")
-        self.assertEqual(self.st(r, 5), "PASS")
+    def test_bare_token_is_refused(self):
+        rc, _, err = self.cli(self.dump(bosses=MISSING_PET), "--lifecycle-state", "boss_killed:e639:b6:l0")
+        self.assertEqual(rc, 2)
+
+    def test_credit_is_marked(self):
+        r = RC.check_run(self.dump(bosses=MISSING_PET), lifecycle_state=PET)
+        self.assertTrue(r["lifecycle_credited"])
+        self.assertEqual(r["criteria"][4]["basis"], "lifecycle_state")
+        self.assertEqual(self.check()["criteria"][4]["basis"], "telemetry")
+        self.assertFalse(self.check()["lifecycle_credited"])
+        self.assertFalse(RC.check_run(self.dump(), lifecycle_state=PET)["lifecycle_credited"])  # nothing was missing: no credit used
+        rc, out, _ = self.cli(self.dump(bosses=MISSING_PET), "--lifecycle-state", PET)
+        self.assertIn("check-run: PASS (boss row credited by operator-supplied lifecycle state) (exit 0)", out)
+        d2, d3 = self.dump(bosses=MISSING_PET), self.dump()
+        rc, out, _ = self.cli("--set", d3, d2)
+        self.assertNotIn("lifecycle-credited", out)
+
+    def test_final_boss_missing_under_filter_does_not_pass(self):
+        r = RC.check_run(self.dump(bosses=(644, 643, 645, 647)), participants=(TANK,), lifecycle_state=PET)
+        self.assertEqual(self.st(r, 5), "FAIL")
+        self.assertFalse(r["lifecycle_credited"])
+
+    def test_set_with_lifecycle_state_exits_2(self):
+        rc, _, err = self.cli("--set", self.dump(), self.dump(), "--lifecycle-state", PET)
+        self.assertEqual(rc, 2)
+        self.assertIn("ONE run", err)
 
     def test_final_boss_row_missing_is_never_credited(self):
         r = RC.check_run(self.dump(bosses=(644, 643, 645, 647)), lifecycle_state=PET)
@@ -405,10 +428,51 @@ class LifecycleEvidence(Base):
         rc, out, _ = self.cli(d, "--lifecycle-state", PET)
         self.assertEqual(rc, 0)
         self.assertIn("credited by lifecycle state, telemetry row missing (known defect: kill by pet)", out)
-        for bad in ("completed", "completed (boss_killed:e639:b7:l4", "x", ""):
+        for bad in ("completed", "completed (boss_killed:e639:b7:l4", "boss_killed:e639:b7:l4", "x", ""):
             rc, _, err = self.cli(d, "--lifecycle-state", bad)
             self.assertEqual(rc, 2, bad)
             self.assertIn("--lifecycle-state", err)
+
+
+class WrongListAndBossFilter(Base):
+    def lab_dump(self, **kw):
+        rows, counters = build(self.n + 1, **kw)
+        self.n += 1
+        for r in rows:
+            if r["guid"] == TANK:
+                r["guid"] = 1670
+        return write_dump(self.tmp / f"l{self.n}", rows, counters)
+
+    def test_wrong_list_is_unknown_exit_2(self):
+        d = self.lab_dump(bosses=MISSING_PET + (1763, 646))
+        self.assertEqual(self.cli(d, "--participants", LAB_ARG)[0], 0)
+        rc, out, _ = self.cli(d, "--participants", "1680,1681,1682,1683,1684")
+        self.assertEqual(rc, 2)
+        self.assertIn("no listed participant appears in the dump: check the list", out)
+        self.assertIn("participants with rows: 0 of 5", out)
+        doc = json.loads(self.cli(d, "--participants", "1680,1681", "--format", "json")[1])
+        self.assertEqual((doc["overall"], doc["exit_code"]), ("UNKNOWN", 2))
+
+    def test_wrong_list_never_hides_a_fail(self):
+        d = self.lab_dump(wipes=0, humans=2)  # criterion 4 FAIL, but the list is wrong: still no verdict beyond UNKNOWN
+        self.assertEqual(self.cli(d, "--participants", "1680")[0], 2)
+
+    def test_partial_list_still_judged(self):
+        rc, out, _ = self.cli(self.lab_dump(), "--participants", "1670,1699")
+        self.assertEqual(rc, 0)
+        self.assertIn("participants with rows: 1 of 2", out)
+
+    def test_foreign_and_zero_killers_counted_under_filter(self):
+        rows, counters = build(1)
+        for r in rows:
+            if r["event_type"] == "boss_killed":
+                r["guid"] = 1670
+        ks = [r for r in rows if r["event_type"] == "boss_killed"]
+        ks[0]["guid"] = 2077   # foreign killer
+        ks[1]["guid"] = 0      # no actor
+        r = RC.check_run(write_dump(self.tmp / "fk", rows, counters), participants=LAB)
+        self.assertEqual((self.st(r, 5), r["overall"]), ("PASS", "PASS"))
+        self.assertTrue(any("killed by non-participant guid 2077 (counted)" in n for n in r["participants"]["notes"]))
 
 
 if __name__ == "__main__":

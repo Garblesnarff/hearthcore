@@ -138,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     ck.add_argument("--allow-humans-online", action="store_true", help="a human online (_humans_online_max > 0) is UNKNOWN, not FAIL: group membership is not recorded; never PASS")
     ck.add_argument("--participants", metavar="GUIDS|auto", help="comma separated guids (e.g. 1670,1671,1672,1673,1674): per-actor events count only for them; "
                     "auto = the party the dump records (exit 2 when it records none)")
-    ck.add_argument("--lifecycle-state", metavar="STATE", help="the run's final lifecycle state, exactly 'completed (boss_killed:e639:b7:l4)': second evidence for "
+    ck.add_argument("--lifecycle-state", metavar="STATE", help="the run's final lifecycle state, exactly 'completed (boss_killed:e639:b7:l4)' (full form only; one dump): second evidence for "
                     "criterion 5 when boss_killed rows are missing (never for a missing final boss)")
     ck.add_argument("--set", action="store_true", dest="as_set", help="several runs: one row per run, counts, pass rate with 95%% interval; exit 0")
     vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
@@ -300,6 +300,8 @@ def main(argv: list[str] | None = None) -> int:
                 part = None if a.participants is None else ("auto" if a.participants == "auto" else parse_participants(a.participants))
                 if a.lifecycle_state is not None:
                     RC.parse_lifecycle_state(a.lifecycle_state)
+                    if len(a.dump_dirs) > 1:
+                        raise RC.LifecycleError("--lifecycle-state describes ONE run: it cannot be used with --set and several dumps")
             except (ParticipantsError, RC.LifecycleError) as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2

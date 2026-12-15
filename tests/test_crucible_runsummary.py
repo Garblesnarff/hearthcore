@@ -401,6 +401,7 @@ class ParticipantFilter(Base):
         self.assertEqual((p["mode"], p["guids"], p["warning"]), ("given", list(LAB), None))
         self.assertEqual(p["rows_excluded"], 30 + 3 + 1 + 1 + 1)
         self.assertEqual(p["excluded_by_type"], {"bot_death": 30, "stuck_detected": 3, "bot_login": 1, "nav_failure": 1, "party_wipe": 1})
+        self.assertNotIn("boss_killed", p["excluded_by_type"])
         self.assertEqual(s["integrity"]["events"], p["rows_total"])  # integrity covers the WHOLE dump
 
     def test_unfiltered_near_wipes_come_from_world_actors(self):
@@ -427,7 +428,7 @@ class ParticipantFilter(Base):
     def test_no_actor_events_are_kept(self):
         s = self.run_(mixed(), participants=(9999,))
         self.assertEqual((s["start"], s["end"] is not None, s["integrity"]["events"]), (s["start"], True, s["participants"]["rows_total"]))
-        self.assertEqual((s["deaths"]["total"], s["bosses_killed"]["count"]), (0, 0))
+        self.assertEqual((s["deaths"]["total"], s["bosses_killed"]["count"]), (0, 1))  # boss_killed is never filtered
 
     def test_counter_rows_are_filtered_and_reported(self):
         rows, counters = mixed().finish(3000)
@@ -480,6 +481,39 @@ class ParticipantFilter(Base):
         rc, _, err = self.cli(d, "--participants", "auto")
         self.assertEqual(rc, 2)
         self.assertIn("does not record the party members", err)
+
+
+class BossKillNeverFiltered(Base):
+    def run_(self, b, **kw):
+        return RS.summarize_run(write_dump(self.tmp / f"b{len(list(self.tmp.iterdir()))}", *b.finish(3000)), **kw)
+
+    def test_foreign_killer_counted_with_note(self):
+        b = mixed(world_deaths=0)
+        b.ev(500, "boss_killed", 2050, 643, 0, "", (0.0, 0.0, 0.0))
+        s = self.run_(b, participants=LAB)
+        self.assertEqual([x["entry"] for x in s["bosses_killed"]["list"]], [644, 643])
+        self.assertIn("boss 643 killed by non-participant guid 2050 (counted)", s["participants"]["notes"])
+        self.assertNotIn("boss_killed", s["participants"]["excluded_by_type"])
+
+    def test_guid_zero_killer_counted_without_foreign_note(self):
+        b = mixed(world_deaths=0)
+        b.ev(500, "boss_killed", 0, 643)
+        s = self.run_(b, participants=LAB)
+        self.assertEqual(s["bosses_killed"]["count"], 2)
+        self.assertFalse(any("non-participant" in n for n in s["participants"]["notes"]))
+
+
+class WrongList(Base):
+    def test_summary_flags_list_with_no_rows(self):
+        d = write_dump(self.tmp / "wl", *mixed().finish(3000))
+        rc, out, _ = self.cli(d, "--participants", "1680,1681,1682,1683,1684")
+        self.assertEqual(rc, 0)
+        self.assertIn("WARNING (run 1): no listed participant appears in the dump: check the list", out)
+        self.assertIn("participants with rows: 0 of 5", out)
+
+    def test_partial_list_keeps_per_guid_note(self):
+        s = RS.summarize_run(write_dump(self.tmp / "pl", *mixed().finish(3000)), participants=(1670, 1699))
+        self.assertEqual((s["participants"]["with_rows"], s["participants"]["listed"], s["participants"]["problem"]), (1, 2, None))
 
 
 if __name__ == "__main__":

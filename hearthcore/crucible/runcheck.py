@@ -50,13 +50,12 @@ CONTRACT = (
     (9, "capability mask", "every event type the criteria above rely on is in the mask (run_start.val_b); a mask of 0 is 'missing'",
      ("run_start", "run_end", "boss_killed", "party_wipe", "stuck_detected")),
 )
-LIFECYCLE_RE = re.compile(r"(?:completed \(boss_killed:e([0-9]{1,9}):b([0-9]{1,9}):l([0-9]{1,9})\)"
-                          r"|boss_killed:e([0-9]{1,9}):b([0-9]{1,9}):l([0-9]{1,9}))", re.ASCII)
+LIFECYCLE_RE = re.compile(r"completed \(boss_killed:e([0-9]{1,9}):b([0-9]{1,9}):l([0-9]{1,9})\)", re.ASCII)
 PET_DEFECT = "credited by lifecycle state, telemetry row missing (known defect: kill by pet)"
 
 
 class LifecycleError(ValueError):
-    """``--lifecycle-state`` is not exactly ``completed (boss_killed:e<entry>:b<count>:l<n>)`` or the bare ``boss_killed:e<entry>:b<count>:l<n>``."""
+    """``--lifecycle-state`` is not exactly ``completed (boss_killed:e<entry>:b<count>:l<n>)``."""
 
 
 def parse_lifecycle_state(text: str) -> dict[str, int]:
@@ -65,8 +64,8 @@ def parse_lifecycle_state(text: str) -> dict[str, int]:
     m = LIFECYCLE_RE.fullmatch(text) if isinstance(text, str) else None
     if not m:
         raise LifecycleError(f"--lifecycle-state {text!r} is not 'completed (boss_killed:e<entry>:b<count>:l<n>)' "
-                             "(or the bare 'boss_killed:e<entry>:b<count>:l<n>'; digits only)")
-    g = [int(x) for x in m.groups() if x is not None]
+                             "(full form only; digits only)")
+    g = [int(x) for x in m.groups()]
     return {"entry": g[0], "bosses": g[1], "loot": g[2]}
 
 
@@ -105,6 +104,7 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
     limit_note = ("default used: the dump does not record the run's own wipe limit" if max_wipes is None
                   else "limit given with --max-wipes")
     rows: list[dict[str, Any]] = []
+    credited = False
 
     def unproven(*events_needed: str) -> str:
         miss = _missing_events(mask, events_needed)
@@ -183,6 +183,7 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
         elif credit == "":
             ev5c = (f"killed {len(need) - len(miss)} of {len(need)} in telemetry; missing: {', '.join(miss)}; {PET_DEFECT}; "
                     f"lifecycle e{lifecycle['entry']} b{lifecycle['bosses']} l{lifecycle['loot']}")
+            credited = True
             rows.append(_row(5, "all bosses", PASS, ev5c, thr5, "second evidence is the operator-supplied --lifecycle-state; the dump does not contain it"))
         elif lost or unproven("boss_killed"):
             rows.append(_row(5, "all bosses", UNKNOWN, ev5, thr5, ("events were dropped: a missing kill may be a lost row" if lost else unproven("boss_killed")) + (f"; {credit}" if credit else "")))
@@ -236,8 +237,16 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
         rows.append(_row(9, "capability mask", UNKNOWN, "not in mask: " + ", ".join(miss), CONTRACT[8][2]))
     else:
         rows.append(_row(9, "capability mask", PASS, f"mask {mask:#x} covers {', '.join(relied)}", CONTRACT[8][2]))
+    for r5 in rows:
+        if r5["id"] == 5:
+            r5["basis"] = "lifecycle_state" if credited else "telemetry"
     status = overall([r["status"] for r in rows])
-    return {"scenario": s["scenario"], "run_id": s["run_id"], "build_rev": s["build_rev"], "route": "deadmines", "overall": status,
+    part = s.get("participants")
+    reason = None
+    if part and part.get("none_listed_present"):
+        reason = part["problem"]
+        status = UNKNOWN  # a wrong list leaves nothing to judge: never PASS, never FAIL
+    return {"verdict_reason": reason, "lifecycle_credited": credited, "scenario": s["scenario"], "run_id": s["run_id"], "build_rev": s["build_rev"], "route": "deadmines", "overall": status,
             "exit_code": EXIT[status], "criteria": rows, "max_wipes": wipe_limit, "max_wipes_source": "given" if max_wipes is not None else "default",
             "max_minutes": max_minutes, "participants": s.get("participants"),
             "lifecycle_state": None if lifecycle is None else {"entry": lifecycle["entry"], "bosses": lifecycle["bosses"], "loot": lifecycle["loot"],
@@ -259,7 +268,7 @@ def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int 
         rows = [_row(c[0], c[1], FAIL if (c[0] == 1 and no_start) else UNKNOWN, str(exc), c[2]) for c in CONTRACT]
         st = overall([r["status"] for r in rows])
         return {"scenario": None, "run_id": None, "build_rev": None, "route": route, "overall": st, "exit_code": EXIT[st], "criteria": rows,
-                "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes, "participants": None, "lifecycle_state": None}
+                "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes, "participants": None, "lifecycle_state": None, "verdict_reason": None, "lifecycle_credited": False}
     out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online, lifecycle=lifecycle)
     out["route"] = route
     return out
@@ -287,9 +296,12 @@ def format_json(results: Sequence[dict[str, Any]], summary: dict[str, Any] | Non
 
 
 def format_markdown(r: dict[str, Any]) -> str:
-    lines = [f"## check-run: {r['overall']} (exit {r['exit_code']})", "",
+    cred = " (boss row credited by operator-supplied lifecycle state)" if r.get("lifecycle_credited") else ""
+    lines = [f"## check-run: {r['overall']}{cred} (exit {r['exit_code']})", "",
              f"Run: {r['scenario']} #{r['run_id']} rev {r['build_rev'] or '-'}; route {r['route']}"]
     p = r.get("participants")
+    if r.get("verdict_reason"):
+        lines.append(f"REASON: {r['verdict_reason']}")
     if p:
         if p["warning"]:
             lines.append(f"WARNING: {p['warning']}")
@@ -310,7 +322,7 @@ def format_set_markdown(results: Sequence[dict[str, Any]], paths: Sequence[str],
     lines = ["| dump | run | result | failed or unknown criteria |", "|---|---|---|---|"]
     for p, r in zip(paths, results):
         bad = ", ".join(f"{c['id']} {c['name']} {c['status']}" for c in r["criteria"] if c["status"] != PASS) or "-"
-        lines.append(f"| {p} | {r['scenario']} #{r['run_id']} | {r['overall']} | {bad} |")
+        lines.append(f"| {p} | {r['scenario']} #{r['run_id']} | {r['overall']}{' (lifecycle-credited)' if r.get('lifecycle_credited') else ''} | {bad} |")
     lines += [f"WARNING ({p}): {r['participants']['warning']}" for p, r in zip(paths, results) if r.get("participants") and r["participants"]["warning"]]
     lines += ["", f"PASS {summary['pass']} / FAIL {summary['fail']} / UNKNOWN {summary['unknown']} of {summary['runs']} runs"]
     if summary["pass_rate"] is not None:
