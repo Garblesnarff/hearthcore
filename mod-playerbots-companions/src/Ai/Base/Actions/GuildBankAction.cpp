@@ -81,6 +81,7 @@ std::unordered_map<uint32, uint32> gLastLearnSec;      // bot low guid -> last r
 std::unordered_map<uint64, uint8> gRecipeFailCount;    // (botGuid << 32 | itemId) -> failed learn attempts
 std::unordered_set<uint32> gHandledOrderItems;         // item guids already worn this run
 std::unordered_map<uint32, uint8> gGlyphAttempts;      // item guid -> casts tried
+std::unordered_map<uint64, uint32> gRefusalLogSec;     // (botGuid << 32 | itemId) -> last armor-precedence refusal log sec
 constexpr uint8 MAX_GLYPH_ATTEMPTS = 3;
 constexpr uint32 RESCAN_SECONDS = 120;                 // duty evaluations must not rescan the bank every time
 constexpr uint32 POSITIVE_CACHE_SECONDS = 30;
@@ -1107,16 +1108,25 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
             c.preferredGuildmateCanUse = sCompanionBotMgr.HasPreferredArmorGuildmate(bot, proto, &preferredMate);
             if (c.preferredGuildmateCanUse && c.isUpgrade && c.canUse && !c.alreadyHolds)
             {
-                static std::unordered_map<uint64, uint32> sRefusalLogSec;
                 uint64 const key = (static_cast<uint64>(bot->GetGUID().GetCounter()) << 32) | proto->ItemId;
                 uint32 const nowSec = static_cast<uint32>(GameTime::GetGameTime().count());
                 bool shouldLog = false;
                 {
                     std::lock_guard<std::mutex> lock(gPickupMutex);
-                    auto it = sRefusalLogSec.find(key);
-                    if (it == sRefusalLogSec.end() || nowSec - it->second >= CompanionBankPickup::RETRY_SECONDS)
+                    if (gRefusalLogSec.size() > 64)
                     {
-                        sRefusalLogSec[key] = nowSec;
+                        for (auto pit = gRefusalLogSec.begin(); pit != gRefusalLogSec.end();)
+                        {
+                            if (nowSec >= pit->second && nowSec - pit->second >= CompanionBankPickup::RETRY_SECONDS)
+                                pit = gRefusalLogSec.erase(pit);
+                            else
+                                ++pit;
+                        }
+                    }
+                    auto it = gRefusalLogSec.find(key);
+                    if (it == gRefusalLogSec.end() || nowSec - it->second >= CompanionBankPickup::RETRY_SECONDS)
+                    {
+                        gRefusalLogSec[key] = nowSec;
                         shouldLog = true;
                     }
                 }
@@ -1466,4 +1476,39 @@ void GuildBankAction::RunPickup(std::vector<CompanionDuty::BankSlot> const& slot
             }
         }
     }
+}
+
+void GuildBankAction::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t locks = 0, org = 0, pickup = 0, nothing = 0, hasPickup = 0;
+    std::size_t learn = 0, recipeFail = 0, handled = 0, glyphs = 0, refusal = 0;
+    {
+        std::lock_guard<std::mutex> lk(gGuildBankLockMapMutex);
+        locks = gGuildBankLocks.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gOrganizeMutex);
+        org = gLastOrganizeSec.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gPickupMutex);
+        pickup = gLastPickupSec.size();
+        nothing = gNothingSinceSec.size();
+        hasPickup = gHasPickupUntilSec.size();
+        learn = gLastLearnSec.size();
+        recipeFail = gRecipeFailCount.size();
+        handled = gHandledOrderItems.size();
+        glyphs = gGlyphAttempts.size();
+        refusal = gRefusalLogSec.size();
+    }
+    out.emplace_back("gb_locks", locks);
+    out.emplace_back("gb_org", org);
+    out.emplace_back("gb_pickup", pickup);
+    out.emplace_back("gb_nothing", nothing);
+    out.emplace_back("gb_has_pickup", hasPickup);
+    out.emplace_back("gb_learn", learn);
+    out.emplace_back("gb_recipe_fail", recipeFail);
+    out.emplace_back("gb_handled_orders", handled);
+    out.emplace_back("gb_glyph_att", glyphs);
+    out.emplace_back("gb_refusal_log", refusal);
 }

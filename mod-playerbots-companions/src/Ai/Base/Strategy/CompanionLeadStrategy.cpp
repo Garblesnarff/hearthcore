@@ -598,7 +598,7 @@ void NoteTankAttack(Unit* target)
     uint32 const now = getMSTime();
     ObjectGuid const guid = target->GetGUID();
     std::lock_guard<std::mutex> lock(gStateMutex);
-    if (gTankAttackStart.size() > 256)
+    if (gTankAttackStart.size() > 32)
     {
         for (auto it = gTankAttackStart.begin(); it != gTankAttackStart.end();)
         {
