@@ -114,6 +114,7 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId)
             {-107.562f, -659.674f, 7.21211f, 0, "Defias Cannon"},
             {-22.8471f, -797.283f, 20.3745f, 646, "Mr. Smite"},
             {-67.6000f, -853.700f, 17.1000f, 645, "Cookie"},
+            // Logged Proofwarden ground positions from dm-fix-297 Run 5 (01:31:27 & 01:31:45 CT; #284 A.4 table).
             {-104.000f, -801.300f, 21.0000f, 0, "Ship Ramp Lower"},
             {-113.000f, -812.000f, 30.2000f, 0, "Ship Ramp Upper"},
             {-59.6200f, -820.132f, 41.6134f, 647, "Captain Greenskin"},
@@ -127,12 +128,14 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId)
     return nullptr;
 }
 
-// #284 (a): Graveyard-return / vertically-split follower rejoins the lead tank along route waypoints
-// instead of cutting a straight line through live mobs or off the ship ramp.
+// #284 (a): Graveyard-return follower rejoins the lead tank along route waypoints instead of cutting
+// a straight line through live mobs. Ends once within 25 yd (and |dz| <= 8 yd) of the tank.
+// Z is weighted 3x (9x squared) so stacked ship decks (z=17, 21, 30, 41) do not alias across floors.
 inline bool SelectRejoinWaypointTowardsTank(DungeonRouteSpec const& route,
                                             float botX, float botY, float botZ,
                                             float tankX, float tankY, float tankZ,
-                                            float& outX, float& outY, float& outZ)
+                                            float& outX, float& outY, float& outZ,
+                                            std::size_t* outWpIdx = nullptr)
 {
     if (route.waypoints.empty())
         return false;
@@ -140,7 +143,7 @@ inline bool SelectRejoinWaypointTowardsTank(DungeonRouteSpec const& route,
     float const dyT = tankY - botY;
     float const dzT = tankZ - botZ;
     float const distToTank = std::sqrt(dxT * dxT + dyT * dyT + dzT * dzT);
-    if (distToTank <= 35.0f && std::fabs(dzT) <= 8.0f)
+    if (distToTank <= 25.0f && std::fabs(dzT) <= 8.0f)
         return false;
 
     auto nearestIdx = [&](float x, float y, float z) -> std::size_t {
@@ -152,7 +155,6 @@ inline bool SelectRejoinWaypointTowardsTank(DungeonRouteSpec const& route,
             float const dx = wp.x - x;
             float const dy = wp.y - y;
             float const dz = wp.z - z;
-            // Weight Z heavily so lower-ramp and upper-ramp waypoints don't alias
             float const d2 = dx * dx + dy * dy + 9.0f * dz * dz;
             if (d2 < bestD2)
             {
@@ -168,7 +170,6 @@ inline bool SelectRejoinWaypointTowardsTank(DungeonRouteSpec const& route,
     if (botIdx >= tankIdx)
         return false;
 
-    // Walk to botIdx first unless already within 12 yd of it, then advance one waypoint toward tankIdx.
     auto const& cur = route.waypoints[botIdx];
     float const dxC = cur.x - botX;
     float const dyC = cur.y - botY;
@@ -178,13 +179,16 @@ inline bool SelectRejoinWaypointTowardsTank(DungeonRouteSpec const& route,
     outX = dst.x;
     outY = dst.y;
     outZ = dst.z;
+    if (outWpIdx)
+        *outWpIdx = targetIdx;
     return true;
 }
 
 // #284 (b): Select the previous safe waypoint strictly behind the tank's nearest route waypoint.
 inline bool SelectPreviousSafeWaypoint(DungeonRouteSpec const& route,
                                        float tankX, float tankY, float tankZ,
-                                       float& outX, float& outY, float& outZ)
+                                       float& outX, float& outY, float& outZ,
+                                       std::size_t* outSegmentIdx = nullptr)
 {
     if (route.waypoints.size() < 2)
         return false;
@@ -208,26 +212,45 @@ inline bool SelectPreviousSafeWaypoint(DungeonRouteSpec const& route,
     outX = wp.x;
     outY = wp.y;
     outZ = wp.z;
+    if (outSegmentIdx)
+        *outSegmentIdx = best;
     return true;
 }
 
-// #284 (b): Tracks non-tank member deaths while the coop tank is parked at one spot.
-// After 2 member deaths within 15 yd of the same tank spot (within 600s), flags retreat to last safe waypoint.
+// #284 (b): Bounded tracker for non-tank member deaths while the coop tank is parked (out of combat).
+// - Fixes the retreat waypoint ONCE when armed (never walks step-by-step back to the entrance).
+// - Expires after 90 s.
+// - Caps retreats to at most 2 per route segment and 4 per run.
 struct CoopParkDeathTracker
 {
     static constexpr float kSameSpotRadius = 15.0f;
-    static constexpr std::uint32_t kWindowSec = 600;
-    static constexpr std::uint32_t kRetreatThreshold = 2;
+    static constexpr std::uint32_t kWindowSec = 600u;
+    static constexpr std::uint32_t kRetreatThreshold = 2u;
+    static constexpr std::uint32_t kRetreatTimeoutSec = 90u;
+    static constexpr std::uint32_t kMaxRetreatsPerSegment = 2u;
+    static constexpr std::uint32_t kMaxRetreatsPerRun = 4u;
 
     float spotX = 0.0f;
     float spotY = 0.0f;
     float spotZ = 0.0f;
     std::uint32_t firstDeathAt = 0;
     std::uint32_t deathsAtSpot = 0;
-    bool retreatActive = false;
 
-    void RecordMemberDeath(float tankX, float tankY, float tankZ, std::uint32_t nowSec)
+    bool retreatActive = false;
+    std::uint32_t retreatArmedAt = 0;
+    float retreatX = 0.0f;
+    float retreatY = 0.0f;
+    float retreatZ = 0.0f;
+
+    std::size_t lastSegmentIdx = 0;
+    std::uint32_t retreatsInSegment = 0;
+    std::uint32_t retreatsInRun = 0;
+
+    bool RecordMemberDeath(float tankX, float tankY, float tankZ, std::uint32_t nowSec,
+                           std::size_t segmentIdx, float safeWpX, float safeWpY, float safeWpZ)
     {
+        if (retreatActive)
+            return false;
         float const dx = tankX - spotX;
         float const dy = tankY - spotY;
         float const dz = tankZ - spotZ;
@@ -235,9 +258,7 @@ struct CoopParkDeathTracker
                               (dx * dx + dy * dy + dz * dz <= kSameSpotRadius * kSameSpotRadius) &&
                               (nowSec >= firstDeathAt) && ((nowSec - firstDeathAt) <= kWindowSec);
         if (sameSpot)
-        {
             ++deathsAtSpot;
-        }
         else
         {
             spotX = tankX;
@@ -246,13 +267,44 @@ struct CoopParkDeathTracker
             firstDeathAt = nowSec;
             deathsAtSpot = 1;
         }
-        if (deathsAtSpot >= kRetreatThreshold)
-            retreatActive = true;
+        if (deathsAtSpot < kRetreatThreshold)
+            return false;
+        if (retreatsInRun >= kMaxRetreatsPerRun)
+            return false;
+        if (segmentIdx != lastSegmentIdx)
+        {
+            lastSegmentIdx = segmentIdx;
+            retreatsInSegment = 0;
+        }
+        if (retreatsInSegment >= kMaxRetreatsPerSegment)
+            return false;
+
+        retreatActive = true;
+        retreatArmedAt = nowSec;
+        retreatX = safeWpX;
+        retreatY = safeWpY;
+        retreatZ = safeWpZ;
+        ++retreatsInSegment;
+        ++retreatsInRun;
+        return true;
+    }
+
+    bool IsRetreatActive(std::uint32_t nowSec)
+    {
+        if (!retreatActive)
+            return false;
+        if (nowSec >= retreatArmedAt && (nowSec - retreatArmedAt) >= kRetreatTimeoutSec)
+        {
+            ClearRetreat();
+            return false;
+        }
+        return true;
     }
 
     void ClearRetreat()
     {
         retreatActive = false;
+        retreatArmedAt = 0;
         deathsAtSpot = 0;
         firstDeathAt = 0;
     }

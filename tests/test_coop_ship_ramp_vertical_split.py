@@ -54,19 +54,29 @@ int main() {
     assert(SelectPreviousSafeWaypoint(*dm, -113.0f, -812.0f, 30.2f, wx, wy, wz));
     assert(std::fabs(wx - (-104.0f)) < 1.0f);
 
-    // (b) CoopParkDeathTracker: 1 death does not arm retreat; 2nd death at same spot arms retreat.
+    // (b) CoopParkDeathTracker: 1 death does not arm retreat; 2nd death arms fixed retreat target;
+    // expires after 90 s; capped at 2 per segment and 4 per run.
     CoopParkDeathTracker tr;
-    tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1000);
-    assert(!tr.retreatActive && tr.deathsAtSpot == 1);
-    tr.RecordMemberDeath(-113.3f, -813.3f, 30.2f, 1025);
-    assert(tr.retreatActive && tr.deathsAtSpot == 2);
+    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1000, 10, -104.0f, -801.3f, 21.0f));
+    assert(!tr.IsRetreatActive(1010) && tr.deathsAtSpot == 1);
+    assert(tr.RecordMemberDeath(-113.3f, -813.3f, 30.2f, 1025, 10, -104.0f, -801.3f, 21.0f));
+    assert(tr.IsRetreatActive(1050) && std::fabs(tr.retreatX - (-104.0f)) < 0.5f);
+    // Expires at 90s
+    assert(!tr.IsRetreatActive(1025 + CoopParkDeathTracker::kRetreatTimeoutSec));
+
+    // Second retreat in same segment (allowed: max 2/segment)
+    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1200, 10, -104.0f, -801.3f, 21.0f));
+    assert(tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1210, 10, -104.0f, -801.3f, 21.0f));
     tr.ClearRetreat();
-    assert(!tr.retreatActive && tr.deathsAtSpot == 0);
+    // Third retreat in same segment: blocked by max 2/segment
+    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1300, 10, -104.0f, -801.3f, 21.0f));
+    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1310, 10, -104.0f, -801.3f, 21.0f));
 
     // Death far from previous spot resets counter instead of arming retreat.
-    tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 2000);
-    tr.RecordMemberDeath(-200.0f, -595.0f, 36.0f, 2030);
-    assert(!tr.retreatActive && tr.deathsAtSpot == 1);
+    CoopParkDeathTracker tr2;
+    assert(!tr2.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 2000, 10, -104.0f, -801.3f, 21.0f));
+    assert(!tr2.RecordMemberDeath(-200.0f, -595.0f, 36.0f, 2030, 3, -243.0f, -578.6f, 51.1f));
+    assert(!tr2.retreatActive && tr2.deathsAtSpot == 1);
     return 0;
 }
 """
@@ -82,10 +92,12 @@ int main() {
 
     def test_wiring_present(self) -> None:
         lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
+        self.assertIn('#include "CompanionCoopLifecycleLogic.h"', lead)
         self.assertIn("gParkDeathTrackers", lead)
         self.assertIn("TankNeedsSafeRetreat", lead)
         self.assertIn("FindCoopRejoinWaypointForFollower", lead)
         self.assertIn('NoteLeadBranch(bot, "retreat_regroup")', lead)
+        self.assertIn("branch=rejoin_route wp={}", lead)
 
 
 if __name__ == "__main__":
