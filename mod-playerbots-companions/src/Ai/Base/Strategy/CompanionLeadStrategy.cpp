@@ -187,6 +187,7 @@ std::unordered_map<uint32, std::unordered_set<uint32>> gKnownGroupHealers;  // g
 uint32 gLastLeadPruneMs = 0;
 
 std::unordered_map<uint32, uint32> gPreTankLogAt;  // member low guid -> uptime sec of last coop_pre_tank_block log
+std::unordered_map<uint32, uint32> gDzNoPathLogAt;  // tank low guid -> uptime sec of last coop_dz_nopath_drop log
 
 bool GroupInCombat(Group* group, Player const* reference = nullptr)
 {
@@ -843,9 +844,11 @@ Unit* FindFarPull(PlayerbotAI* botAI)
         if (IsPullable(bot, unit) && !PullBlocked(bot, unit))
             pullables.push_back(unit);
     float const botZ = bot->GetPositionZ();
+    bool const ownerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+    bool const authCoop = !ownerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+    bool const botInWater = bot->IsInWater();
     float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
-    bool const hasWp = !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
-                       CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
+    bool const hasWp = authCoop && CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
     float const botToWp = hasWp ? bot->GetDistance(wpX, wpY, wpZ) : 0.0f;
     auto farScore = [bot, botZ, hasWp, wpX, wpY, wpZ, botToWp](Unit* u) -> float {
         float const d = bot->GetDistance(u);
@@ -869,10 +872,36 @@ Unit* FindFarPull(PlayerbotAI* botAI)
         Unit* candidate = pullables[i];
         if (bot->GetDistance(candidate) > limit)
             continue;
+        float const candDz = candidate->GetPositionZ() - botZ;
+        if (CompanionPullReadinessLogic::ShouldAbortPullInWater(ownerGrouped, authCoop, botInWater, candDz))
+            continue;
         PathGenerator path(bot);
         path.CalculatePath(candidate->GetPositionX(), candidate->GetPositionY(), candidate->GetPositionZ());
-        if (path.GetPathType() & PATHFIND_NOPATH)
+        uint32 const pathType = path.GetPathType();
+        if (CompanionPullReadinessLogic::ShouldRejectFarPullPath(ownerGrouped, authCoop,
+                                                                 (pathType & PATHFIND_NOPATH) != 0,
+                                                                 (pathType & PATHFIND_INCOMPLETE) != 0, candDz))
+        {
+            if (authCoop && (pathType & PATHFIND_INCOMPLETE) != 0 && !(pathType & PATHFIND_NOPATH))
+            {
+                uint32 const low = bot->GetGUID().GetCounter();
+                uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+                bool shouldLog = false;
+                {
+                    std::lock_guard<std::mutex> lk(gStateMutex);
+                    auto it = gDzNoPathLogAt.find(low);
+                    if (it == gDzNoPathLogAt.end() || nowSec - it->second >= 10)
+                    {
+                        gDzNoPathLogAt[low] = nowSec;
+                        shouldLog = true;
+                    }
+                }
+                if (shouldLog)
+                    LOG_INFO("playerbots", "[Companion] {} branch=coop_dz_nopath_drop target={} dz={:.1f} inWater={}",
+                             bot->GetName(), candidate->GetName(), std::fabs(candDz), botInWater ? 1 : 0);
+            }
             continue;
+        }
         Movement::PointsArray const& points = path.GetPath();
         float len = PathLength(bot, points);
         if (len > limit)
@@ -1396,8 +1425,16 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 float const dist = bot->GetDistance(unit);
                 if (dist > sPlayerbotAIConfig.companionLeadPullRange)
                     continue;
+                bool const nearOwnerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+                bool const nearAuthCoop = !nearOwnerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+                if (CompanionPullReadinessLogic::ShouldAbortPullInWater(nearOwnerGrouped, nearAuthCoop,
+                                                                        bot->IsInWater(), unit->GetPositionZ() - botZ))
+                {
+                    NoteLeadBranch(bot, "water_dz_skip");
+                    continue;
+                }
                 if (CompanionPullReadinessLogic::ShouldDeferNearPullForElevation(
-                        sCompanionBotMgr.IsGroupedWithOwner(bot), unit->GetPositionZ() - botZ))
+                        nearOwnerGrouped, unit->GetPositionZ() - botZ))
                 {
                     NoteLeadBranch(bot, "dz_skip");
                     static std::mutex dzLogMutex;
@@ -3645,5 +3682,6 @@ void OnLogout(uint32 lowGuid)
 {
     std::lock_guard<std::mutex> lock(gStateMutex);
     gPreTankLogAt.erase(lowGuid);
+    gDzNoPathLogAt.erase(lowGuid);
 }
 }  // namespace CompanionLead

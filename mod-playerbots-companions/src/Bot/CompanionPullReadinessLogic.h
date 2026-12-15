@@ -64,6 +64,34 @@ inline bool ShouldWalkDownToElevation(bool isGroupedWithOwner, bool far, bool in
     return !isGroupedWithOwner && far && inLos && std::fabs(deltaZ) > MAX_GATHER_LEVEL_DELTA_Z;
 }
 
+// #324 D9: Reject unreachable cross-level far-pull targets whose Detour path is incomplete
+// (e.g. tank in Deadmines cove water z=-15 targeting Goblin Shipbuilder on upper deck z=28,
+// where PathGenerator returns PATHFIND_INCOMPLETE stopping at the hull wall instead of NOPATH).
+// Zero effect on owner-led groups.
+inline constexpr float COOP_WATER_PULL_MAX_DELTA_Z = 6.0f;
+
+inline bool ShouldRejectFarPullPath(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool pathNoPath,
+                                    bool pathIncomplete, float deltaZ,
+                                    float maxIncompleteDeltaZ = MAX_GATHER_LEVEL_DELTA_Z)
+{
+    if (pathNoPath)
+        return true;
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup)
+        return false;
+    return pathIncomplete && std::fabs(deltaZ) > maxIncompleteDeltaZ;
+}
+
+// #324 D9: When a bot-only coop tank ends up in water (e.g. fell off Deadmines ship ramp),
+// drop pull targets on elevated decks/ledges (|dz| > 6 yd) so PickPullTarget returns nullptr
+// and the tank navigates back to the route waypoint instead of oscillating in water.
+inline bool ShouldAbortPullInWater(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool botInWater,
+                                   float targetDeltaZ, float maxWaterDeltaZ = COOP_WATER_PULL_MAX_DELTA_Z)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !botInWater)
+        return false;
+    return std::fabs(targetDeltaZ) > maxWaterDeltaZ;
+}
+
 // #284: Solo-revived tank at dungeon entrance rejoins alive party ahead along cleared route
 // only when no pullable hostile is adjacent to the tank.
 inline bool ShouldRejoinPartyAhead(float tankDistToWp, float minMemberDistToWp, bool anyHostileNearTank)
