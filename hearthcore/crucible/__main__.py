@@ -119,6 +119,13 @@ def main(argv: list[str] | None = None) -> int:
     ds.add_argument("--scenario-id", required=True)
     ds.add_argument("--attempt", type=int, required=True)
     ds.add_argument("--dumped-at", required=True, help="ISO-8601 UTC time the SELECTs ran, e.g. 2026-12-10T21:00:00Z")
+    sr = sub.add_parser("summarize-run", help="per-run report table from one or more dump folders (reads files only)")
+    sr.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
+    sr.add_argument("--log", help="Playerbots.log of the run(s): adds lead branch counts and the finalized state")
+    sr.add_argument("--format", choices=("md", "json"), default="md")
+    sr.add_argument("--near-wipe-window", type=float, default=60.0, help="seconds between deaths that still belong to one fight (default 60)")
+    sr.add_argument("--healer", action="append", type=int, default=[], metavar="GUID", help="healer guid (repeatable): a healer death counts as a near-wipe")
+    sr.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC: keeps only log lines inside each run's window")
     vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
@@ -237,6 +244,21 @@ def main(argv: list[str] | None = None) -> int:
                                human_help=None if a.human_help is None else a.human_help == "yes")
             _print(res)
             return 0 if res["valid_and_conclusive"] else 2
+        if a.cmd == "summarize-run":
+            from .logchannel import read_lines
+            from .runsummary import SummaryError, format_json, format_markdown, summarize_run
+            if a.log and not Path(a.log).is_file():
+                raise SummaryError(f"--log file not found: {a.log}")
+            log_lines = read_lines(Path(a.log)) if a.log else None
+            runs = []
+            for d in a.dump_dirs:
+                try:
+                    runs.append(summarize_run(d, log_lines=log_lines, window_s=a.near_wipe_window, healer_guids=a.healer,
+                                              log_utc_offset_minutes=a.log_utc_offset_minutes))
+                except ValueError as exc:
+                    raise SummaryError(f"{d}: {exc}") from None
+            print(format_json(runs) if a.format == "json" else format_markdown(runs), end="" if a.format == "md" else "\n")
+            return 0
         if a.cmd == "verify-target":
             rep = verify_target(os.environ)
             _print({"ok": rep.ok, "problems": rep.problems, "host": rep.host, "port": rep.port, "database": rep.database})
