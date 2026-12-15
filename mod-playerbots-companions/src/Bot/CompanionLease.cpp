@@ -606,17 +606,8 @@ void CompanionLease::ClearStallCooldownsOnTeleport(uint32 lowGuid)
     auto it = gLeases.find(lowGuid);
     if (it == gLeases.end())
         return;
-    auto& dests = it->second.dests;
-    for (auto dit = dests.begin(); dit != dests.end();)
-    {
-        std::string const& r = dit->second.lastReason;
-        bool const isDanger =
-            (r == "danger" || r == "pause-cap" || r == "corpse-camp-escape" || r == "unsafe-route");
-        if (!isDanger)
-            dit = dests.erase(dit);
-        else
-            ++dit;
-    }
+    std::string const& activeKey = it->second.info.active ? it->second.info.dest.key : std::string();
+    CompanionLeaseLogic::ClearStallCooldownOnTeleport(it->second.dests, activeKey);
 }
 
 namespace

@@ -298,6 +298,38 @@ inline void PruneLogMap(std::unordered_map<std::string, std::uint32_t>& logs, st
         logs.erase(order[i].second);
 }
 
+// #298 / N4: On idle-unstuck teleport, clear ONLY the single destination that led to the teleport
+// (activeDestKey if non-empty, else the single most recently attempted destination), and NEVER clear
+// danger/corpse-camp/unsafe-route cautions. Unrelated cooled-down destinations stay intact.
+inline bool ClearStallCooldownOnTeleport(std::unordered_map<std::string, DestRecord>& dests,
+                                         std::string const& activeDestKey)
+{
+    auto isDangerReason = [](std::string const& r) {
+        return r == "danger" || r == "pause-cap" || r == "corpse-camp-escape" || r == "unsafe-route";
+    };
+
+    if (!activeDestKey.empty())
+    {
+        auto it = dests.find(activeDestKey);
+        if (it == dests.end() || isDangerReason(it->second.lastReason))
+            return false;
+        dests.erase(it);
+        return true;
+    }
+
+    // No active lease key: clear at most the single most-recently-attempted non-danger destination.
+    auto best = dests.end();
+    for (auto it = dests.begin(); it != dests.end(); ++it)
+    {
+        if (best == dests.end() || it->second.lastAttemptSec > best->second.lastAttemptSec)
+            best = it;
+    }
+    if (best == dests.end() || best->second.lastAttemptSec == 0 || isDangerReason(best->second.lastReason))
+        return false;
+    dests.erase(best);
+    return true;
+}
+
 // ---------------------------------------------------------------------------
 // Area-and-Time Keyed Danger & Death History (consolidated #67)
 // Survives lease changes and relog; pruned strictly by rolling window TTL.
