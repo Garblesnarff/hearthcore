@@ -23,6 +23,7 @@
 #include "CompanionDuty.h"
 #include "CompanionElixirLogic.h"
 #include "CompanionLeadStrategy.h"
+#include "CompanionPullReadinessLogic.h"
 #include "Config.h"
 #include "Creature.h"
 #include "CreatureAI.h"
@@ -619,6 +620,44 @@ Item* OilToApply(Player* bot, Item** weaponOut)
 
 std::mutex gPetMutex;
 std::set<uint32> gDiamondActive;   // low guids of hunters whose pet is currently sent at the diamond unit
+std::set<uint32> gCoopPassivePets; // low guids of bot-only coop pet owners whose pet is held passive pre-pull (#308 N7)
+
+bool InBotOnlyCoopDungeon(Player* player)
+{
+    return player && player->GetGroup() && player->GetMap() && player->GetMap()->IsDungeon() &&
+           !sCompanionBotMgr.IsGroupedWithOwner(player) && sCompanionBotMgr.IsInAuthorizedCoopGroup(player);
+}
+
+bool WantCoopPetPassive(Player* player)
+{
+    if (!InBotOnlyCoopDungeon(player))
+        return false;
+    Group* group = player->GetGroup();
+    Player* tank = CompanionLead::GroupLead(group, player);
+    bool const tankSame = (tank && tank->IsAlive() && tank->IsInWorld() && tank->GetMap() == player->GetMap() &&
+                           tank->GetInstanceId() == player->GetInstanceId());
+    bool groupInCombat = false;
+    for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
+    {
+        Player* m = itr->GetSource();
+        if (m && m->IsInWorld() && m->GetMap() == player->GetMap() && m->GetInstanceId() == player->GetInstanceId() &&
+            m->IsInCombat())
+        {
+            groupInCombat = true;
+            break;
+        }
+    }
+    CompanionPullReadinessLogic::CoopPetHoldInput in;
+    in.isGroupedWithOwner = false;
+    in.inAuthorizedCoopGroup = true;
+    in.inDungeon = true;
+    in.tankAliveSameInstance = tankSame;
+    in.tankInCombat = tankSame && tank->IsInCombat();
+    in.tankHasAggro = tankSame && (!tank->getAttackers().empty() ||
+                                   (tank->GetVictim() && tank->GetVictim()->IsAlive() && tank->GetVictim()->IsInCombat()));
+    in.groupInCombat = groupInCombat;
+    return CompanionPullReadinessLogic::ShouldCoopPetHoldPassive(in);
+}
 
 bool PetHasAutocast(Pet* pet, uint32 spellId)
 {
@@ -844,10 +883,27 @@ public:
 protected:
     bool Check(Player* player) override
     {
-        if (player->getClass() != CLASS_HUNTER)
+        uint8 const cls = player->getClass();
+        if (cls != CLASS_HUNTER && cls != CLASS_WARLOCK)
             return false;
         Pet* pet = player->GetPet();
         if (!pet || !pet->IsAlive())
+            return false;
+        // #308 N7: bot-only coop pre-pull pet passive discipline (Hunter & Warlock).
+        // Restore ONLY what this module tracked in gCoopPassivePets (never overrides owner/raid passive).
+        bool const inCoopDungeon = InBotOnlyCoopDungeon(player);
+        bool const wantPassive = inCoopDungeon && WantCoopPetPassive(player);
+        bool const petIsPassive = (pet->GetReactState() == REACT_PASSIVE);
+        bool coopTracked = false;
+        {
+            std::lock_guard<std::mutex> lock(gPetMutex);
+            coopTracked = gCoopPassivePets.count(player->GetGUID().GetCounter()) > 0;
+        }
+        if (wantPassive && (!petIsPassive || pet->GetVictim() != nullptr || !coopTracked))
+            return true;
+        if (CompanionPullReadinessLogic::ShouldRestoreTrackedCoopPetDefensive(coopTracked, wantPassive))
+            return true;
+        if (cls != CLASS_HUNTER)
             return false;
         bool growl = CompanionClass::ItemEnabled("PetGrowl");
         if (growl && GrowlMismatch(pet, WantGrowl(botAI, player)))
@@ -1075,6 +1131,59 @@ public:
             return false;
         bool acted = false;
         uint32 low = bot->GetGUID().GetCounter();
+
+        // #308 N7: bot-only coop pre-pull pet passive discipline (Hunter & Warlock).
+        // Restore ONLY what this module tracked in gCoopPassivePets.
+        bool const inCoopDungeon = InBotOnlyCoopDungeon(bot);
+        bool const wantPassive = inCoopDungeon && WantCoopPetPassive(bot);
+        bool const petIsPassive = (pet->GetReactState() == REACT_PASSIVE);
+        bool coopTracked = false;
+        {
+            std::lock_guard<std::mutex> lock(gPetMutex);
+            coopTracked = gCoopPassivePets.count(low) > 0;
+        }
+        if (wantPassive)
+        {
+            if (!petIsPassive)
+            {
+                pet->SetReactState(REACT_PASSIVE);
+                acted = true;
+            }
+            if (pet->GetVictim() != nullptr)
+            {
+                pet->AttackStop();
+                if (CharmInfo* ci = pet->GetCharmInfo())
+                {
+                    ci->SetIsCommandAttack(false);
+                    ci->SetIsFollowing(true);
+                    ci->SetIsReturning(true);
+                }
+                acted = true;
+            }
+            if (!coopTracked)
+            {
+                {
+                    std::lock_guard<std::mutex> lock(gPetMutex);
+                    gCoopPassivePets.insert(low);
+                }
+                LOG_INFO("playerbots", "[Companion] {} coop pet passive (tank pre-pull)", bot->GetName());
+                acted = true;
+            }
+        }
+        else if (CompanionPullReadinessLogic::ShouldRestoreTrackedCoopPetDefensive(coopTracked, wantPassive))
+        {
+            if (petIsPassive)
+                pet->SetReactState(REACT_DEFENSIVE);
+            {
+                std::lock_guard<std::mutex> lock(gPetMutex);
+                gCoopPassivePets.erase(low);
+            }
+            LOG_INFO("playerbots", "[Companion] {} coop pet defensive ({})", bot->GetName(),
+                     inCoopDungeon ? "tank engaged" : "outside coop dungeon");
+            acted = true;
+        }
+        if (bot->getClass() != CLASS_HUNTER)
+            return acted;
 
         // Growl autocast, and Furious Howl autocast stays on.
         bool changeGrowl = CompanionClass::ItemEnabled("PetGrowl");
@@ -1508,7 +1617,7 @@ namespace CompanionClass
 {
 void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
 {
-    std::size_t opts = 0, use = 0, elixir = 0, diamond = 0, opener = 0;
+    std::size_t opts = 0, use = 0, elixir = 0, diamond = 0, coopPet = 0, opener = 0;
     {
         std::lock_guard<std::mutex> lk(gOptionMutex);
         opts = gOptions.size();
@@ -1521,6 +1630,7 @@ void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
     {
         std::lock_guard<std::mutex> lk(gPetMutex);
         diamond = gDiamondActive.size();
+        coopPet = gCoopPassivePets.size();
     }
     {
         std::lock_guard<std::mutex> lk(gOpenerMutex);
@@ -1530,6 +1640,47 @@ void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
     out.emplace_back("cls_use", use);
     out.emplace_back("cls_elixir", elixir);
     out.emplace_back("cls_diamond", diamond);
+    out.emplace_back("cls_coop_pet", coopPet);
     out.emplace_back("cls_opener", opener);
+}
+
+void OnLogin(Player* player)
+{
+    if (!player || !sCompanionBotMgr.IsCompanion(player))
+        return;
+    Pet* pet = player->GetPet();
+    bool const petIsPassive = (pet && pet->GetReactState() == REACT_PASSIVE);
+    bool const loginMapIsDungeon = (player->GetMap() && player->GetMap()->IsDungeon());
+    bool const isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(player);
+    if (CompanionPullReadinessLogic::ShouldRestoreCoopPetOnLoginCrash(true, petIsPassive, loginMapIsDungeon,
+                                                                      isGroupedWithOwner))
+    {
+        pet->SetReactState(REACT_DEFENSIVE);
+        LOG_INFO("playerbots", "[Companion] {} coop pet defensive (login crash recovery in dungeon)", player->GetName());
+    }
+}
+
+void OnLogout(Player* player)
+{
+    if (!player)
+        return;
+    uint32 const lowGuid = player->GetGUID().GetCounter();
+    bool wasCoopTracked = false;
+    {
+        std::lock_guard<std::mutex> lk(gPetMutex);
+        wasCoopTracked = (gCoopPassivePets.erase(lowGuid) > 0);
+        gDiamondActive.erase(lowGuid);
+    }
+    if (wasCoopTracked)
+    {
+        if (Pet* pet = player->GetPet())
+        {
+            if (pet->GetReactState() == REACT_PASSIVE)
+            {
+                pet->SetReactState(REACT_DEFENSIVE);
+                LOG_INFO("playerbots", "[Companion] {} coop pet defensive (logout before save)", player->GetName());
+            }
+        }
+    }
 }
 }  // namespace CompanionClass

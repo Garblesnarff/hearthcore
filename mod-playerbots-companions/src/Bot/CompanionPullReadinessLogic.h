@@ -168,6 +168,73 @@ inline bool ShouldAttackedMemberMoveToTank(CoopMemberMoveInput const& in)
     return true;
 }
 
+// #284 / #308 N7: Bot-only coop pre-pull pet discipline — keep hunter/warlock pets on REACT_PASSIVE while the
+// lead tank is out-of-combat walking to a pull (preventing hallway/side-pack body-pulls), and restore
+// REACT_DEFENSIVE as soon as the tank engages or the group enters combat. Zero effect on owner-led groups.
+struct CoopPetHoldInput
+{
+    bool isGroupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    bool inDungeon = false;
+    bool tankAliveSameInstance = false;
+    bool tankInCombat = false;
+    bool tankHasAggro = false;
+    bool groupInCombat = false;
+};
+
+inline bool ShouldCoopPetHoldPassive(CoopPetHoldInput const& in)
+{
+    if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup || !in.inDungeon)
+        return false;
+    if (!in.tankAliveSameInstance)
+        return false;
+    return !in.tankInCombat && !in.tankHasAggro && !in.groupInCombat;
+}
+
+// Restore only what this module set (#326 re-review):
+// 1. In-memory tracked restore: restore REACT_DEFENSIVE ONLY when this module tracked the pet in
+//    gCoopPassivePets and the pre-pull hold no longer applies (tank engaged, left dungeon, group
+//    became owner-led, or coop off). Never overrides owner-ordered passive or raid passive.
+inline bool ShouldRestoreTrackedCoopPetDefensive(bool coopTracked, bool wantCoopPassive)
+{
+    return coopTracked && !wantCoopPassive;
+}
+
+// 2. Crash-while-passive recovery (one-shot at login only): if the server crashed while a
+//    companion's pet was saved as REACT_PASSIVE in a bot-only dungeon, restore on login only
+//    when the login map is a dungeon and the bot is NOT grouped with its owner.
+inline bool ShouldRestoreCoopPetOnLoginCrash(bool isCompanion, bool petIsPassive, bool loginMapIsDungeon,
+                                             bool isGroupedWithOwner)
+{
+    return isCompanion && petIsPassive && loginMapIsDungeon && !isGroupedWithOwner;
+}
+
+// #284 / #308 N7: Bot-only coop pre-pull member hold — non-tank, non-healer members must not engage targets
+// before the lead tank has entered combat / established aggro (unless a mob is already attacking this member
+// or any group member is already in combat). Zero effect on owner-led groups.
+struct CoopPrePullHoldInput
+{
+    bool isGroupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    bool inDungeon = false;
+    bool isTank = false;
+    bool isHealer = false;
+    bool tankAliveSameInstance = false;
+    bool tankInCombat = false;
+    bool tankHasAggro = false;
+    bool memberAttacked = false;
+    bool groupInCombat = false;
+};
+
+inline bool ShouldCoopMemberHoldPrePull(CoopPrePullHoldInput const& in)
+{
+    if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup || !in.inDungeon || in.isTank || in.isHealer)
+        return false;
+    if (!in.tankAliveSameInstance || in.memberAttacked || in.groupInCombat)
+        return false;
+    return !in.tankInCombat && !in.tankHasAggro;
+}
+
 inline float GatherWaiverRange(float groupRangeYards)
 {
     return std::max<float>(groupRangeYards * 1.5f, 50.0f);

@@ -6,6 +6,7 @@
 
 #include "CompanionBotMgr.h"
 #include "CompanionBrain.h"
+#include "CompanionClassStrategy.h"
 #include "CompanionLeadStrategy.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
@@ -316,6 +317,10 @@ public:
                 ChatHandler(player->GetSession()).SendSysMessage(
                     "|cff00ff00Playerbots:|r The server is configured with " + maxAllowedBotCount + " bots.");
             }
+        }
+        else if (sCompanionBotMgr.IsCompanion(player))
+        {
+            CompanionClass::OnLogin(player);
         }
     }
 
@@ -798,8 +803,11 @@ public:
             CompanionBrain::OnCompanionLogout(player->GetGUID().GetCounter());
         if (player)
         {
-            CompanionLease::OnLogout(player->GetGUID().GetCounter());
-            sCompanionBotMgr.OnCompanionLogout(player->GetGUID().GetCounter());
+            uint32 const lowGuid = player->GetGUID().GetCounter();
+            CompanionLease::OnLogout(lowGuid);
+            CompanionClass::OnLogout(player);
+            CompanionLead::OnLogout(lowGuid);
+            sCompanionBotMgr.OnCompanionLogout(lowGuid);
         }
 
         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))
