@@ -211,11 +211,13 @@ inline bool ShouldRestoreCoopPetOnLoginCrash(bool isCompanion, bool petIsPassive
 
 // #324 D2: Bot-only coop dungeon healer-distance pull gate.
 // Before initiating near_pull / far_pull in a bot-only coop dungeon, require the living healer
-// to be within 30 yd and in LOS. Hold briefly (first 5 s), actively regroup toward the healer
-// (5..15 s), and release after a bounded 15 s timeout so runs cannot stall. Zero effect on
-// owner-led groups.
+// to be within 30 yd and in LOS. Holds in place (no tank walk-back) for up to 15 s (or 60 s if
+// healer is dead/absent/other instance), then releases for that target for 30 s so runs cannot
+// stall or oscillate. Zero effect on owner-led groups.
 inline constexpr float COOP_PULL_HEALER_MAX_YARDS = 30.0f;
 inline constexpr std::uint32_t COOP_PULL_HEALER_WAIT_TIMEOUT_MS = 15000;
+inline constexpr std::uint32_t COOP_PULL_HEALER_UNAVAIL_TIMEOUT_MS = 60000;
+inline constexpr std::uint32_t COOP_PULL_HEALER_RELEASE_TTL_MS = 30000;
 
 struct CoopHealerPullGateInput
 {
@@ -226,15 +228,17 @@ struct CoopHealerPullGateInput
     bool healerAliveSameInstance = false;
     float healerDist = 0.0f;
     bool healerInLos = false;
+    bool releasedSameTarget = false;
     std::uint32_t waitedMs = 0;
     float maxHealerYards = COOP_PULL_HEALER_MAX_YARDS;
     std::uint32_t timeoutMs = COOP_PULL_HEALER_WAIT_TIMEOUT_MS;
+    std::uint32_t unavailableTimeoutMs = COOP_PULL_HEALER_UNAVAIL_TIMEOUT_MS;
 };
 
 struct CoopHealerPullGateDecision
 {
     bool allowPull = true;
-    bool shouldRegroup = false;
+    bool recordTargetRelease = false;
     char const* reason = "ready";
 };
 
@@ -244,15 +248,20 @@ inline CoopHealerPullGateDecision EvaluateCoopHealerPullGate(CoopHealerPullGateI
         return {true, false, "not_coop"};
     if (!in.hasHealer)
         return {true, false, "no_healer"};
+    if (in.releasedSameTarget)
+        return {true, false, "target_released"};
     if (!in.healerAliveSameInstance)
+    {
+        if (in.waitedMs >= in.unavailableTimeoutMs)
+            return {true, true, "healer_unavailable_timeout"};
         return {false, false, "healer_unavailable"};
+    }
     if (in.healerDist <= in.maxHealerYards && in.healerInLos)
         return {true, false, "healer_ready"};
     if (in.waitedMs >= in.timeoutMs)
-        return {true, false, "wait_timeout"};
-    bool const shouldRegroup = (in.waitedMs >= in.timeoutMs / 3);
+        return {true, true, "wait_timeout"};
     char const* const reason = (in.healerDist > in.maxHealerYards) ? "healer_too_far" : "healer_no_los";
-    return {false, shouldRegroup, reason};
+    return {false, false, reason};
 }
 
 // #284 / #308 N7: Bot-only coop pre-pull member hold — non-tank, non-healer members must not engage targets
