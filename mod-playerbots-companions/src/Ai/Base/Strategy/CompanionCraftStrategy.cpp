@@ -235,7 +235,7 @@ private:
         SkinLastPreySec().erase(low);
     }
 
-    void NoteTravelMovement(Player* bot, uint32 low, float destDist)
+    void NoteTravelMovement(Player* bot, uint32 low, float destDist, float destX, float destY)
     {
         if (!bot || !bot->IsInWorld())
             return;
@@ -243,7 +243,8 @@ private:
         {
             std::lock_guard<std::mutex> lock(TravelMutex());
             keepAlive = CompanionLeaseLogic::ShouldKeepTravelAlive(
-                TravelStates()[low], bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), destDist);
+                TravelStates()[low], bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), destDist, destX,
+                destY);
         }
         if (keepAlive)
             CompanionLease::KeepAlive(low);
@@ -260,7 +261,7 @@ private:
         if (dist > CompanionDuty::FAR_SEARCH_YARDS)
         {
             Progress(low, run, dist);
-            NoteTravelMovement(bot, low, dist);
+            NoteTravelMovement(bot, low, dist, place.x, place.y);
             if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
                 return 0;
             float wx = place.x, wy = place.y, wz = place.z;
@@ -1248,12 +1249,6 @@ private:
 
             if (!bot->IsInCombat())
             {
-                // WotLK Skinning requirement: lvl <= 10 -> 1; lvl <= 20 -> (lvl-10)*10; lvl > 20 -> lvl*5.
-                auto skinReq = [](uint32 lvl) -> uint32 {
-                    if (lvl <= 10)
-                        return 1u;
-                    return lvl <= 20 ? (lvl - 10u) * 10u : lvl * 5u;
-                };
                 uint32 const curSkin = bot->GetSkillValue(SKILL_SKINNING);
                 uint32 const maxMobLvl = std::min<uint32>(
                     curSkin < 100 ? std::max<uint32>(10u, curSkin / 10u + 10u) : curSkin / 5u,
@@ -1289,7 +1284,7 @@ private:
                 {
                     if (!cr || cr->IsAlive() || !cr->HasUnitFlag(UNIT_FLAG_SKINNABLE))
                         continue;
-                    if (curSkin < skinReq(cr->GetLevel()))
+                    if (curSkin < CompanionLeaseLogic::SkinningReq(cr->GetLevel()))
                         continue;
                     LootObject loot(bot, cr->GetGUID());
                     if (loot.IsEmpty() || !loot.IsLootPossible(bot))
@@ -1342,7 +1337,7 @@ private:
                             continue;
                         if (cr->GetCreatureType() != CREATURE_TYPE_BEAST)
                             continue;
-                        if (cr->GetLevel() > maxMobLvl || curSkin < skinReq(cr->GetLevel()))
+                        if (cr->GetLevel() > maxMobLvl || curSkin < CompanionLeaseLogic::SkinningReq(cr->GetLevel()))
                             continue;
                         CreatureTemplate const* cinfo = cr->GetCreatureTemplate();
                         if (!cinfo || !cinfo->SkinLootId)
@@ -1412,7 +1407,7 @@ private:
 
             float const dist = bot->GetDistance(run.gatherSpot.x, run.gatherSpot.y, run.gatherSpot.z);
             CompanionLease::Progress(low, run.gatheredNodes * 500.0f - dist);
-            NoteTravelMovement(bot, low, dist);
+            NoteTravelMovement(bot, low, dist, run.gatherSpot.x, run.gatherSpot.y);
             if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
                 return true;
             float wx = run.gatherSpot.x, wy = run.gatherSpot.y, wz = run.gatherSpot.z;
@@ -1479,7 +1474,7 @@ private:
         }
 
         CompanionLease::Progress(low, run.gatheredNodes * 500.0f - dist);
-        NoteTravelMovement(bot, low, dist);
+        NoteTravelMovement(bot, low, dist, run.gatherSpot.x, run.gatherSpot.y);
         if (!bot->IsInCombat() && CompanionQuest::TryMount(botAI, dist))
             return true;
         float wx = run.gatherSpot.x, wy = run.gatherSpot.y, wz = run.gatherSpot.z;

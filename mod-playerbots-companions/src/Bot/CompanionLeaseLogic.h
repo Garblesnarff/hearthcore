@@ -34,10 +34,25 @@ inline std::uint32_t CautionTtlFor(std::string const& activity, std::string cons
     return DEFAULT_CAUTION_TTL_SEC;
 }
 
+// Pure WotLK 3.3.5a skinning requirement (Spell.cpp, SPELL_EFFECT_SKINNING):
+// lvl <= 10 -> 1; 11..20 -> (lvl - 10) * 10; > 20 -> lvl * 5. Shared by gather, hunt, and spot selection (#308 N5).
+inline std::uint32_t SkinningReq(std::uint32_t mobLevel)
+{
+    if (mobLevel <= 10u)
+        return 1u;
+    return mobLevel <= 20u ? (mobLevel - 10u) * 10u : mobLevel * 5u;
+}
+
+inline bool CanSkinSpot(std::uint32_t skill, std::uint32_t minMobLevel)
+{
+    return skill >= SkinningReq(minMobLevel);
+}
+
 // Pure net-progress travel keep-alive state for long-distance gather/craft travel.
 // Keeps a lease alive on genuine net progress toward the destination (destDist improves by >= 15 yd)
 // or for at most MAX_DETOUR_HOPS (3) 25 yd anchor hops during a terrain/aggro detour.
 // Oscillating between two points without improving destDist exhausts detourHops and still stalls cleanly.
+// Resets cleanly whenever the destination (mapId, destX, destY) changes (#308 N5).
 struct TravelProgressState
 {
     std::uint32_t mapId = 0;
@@ -46,17 +61,53 @@ struct TravelProgressState
     float bestDestDist = 0.0f;
     std::uint32_t detourHops = 0;
     bool initialized = false;
+    float destX = 0.0f;
+    float destY = 0.0f;
+    bool hasDest = false;
 };
 
 inline constexpr float TRAVEL_ANCHOR_STEP = 25.0f;
 inline constexpr float TRAVEL_NET_GAIN = 15.0f;
 inline constexpr std::uint32_t TRAVEL_MAX_DETOUR_HOPS = 3;
 
+inline bool ShouldKeepTravelAlive(TravelProgressState& st, std::uint32_t mapId, float x, float y, float destDist,
+                                  float destX, float destY)
+{
+    bool const destChanged =
+        !st.hasDest || ((destX - st.destX) * (destX - st.destX) + (destY - st.destY) * (destY - st.destY) > 1.0f);
+    if (!st.initialized || st.mapId != mapId || destChanged)
+    {
+        st = {mapId, x, y, destDist, 0, true, destX, destY, true};
+        return false;
+    }
+    if (destDist + TRAVEL_NET_GAIN <= st.bestDestDist)
+    {
+        st.bestDestDist = destDist;
+        st.anchorX = x;
+        st.anchorY = y;
+        st.detourHops = 0;
+        return true;
+    }
+    float const dx = x - st.anchorX;
+    float const dy = y - st.anchorY;
+    if (dx * dx + dy * dy >= TRAVEL_ANCHOR_STEP * TRAVEL_ANCHOR_STEP)
+    {
+        st.anchorX = x;
+        st.anchorY = y;
+        if (st.detourHops < TRAVEL_MAX_DETOUR_HOPS)
+        {
+            ++st.detourHops;
+            return true;
+        }
+    }
+    return false;
+}
+
 inline bool ShouldKeepTravelAlive(TravelProgressState& st, std::uint32_t mapId, float x, float y, float destDist)
 {
     if (!st.initialized || st.mapId != mapId)
     {
-        st = {mapId, x, y, destDist, 0, true};
+        st = {mapId, x, y, destDist, 0, true, 0.0f, 0.0f, false};
         return false;
     }
     if (destDist + TRAVEL_NET_GAIN <= st.bestDestDist)
