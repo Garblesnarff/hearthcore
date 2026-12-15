@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Hearthcore memory alert check every 10 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=10min
+RandomizedDelaySec=20s
+Persistent=true
+
+[Install]
+WantedBy=timers.target
