@@ -1,0 +1,546 @@
+"""wipe-forensics: the N seconds before each party wipe (and each near-wipe) of a lab run, from a FILE dump and, optionally,
+the ``Playerbots.log`` of the same run. Read-only: no database, no network, nothing is written.
+
+Pure functions (``analyse_event``, ``classify``, ``parse_forensics_log``, ``determine_tank`` ...) take rows and log lines and return
+dicts. File reading lives in ``analyse_dump`` and ``run_cli``. The dump loader, the participant filter and the near-wipe rule are the
+ones of ``runsummary`` (not copied).
+
+Where every output field comes from (the same table is in docs/crucible/DUMP_ROUTE.md and in the PR):
+  DUMP  combat_engaged (guid, ts; a = group size)   CompanionTelemetryLogic.h DiffSnapshots :531, poll CompanionTelemetry.cpp :252
+        combat_ended, boss_engaged (a = boss entry), tank_pull (guid = the TANK, a = target entry, b = readiness, detail normal|chain,
+        x,y,z = tank), bot_death (guid = victim, x,y,z), party_wipe (x,y,z = last to die), nav_failure (guid = tank), stuck_detected
+  LOG   branch=coop_engage / coop_hold_far (dist, healerDist, los, reason)   CompanionLeadStrategy.cpp :2543 / :2546
+        braked stale pull path on combat entry (attackers=N)                 CompanionBotMgr.cpp :2094
+        lead decision (target name, targetDist, lead, combat, branch)        CompanionLeadStrategy.cpp :2786
+        wipe in instance N (last death: name)                                 CompanionLeadStrategy.cpp :1291
+  NOWHERE  pet combat entry, attackers count in the dump, member names in the dump, a target entry or a pull distance on a tank_pull
+           row, a link between one tank_pull row and one log line.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+from . import runsummary as RS
+from .dumpfile import read_dump
+from .telemetry import decode_mask
+
+DEFAULT_WINDOW_S = 90.0
+PRE_TANK_THRESHOLD_S = 5.0     # rule pre_tank_engage: a non-tank entered combat at least this long before the tank
+HEALER_FAR_YD = 40.0           # rule healer_far_pull: a coop_engage line with healerDist above this
+NEEDS_LOG = "needs --log"
+NEEDS_OFFSET = "needs --log-utc-offset-minutes"
+LABEL_ORDER = ("pre_tank_engage", "healer_far_pull", "boss_fight", "unknown")
+HEURISTIC_NOTE = ("The labels are heuristics. Each one is a fixed rule over the rows and log lines of the window (rules below); "
+                  "none of them proves a cause. More than one label may apply.")
+RULES_TEXT = {
+    "pre_tank_engage": f"a non-tank participant has a combat_engaged row >= {PRE_TANK_THRESHOLD_S:g} s before the tank's combat_engaged row",
+    "healer_far_pull": f"a `branch=coop_engage` log line in the window has healerDist > {HEALER_FAR_YD:g} yd (needs --log and --log-utc-offset-minutes)",
+    "boss_fight": "a boss_engaged row, or a tank_pull whose target entry is a known route boss, is in the window, and neither rule above fired",
+    "unknown": "no rule above fired, or the data a rule needs is missing (the output says which)",
+}
+LIMITS = ("combat_engaged comes from a 2 s poll of companion Players (PollSeconds, default 2): entry times have about 2 s resolution; "
+          "pets are not polled, so a pet's combat entry is not recorded anywhere. combat_engaged is not a milestone event: the producer's "
+          "dedup and rate limit can drop rows. Log lines carry whole seconds and are rate-limited (coop lines once per 5 s per tank, "
+          "lead decision once per 15 s per bot).")
+EVENT_KINDS = ("combat_engaged", "combat_ended", "boss_engaged", "tank_pull", "healer_ready", "healer_not_ready", "bot_death",
+               "nav_failure", "stuck_detected", "party_wipe")
+
+_TS = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (.*)$")
+_COOP = re.compile(r"\[Companion\] (\S+) branch=(coop_engage|coop_hold_far) dist=(-?\d+(?:\.\d+)?) healerDist=(-?\d+(?:\.\d+)?) "
+                   r"los=([01]) reason=(\w+)")
+_BRAKED = re.compile(r"\[Companion\] (\S+) braked stale pull path on combat entry \(attackers=(\d+)\)")
+_LEAD = re.compile(r"\[Companion\] (\S+) lead decision: target=(.*?) targetDist=(-?\d+(?:\.\d+)?) lead=(\S+) .*?combat=(\S+) .*?"
+                   r"branch=(\S*?)@(\d+)s")
+_WIPE_LINE = re.compile(r"\[Companion\] wipe in instance (\d+) \(last death: (.*)\)")
+
+
+class TankError(ValueError):
+    """The tank is not given and the data does not state it (or states several). The CLI exits 2."""
+
+
+class InputError(ValueError):
+    """Unusable input (bad option, missing file, dump without rows). The CLI exits 2."""
+
+
+# ----------------------------------------------------------------------------- log
+
+def parse_forensics_log(lines: Iterable[str]) -> list[dict[str, Any]]:
+    """The recognised lines as ``{naive, kind, bot, ...}``; ``naive`` is the log's own clock. Unrecognised lines are ignored.
+    kinds: coop_engage, coop_hold_far, braked, lead_decision, wipe_line."""
+    out: list[dict[str, Any]] = []
+    for line in lines:
+        m = _TS.match(line.rstrip("\n"))
+        if not m:
+            continue
+        try:
+            naive = dt.datetime.fromisoformat(m[1])
+        except ValueError:
+            continue
+        rest = m[2]
+        if (c := _COOP.search(rest)):
+            out.append({"naive": naive, "kind": c[2], "bot": c[1], "dist": float(c[3]), "healer_dist": float(c[4]),
+                        "los": c[5] == "1", "reason": c[6]})
+        elif (b := _BRAKED.search(rest)):
+            out.append({"naive": naive, "kind": "braked", "bot": b[1], "attackers": int(b[2])})
+        elif (ld := _LEAD.search(rest)):
+            out.append({"naive": naive, "kind": "lead_decision", "bot": ld[1], "target": ld[2], "target_dist": float(ld[3]),
+                        "lead": ld[4], "combat": ld[5], "branch": ld[6] or "(none)", "branch_age_s": int(ld[7])})
+        elif (w := _WIPE_LINE.search(rest)):
+            out.append({"naive": naive, "kind": "wipe_line", "bot": None, "instance": int(w[1]), "last_death": w[2]})
+    return out
+
+
+def log_to_utc_ms(naive: dt.datetime, utc_offset_minutes: int) -> int:
+    """A log line's local time -> epoch ms. The log clock is ``UTC + offset`` (same meaning as summarize-run): utc = local - offset."""
+    return int(naive.replace(tzinfo=dt.timezone(dt.timedelta(minutes=utc_offset_minutes))).timestamp() * 1000)
+
+
+def log_status(log_given: bool, offset: int | None) -> str | None:
+    """None when log lines can be placed on the dump clock, else the text to print in the affected fields."""
+    if not log_given:
+        return NEEDS_LOG
+    return NEEDS_OFFSET if offset is None else None
+
+
+# ----------------------------------------------------------------------------- tank
+
+def determine_tank(rows: Sequence[dict[str, Any]], given: int | None) -> tuple[int, str]:
+    """``--tank`` wins. Otherwise only rows that STATE the tank count: ``tank_pull`` (emitted by the tank pull action, guid = tank)
+    and ``nav_failure`` (the tank cannot reach a pull target; guid = tank). One distinct guid -> that guid. None or several -> TankError.
+    Never guessed from class, name or position."""
+    if given is not None:
+        return given, "--tank"
+    cand = sorted({r["guid"] for r in rows if r["event_type"] in ("tank_pull", "nav_failure") and r["guid"] != 0})
+    if len(cand) == 1:
+        return cand[0], "tank_pull/nav_failure rows (guid = the tank)"
+    if not cand:
+        raise TankError("no tank_pull or nav_failure row names the tank: pass --tank GUID")
+    raise TankError(f"tank_pull/nav_failure rows name several guids {cand}: pass --tank GUID")
+
+
+# ----------------------------------------------------------------------------- one window
+
+def _rel(ts_ms: int, anchor_ms: int) -> float:
+    return round((ts_ms - anchor_ms) / 1000.0, 1)
+
+
+def _combat_entries(rows: Sequence[dict[str, Any]], start_ms: int, anchor_ms: int) -> dict[int, dict[str, Any]]:
+    """Per guid: the first combat_engaged row inside [start, anchor]. A guid whose last combat row BEFORE the window is combat_engaged
+    was already fighting: its entry is the window start and ``lower_bound`` is True (it entered earlier, the time is not visible)."""
+    last_before: dict[int, str] = {}
+    for r in rows:
+        if r["ts_ms"] < start_ms and r["event_type"] in ("combat_engaged", "combat_ended"):
+            last_before[r["guid"]] = r["event_type"]
+    out: dict[int, dict[str, Any]] = {}
+    for g, k in last_before.items():
+        if k == "combat_engaged":
+            out[g] = {"ts_ms": start_ms, "lower_bound": True}
+    for r in rows:
+        if r["event_type"] == "combat_engaged" and start_ms <= r["ts_ms"] <= anchor_ms and r["guid"] not in out:
+            out[r["guid"]] = {"ts_ms": r["ts_ms"], "lower_bound": False}
+    return out
+
+
+def pre_tank_engage(entries: dict[int, dict[str, Any]], tank: int) -> dict[str, Any]:
+    """tank entry minus the earliest non-tank entry, in seconds (positive = someone fought before the tank).
+    ``seconds`` is None, with a reason, when it cannot be computed."""
+    t = entries.get(tank)
+    others = {g: e for g, e in entries.items() if g != tank}
+    if t is None:
+        return {"seconds": None, "who": [], "reason": "the tank has no combat_engaged row in the window"}
+    if not others:
+        return {"seconds": None, "who": [], "reason": "no non-tank participant has a combat_engaged row in the window"}
+    if t["lower_bound"]:
+        return {"seconds": None, "who": [], "reason": "the tank was already in combat at the window start: its entry is before the window"}
+    first = min(others.items(), key=lambda kv: (kv[1]["ts_ms"], kv[0]))
+    secs = round((t["ts_ms"] - first[1]["ts_ms"]) / 1000.0, 1)
+    who = sorted((g for g, e in others.items() if (t["ts_ms"] - e["ts_ms"]) / 1000.0 >= PRE_TANK_THRESHOLD_S),
+                 key=lambda g: (others[g]["ts_ms"], g))
+    return {"seconds": secs, "who": who, "earliest": first[0], "lower_bound": first[1]["lower_bound"], "reason": None}
+
+
+def classify(pre: dict[str, Any], healer: dict[str, Any], boss: dict[str, Any]) -> dict[str, Any]:
+    """Apply the rules (RULES_TEXT). Inputs: ``pre`` from ``pre_tank_engage``, ``healer`` = {status: fired|not_fired|not_evaluable,
+    reason}, ``boss`` = {fired: bool}. Returns ``{labels, rules, unknown_reason}``; labels are in LABEL_ORDER."""
+    rules = {}
+    if pre["seconds"] is None:
+        rules["pre_tank_engage"] = {"status": "not_evaluable", "reason": pre["reason"]}
+    else:
+        fired = pre["seconds"] >= PRE_TANK_THRESHOLD_S
+        rules["pre_tank_engage"] = {"status": "fired" if fired else "not_fired",
+                                    "reason": f"pre_tank_engage_seconds={pre['seconds']:g} (threshold {PRE_TANK_THRESHOLD_S:g})"}
+    rules["healer_far_pull"] = dict(healer)
+    labels = [k for k in ("pre_tank_engage", "healer_far_pull") if rules[k]["status"] == "fired"]
+    if not labels and boss["fired"]:
+        labels.append("boss_fight")
+        rules["boss_fight"] = {"status": "fired", "reason": boss["reason"]}
+    else:
+        rules["boss_fight"] = {"status": "not_fired" if not boss["fired"] else "suppressed",
+                               "reason": boss["reason"] if boss["fired"] else "no boss in the window"}
+    unknown_reason = None
+    if not labels:
+        labels.append("unknown")
+        bad = [f"{k}: {v['reason']}" for k, v in rules.items() if v["status"] == "not_evaluable"]
+        unknown_reason = "; ".join(bad) if bad else "no rule fired"
+    return {"labels": labels, "rules": rules, "unknown_reason": unknown_reason}
+
+
+def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, tank: int, window_s: float = DEFAULT_WINDOW_S,
+                  end_ms: int | None = None, place: list[float] | None = None, log_events: Sequence[dict[str, Any]] | None = None,
+                  log_state: str | None = None, boss_by_entry: dict[int, str] | None = None) -> dict[str, Any]:
+    """The report of one wipe or near-wipe. ``rows``: participant-filtered dump rows sorted by (ts_ms, seq). ``anchor_ms``: the
+    party_wipe time, or for a near-wipe the first death. ``end_ms``: last death of a near-wipe fight (deaths up to it are listed).
+    ``log_events``: parsed log lines with ``utc_ms``; ``log_state``: None when usable, else the NEEDS_* text."""
+    boss_by_entry = boss_by_entry or {}
+    start_ms = anchor_ms - int(window_s * 1000)
+    win = [r for r in rows if start_ms <= r["ts_ms"] <= anchor_ms]
+    entries = _combat_entries(rows, start_ms, anchor_ms)
+    pre = pre_tank_engage(entries, tank)
+    order = sorted(entries.items(), key=lambda kv: (kv[1]["ts_ms"], kv[0]))
+    tank_e = entries.get(tank)
+    combat_order = [{"guid": g, "is_tank": g == tank, "t": _rel(e["ts_ms"], anchor_ms), "entry_is_lower_bound": e["lower_bound"],
+                     "delta_to_tank_s": None if tank_e is None else round((e["ts_ms"] - tank_e["ts_ms"]) / 1000.0, 1)}
+                    for g, e in order]
+    pulls = [{"t": _rel(r["ts_ms"], anchor_ms), "guid": r["guid"], "branch": r["detail"], "target_entry": r["val_a"],
+              "target_name": boss_by_entry.get(r["val_a"]),
+              "gate_readiness": {1: "ready", 0: "not_ready", -1: "unknown"}.get(r["val_b"], str(r["val_b"])),
+              "tank_pos": RS._round(RS._pos(r)), "distance_yd": "not in the dump: see engage_decisions", "reason": "not in the dump: see engage_decisions"}
+             for r in win if r["event_type"] == "tank_pull"]
+    bosses = sorted({r["val_a"] for r in win if r["event_type"] == "boss_engaged"} |
+                    {p["target_entry"] for p in pulls if p["target_entry"] in boss_by_entry})
+    boss = {"fired": bool(bosses), "entries": bosses,
+            "reason": ("boss in the window: " + ", ".join(f"{boss_by_entry.get(b, 'entry ' + str(b))} ({b})" for b in bosses)) if bosses else ""}
+    deaths_hi = anchor_ms if end_ms is None else max(anchor_ms, end_ms)
+    deaths = [{"guid": r["guid"], "t": _rel(r["ts_ms"], anchor_ms), "pos": RS._round(RS._pos(r))}
+              for r in rows if r["event_type"] == "bot_death" and start_ms <= r["ts_ms"] <= deaths_hi]
+    first_death = None if not deaths else {**deaths[0], "seconds_before_anchor": -deaths[0]["t"]}
+    # log-only fields
+    lw = [e for e in (log_events or []) if start_ms <= e["utc_ms"] <= anchor_ms] if log_state is None else []
+    coop = [e for e in lw if e["kind"] in ("coop_engage", "coop_hold_far")]
+    engage = [{"t": _rel(e["utc_ms"], anchor_ms), "bot": e["bot"], "dist": e["dist"], "healer_dist": e["healer_dist"], "los": e["los"],
+               "reason": e["reason"]} for e in coop if e["kind"] == "coop_engage"]
+    hold_lines = [e for e in coop if e["kind"] == "coop_hold_far"]
+    by_reason: dict[str, dict[str, Any]] = {}
+    for e in hold_lines:
+        d = by_reason.setdefault(e["reason"], {"lines": 0, "max_healer_dist": None})
+        d["lines"] += 1
+        d["max_healer_dist"] = e["healer_dist"] if d["max_healer_dist"] is None else max(d["max_healer_dist"], e["healer_dist"])
+    holds = ({"status": log_state, "by_reason": None, "lines": None} if log_state else
+             {"status": "ok", "lines": len(hold_lines), "by_reason": dict(sorted(by_reason.items())),
+              "list": [{"t": _rel(e["utc_ms"], anchor_ms), "reason": e["reason"], "healer_dist": e["healer_dist"], "dist": e["dist"]}
+                       for e in hold_lines]})
+    brakes = [e["attackers"] for e in lw if e["kind"] == "braked"]
+    max_att = ({"value": None, "status": log_state} if log_state else
+               {"value": max(brakes) if brakes else None, "status": "ok" if brakes else "no 'braked stale pull path' line in the window"})
+    leads = [{"t": _rel(e["utc_ms"], anchor_ms), "bot": e["bot"], "target": e["target"], "target_dist": e["target_dist"],
+              "combat": e["combat"], "branch": e["branch"]} for e in lw if e["kind"] == "lead_decision" and e["lead"] == "true"]
+    far = [x for x in engage if x["healer_dist"] > HEALER_FAR_YD]
+    if log_state:
+        healer = {"status": "not_evaluable", "reason": f"healerDist exists only in the log: {log_state}"}
+    elif far:
+        healer = {"status": "fired", "reason": "coop_engage with healerDist " + ", ".join(f"{x['healer_dist']:g} at t={x['t']:g}" for x in far)}
+    else:
+        healer = {"status": "not_fired", "reason": "no coop_engage line in the window with healerDist > %g (%d engage line(s) seen; lines are rate-limited)"
+                  % (HEALER_FAR_YD, len(engage))}
+    cls = classify(pre, healer, boss)
+    # timeline: dump rows and log lines, one clock
+    tl: list[dict[str, Any]] = []
+    for r in win:
+        if r["event_type"] in EVENT_KINDS:
+            tl.append({"t": _rel(r["ts_ms"], anchor_ms), "src": "dump", "event": r["event_type"], "guid": r["guid"],
+                       "tank": r["guid"] == tank, "text": _row_text(r, boss_by_entry), "_k": (r["ts_ms"], 0, r["seq"])})
+    for e in lw:
+        if e["kind"] == "lead_decision" and e["lead"] != "true":
+            continue
+        tl.append({"t": _rel(e["utc_ms"], anchor_ms), "src": "log", "event": e["kind"], "guid": None, "tank": None,
+                   "text": _log_text(e), "_k": (e["utc_ms"], 1, 0)})
+    tl.sort(key=lambda x: x["_k"])
+    for x in tl:
+        del x["_k"]
+    missing = []
+    if log_state:
+        missing.append(f"holds, healer distance, attackers, engage decisions: {log_state}")
+    if place is None:
+        missing.append("place: the row has no x,y,z")
+    if tank_e is None:
+        missing.append("tank combat_engaged row")
+    return {"kind": kind, "anchor_utc": RS._iso(anchor_ms), "anchor_ms": anchor_ms, "window_s": window_s, "place": place,
+            "labels": cls["labels"], "rules": cls["rules"], "unknown_reason": cls["unknown_reason"],
+            "pre_tank_engage_seconds": pre["seconds"], "pre_tank_engage_who": pre["who"], "pre_tank_engage_reason": pre["reason"],
+            "pre_tank_engage_earliest": pre.get("earliest"),
+            "combat_entry_order": combat_order, "pulls": pulls, "engage_decisions": engage if not log_state else log_state,
+            "lead_decisions": leads if not log_state else log_state, "holds": holds, "max_attackers": max_att,
+            "boss": boss, "first_death": first_death, "deaths": deaths, "timeline": tl, "missing": missing}
+
+
+def _row_text(r: dict[str, Any], boss_by_entry: dict[int, str]) -> str:
+    et = r["event_type"]
+    if et == "tank_pull":
+        return f"tank_pull target={r['val_a']}" + (f" ({boss_by_entry[r['val_a']]})" if r["val_a"] in boss_by_entry else "") + f" {r['detail']}"
+    if et == "boss_engaged":
+        return f"boss_engaged entry={r['val_a']}" + (f" ({boss_by_entry[r['val_a']]})" if r["val_a"] in boss_by_entry else "")
+    if et == "combat_ended":
+        return "combat_ended " + ("alive" if r["val_a"] == 1 else "dead")
+    if et == "bot_death" or et == "party_wipe":
+        p = RS._pos(r)
+        return et + ("" if p is None else f" at {RS._xyz(RS._round(p))}")
+    return et + (f" {r['detail']}" if r["detail"] else "")
+
+
+def _log_text(e: dict[str, Any]) -> str:
+    k = e["kind"]
+    if k in ("coop_engage", "coop_hold_far"):
+        return f"{k} dist={e['dist']:g} healerDist={e['healer_dist']:g} los={int(e['los'])} reason={e['reason']}"
+    if k == "braked":
+        return f"braked stale pull path on combat entry (attackers={e['attackers']})"
+    if k == "lead_decision":
+        return f"lead decision target={e['target']} targetDist={e['target_dist']:g} combat={e['combat']} branch={e['branch']}"
+    return f"wipe in instance {e['instance']} (last death: {e['last_death']})"
+
+
+# ----------------------------------------------------------------------------- one run
+
+def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: float = DEFAULT_WINDOW_S,
+                 log_lines: Sequence[str] | None = None, log_utc_offset_minutes: int | None = None,
+                 participants: Iterable[int] | str | None = None, near_wipe_window_s: float = RS.NEAR_WIPE_WINDOW_S,
+                 healer_guids: Iterable[int] = (), tank_name: str | None = None) -> dict[str, Any]:
+    """One dump (+ optional log) -> the run report. Raises DumpError / SummaryError / ParticipantsError / TankError (all ValueError)."""
+    cap = read_dump(dump_dir)
+    all_rows = sorted(cap["rows"], key=lambda r: r["seq"])
+    start = next((r for r in all_rows if r["event_type"] == "run_start"), None)
+    if start is None:
+        raise RS.SummaryError("the dump has no run_start event: it is not a whole run")
+    pset, pmode = RS.resolve_participants(participants, dump_dir)
+    pinfo = RS._participant_info(all_rows, cap["counters"], pset, pmode)
+    rows = sorted(RS.filter_participant_rows(all_rows, pset), key=lambda r: (r["ts_ms"], r["seq"]))
+    wipe_rows = [r for r in rows if r["event_type"] == "party_wipe"]
+    deaths = [r for r in rows if r["event_type"] == "bot_death"]
+    near = RS.find_near_wipes(deaths, [r["ts_ms"] for r in wipe_rows], window_s=near_wipe_window_s, healer_guids=healer_guids)
+    cnt = {(c["guid"], c["counter_key"]): c["value"] for c in cap["counters"]}
+    notes = []
+    if cnt.get((0, "_dropped_total")):
+        notes.append(f"{cnt[(0, '_dropped_total')]} events were dropped by the producer: orders and counts may be incomplete")
+    if cnt.get((0, "_rate_limited")) or cnt.get((0, "_deduped")):
+        notes.append("the producer rate-limited or deduplicated some events (combat_engaged and tank_pull are not milestones): entry times may be late or missing")
+    mask = start["val_b"]
+    if mask:
+        can = decode_mask(mask)
+        notes += [f"{e} is not in the capability mask: this build does not record it" for e in ("combat_engaged", "boss_engaged", "tank_pull")
+                  if e not in can]
+    out: dict[str, Any] = {"scenario": cap["meta"]["scenario_id"], "run_id": cap["meta"]["attempt_id"], "participants": pinfo,
+                           "filter_line": RS.describe_filter(pinfo), "tank": None, "events": [], "notes": notes,
+                           "log": {"given": log_lines is not None, "utc_offset_minutes": log_utc_offset_minutes,
+                                   "status": log_status(log_lines is not None, log_utc_offset_minutes)}}
+    if not wipe_rows and not near:
+        return out
+    tank_guid, source = determine_tank(rows, tank)
+    if pset is not None and tank_guid not in pset:
+        raise TankError(f"the tank {tank_guid} is not in --participants: check the list or --tank")
+    out["tank"] = {"guid": tank_guid, "source": source}
+    st = out["log"]["status"]
+    parsed: list[dict[str, Any]] = []
+    if log_lines is not None and st is None:
+        for e in parse_forensics_log(log_lines):
+            if tank_name is not None and e["kind"] != "wipe_line" and e["bot"] != tank_name:
+                continue
+            parsed.append({**e, "utc_ms": log_to_utc_ms(e["naive"], log_utc_offset_minutes)})  # type: ignore[arg-type]
+    bosses = RS.boss_names()
+    pending = [(r["ts_ms"], "wipe", None, RS._round(RS._pos(r))) for r in wipe_rows]
+    for n in near:
+        first = next((d for d in deaths if d["ts_ms"] == n["start_ms"]), None)
+        pending.append((n["start_ms"], "near_wipe", n["end_ms"], RS._round(RS._pos(first)) if first else None))
+    for ts, kind, end_ms, place in sorted(pending, key=lambda p: (p[0], p[1])):
+        ev = analyse_event(rows, ts, kind, tank=tank_guid, window_s=window_s, end_ms=end_ms, place=place, log_events=parsed,
+                           log_state=st, boss_by_entry=bosses)
+        if st is None:
+            names = sorted({e["bot"] for e in parsed if e["kind"] in ("coop_engage", "coop_hold_far", "braked")
+                            and ts - int(window_s * 1000) <= e["utc_ms"] <= ts})
+            if len(names) > 1:
+                ev["missing"].append(f"log lines in the window come from {len(names)} bots ({', '.join(names)}): several tanks or a lead change; "
+                                     "use --tank-name to keep one")
+        out["events"].append(ev)
+    return out
+
+
+# ----------------------------------------------------------------------------- set and formats
+
+def summary_rows(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows = []
+    for r in runs:
+        for e in r["events"]:
+            ma = e["max_attackers"]
+            rows.append({"run": r["run_id"], "kind": e["kind"], "time": e["anchor_utc"], "place": e["place"], "labels": e["labels"],
+                         "pre_tank_engage_seconds": e["pre_tank_engage_seconds"],
+                         "max_attackers": ma["value"] if ma["status"] != NEEDS_LOG and ma["status"] != NEEDS_OFFSET else ma["status"],
+                         "first_death": e["first_death"]})
+    return rows
+
+
+def label_counts(runs: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    allc = {k: 0 for k in LABEL_ORDER}
+    wip = {k: 0 for k in LABEL_ORDER}
+    n_all = n_wipe = 0
+    for r in runs:
+        for e in r["events"]:
+            n_all += 1
+            n_wipe += e["kind"] == "wipe"
+            for lab in e["labels"]:
+                allc[lab] += 1
+                if e["kind"] == "wipe":
+                    wip[lab] += 1
+    return {"runs": len(runs), "events": n_all, "wipes": n_wipe, "labels_all_events": allc, "labels_wipes_only": wip}
+
+
+def build_report(runs: Sequence[dict[str, Any]], *, as_set: bool) -> dict[str, Any]:
+    rep: dict[str, Any] = {"command": "wipe-forensics", "heuristics": HEURISTIC_NOTE, "rules": RULES_TEXT, "limits": LIMITS,
+                           "runs": list(runs), "summary_table": summary_rows(runs)}
+    if as_set:
+        rep["label_counts"] = label_counts(runs)
+    return rep
+
+
+def format_json(report: dict[str, Any]) -> str:
+    return json.dumps(report, indent=2)
+
+
+def _xyz(p: list[float] | None) -> str:
+    return "no position" if p is None else f"{p[0]:g},{p[1]:g},{p[2]:g}"
+
+
+def _t(v: float) -> str:
+    return f"{v:+.1f}s" if v else "0.0s"
+
+
+def _lab(r: Any) -> str:
+    return r if isinstance(r, str) else "none"
+
+
+def format_markdown(report: dict[str, Any]) -> str:
+    L: list[str] = ["# wipe-forensics", "", f"NOTE: {HEURISTIC_NOTE}", ""]
+    L += ["Rules:"] + [f"- `{k}`: {v}" for k, v in RULES_TEXT.items()] + ["", f"Limits: {LIMITS}"]
+    for r in report["runs"]:
+        L += ["", f"## Run {r['scenario']} #{r['run_id']}", "", f"- {r['filter_line']}"]
+        if r["participants"]["warning"]:
+            L.append(f"- WARNING: {r['participants']['warning']}")
+        if r["participants"]["problem"]:
+            L.append(f"- WARNING: {r['participants']['problem']}")
+        L += [f"- Note: {n}" for n in r["notes"]]
+        lg = r["log"]
+        L.append("- Log: " + ("not given (log fields print `needs --log`)" if not lg["given"] else
+                              f"given, but {NEEDS_OFFSET} (the log has local time; cannot be placed on the dump clock)" if lg["status"] else
+                              f"given, log clock = UTC {lg['utc_offset_minutes']:+d} min"))
+        if not r["events"]:
+            L.append("- no wipes (and no near-wipes) in this run")
+            continue
+        L.append(f"- Tank: guid {r['tank']['guid']} (from {r['tank']['source']})")
+        for e in r["events"]:
+            L += _event_md(e)
+    L += ["", "## Summary table", ""]
+    if not report["summary_table"]:
+        L.append("no wipes (and no near-wipes) in the given run(s)")
+    else:
+        L += ["| run | kind | time (UTC) | place x,y,z | labels | pre_tank_engage_seconds | max attackers | first death |", "|---|---|---|---|---|---|---|---|"]
+        for s in report["summary_table"]:
+            fd = s["first_death"]
+            L.append(f"| {s['run']} | {s['kind']} | {s['time']} | {_xyz(s['place'])} | {', '.join(s['labels'])} | "
+                     f"{'n/a' if s['pre_tank_engage_seconds'] is None else s['pre_tank_engage_seconds']} | "
+                     f"{'none seen' if s['max_attackers'] is None else s['max_attackers']} | "
+                     f"{'none' if fd is None else 'guid %s at %s' % (fd['guid'], _t(fd['t']))} |")
+    if "label_counts" in report:
+        c = report["label_counts"]
+        L += ["", f"## Label counts over {c['runs']} run(s), {c['events']} event(s) ({c['wipes']} wipe(s), the rest near-wipes)", "",
+              "| label | all events | wipes only |", "|---|---|---|"]
+        L += [f"| {k} | {c['labels_all_events'][k]} | {c['labels_wipes_only'][k]} |" for k in LABEL_ORDER]
+        L += ["", HEURISTIC_NOTE]
+    return "\n".join(L) + "\n"
+
+
+def _event_md(e: dict[str, Any]) -> list[str]:
+    L = ["", f"### {e['kind'].replace('_', '-')} at {e['anchor_utc']}, place {_xyz(e['place'])}, window {e['window_s']:g} s before"
+         + (" (anchor = first death of the fight)" if e["kind"] == "near_wipe" else ""), ""]
+    L.append(f"- Labels: {', '.join(e['labels'])}  (heuristic)")
+    for k, v in e["rules"].items():
+        L.append(f"  - rule `{k}`: {v['status']}: {v['reason']}")
+    if e["unknown_reason"]:
+        L.append(f"  - unknown because: {e['unknown_reason']}")
+    p = e["pre_tank_engage_seconds"]
+    L.append("- pre_tank_engage_seconds: " + (f"n/a ({e['pre_tank_engage_reason']})" if p is None else
+             f"{p:g}" + (f" (non-tank before the tank by 5 s or more: {', '.join(map(str, e['pre_tank_engage_who']))}; earliest {e['pre_tank_engage_earliest']})"
+                          if e["pre_tank_engage_who"] else f" (earliest non-tank: {e['pre_tank_engage_earliest']})")))
+    L.append("- Combat entry order (guid, t, delta to the tank):")
+    L += [f"  - {c['guid']}{' (tank)' if c['is_tank'] else ''}: {_t(c['t'])}{' or earlier (in combat at window start)' if c['entry_is_lower_bound'] else ''}, "
+          f"{'n/a' if c['delta_to_tank_s'] is None else format(c['delta_to_tank_s'], '+.1f') + ' s'}" for c in e["combat_entry_order"]] or ["  - none in the window"]
+    L.append("- Pulls (dump `tank_pull`): " + ("none in the window" if not e["pulls"] else f"{len(e['pulls'])}"))
+    L += [f"  - {_t(p['t'])} {p['branch']} target {p['target_entry']}{' (' + p['target_name'] + ')' if p['target_name'] else ''}, "
+          f"gate {p['gate_readiness']}, tank at {_xyz(p['tank_pos'])}; distance and reason are not in the dump" for p in e["pulls"]]
+    if isinstance(e["engage_decisions"], str):
+        L.append(f"- Engage decisions and pull distance (log): {e['engage_decisions']}")
+    else:
+        L.append("- Engage decisions (log, `branch=coop_engage`): " + ("none in the window" if not e["engage_decisions"] else ""))
+        L += [f"  - {_t(x['t'])} dist={x['dist']:g} healerDist={x['healer_dist']:g} los={int(x['los'])} reason={x['reason']}" for x in e["engage_decisions"]]
+        if e["lead_decisions"]:
+            L.append("- Lead decisions (log, lead=true): " + "; ".join(f"{_t(x['t'])} target={x['target']} dist={x['target_dist']:g} branch={x['branch']}" for x in e["lead_decisions"]))
+    h = e["holds"]
+    if h["status"] != "ok":
+        L.append(f"- Holds (`coop_hold_far`): {h['status']}")
+    else:
+        L.append(f"- Holds (`coop_hold_far`): {h['lines']} line(s)" + ("" if h["lines"] else " (none in the window)"))
+        L += [f"  - reason {k}: {v['lines']} line(s), max healerDist {v['max_healer_dist']:g}" for k, v in h["by_reason"].items()]
+    m = e["max_attackers"]
+    L.append("- Max attackers: " + (m["status"] if m["value"] is None else str(m["value"])) + (" (from `braked stale pull path` lines only; the dump has no attackers count)"
+             if m["value"] is not None else ""))
+    fd = e["first_death"]
+    L.append("- First death: " + ("none in the window" if fd is None else f"guid {fd['guid']} at {_t(fd['t'])} ({fd['seconds_before_anchor']:g} s before the anchor), {_xyz(fd['pos'])}"))
+    L.append("- Deaths in order: " + (", ".join(f"{d['guid']}@{_t(d['t'])}" for d in e["deaths"]) or "none"))
+    L += [f"- Missing: {m_}" for m_ in e["missing"]]
+    L += ["- Timeline (t relative to the anchor):"] + [f"  - {_t(x['t'])} [{x['src']}] {x['text']}" + (f" guid={x['guid']}{' (tank)' if x['tank'] else ''}" if x['guid'] else "")
+                                                       for x in e["timeline"]] if e["timeline"] else ["- Timeline: empty"]
+    return L
+
+
+# ----------------------------------------------------------------------------- CLI
+
+def run_cli(a: Any, out=None, err=None) -> int:
+    """Exit 0: a report was printed (also with 0 wipes). Exit 2: unusable input. ``a`` is the argparse namespace."""
+    import sys
+    from .dumpfile import DumpError
+    from .logchannel import read_lines
+    out, err = out or sys.stdout, err or sys.stderr
+
+    def bad(msg: str) -> int:
+        print(f"error: {msg}", file=err)
+        return 2
+    try:
+        if a.window_seconds <= 0 or not math.isfinite(a.window_seconds):
+            return bad("--window-seconds must be a positive number")
+        if not a.as_set and len(a.dump_dirs) != 1:
+            return bad("wipe-forensics reports ONE run: pass one dump_dir, or --set for several")
+        if a.log and not Path(a.log).is_file():
+            return bad(f"--log file not found: {a.log}")
+        if a.log_utc_offset_minutes is not None and not a.log:
+            return bad("--log-utc-offset-minutes needs --log")
+        log_lines = read_lines(Path(a.log)) if a.log else None
+        try:
+            part = None if a.participants is None else ("auto" if a.participants == "auto" else RS.parse_participants(a.participants))
+        except RS.ParticipantsError as exc:
+            return bad(str(exc))
+        runs = []
+        for d in a.dump_dirs:
+            try:
+                runs.append(analyse_dump(d, tank=a.tank, window_s=a.window_seconds, log_lines=log_lines,
+                                         log_utc_offset_minutes=a.log_utc_offset_minutes, participants=part,
+                                         near_wipe_window_s=a.near_wipe_window, healer_guids=a.healer, tank_name=a.tank_name))
+            except TankError as exc:
+                return bad(f"{d}: {exc}")
+            except (DumpError, RS.SummaryError, RS.ParticipantsError) as exc:
+                return bad(f"{d}: {exc}")
+    except OSError as exc:
+        return bad(str(exc))
+    rep = build_report(runs, as_set=a.as_set)
+    print(format_json(rep) if a.format == "json" else format_markdown(rep), end="\n" if a.format == "json" else "", file=out)
+    return 0
