@@ -84,6 +84,47 @@ class ClassificationTests(unittest.TestCase):
         res = analyse(series(10, flat=lambda i: 5))
         self.assertTrue(any("no companion container grows" in c for c in res["conclusion"]))
 
+    def test_sawtooth_is_bounded(self):
+        res = analyse(series(24, saw=lambda i: (i % 6) * 10))
+        self.assertEqual(res["runs"][0]["keys"]["saw"]["class"], "BOUNDED")
+
+    def test_reset_by_big_single_drop_is_bounded(self):
+        vals = [10, 20, 30, 40, 50, 60, 20, 30, 40, 50, 60, 70]
+        res = analyse(series(12, k=lambda i: vals[i]))
+        self.assertEqual(res["runs"][0]["keys"]["k"]["class"], "BOUNDED")
+
+    def test_noise_single_step_is_not_growing(self):
+        res = analyse(series(36, k=lambda i: 1 if i == 35 else 0))
+        self.assertEqual(res["runs"][0]["keys"]["k"]["class"], "BOUNDED")
+
+    def test_small_growth_is_not_growing(self):
+        res = analyse(series(10, k=lambda i: 1000 + (i // 5)))  # +1 on 1000 with one upward step
+        self.assertEqual(res["runs"][0]["keys"]["k"]["class"], "BOUNDED")
+
+    def test_needs_two_upward_steps(self):
+        res = analyse(series(10, k=lambda i: 10 if i < 5 else 50))
+        self.assertEqual(res["runs"][0]["keys"]["k"]["class"], "BOUNDED")
+
+    def test_slope_with_uneven_spacing(self):
+        # samples at 0, 10, 20, 90 minutes: value = 2 per 10 minutes, so 12 per hour
+        ts = [0, 10, 20, 90]
+        lines = [line(T0 + dt.timedelta(minutes=m), k=2 * (m // 10)) for m in ts]
+        samples, _ = cmr.parse_companion_mem_lines(lines)
+        a = cmr.analyse_run({"index": 1, "detected_by": "start", "samples": samples})
+        self.assertAlmostEqual(a["keys"]["k"]["slope_per_hour"], 12.0, places=6)
+        self.assertAlmostEqual(a["keys"]["k"]["hours"], 1.5, places=6)
+
+
+class FormatTests(unittest.TestCase):
+    def test_fmt_integers_and_label(self):
+        self.assertEqual(cmr._fmt(0.0), "0")
+        self.assertEqual(cmr._fmt(0.0, 3), "0")
+        self.assertEqual(cmr._fmt(12.0), "12")
+        self.assertEqual(cmr._fmt(0.831, 3), "0.831")
+        self.assertEqual(cmr.utc_label(-360), "UTC-06:00 (-360 min)")
+        self.assertEqual(cmr.utc_label(330), "UTC+05:30 (330 min)")
+        self.assertEqual(cmr.utc_label(0), "UTC+00:00 (0 min)")
+
 
 class ParsingTests(unittest.TestCase):
     def test_malformed_lines_skipped_and_counted(self):
@@ -98,6 +139,28 @@ class ParsingTests(unittest.TestCase):
         samples, malformed = cmr.parse_companion_mem_lines(good[:2] + bad + good[2:])
         self.assertEqual(len(samples), 5)
         self.assertEqual(malformed, 4)
+
+    def test_duplicate_key_and_bad_charset_key_are_malformed(self):
+        lines = [
+            "2026-12-15 08:00:00 companion_mem: bots=5 k=1 k=2",
+            "2026-12-15 08:10:00 companion_mem: bots=5 bad-key=1",
+            "2026-12-15 08:20:00 companion_mem: bots=5 b\u00e4d=1",
+            "2026-12-15 08:30:00 companion_mem: bots=5 ok=1",
+        ]
+        samples, bad = cmr.parse_companion_mem_lines(lines)
+        self.assertEqual((len(samples), bad), (1, 3))
+
+    def test_line_from_the_cpp_test_format_string(self):
+        """The expected string is read from tests/test_companion_mem_stats.py: both tests break together if the format changes."""
+        import re
+        src = (ROOT / "tests" / "test_companion_mem_stats.py").read_text(encoding="utf-8")
+        m = re.search(r'assert\(line == "(companion_mem: [^"]+)"\)', src)
+        self.assertIsNotNone(m)
+        samples, bad = cmr.parse_companion_mem_lines(["2026-12-15 08:00:00 " + m[1]])
+        self.assertEqual(bad, 0)
+        self.assertEqual(samples[0]["values"], {
+            "bots": 74, "humans": 0, "maps": 3, "grids_loaded": 42, "creatures": 1234, "gameobjects": 567,
+            "lease_bots": 25, "lead_unreach_blk": 4, "telem_queue": 0})
 
     def test_level_prefix_after_timestamp_is_accepted(self):
         samples, bad = cmr.parse_companion_mem_lines(["2026-12-15 08:00:00 [INFO] companion_mem: bots=2 k=3"])
@@ -123,7 +186,18 @@ class RestartTests(unittest.TestCase):
         a = series(6, grow=lambda i: i)
         b = series(6, start=T0 + dt.timedelta(hours=3), grow=lambda i: i)
         res = analyse(a + b)
-        self.assertEqual([r["detected_by"] for r in res["runs"]], ["start", "gap"])
+        self.assertEqual([r["detected_by"] for r in res["runs"]], ["start", cmr.GAP_RULE])
+
+    def test_restart_within_ten_minutes_with_bots_unchanged(self):
+        a = series(6, bots=lambda i: 50, c1=lambda i: 100 + i, c2=lambda i: 400 - i, c3=lambda i: 250)
+        b = series(6, start=T0 + dt.timedelta(minutes=60), bots=lambda i: 50, c1=lambda i: 1 + i, c2=lambda i: 4, c3=lambda i: 2)
+        res = analyse(a + b)
+        self.assertEqual([r["detected_by"] for r in res["runs"]], ["start", "container_drop"])
+
+    def test_gap_is_named_as_restart_or_log_hole(self):
+        res = analyse(series(5, k=lambda i: i) + series(5, start=T0 + dt.timedelta(hours=2), k=lambda i: i))
+        self.assertEqual(res["runs"][1]["detected_by"], "gap (restart or log hole)")
+        self.assertIn("gap (restart or log hole)", cmr.format_text(res, 5))
 
     def test_no_restart_for_normal_steps(self):
         self.assertEqual(len(analyse(series(10, grow=lambda i: i))["runs"]), 1)

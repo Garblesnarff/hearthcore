@@ -42,11 +42,14 @@ WORLD_KEYS = ("bots", "humans", "maps", "grids_loaded", "creatures", "gameobject
 INTERVAL_S = 600.0
 GAP_S = INTERVAL_S * 2.5          # restart rule "gap": no line for more than 25 minutes
 MIN_SAMPLES = 4
-MONO_MIN = 0.8
+MONO_MIN = 0.9
+MIN_ABS_GROWTH = 3
+MIN_REL_GROWTH = 0.01
+GAP_RULE = "gap (restart or log hole)"
 MEM_MATCH_S = 600.0
 MIN_CORR_POINTS = 6
 _MARK = re.compile(r"\bcompanion_mem:\s*(.*)$")
-_PAIR = re.compile(r"^([A-Za-z_]\w*)=(\d+)$")
+_PAIR = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=([0-9]+)$")
 
 CAUTIONS = (
     "Correlation is not cause: two series that rise together over time correlate even when neither drives the other.",
@@ -93,13 +96,14 @@ def parse_companion_mem_lines(lines: Iterable[str]) -> tuple[list[dict[str, Any]
 
 def detect_restart(prev: dict[str, Any], cur: dict[str, Any]) -> str | None:
     """Name of the rule that says a restart happened between two consecutive samples, or None.
-    Rules: `gap` (more than 25 minutes between lines), `drop` (bots fell to a small value AND most containers fell to
-    half or less), `time_backwards` (the clock went back). The line has no counter, so there is no counter-reset rule."""
+    Rules: `gap (restart or log hole)` (more than 25 minutes between lines; a gap alone does not prove a restart),
+    `drop` (bots fell to a small value AND most containers fell to half or less), `container_drop` (at least 60% of the
+    containers that were >= 20 (at least 3 such containers) fell to half or less, whatever `bots` does), `time_backwards` (the clock went back). The line has no counter, so there is no counter-reset rule."""
     delta = (cur["time"] - prev["time"]).total_seconds()
     if delta < 0:
         return "time_backwards"
     if delta > GAP_S:
-        return "gap"
+        return GAP_RULE
     pb, cb = prev["values"].get("bots", 0), cur["values"].get("bots", 0)
     if pb >= 4 and cb <= max(2, pb // 4):
         cont = [k for k in prev["values"] if k not in WORLD_KEYS and prev["values"][k] > 0 and k in cur["values"]]
@@ -107,6 +111,9 @@ def detect_restart(prev: dict[str, Any], cur: dict[str, Any]) -> str | None:
             dropped = sum(1 for k in cont if cur["values"][k] * 2 <= prev["values"][k])
             if dropped * 10 >= len(cont) * 6:
                 return "drop"
+    big = [k for k, v in prev["values"].items() if k not in WORLD_KEYS and v >= 20 and k in cur["values"]]
+    if len(big) >= 3 and sum(1 for k in big if cur["values"][k] * 2 <= prev["values"][k]) * 10 >= len(big) * 6:
+        return "container_drop"
     return None
 
 
@@ -143,14 +150,39 @@ def monotonic_score(ys: list[float]) -> float:
     return sum(1 for a, b in zip(ys, ys[1:]) if b >= a) / (len(ys) - 1)
 
 
-def classify(n: int, first: float, last: float, lo: float, hi: float, slope: float | None, mono: float) -> str:
+def has_reset(ys: list[float]) -> bool:
+    """True when the series falls back: one step drops by more than 50% (previous >= 4), or it returns to within 10% of
+    its minimum after having reached within 10% of its maximum."""
+    for a, b in zip(ys, ys[1:]):
+        if a >= 4 and b < a * 0.5:
+            return True
+    lo, hi = min(ys), max(ys)
+    span = hi - lo
+    if span <= 0:
+        return False
+    top = next(i for i, v in enumerate(ys) if v >= hi - 0.1 * span)
+    return any(v <= lo + 0.1 * span for v in ys[top + 1:])
+
+
+def classify(n: int, first: float, last: float, lo: float, hi: float, slope: float | None, mono: float,
+             ys: list[float] | None = None) -> str:
     if n < MIN_SAMPLES:
         return "TOO_FEW"
     if hi == lo:
         return "FLAT"
-    if slope is not None and slope > 0 and last > first and mono >= MONO_MIN:
-        return "GROWING"
-    return "BOUNDED"
+    if slope is None or slope <= 0 or last <= first or mono < MONO_MIN:
+        return "BOUNDED"
+    if ys is not None:
+        third = max(1, len(ys) // 3)
+        if sum(ys[-third:]) / third <= sum(ys[:third]) / third:
+            return "BOUNDED"
+        if has_reset(ys):
+            return "BOUNDED"
+        if sum(1 for a, b in zip(ys, ys[1:]) if b > a) < 2:
+            return "BOUNDED"
+    if last - first < max(MIN_ABS_GROWTH, MIN_REL_GROWTH * last):
+        return "BOUNDED"
+    return "GROWING"
 
 
 def key_stats(times_h: list[float], ys: list[float], mean_bots: float | None) -> dict[str, Any]:
@@ -164,7 +196,7 @@ def key_stats(times_h: list[float], ys: list[float], mean_bots: float | None) ->
         "slope_per_hour": slope, "monotonic": mono,
         "growth": last - first,
         "growth_per_bot_per_hour": (slope / mean_bots) if (slope is not None and mean_bots) else None,
-        "class": classify(n, first, last, lo, hi, slope, mono),
+        "class": classify(n, first, last, lo, hi, slope, mono, ys),
     }
 
 
@@ -288,10 +320,16 @@ def tidy_rows(runs: list[dict[str, Any]]) -> list[tuple[str, int, str, int]]:
 
 # ---------------------------------------------------------------- formatting
 
+def utc_label(minutes: int) -> str:
+    sign = "-" if minutes < 0 else "+"
+    h, m = divmod(abs(minutes), 60)
+    return f"UTC{sign}{h:02d}:{m:02d} ({minutes} min)"
+
+
 def _fmt(x: float | None, nd: int = 2) -> str:
     if x is None:
         return "n/a"
-    if abs(x - round(x)) < 1e-9 and nd >= 0 and abs(x) >= 1:
+    if abs(x - round(x)) < 1e-9:
         return str(int(round(x)))
     return f"{x:.{nd}f}"
 
@@ -419,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
     result = run_analysis(samples, malformed, mem_rows, args.log_utc_offset_minutes)
     if mem_rows is not None:
-        result["mem_note"] = (f"Time zone assumption: Playerbots.log time is UTC{args.log_utc_offset_minutes:+d} minutes "
+        result["mem_note"] = (f"Time zone assumption: Playerbots.log time is {utc_label(args.log_utc_offset_minutes)} "
                               "(as given); the memory CSV is UTC. Nearest memory sample within 10 minutes.")
     if args.csv_out:
         with open(args.csv_out, "w", newline="", encoding="utf-8") as fh:
