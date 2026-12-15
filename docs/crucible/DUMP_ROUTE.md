@@ -101,3 +101,55 @@ What it cannot know, and says so:
 - Counts of an event type whose bit is not set in `run_start.val_b` print "not recorded" and are `?` in the totals row. A mask of 0 prints "capability mask missing" once and keeps the counts. An unknown value is never summed as 0.
 - With several dumps and no `--log-utc-offset-minutes`, the log is NOT applied per run: branch counts print once as "whole log, not scoped to a run" and each run keeps its telemetry state. If telemetry and the log disagree on the final state, both are printed.
 - Lead `branch=<kind>@<N>s` samples and the separate `branch=<kind> key=value` lines (with a `coop_hold_far` split by `reason=`) are two tables. Both are rate-limited in the game, so they are samples, not occurrences.
+
+## Automatic run check (issue #17)
+
+`check-run` judges ONE run against the contract below and prints one line per criterion: PASS, FAIL or UNKNOWN, with the evidence value and the threshold. It reuses `summarize-run` for all parsing and writes nothing.
+
+```
+python3 -m hearthcore.crucible check-run <dump_dir> [--route deadmines] [--max-wipes N] [--max-minutes M] [--log FILE] [--format md|json]
+python3 -m hearthcore.crucible check-run --set <dump_dir> <dump_dir> ...
+```
+
+Exit code: 0 = PASS, 1 = FAIL, 2 = cannot decide (UNKNOWN, or the dump is refused). Overall is PASS only when every criterion is PASS, FAIL when any criterion is FAIL, else UNKNOWN. UNKNOWN is never turned into PASS.
+
+| # | Criterion | PASS when | Counter or event used | UNKNOWN when |
+|---|---|---|---|---|
+| 1 | run_start | detail is `schema1\|rev=\|core=\|realm=\|boot=` with all four values (rev is reported) | `run_start.detail` | detail is not a full identity (producer before #283); FAIL when there is no run_start |
+| 2 | run_end | a run_end row exists and no event row follows the last run_end | `run_end` | no run_end and its mask bit is cleared; FAIL when no run_end and the bit is set, or when any row follows run_end |
+| 3 | integrity | `_dropped_total` is 0 and `_seq_max` equals the number of events | `_dropped_total`, `_seq_max` | either counter is missing; FAIL on any drop or a mismatch |
+| 4 | no human | `_humans_online_max` is 0 | `_humans_online_max` | the counter is missing; FAIL when above 0 |
+| 5 | all bosses | every route boss has a `boss_killed` row at or before the last run_end | `boss_killed` (entries from `experiments/deadmines/stages.json`; final boss 639) | bit cleared, or kills missing while events were dropped |
+| 6 | wipes | `party_wipe` count <= `--max-wipes` | `party_wipe` | bit cleared, mask missing or events dropped (a 0 is then only a lower bound) |
+| 7 | no stall | zero `stuck_detected` rows and telemetry state is not `stalled` | `stuck_detected` | bit cleared, mask missing or events dropped |
+| 8 | duration | run_start to run_end <= `--max-minutes` (default 120) | `run_start`, `run_end` timestamps | no run_end |
+| 9 | capability mask | the mask (`run_start.val_b`) has the bits for run_start, run_end, boss_killed, party_wipe, stuck_detected | `run_start.val_b` | a bit is cleared or the mask is 0 (missing) |
+
+Notes on the table:
+- **Wipe limit.** The dump does not record the run's own limit. `--max-wipes` defaults to 2 and the output says "default used". The game aborts at the wipe that reaches its limit (`wipeCount >= maxWipes`, default 3), so a run that completes has at most 2 wipes with the game default.
+- **Human.** `_humans_online_max` is the most real (non-bot) players online on the whole server in one poll. A human ONLINE is not the same as a human IN THE GROUP: the dump cannot tell them apart. A value of 0 means nobody was seen in any poll; a login between two polls is not seen.
+- **Rows after run_end.** A `boss_killed` row after `run_end` does not count for criterion 5, and any row after `run_end` is a FAIL in criterion 2.
+- **`--allow-humans-online`.** With the flag, `_humans_online_max` above 0 is UNKNOWN ("human online on the server; group membership is not recorded") instead of FAIL. The overall result is then exit 2, never PASS. In `--set` mode it applies to every run.
+- **Derived stall.** The telemetry state `stalled` is derived from boss and wipe rows. When the `boss_killed` or `party_wipe` bit is cleared or the mask is missing, criterion 7 is UNKNOWN, not FAIL. Real `stuck_detected` rows are still FAIL.
+- **Mask.** A present row proves itself, so a boss kill or a stall row still counts when its bit is cleared. A count of 0 for an event whose bit is cleared or missing is not proof, so that criterion is UNKNOWN.
+- **Set mode.** `--set` prints one row per run, the PASS / FAIL / UNKNOWN counts and the PASS rate with a 95% Wilson interval (`compare.wilson_interval`). UNKNOWN counts as not-PASS in the rate. Below 10 runs it adds: "n runs: this interval is wide; do not compare sets on fewer than 10 runs each". Exit code is 0, except 1 when a dump cannot be read.
+
+Example (SYNTHETIC dump, not a real run; a run with 3 wipes and no human counter):
+
+```
+## check-run: FAIL (exit 1)
+
+| # | criterion | result | evidence | threshold |
+|---|---|---|---|---|
+| 3 | integrity | PASS | events=11 _seq_max=11 _dropped_total=0 | _dropped_total == 0 and _seq_max == number of events; both counters must exist |
+| 4 | no human | UNKNOWN | _humans_online_max not recorded | _humans_online_max == 0 (max real players online in one poll); counter must exist |
+| 5 | all bosses | PASS | killed 6 of 6 | every boss of the route ... has a boss_killed event |
+| 6 | wipes | FAIL | wipes=3 | party_wipe count <= 2 (default used: the dump does not record the run's own wipe limit) |
+```
+
+### What `check-run` does NOT prove
+- It reads a dump after the fact. It does not prove the bots returned to normal play afterwards (no clean exit, no re-queue, no recovery is checked).
+- It does not prove that loot or rewards were legitimate, that the group was not disbanded unsafely, or the failure and recovery matrix of issue #17. It does not cover the resource baseline.
+- It does not prove that no human helped: it sees only humans online during a poll, not group members and not GM commands (there is no event for them).
+- It was written without a real dump. All tests use synthetic dumps. The first real dumps may show that a counter or mask behaves differently from this contract; treat the first results as a test of the check, not of the bots.
+
