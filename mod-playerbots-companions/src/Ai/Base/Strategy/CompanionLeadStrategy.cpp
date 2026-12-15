@@ -475,6 +475,7 @@ struct LeadBranchNote
 };
 std::unordered_map<uint32, LeadBranchNote> gLeadBranch;
 std::unordered_map<uint32, ObjectGuid> gLastAttack;    // low guid -> last attack target (empty = follow tank)
+std::unordered_map<uint32, CompanionCoopLifecycle::CoopParkDeathTracker> gParkDeathTrackers;  // #284 tank low guid -> member deaths while parked
 std::unordered_map<uint32, ObjectGuid> gNotYetSaid;    // low guid -> skull already refused with "Not yet."
 std::unordered_map<uint32, ObjectGuid> gChainLogged;   // low guid -> skull already logged as a chain pull
 std::unordered_map<uint32, ObjectGuid> gChainPulled;   // low guid -> unit the chain pull opened on
@@ -1234,6 +1235,30 @@ void NoteDeath(Player* victim)
     Group* group = victim->GetGroup();
     if (!group)
         return;
+    // #284 (b): In bot-only coop dungeons, record non-tank member deaths against the parked lead tank's spot.
+    if (!sCompanionBotMgr.IsGroupedWithOwner(victim) && sCompanionBotMgr.IsInAuthorizedCoopGroup(victim))
+    {
+        if (Player* tank = GroupLead(group, victim);
+            tank && tank != victim && tank->IsAlive() && SameExactInstance(victim, tank))
+        {
+            uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+            uint32 const tankLow = tank->GetGUID().GetCounter();
+            bool triggered = false;
+            uint32 deaths = 0;
+            {
+                std::lock_guard<std::mutex> lock(gStateMutex);
+                auto& tracker = gParkDeathTrackers[tankLow];
+                bool const wasActive = tracker.retreatActive;
+                tracker.RecordMemberDeath(tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(), nowSec);
+                triggered = (!wasActive && tracker.retreatActive);
+                deaths = tracker.deathsAtSpot;
+            }
+            if (triggered)
+                LOG_INFO("playerbots",
+                         "[Companion] {} retreat_regroup armed after {} member deaths while parked at ({:.1f},{:.1f},{:.1f})",
+                         tank->GetName(), deaths, tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ());
+        }
+    }
     // Map-local lookups only; a released ghost is on another map and so counts as dead.
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
@@ -2330,6 +2355,61 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI)
     return best;
 }
 
+// #284 (b): When 2+ non-tank members died while the bot-only coop tank was parked at one spot,
+// retreat to the previous safe route waypoint and regroup there. Zero effect on owner-led groups.
+bool TankNeedsSafeRetreat(Player* bot, float& outX, float& outY, float& outZ)
+{
+    if (!bot || !bot->IsAlive() || bot->IsInCombat() || !bot->GetGroup() || !CompanionLead::IsGroupLead(bot))
+        return false;
+    if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+        return false;
+    uint32 const low = bot->GetGUID().GetCounter();
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        auto it = gParkDeathTrackers.find(low);
+        if (it == gParkDeathTrackers.end() || !it->second.retreatActive)
+            return false;
+    }
+    if (!CompanionBrain::SelectCoopPreviousSafeWaypoint(bot, outX, outY, outZ))
+        return false;
+    if (bot->GetDistance(outX, outY, outZ) <= 12.0f)
+    {
+        bool allNear = true;
+        for (GroupReference* itr = bot->GetGroup()->GetFirstMember(); itr != nullptr; itr = itr->next())
+        {
+            Player* m = itr->GetSource();
+            if (!m || m == bot || !m->IsAlive() || !SameExactInstance(bot, m))
+                continue;
+            if (bot->GetDistance(m) > 25.0f)
+            {
+                allNear = false;
+                break;
+            }
+        }
+        if (allNear)
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            gParkDeathTrackers[low].ClearRetreat();
+            return false;
+        }
+    }
+    return true;
+}
+
+// #284 (a): Graveyard-return / vertically-split follower rejoins tank along route waypoints.
+// Zero effect on owner-led groups.
+bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, float& outZ)
+{
+    if (!bot || !bot->IsAlive() || bot->IsInCombat() || !bot->GetGroup() || CompanionLead::IsGroupLead(bot))
+        return false;
+    if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+        return false;
+    Player* tank = CompanionLead::GroupLead(bot->GetGroup(), bot);
+    if (!tank || tank == bot || !tank->IsAlive() || !SameExactInstance(bot, tank))
+        return false;
+    return CompanionBrain::SelectCoopRejoinWaypoint(bot, tank, outX, outY, outZ);
+}
+
 class CompanionLeadReadyTrigger : public Trigger
 {
 public:
@@ -2339,8 +2419,11 @@ public:
         CompanionLead::ClearKillOrderIfIdle(botAI);
         if (CoopGroupAttacker(botAI) != nullptr)
             return true;
-        Unit* const pullTarget = CompanionLead::PickPullTarget(botAI);
         Player* bot = botAI->GetBot();
+        float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+        if (TankNeedsSafeRetreat(bot, rx, ry, rz))
+            return true;
+        Unit* const pullTarget = CompanionLead::PickPullTarget(botAI);
         LogLeadDecision(bot, pullTarget);
         if (pullTarget != nullptr)
             return true;
@@ -2400,6 +2483,9 @@ public:
     CompanionAssistReadyTrigger(PlayerbotAI* botAI) : Trigger(botAI, "companion assist ready") {}
     bool IsActive() override
     {
+        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+        if (FindCoopRejoinWaypointForFollower(botAI->GetBot(), wx, wy, wz))
+            return true;
         std::string reason;
         Unit* target = CompanionLead::AssistTarget(botAI, &reason);
         // Only clear last-attack log to "follow tank" when the group fight actually ended (not on upstream fallback).
@@ -2462,6 +2548,12 @@ public:
             context->GetValue<Unit*>("current target")->Set(attacker);
             NoteTankAttack(attacker);
             return Attack(attacker);
+        }
+        float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+        if (TankNeedsSafeRetreat(bot, rx, ry, rz))
+        {
+            NoteLeadBranch(bot, "retreat_regroup");
+            return MoveTo(bot->GetMapId(), rx, ry, rz);
         }
         bool far = false;
         Unit* target = CompanionLead::PickPullTarget(botAI, &far);
@@ -2876,6 +2968,9 @@ public:
 
     bool Execute(Event /*event*/) override
     {
+        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+        if (FindCoopRejoinWaypointForFollower(botAI->GetBot(), wx, wy, wz))
+            return MoveTo(botAI->GetBot()->GetMapId(), wx, wy, wz);
         std::string reason;
         Unit* target = CompanionLead::AssistTarget(botAI, &reason);
         if (!target)
@@ -2886,6 +2981,9 @@ public:
     }
     bool isUseful() override
     {
+        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+        if (FindCoopRejoinWaypointForFollower(botAI->GetBot(), wx, wy, wz))
+            return true;
         Unit* target = CompanionLead::AssistTarget(botAI);
         return target && botAI->GetBot()->GetVictim() != target;
     }
