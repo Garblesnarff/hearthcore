@@ -358,7 +358,7 @@ void OnBotDeath(Player* victim)
 {
     if (!Active() || !victim || !sCompanionBotMgr.IsCompanion(victim))
         return;
-    PushFor(CT::EventType::BotDeath, victim, 0, 0, "");
+    PushForAtBot(CT::EventType::BotDeath, victim, 0, 0, "");  // #284: record x,y,z of victim at death
 }
 
 void OnPartyWipe(Player* lastDead)

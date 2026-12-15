@@ -71,3 +71,33 @@ Exit 0: valid and conclusive. Exit 2: the capture is invalid or inconclusive (fo
 - Does not prove: that the dump is the whole table. A SELECT cut off before the sidecar was written passes the hash check. The integrity checks then catch it (`missing_rows`, `seq_max_mismatch`, `no_run_end`). This is tested.
 - Does not prove: that the sidecar's author told the truth about `source`. `acer-production` is a label.
 - `export-telemetry` (database route, lab target only) selects the 12 original columns. This route also carries `x`, `y`, `z`.
+
+## Summarising a run (`summarize-run`)
+
+`summarize-run` turns one or more dump folders into the per-run report table. It reads `events.tsv`, `counters.tsv` and `dump.json` (the same checks as `analyze-dump`) and, with `--log`, a `Playerbots.log`. It writes nothing.
+
+```
+python3 -m hearthcore.crucible summarize-run dump-A dump-B [--log Playerbots.log] [--format md|json] \
+  [--near-wipe-window 60] [--healer GUID ...] [--log-utc-offset-minutes N]
+```
+
+Sample (SYNTHETIC dumps, not a real run):
+
+```
+| scenario | run | build rev | start | end | min | final state | bosses | wipes | near-wipes | deaths (no pos) | stalls | nav fail | events | dropped |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| deadmines-autonomous | 1 | abc123 | 2026-05-28T20:26:40Z | 2026-05-28T20:56:40Z | 30 | completed | 2 | 0 | 0 | 0 (0) | 0 | 1 | 5 | 0 |
+| deadmines-autonomous | 2 | abc123 | 2026-05-28T20:26:40Z | 2026-05-28T20:51:40Z | 25 | wiped | 1 | 1 | 0 | 3 (0) | 0 | 0 | 7 | 0 |
+| **total (2 runs)** | | | | | 55 | | 3 | 1 | 0 | 3 (0) | 0 | 1 | 12 | 0 |
+```
+
+Per-run detail lines follow the table: boss names in order, each wipe with x, y, z, near-wipes, deaths by guid, death clusters (2 or more deaths within 15 yd; NULL positions are skipped and counted), each `nav_failure` with tank position, target position and |dz|, lead `branch=` counts (with `--log`), and the integrity line (`events`, `_seq_max`, `_dropped_total`, with a WARNING when events were dropped).
+
+What it cannot know, and says so:
+- The final state comes from the log line `Opportunity #N finalized as '<state>' (<reason>)` when `--log` is given (for example `aborted (wipe_limit_exceeded)`). Without a log it is derived from telemetry: `completed` (final boss 639 killed), `wiped`, `partial`, `stalled` or `no_run_end`. No `time_limit` value exists in the data.
+- Members are shown by guid. Pass `--healer GUID` to count a healer death as a near-wipe; without it only the "2 or more members dead" rule runs.
+- Spirit releases are not in the dump format. The summary prints "not recorded".
+- A `--log` file that holds several runs is counted whole unless `--log-utc-offset-minutes` is given (then only lines inside each run's window count).
+- Counts of an event type whose bit is not set in `run_start.val_b` print "not recorded" and are `?` in the totals row. A mask of 0 prints "capability mask missing" once and keeps the counts. An unknown value is never summed as 0.
+- With several dumps and no `--log-utc-offset-minutes`, the log is NOT applied per run: branch counts print once as "whole log, not scoped to a run" and each run keeps its telemetry state. If telemetry and the log disagree on the final state, both are printed.
+- Lead `branch=<kind>@<N>s` samples and the separate `branch=<kind> key=value` lines (with a `coop_hold_far` split by `reason=`) are two tables. Both are rate-limited in the game, so they are samples, not occurrences.
