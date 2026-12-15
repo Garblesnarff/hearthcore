@@ -191,9 +191,20 @@ inline bool ShouldCoopPetHoldPassive(CoopPetHoldInput const& in)
     return !in.tankInCombat && !in.tankHasAggro && !in.groupInCombat;
 }
 
+// Stateless restore rule (#326 review): because AzerothCore saves pet reactstate to character_pet
+// (Pet::SavePetToDB), any companion pet found on REACT_PASSIVE outside a bot-only coop dungeon — or
+// once the coop pre-pull hold ends — must be restored to REACT_DEFENSIVE even with no in-memory state.
+inline bool ShouldRestorePetDefensive(bool isCompanion, bool inBotOnlyCoopDungeon, bool wantCoopPassive,
+                                      bool petIsPassive)
+{
+    if (!isCompanion || !petIsPassive)
+        return false;
+    return !inBotOnlyCoopDungeon || !wantCoopPassive;
+}
+
 // #284 / #308 N7: Bot-only coop pre-pull member hold — non-tank, non-healer members must not engage targets
-// before the lead tank has entered combat / established aggro (unless a mob is already attacking this member).
-// Zero effect on owner-led groups.
+// before the lead tank has entered combat / established aggro (unless a mob is already attacking this member
+// or any group member is already in combat). Zero effect on owner-led groups.
 struct CoopPrePullHoldInput
 {
     bool isGroupedWithOwner = false;
@@ -205,13 +216,14 @@ struct CoopPrePullHoldInput
     bool tankInCombat = false;
     bool tankHasAggro = false;
     bool memberAttacked = false;
+    bool groupInCombat = false;
 };
 
 inline bool ShouldCoopMemberHoldPrePull(CoopPrePullHoldInput const& in)
 {
     if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup || !in.inDungeon || in.isTank || in.isHealer)
         return false;
-    if (!in.tankAliveSameInstance || in.memberAttacked)
+    if (!in.tankAliveSameInstance || in.memberAttacked || in.groupInCombat)
         return false;
     return !in.tankInCombat && !in.tankHasAggro;
 }

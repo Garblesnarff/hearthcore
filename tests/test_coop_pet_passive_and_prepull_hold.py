@@ -41,6 +41,7 @@ static CoopPrePullHoldInput BaseMember() {
     in.tankInCombat = false;
     in.tankHasAggro = false;
     in.memberAttacked = false;
+    in.groupInCombat = false;
     return in;
 }
 
@@ -58,11 +59,20 @@ int main() {
     { auto in = BasePet(); in.isGroupedWithOwner = true; assert(!ShouldCoopPetHoldPassive(in)); }
     // 6. Outside dungeon: NEVER passive
     { auto in = BasePet(); in.inDungeon = false; assert(!ShouldCoopPetHoldPassive(in)); }
-    // 7. Tank dead/absent: NEVER passive
+    // 7. Tank dead/absent/other instance: NEVER passive
     { auto in = BasePet(); in.tankAliveSameInstance = false; assert(!ShouldCoopPetHoldPassive(in)); }
+    // 7b. Not authorized coop group: NEVER passive
+    { auto in = BasePet(); in.inAuthorizedCoopGroup = false; assert(!ShouldCoopPetHoldPassive(in)); }
+
+    // --- ShouldRestorePetDefensive (stateless restore) ---
+    assert(ShouldRestorePetDefensive(true, false, false, true));   // passive outside coop dungeon -> restore!
+    assert(ShouldRestorePetDefensive(true, true, false, true));    // passive inside coop dungeon after tank engages -> restore!
+    assert(!ShouldRestorePetDefensive(true, true, true, true));    // actively holding passive pre-pull -> keep passive
+    assert(!ShouldRestorePetDefensive(true, false, false, false)); // already defensive -> no-op
+    assert(!ShouldRestorePetDefensive(false, false, false, true)); // non-companion -> never touch
 
     // --- ShouldCoopMemberHoldPrePull ---
-    // 8. Bot-only coop dungeon, tank walking out of combat, member unattacked: hold
+    // 8. Bot-only coop dungeon, tank walking out of combat, member unattacked, group out of combat: hold
     assert(ShouldCoopMemberHoldPrePull(BaseMember()));
     // 9. Tank enters combat: member may engage
     { auto in = BaseMember(); in.tankInCombat = true; assert(!ShouldCoopMemberHoldPrePull(in)); }
@@ -70,8 +80,14 @@ int main() {
     { auto in = BaseMember(); in.tankHasAggro = true; assert(!ShouldCoopMemberHoldPrePull(in)); }
     // 11. Member is attacked: may defend itself
     { auto in = BaseMember(); in.memberAttacked = true; assert(!ShouldCoopMemberHoldPrePull(in)); }
+    // 11b. Group in combat (e.g. patrol attacks healer while tank walks): release immediately!
+    { auto in = BaseMember(); in.groupInCombat = true; assert(!ShouldCoopMemberHoldPrePull(in)); }
     // 12. Owner-led group: NEVER held
     { auto in = BaseMember(); in.isGroupedWithOwner = true; assert(!ShouldCoopMemberHoldPrePull(in)); }
+    // 12b. Not authorized coop group / not in dungeon / tank dead or in another instance: NEVER held
+    { auto in = BaseMember(); in.inAuthorizedCoopGroup = false; assert(!ShouldCoopMemberHoldPrePull(in)); }
+    { auto in = BaseMember(); in.inDungeon = false; assert(!ShouldCoopMemberHoldPrePull(in)); }
+    { auto in = BaseMember(); in.tankAliveSameInstance = false; assert(!ShouldCoopMemberHoldPrePull(in)); }
     // 13. Tank or healer: NEVER held
     { auto in = BaseMember(); in.isTank = true; assert(!ShouldCoopMemberHoldPrePull(in)); }
     { auto in = BaseMember(); in.isHealer = true; assert(!ShouldCoopMemberHoldPrePull(in)); }
@@ -91,12 +107,19 @@ int main() {
     def test_n7_wiring(self) -> None:
         cls = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionClassStrategy.cpp").read_text(encoding="utf-8")
         lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
+        pb = (MIRROR / "src" / "Script" / "Playerbots.cpp").read_text(encoding="utf-8")
         self.assertIn("ShouldCoopPetHoldPassive(in)", cls)
+        self.assertIn("ShouldRestorePetDefensive(", cls)
+        self.assertIn("RestorePetDefensiveIfOutsideCoop(Player* player)", cls)
         self.assertIn("pet->SetReactState(REACT_PASSIVE)", cls)
         self.assertIn("pet->SetReactState(REACT_DEFENSIVE)", cls)
         self.assertIn("cls_coop_pet", cls)
         self.assertIn("ShouldCoopMemberHoldPrePull(preIn)", lead)
-        self.assertIn("coop_prepull_hold", lead)
+        self.assertIn("preIn.groupInCombat = GroupInCombat(group)", lead)
+        self.assertIn("coop_pre_tank_block member={} target={} tankDist={:.1f}", lead)
+        self.assertIn("CompanionClass::RestorePetDefensiveIfOutsideCoop(player)", pb)
+        self.assertIn("CompanionClass::OnLogout(", pb)
+        self.assertIn("OnPlayerMapChanged(Player* player)", pb)
 
 
 if __name__ == "__main__":

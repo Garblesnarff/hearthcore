@@ -622,11 +622,15 @@ std::mutex gPetMutex;
 std::set<uint32> gDiamondActive;   // low guids of hunters whose pet is currently sent at the diamond unit
 std::set<uint32> gCoopPassivePets; // low guids of bot-only coop pet owners whose pet is held passive pre-pull (#308 N7)
 
+bool InBotOnlyCoopDungeon(Player* player)
+{
+    return player && player->GetGroup() && player->GetMap() && player->GetMap()->IsDungeon() &&
+           !sCompanionBotMgr.IsGroupedWithOwner(player) && sCompanionBotMgr.IsInAuthorizedCoopGroup(player);
+}
+
 bool WantCoopPetPassive(Player* player)
 {
-    if (!player || !player->GetGroup() || !player->GetMap() || !player->GetMap()->IsDungeon())
-        return false;
-    if (sCompanionBotMgr.IsGroupedWithOwner(player) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(player))
+    if (!InBotOnlyCoopDungeon(player))
         return false;
     Group* group = player->GetGroup();
     Player* tank = CompanionLead::GroupLead(group, player);
@@ -884,16 +888,19 @@ protected:
         Pet* pet = player->GetPet();
         if (!pet || !pet->IsAlive())
             return false;
-        // #308 N7: bot-only coop pre-pull pet passive discipline (Hunter & Warlock).
-        bool const wantPassive = WantCoopPetPassive(player);
+        // #308 N7: bot-only coop pre-pull pet passive discipline (Hunter & Warlock) + stateless outside restore.
+        bool const inCoopDungeon = InBotOnlyCoopDungeon(player);
+        bool const wantPassive = inCoopDungeon && WantCoopPetPassive(player);
+        bool const petIsPassive = (pet->GetReactState() == REACT_PASSIVE);
         bool coopTracked = false;
         {
             std::lock_guard<std::mutex> lock(gPetMutex);
             coopTracked = gCoopPassivePets.count(player->GetGUID().GetCounter()) > 0;
         }
-        if (wantPassive && (pet->GetReactState() != REACT_PASSIVE || pet->GetVictim() != nullptr || !coopTracked))
+        if (wantPassive && (!petIsPassive || pet->GetVictim() != nullptr || !coopTracked))
             return true;
-        if (!wantPassive && coopTracked)
+        if (CompanionPullReadinessLogic::ShouldRestorePetDefensive(true, inCoopDungeon, wantPassive, petIsPassive) ||
+            (!wantPassive && coopTracked))
             return true;
         if (cls != CLASS_HUNTER)
             return false;
@@ -1124,8 +1131,10 @@ public:
         bool acted = false;
         uint32 low = bot->GetGUID().GetCounter();
 
-        // #308 N7: bot-only coop pre-pull pet passive discipline (Hunter & Warlock).
-        bool const wantPassive = WantCoopPetPassive(bot);
+        // #308 N7: bot-only coop pre-pull pet passive discipline (Hunter & Warlock) + stateless outside restore.
+        bool const inCoopDungeon = InBotOnlyCoopDungeon(bot);
+        bool const wantPassive = inCoopDungeon && WantCoopPetPassive(bot);
+        bool const petIsPassive = (pet->GetReactState() == REACT_PASSIVE);
         bool coopTracked = false;
         {
             std::lock_guard<std::mutex> lock(gPetMutex);
@@ -1133,7 +1142,7 @@ public:
         }
         if (wantPassive)
         {
-            if (pet->GetReactState() != REACT_PASSIVE)
+            if (!petIsPassive)
             {
                 pet->SetReactState(REACT_PASSIVE);
                 acted = true;
@@ -1159,14 +1168,18 @@ public:
                 acted = true;
             }
         }
-        else if (coopTracked)
+        else if (CompanionPullReadinessLogic::ShouldRestorePetDefensive(true, inCoopDungeon, false, petIsPassive) ||
+                 coopTracked)
         {
-            pet->SetReactState(REACT_DEFENSIVE);
+            if (petIsPassive)
+                pet->SetReactState(REACT_DEFENSIVE);
+            if (coopTracked)
             {
                 std::lock_guard<std::mutex> lock(gPetMutex);
                 gCoopPassivePets.erase(low);
             }
-            LOG_INFO("playerbots", "[Companion] {} coop pet defensive (tank engaged)", bot->GetName());
+            LOG_INFO("playerbots", "[Companion] {} coop pet defensive ({})", bot->GetName(),
+                     inCoopDungeon ? "tank engaged" : "outside coop dungeon");
             acted = true;
         }
         if (bot->getClass() != CLASS_HUNTER)
@@ -1629,5 +1642,31 @@ void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
     out.emplace_back("cls_diamond", diamond);
     out.emplace_back("cls_coop_pet", coopPet);
     out.emplace_back("cls_opener", opener);
+}
+
+void RestorePetDefensiveIfOutsideCoop(Player* player)
+{
+    if (!player || !sCompanionBotMgr.IsCompanion(player))
+        return;
+    Pet* pet = player->GetPet();
+    bool const inCoopDungeon = InBotOnlyCoopDungeon(player);
+    bool const petIsPassive = (pet && pet->GetReactState() == REACT_PASSIVE);
+    if (CompanionPullReadinessLogic::ShouldRestorePetDefensive(true, inCoopDungeon, false, petIsPassive))
+    {
+        pet->SetReactState(REACT_DEFENSIVE);
+        LOG_INFO("playerbots", "[Companion] {} coop pet defensive (restored outside coop dungeon)", player->GetName());
+    }
+    if (!inCoopDungeon)
+    {
+        std::lock_guard<std::mutex> lk(gPetMutex);
+        gCoopPassivePets.erase(player->GetGUID().GetCounter());
+    }
+}
+
+void OnLogout(uint32 lowGuid)
+{
+    std::lock_guard<std::mutex> lk(gPetMutex);
+    gCoopPassivePets.erase(lowGuid);
+    gDiamondActive.erase(lowGuid);
 }
 }  // namespace CompanionClass

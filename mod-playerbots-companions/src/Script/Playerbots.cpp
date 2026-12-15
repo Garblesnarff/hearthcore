@@ -6,6 +6,7 @@
 
 #include "CompanionBotMgr.h"
 #include "CompanionBrain.h"
+#include "CompanionClassStrategy.h"
 #include "CompanionLeadStrategy.h"
 #include "CompanionLease.h"
 #include "CompanionLife.h"
@@ -317,6 +318,16 @@ public:
                     "|cff00ff00Playerbots:|r The server is configured with " + maxAllowedBotCount + " bots.");
             }
         }
+        else if (sCompanionBotMgr.IsCompanion(player))
+        {
+            CompanionClass::RestorePetDefensiveIfOutsideCoop(player);
+        }
+    }
+
+    void OnPlayerMapChanged(Player* player) override
+    {
+        if (player && sCompanionBotMgr.IsCompanion(player))
+            CompanionClass::RestorePetDefensiveIfOutsideCoop(player);
     }
 
     bool OnPlayerBeforeTeleport(Player* /*player*/, uint32 /*mapid*/, float /*x*/, float /*y*/, float /*z*/,
@@ -799,6 +810,7 @@ public:
         if (player)
         {
             CompanionLease::OnLogout(player->GetGUID().GetCounter());
+            CompanionClass::OnLogout(player->GetGUID().GetCounter());
             sCompanionBotMgr.OnCompanionLogout(player->GetGUID().GetCounter());
         }
 
