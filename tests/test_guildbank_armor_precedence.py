@@ -61,6 +61,22 @@ int main() {
         c.preferredGuildmateCanUse = true;
         assert(Decide(c) == Kind::Gear);
     }
+    // 5. Assigned item (isArmorFallback=false when assigned) with a preferred guildmate still returns Gear
+    {
+        auto c = BaseArmor();
+        c.isUpgrade = true;
+        c.isArmorFallback = false;
+        c.preferredGuildmateCanUse = true;
+        assert(Decide(c) == Kind::Gear);
+    }
+    // 6. Level window bound (RequiredLevel <= guildmateLevel <= RequiredLevel + 8)
+    {
+        assert(!GuildmateLevelInArmorWindow(19, 20));  // below RequiredLevel: does not block
+        assert(GuildmateLevelInArmorWindow(20, 20));   // exact RequiredLevel: blocks
+        assert(GuildmateLevelInArmorWindow(28, 20));   // RequiredLevel + 8: blocks
+        assert(!GuildmateLevelInArmorWindow(29, 20));  // RequiredLevel + 9: does not block
+        assert(!GuildmateLevelInArmorWindow(40, 15));  // level-40 caster does not block level-15 cloth
+    }
     return 0;
 }
 """
@@ -78,8 +94,10 @@ int main() {
         gb = (MIRROR / "src" / "Ai" / "Base" / "Actions" / "GuildBankAction.cpp").read_text(encoding="utf-8")
         mgr = (MIRROR / "src" / "Bot" / "CompanionBotMgr.cpp").read_text(encoding="utf-8")
         self.assertIn("c.isArmorFallback", gb)
-        self.assertIn("HasPreferredArmorGuildmate(bot, proto)", gb)
+        self.assertIn("HasPreferredArmorGuildmate(bot, proto, &preferredMate)", gb)
+        self.assertIn("bank pickup refused: {} reserved for {} (armor precedence)", gb)
         self.assertIn("bool CompanionBotMgr::HasPreferredArmorGuildmate(", mgr)
+        self.assertIn("CompanionBankPickup::GuildmateLevelInArmorWindow(entry->Level, proto->RequiredLevel)", mgr)
 
 
 if __name__ == "__main__":

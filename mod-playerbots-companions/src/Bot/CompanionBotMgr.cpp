@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBotMgr.h"
+#include "CompanionBankPickupLogic.h"
 #include "AiFactory.h"
 #include "AiObjectContext.h"
 #include "PlayerbotFactory.h"
@@ -1556,7 +1557,8 @@ bool CompanionBotMgr::ArmorTypeAllowed(Player const* player, ItemTemplate const*
     return false;
 }
 
-bool CompanionBotMgr::HasPreferredArmorGuildmate(Player const* player, ItemTemplate const* proto) const
+bool CompanionBotMgr::HasPreferredArmorGuildmate(Player const* player, ItemTemplate const* proto,
+                                                 std::string* outGuildmateName) const
 {
     if (!player || !proto)
         return false;
@@ -1569,7 +1571,7 @@ bool CompanionBotMgr::HasPreferredArmorGuildmate(Player const* player, ItemTempl
         CharacterCacheEntry const* entry = sCharacterCache->GetCharacterCacheByName(displayName);
         if (!entry || entry->Guid.GetCounter() == selfLow || entry->GuildId != guildId)
             continue;
-        if (entry->Level < proto->RequiredLevel)
+        if (!CompanionBankPickup::GuildmateLevelInArmorWindow(entry->Level, proto->RequiredLevel))
             continue;
         if (proto->AllowableClass != -1 &&
             (static_cast<uint32>(proto->AllowableClass) & (1u << (entry->Class - 1))) == 0)
@@ -1590,7 +1592,11 @@ bool CompanionBotMgr::HasPreferredArmorGuildmate(Player const* player, ItemTempl
                 (tok == "leather" && proto->SubClass == ITEM_SUBCLASS_ARMOR_LEATHER) ||
                 (tok == "mail" && proto->SubClass == ITEM_SUBCLASS_ARMOR_MAIL) ||
                 (tok == "plate" && proto->SubClass == ITEM_SUBCLASS_ARMOR_PLATE))
+            {
+                if (outGuildmateName)
+                    *outGuildmateName = entry->Name;
                 return true;
+            }
         }
     }
     return false;

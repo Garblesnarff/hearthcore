@@ -36,6 +36,14 @@ inline constexpr std::uint32_t MAX_AMMO_PER_VISIT = 5;
 inline constexpr std::uint32_t MAX_TOOLS_PER_VISIT = 2;
 // A pickup raises the bank duty at most this often, so a refused withdrawal (rank daily limit) cannot loop.
 inline constexpr std::uint32_t RETRY_SECONDS = 1800;
+// Armor-type precedence window (#308 N6): a guildmate blocks the empty-slot lower-armor fallback only when
+// RequiredLevel <= guildmateLevel <= RequiredLevel + 8 (so high-level guildmates never lock out low-level pieces).
+inline constexpr std::uint32_t ARMOR_PRECEDENCE_LEVEL_WINDOW = 8;
+
+inline bool GuildmateLevelInArmorWindow(std::uint32_t guildmateLevel, std::uint32_t requiredLevel)
+{
+    return guildmateLevel >= requiredLevel && guildmateLevel <= requiredLevel + ARMOR_PRECEDENCE_LEVEL_WINDOW;
+}
 
 enum class Kind : std::uint8_t
 {

@@ -1102,7 +1102,31 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
              proto->RequiredSkill == SKILL_ENGINEERING && bot->HasSkill(SKILL_ENGINEERING));
         c.isArmorFallback = !assigned && c.equipAllowed && !isEngGoggles && !sCompanionBotMgr.ArmorTypeAllowed(bot, proto);
         if (c.isArmorFallback)
-            c.preferredGuildmateCanUse = sCompanionBotMgr.HasPreferredArmorGuildmate(bot, proto);
+        {
+            std::string preferredMate;
+            c.preferredGuildmateCanUse = sCompanionBotMgr.HasPreferredArmorGuildmate(bot, proto, &preferredMate);
+            if (c.preferredGuildmateCanUse && c.isUpgrade && c.canUse && !c.alreadyHolds)
+            {
+                static std::unordered_map<uint64, uint32> sRefusalLogSec;
+                uint64 const key = (static_cast<uint64>(bot->GetGUID().GetCounter()) << 32) | proto->ItemId;
+                uint32 const nowSec = static_cast<uint32>(GameTime::GetGameTime().count());
+                bool shouldLog = false;
+                {
+                    std::lock_guard<std::mutex> lock(gPickupMutex);
+                    auto it = sRefusalLogSec.find(key);
+                    if (it == sRefusalLogSec.end() || nowSec - it->second >= CompanionBankPickup::RETRY_SECONDS)
+                    {
+                        sRefusalLogSec[key] = nowSec;
+                        shouldLog = true;
+                    }
+                }
+                if (shouldLog)
+                {
+                    LOG_INFO("playerbots", "[Companion] {} bank pickup refused: {} reserved for {} (armor precedence)",
+                             bot->GetName(), proto->Name1, preferredMate);
+                }
+            }
+        }
     }
     return static_cast<uint8>(CompanionBankPickup::Decide(c));
 }
