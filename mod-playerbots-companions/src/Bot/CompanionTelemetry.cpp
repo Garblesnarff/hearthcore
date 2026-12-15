@@ -373,8 +373,27 @@ void OnBossKilled(Player* killer, Creature* boss)
 {
     if (!Active() || !killer || !boss || !(boss->IsDungeonBoss() || boss->isWorldBoss()))
         return;
+    bool const killerIsCompanion = sCompanionBotMgr.IsCompanion(killer);
+    std::vector<uint32> partyCompanions;
+    if (!killerIsCompanion)
+    {
+        if (Group* g = killer->GetGroup())
+        {
+            for (Group::MemberSlot const& slot : g->GetMemberSlots())
+            {
+                Player* member = ObjectAccessor::GetPlayer(*killer, slot.guid);
+                if (member && member->IsInWorld() && member->GetMap() == killer->GetMap() &&
+                    member->GetInstanceId() == killer->GetInstanceId() && sCompanionBotMgr.IsCompanion(member))
+                    partyCompanions.push_back(member->GetGUID().GetCounter());
+            }
+        }
+    }
+    uint32 const creditGuid =
+        CT::SelectBossKillCreditGuid(killer->GetGUID().GetCounter(), killerIsCompanion, partyCompanions);
+    Group* g = killer->GetGroup();
     float const pos[3] = {boss->GetPositionX(), boss->GetPositionY(), boss->GetPositionZ()};
-    PushFor(CT::EventType::BossKilled, killer, boss->GetEntry(), 0, "", pos);  // x,y,z = the boss
+    Push(CT::EventType::BossKilled, creditGuid, g ? g->GetGUID().GetCounter() : 0, killer->GetInstanceId(),
+         killer->GetMapId(), boss->GetEntry(), 0, "", pos);  // x,y,z = the boss
 }
 
 void OnPullReadiness(Player* tank, bool ready)

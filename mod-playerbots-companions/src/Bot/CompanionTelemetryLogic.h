@@ -800,6 +800,23 @@ private:
     std::atomic<uint64_t> _dropped{0};
 };
 
+// Pure boss-kill credit selection (#308): when the killer (or pet owner) is a companion, credit that GUID;
+// otherwise, if any same-instance party member is a companion, credit the lowest companion GUID so participant-filtered
+// telemetry reports never drop a boss kill; otherwise fall back to killerGuid.
+inline uint32_t SelectBossKillCreditGuid(uint32_t killerGuid, bool killerIsCompanion,
+                                         std::vector<uint32_t> const& partyCompanionGuids)
+{
+    if (killerIsCompanion && killerGuid != 0)
+        return killerGuid;
+    uint32_t best = 0;
+    for (uint32_t g : partyCompanionGuids)
+    {
+        if (g != 0 && (best == 0 || g < best))
+            best = g;
+    }
+    return best != 0 ? best : killerGuid;
+}
+
 }  // namespace CompanionTelemetryLogic
 
 #endif

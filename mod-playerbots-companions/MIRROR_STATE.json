@@ -84,9 +84,9 @@
     "src/Bot/CompanionSpendLogic.h": "2565830b5299efb8a3dfabe772ef8dcddbfa2c75301e68a3648208a5cb561ff9",
     "src/Bot/CompanionStateMergeLogic.h": "37228918deb30b157a327a9a3b7bd622ebcd4316d9cabe05de3c72a27e43fc5d",
     "src/Bot/CompanionTankPullLogic.h": "9bc8ad5150ebebe5fc51857b8ac9caab6635032664d7575ba8db546a1ebd3e8c",
-    "src/Bot/CompanionTelemetry.cpp": "110b7502d6a47d38ed03512360b418cfe480d39a7863cceaa54e26f8d535663d",
+    "src/Bot/CompanionTelemetry.cpp": "673c7edc88d35f243e97dd19069ab61a55d763aca058f4b47853755f3669ae15",
     "src/Bot/CompanionTelemetry.h": "b90d75e46fd7e4b650474215901456d06c67af0426eb3668e698ffbfa5948ca8",
-    "src/Bot/CompanionTelemetryLogic.h": "dde3b191a95c4ff466675637e9b057b81c17aa9ba368382043ce787fc43e2613",
+    "src/Bot/CompanionTelemetryLogic.h": "054ad4da06e7da1801dda2e38e2b29b2721f6a8ed18f63c2476643ce1f242d2d",
     "src/Bot/CompanionTransport.cpp": "8378929282f2ec3a42afcdb3fb90527721463821c08dda5902d2e5ba6112c8a0",
     "src/Bot/CompanionTransport.h": "0becb7051fc3fded62f12956ac167ff6040f788b3eeaf9900681143856803621",
     "src/Bot/CompanionTrip.cpp": "9adb69e367316f4ba9c443c2f8acdd503d88043d89eead694e0ab2c77295d69d",
@@ -96,7 +96,7 @@
     "src/Bot/CompanionWorkOrderLogic.h": "0b326891e5520cc63d26456a5d7b35a737ac363fe47186614c8a4b6ea6c137a4",
     "src/Bot/PlayerbotAI.h": "1c546298d778797140d2a8944246aaa20ff97291c4be562c9c4c7ae6783e156e",
     "src/Script/PlayerbotCommandScript.cpp": "0636899e240f1f8d59fe390f05323880b362a777bab574ceeeee446babafd034",
-    "src/Script/Playerbots.cpp": "aef791a87499d6ca957ed13a83b402ce4a2f721616337e7e9b7bb1a1e82330b9"
+    "src/Script/Playerbots.cpp": "4c6f479faf922b17d3f393dc61002fc18a8ce6557c0dd86efd3efde4dcc94e22"
   },
   "mod_playerbots_sha": "6940845a",
   "mod_playerbots_upstream_base": "7bae1b5c",

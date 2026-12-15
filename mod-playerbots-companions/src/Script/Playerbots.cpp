@@ -238,6 +238,7 @@ public:
     void OnPlayerCreatureKilledByPet(Player* petOwner, Creature* killed) override
     {
         CompanionBrain::OnCoopCreatureKilled(petOwner, killed);
+        CompanionLead::NoteBossKill(petOwner, killed);
     }
 
     void OnPlayerKilledByCreature(Creature* killer, Player* victim) override
