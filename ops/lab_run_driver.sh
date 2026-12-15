@@ -282,8 +282,16 @@ for n in $(seq 1 "$MAX_RUNS"); do
   xp_lock_ok=0
   if [ -f "$LIVE_POS_JSON" ]; then
     if python3 - "$LIVE_POS_JSON" <<'PYEOF'
-import json, sys
-d = json.load(open(sys.argv[1], encoding="utf-8"))
+import json, os, sys, time
+path = sys.argv[1]
+now = time.time()
+st = os.stat(path)
+if abs(now - st.st_mtime) > 30:
+    sys.exit(1)
+d = json.load(open(path, encoding="utf-8"))
+t = d.get("t")
+if not isinstance(t, (int, float)) or abs(now - float(t)) > 30:
+    sys.exit(1)
 by_g = {u.get("g"): u for u in d.get("units", [])}
 ok = all(
     g in by_g and by_g[g].get("xp_fail_closed") is True and by_g[g].get("xp_eligible") is False

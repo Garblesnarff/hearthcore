@@ -345,23 +345,17 @@ class TestLabRunDriver(unittest.TestCase):
     def test_live_positions_xp_cap_lock_check(self) -> None:
         import json
 
-        # 1. Valid live_positions.json passes even when Playerbots.log has no new Labnoowner line
+        valid_units = [
+            {"g": g, "xp_fail_closed": True, "xp_eligible": False, "owner_name": "Labnoowner"}
+            for g in range(1670, 1675)
+        ]
+
+        # 1. Fresh, valid live_positions.json passes even when Playerbots.log has no new Labnoowner line
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             env, _, out_dir = _setup_stub_env(tmp, mode="happy", check_rc=0)
             live = tmp / "live_positions.json"
-            live.write_text(
-                json.dumps(
-                    {
-                        "t": 1,
-                        "units": [
-                            {"g": g, "xp_fail_closed": True, "xp_eligible": False, "owner_name": "Labnoowner"}
-                            for g in range(1670, 1675)
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
+            live.write_text(json.dumps({"t": int(time.time()), "units": valid_units}), encoding="utf-8")
             env["LAB_DRIVER_LIVE_POS_JSON"] = str(live)
             r = subprocess.run(
                 ["bash", str(DRIVER), "--scenario", "dm-live-ok", "--runs", "1", "--out-dir", str(out_dir)],
@@ -371,20 +365,52 @@ class TestLabRunDriver(unittest.TestCase):
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-        # 2. Unlocked lab bot in live_positions.json fails closed
+        # 2. Unlocked lab bot in fresh live_positions.json fails closed
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             env, _, out_dir = _setup_stub_env(tmp, mode="happy", check_rc=0)
             live = tmp / "live_positions.json"
-            units = [
-                {"g": g, "xp_fail_closed": True, "xp_eligible": False, "owner_name": "Labnoowner"}
-                for g in range(1670, 1674)
+            units = valid_units[:-1] + [
+                {"g": 1674, "xp_fail_closed": False, "xp_eligible": True, "owner_name": "Wonky"}
             ]
-            units.append({"g": 1674, "xp_fail_closed": False, "xp_eligible": True, "owner_name": "Wonky"})
-            live.write_text(json.dumps({"t": 1, "units": units}), encoding="utf-8")
+            live.write_text(json.dumps({"t": int(time.time()), "units": units}), encoding="utf-8")
             env["LAB_DRIVER_LIVE_POS_JSON"] = str(live)
             r = subprocess.run(
                 ["bash", str(DRIVER), "--scenario", "dm-live-bad", "--runs", "1", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("XP-cap fail-closed lock check failed", (out_dir / "driver.log").read_text(encoding="utf-8"))
+
+        # 3. Stale mtime (>30s old) fails closed even with valid units and fresh JSON timestamp
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            env, _, out_dir = _setup_stub_env(tmp, mode="happy", check_rc=0)
+            live = tmp / "live_positions.json"
+            now = time.time()
+            live.write_text(json.dumps({"t": int(now), "units": valid_units}), encoding="utf-8")
+            os.utime(live, (now - 120, now - 120))
+            env["LAB_DRIVER_LIVE_POS_JSON"] = str(live)
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "dm-live-stale-mtime", "--runs", "1", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("XP-cap fail-closed lock check failed", (out_dir / "driver.log").read_text(encoding="utf-8"))
+
+        # 4. Stale JSON "t" timestamp (>30s old) fails closed even with fresh mtime and valid units
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            env, _, out_dir = _setup_stub_env(tmp, mode="happy", check_rc=0)
+            live = tmp / "live_positions.json"
+            live.write_text(json.dumps({"t": int(time.time()) - 120, "units": valid_units}), encoding="utf-8")
+            env["LAB_DRIVER_LIVE_POS_JSON"] = str(live)
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "dm-live-stale-ts", "--runs", "1", "--out-dir", str(out_dir)],
                 env=env,
                 capture_output=True,
                 text=True,
