@@ -2356,6 +2356,12 @@ struct CoopHoldState
 std::mutex gCoopStateMutex;
 std::unordered_map<uint32, CoopHoldState> gCoopHoldStates;
 
+void ClearCoopHoldState(uint32 tankLow)
+{
+    std::lock_guard<std::mutex> lk(gCoopStateMutex);
+    gCoopHoldStates.erase(tankLow);
+}
+
 // Issue #284: Bot-only coop lead tank helper. When the tank has no living victim (including when stuck in the
 // non-combat engine while another group member is already in combat), return the nearest living hostile creature
 // attacking any same-instance group member (or their guardian pet). Zero effect on owner-led groups.
@@ -2364,12 +2370,21 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI)
     if (!botAI)
         return nullptr;
     Player* bot = botAI->GetBot();
-    if (!bot || !bot->IsAlive() || !bot->GetGroup() || !CompanionLead::IsGroupLead(bot))
+    if (!bot)
         return nullptr;
     if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
         return nullptr;
-    if (Unit* curVictim = bot->GetVictim(); curVictim && curVictim->IsAlive() && curVictim->IsInWorld())
+    uint32 const tankLow = bot->GetGUID().GetCounter();
+    if (!bot->IsAlive() || !bot->GetGroup() || !CompanionLead::IsGroupLead(bot))
+    {
+        ClearCoopHoldState(tankLow);
         return nullptr;
+    }
+    if (Unit* curVictim = bot->GetVictim(); curVictim && curVictim->IsAlive() && curVictim->IsInWorld())
+    {
+        ClearCoopHoldState(tankLow);
+        return nullptr;
+    }
 
     Group* group = bot->GetGroup();
     Unit* best = nullptr;
@@ -2404,7 +2419,6 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI)
             }
         }
     }
-    uint32 const tankLow = bot->GetGUID().GetCounter();
     uint32 const nowMs = getMSTime();
 
     // Cache per bot per tick (150 ms) so the 5 callers per tick do not rebuild navmesh paths 5x.
@@ -2543,19 +2557,23 @@ Player* FindCoopTankForAttackedMember(Player* bot)
 {
     if (!bot || !bot->IsAlive() || !bot->GetGroup())
         return nullptr;
+    if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+        return nullptr;
     Player* tank = CompanionLead::GroupLead(bot->GetGroup(), bot);
     bool const tankAliveSame = (tank && tank != bot && tank->IsAlive() && SameExactInstance(bot, tank));
     if (!tankAliveSame)
         return nullptr;
 
-    // Verify tank is actively holding in coop_hold_far for an attacker whose victim is this member,
-    // and the tank has no threat on that attacker yet.
+    // Verify tank is actively holding in coop_hold_far (fresh within COOP_HOLD_FRESH_MS) for an attacker
+    // that is still alive and targeting this member, and the tank has no threat on that attacker yet.
     bool holdingForMe = false;
     ObjectGuid heldAttackerGuid;
+    uint32 const nowMs = getMSTime();
     {
         std::lock_guard<std::mutex> lk(gCoopStateMutex);
         auto it = gCoopHoldStates.find(tank->GetGUID().GetCounter());
-        if (it != gCoopHoldStates.end() && it->second.holding && it->second.victimGuid == bot->GetGUID())
+        if (it != gCoopHoldStates.end() && it->second.holding && it->second.victimGuid == bot->GetGUID() &&
+            getMSTimeDiff(it->second.evalAtMs, nowMs) <= CompanionPullReadinessLogic::COOP_HOLD_FRESH_MS)
         {
             holdingForMe = true;
             heldAttackerGuid = it->second.attackerGuid;
@@ -2564,13 +2582,14 @@ Player* FindCoopTankForAttackedMember(Player* bot)
     if (!holdingForMe)
         return nullptr;
 
-    bool tankHasThreat = false;
-    if (Unit* att = ObjectAccessor::GetUnit(*bot, heldAttackerGuid); att && att->IsAlive() && att->IsInWorld())
-        tankHasThreat = (att->GetThreatMgr().GetThreat(tank) > 0.0f);
+    Unit* att = ObjectAccessor::GetUnit(*bot, heldAttackerGuid);
+    if (!att || !att->IsAlive() || !att->IsInWorld() || !SameExactInstance(bot, att) || att->GetVictim() != bot)
+        return nullptr;
+    bool const tankHasThreat = (att->GetThreatMgr().GetThreat(tank) > 0.0f);
 
     CompanionPullReadinessLogic::CoopMemberMoveInput in;
-    in.isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
-    in.inAuthorizedCoopGroup = sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+    in.isGroupedWithOwner = false;
+    in.inAuthorizedCoopGroup = true;
     in.isTank = CompanionLead::IsGroupLead(bot);
     in.isHealer = PlayerbotAI::IsHeal(bot);
     in.isRanged = PlayerbotAI::IsRanged(bot);

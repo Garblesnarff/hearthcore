@@ -153,6 +153,22 @@ int main() {
         auto d = EvaluateCoopEngage(in);
         assert(!d.allowEngage && std::strcmp(d.branch, "none") == 0);
     }
+    // 11b. Override distance cap at 60 yd: allowed at 60.0 yd, blocked > 60 yd even for healer / low-HP / hold timeout
+    {
+        auto in = BaseCoop();
+        in.attackerDist = COOP_ENGAGE_OVERRIDE_MAX_YARDS;
+        in.victimIsHealer = true;
+        auto d = EvaluateCoopEngage(in);
+        assert(d.allowEngage && std::strcmp(d.reason, "victim_healer") == 0);
+
+        in.attackerDist = COOP_ENGAGE_OVERRIDE_MAX_YARDS + 0.1f;
+        in.heldForMs = COOP_HOLD_TIMEOUT_MS + 5000;
+        in.victimIsHealer = true;
+        in.victimHealthPct = 15.0f;
+        d = EvaluateCoopEngage(in);
+        assert(!d.allowEngage && std::strcmp(d.branch, "coop_hold_far") == 0);
+        assert(std::strcmp(d.reason, "too_far") == 0);
+    }
 
     // --- Member ShouldAttackedMemberMoveToTank ---
     // 12. Melee DPS at 28 yd while tank holds for them: moves to tank
@@ -225,8 +241,19 @@ int main() {
         self.assertIn("branch=coop_hold_far dist={:.1f} healerDist={:.1f} los={} reason={}", src)
         self.assertIn("branch=dz_skip", src)
         self.assertIn("gCoopHoldStates", src)
+        self.assertIn("ClearCoopHoldState(tankLow)", src)
+        self.assertIn("COOP_HOLD_FRESH_MS", src)
+        self.assertIn("att->GetVictim() != bot", src)
         self.assertIn("CompanionPullReadinessLogic::COOP_MEMBER_STOP_YARDS", src)
         self.assertIn("PackOnPath(bot, path.GetPath(), nonCombatPullables, best)", src)
+        # Item 3 of #304 follow-up: owner-led gate must precede gCoopStateMutex in FindCoopTankForAttackedMember.
+        fn_start = src.index("Player* FindCoopTankForAttackedMember(Player* bot)")
+        fn_body = src[fn_start : fn_start + 1500]
+        self.assertLess(
+            fn_body.index("IsGroupedWithOwner(bot)"),
+            fn_body.index("gCoopStateMutex"),
+            "IsGroupedWithOwner must be checked before taking gCoopStateMutex",
+        )
 
 
 if __name__ == "__main__":
