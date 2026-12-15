@@ -18,6 +18,7 @@
 #include "CompanionBotMgr.h"
 #include "CompanionCoopGatherLogic.h"
 #include "CompanionCraft.h"
+#include "CompanionLeaseLogic.h"
 #include "CompanionCraftStrategy.h"
 #include "CompanionDuty.h"
 #include "CompanionLease.h"
@@ -174,13 +175,10 @@ bool Eligible(Player* bot)
     return NeedsGather(bot) && !GroupInCombat(bot);
 }
 
-// Required skinning skill (Spell.cpp, SPELL_EFFECT_SKINNING): (level - 10) x 10 below skill 100, else level x 5.
-uint32 SkinningReq(Player* bot, Creature* creature)
+// Required skinning skill (shared pure helper in CompanionLeaseLogic.h).
+uint32 SkinningReq(Player* /*bot*/, Creature* creature)
 {
-    uint32 const level = creature->GetLevel();
-    uint32 const skill = bot->GetSkillValue(SKILL_SKINNING);
-    int32 const req = skill < 100 ? (static_cast<int32>(level) - 10) * 10 : static_cast<int32>(level) * 5;
-    return req > 1 ? static_cast<uint32>(req) : 1;
+    return CompanionLeaseLogic::SkinningReq(creature->GetLevel());
 }
 
 // The first unengaged hostile unit within its aggro range + 5 yd of the node. Null when the node is free.
