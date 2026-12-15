@@ -9,6 +9,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,20 +115,28 @@ class PureFunctions(unittest.TestCase):
             WF.determine_tank(rows + [{"event_type": "tank_pull", "guid": 6}], None)
 
     def test_pre_tank_threshold_is_five_seconds(self):
-        def entries(d):
-            return {1: {"ts_ms": 10_000, "lower_bound": False}, 2: {"ts_ms": 10_000 - d, "lower_bound": False}}
-        self.assertEqual(WF.pre_tank_engage(entries(5000), 1)["seconds"], 5.0)
-        ok = {"status": "not_fired", "reason": ""}
-        self.assertEqual(WF.classify(WF.pre_tank_engage(entries(5000), 1), ok, {"fired": False, "reason": ""})["labels"], ["pre_tank_engage"])
-        self.assertEqual(WF.classify(WF.pre_tank_engage(entries(4900), 1), ok, {"fired": False, "reason": ""})["labels"], ["unknown"])
-        self.assertEqual(WF.pre_tank_engage(entries(-3000), 1)["seconds"], -3.0)   # a non-tank AFTER the tank: negative
+        def sel(d):
+            return {"tank": {"start_ms": 10_000, "end_ms": None}, "members": {2: {"start_ms": 10_000 - d, "end_ms": None}}, "reason": None}
+        self.assertEqual(WF.pre_tank_engage(sel(5000), 0)["seconds"], 5.0)
+        nf = {"status": "not_fired", "reason": ""}
+        nb = {"fired": False, "reason": ""}
+        self.assertEqual(WF.classify(WF.pre_tank_engage(sel(5000), 0), nf, nb)["labels"], ["pre_tank_engage"])
+        self.assertEqual(WF.classify(WF.pre_tank_engage(sel(4900), 0), nf, nb)["labels"], ["unknown"])
+        self.assertEqual(WF.pre_tank_engage(sel(-3000), 0)["seconds"], -3.0)   # a non-tank AFTER the tank: negative
+
+    def test_episodes_from_edges(self):
+        def r(t, et, g=2):
+            return {"event_type": et, "guid": g, "ts_ms": t, "seq": t}
+        eps = WF.build_episodes([r(1, "combat_ended"), r(5, "combat_engaged"), r(6, "combat_engaged"), r(9, "combat_ended"), r(20, "combat_engaged")])
+        self.assertEqual(eps[2], [{"start_ms": None, "end_ms": 1}, {"start_ms": 5, "end_ms": 9}, {"start_ms": 20, "end_ms": None}])
 
     def test_labels_are_ordered_and_boss_is_suppressed(self):
-        pre = {"seconds": 12.0, "who": [2], "reason": None}
+        pre = {"seconds": 12.0, "who": [2], "reason": None, "lower_bounds": {}, "chained": {}}
         far = {"status": "fired", "reason": "x"}
         boss = {"fired": True, "reason": "boss"}
         self.assertEqual(WF.classify(pre, far, boss)["labels"], ["pre_tank_engage", "healer_far_pull"])
-        self.assertEqual(WF.classify({"seconds": 0.0, "who": [], "reason": None}, {"status": "not_fired", "reason": ""}, boss)["labels"], ["boss_fight"])
+        zero = {**pre, "seconds": 0.0, "who": []}
+        self.assertEqual(WF.classify(zero, {"status": "not_fired", "reason": ""}, boss)["labels"], ["boss_fight"])
 
 
 class Reports(Base):
@@ -234,7 +243,10 @@ class Reports(Base):
         entries = dict(TANK_FIRST)
         entries[WORLD] = -85                    # an open-world companion fighting something else, 5+ s before the tank
         d = self.dump("a", build_wipe(entries, extra=[lambda b: b.ev(WIPE_AT - 40, "bot_death", WORLD, 0, 0, "", (900.0, 900.0, 9.0))]))
-        without = self.js(d)["runs"][0]
+        rc, _, err = self.cli(d)                 # 6 actors and no --participants: refused, not labelled
+        self.assertEqual(rc, 2)
+        self.assertIn("--participants", err)
+        without = self.js(d, "--all-actors")["runs"][0]
         self.assertEqual(without["events"][0]["labels"], ["pre_tank_engage"])     # wrong, and the output warns
         self.assertIn("distinct actors", without["participants"]["warning"])
         filt = self.js(d, "--participants", PARTY)["runs"][0]
@@ -317,18 +329,137 @@ class Reports(Base):
         self.assertEqual([x["guid"] for x in e["deaths"]], [D1, D2])    # the whole fight, after the anchor too
         self.assertEqual(rep["summary_table"][0]["kind"], "near_wipe")
 
-    def test_already_in_combat_at_window_start_is_a_lower_bound(self):
+    def test_fight_older_than_the_window_uses_the_true_start(self):
+        # 103 engaged 200 s before the wipe (outside the 90 s window), the tank 60 s before: the lead is 140 s, not a clamped 30 s
         b = build_wipe({TANK: -60, HEAL: -58}, extra=[lambda b: b.ev(WIPE_AT - 200, "combat_engaged", D1, 5, 0)])
         e = self.js(self.dump("a", b), "--window-seconds", 90)["runs"][0]["events"][0]
         order = {c["guid"]: c for c in e["combat_entry_order"]}
-        self.assertTrue(order[D1]["entry_is_lower_bound"])
-        self.assertEqual(e["pre_tank_engage_seconds"], 30.0)    # tank -60, D1 at least from the window start -90
+        self.assertEqual((order[D1]["t"], order[D1]["delta_to_tank_s"]), (-200.0, -140.0))
+        self.assertEqual(e["pre_tank_engage_seconds"], 140.0)
         self.assertEqual(e["labels"], ["pre_tank_engage"])
+        self.assertTrue(any("chained fight" in n and f"member {D1}" in n for n in e["chained_fight_notes"]))
+
+    def test_member_without_start_row_gives_lower_bound(self):
+        # open member episode with no start: its combat_ended comes AFTER the tank's entry, so it overlaps and began before the dump
+        b = build_wipe({TANK: -73}, extra=[lambda b: b.ev(WIPE_AT - 30, "combat_ended", D1, 0, 0)])
+        e = self.js(self.dump("a", b))["runs"][0]["events"][0]
+        self.assertNotIn("pre_tank_engage", e["labels"])
+        self.assertEqual(e["rules"]["pre_tank_engage"]["status"], "not_evaluable")
+        self.assertIn(">= ", e["rules"]["pre_tank_engage"]["reason"])
+        self.assertIn("lower bound", e["rules"]["pre_tank_engage"]["reason"])
+        self.assertEqual(list(e["pre_tank_engage_lower_bounds"]), [str(D1)])      # JSON keys; value = tank entry - first dump row
+        self.assertEqual(e["pre_tank_engage_lower_bounds"][str(D1)], 927.0)
+        self.assertEqual(e["labels"], ["unknown"])
+        # a measured lead of another member still fires
+        b2 = build_wipe({TANK: -73, D2: -89}, extra=[lambda b: b.ev(WIPE_AT - 30, "combat_ended", D1, 0, 0)])
+        self.assertEqual(self.js(self.dump("b", b2))["runs"][0]["events"][0]["labels"], ["pre_tank_engage"])
+
+    def test_closed_earlier_episode_is_ignored(self):
+        # 102 fought at -85..-80 (a finished fight), then entered at -20; the tank entered at -22: 102 is 2 s AFTER the tank
+        def extra(b):
+            b.ev(WIPE_AT - 85, "combat_engaged", HEAL, 5, 0)
+            b.ev(WIPE_AT - 80, "combat_ended", HEAL, 1, 0)
+            b.ev(WIPE_AT - 20, "combat_engaged", HEAL, 5, 0)
+        e = self.js(self.dump("a", build_wipe({TANK: -22}, pull_at=-30, extra=[extra])))["runs"][0]["events"][0]
+        self.assertEqual(e["pre_tank_engage_seconds"], -2.0)
+        self.assertNotIn("pre_tank_engage", e["labels"])
+        heal = [c for c in e["combat_entry_order"] if c["guid"] == HEAL][0]
+        self.assertEqual((heal["t"], heal["delta_to_tank_s"]), (-20.0, 2.0))
+
+    def test_closed_earlier_tank_episode_is_ignored_too(self):
+        def extra(b):
+            b.ev(WIPE_AT - 85, "combat_engaged", TANK, 5, 0)
+            b.ev(WIPE_AT - 80, "combat_ended", TANK, 1, 0)
+            b.ev(WIPE_AT - 85, "combat_engaged", D1, 5, 0)
+            b.ev(WIPE_AT - 80, "combat_ended", D1, 1, 0)
+        e = self.js(self.dump("a", build_wipe({TANK: -22, D1: -21}, pull_at=-30, extra=[extra])))["runs"][0]["events"][0]
+        self.assertEqual(e["pre_tank_engage_seconds"], -1.0)
+
+    def test_chained_fight_note_is_printed_in_markdown(self):
+        b = build_wipe({TANK: -60}, extra=[lambda b: b.ev(WIPE_AT - 300, "combat_engaged", D1, 5, 0)])
+        rc, out, _ = self.cli(self.dump("a", b))
+        self.assertEqual(rc, 0)
+        self.assertIn("may be a chained fight, not a pre-pull", out)
+        self.assertIn("Combat episode used per participant", out)
+
+    def test_second_wipe_window_is_clipped_at_the_first(self):
+        def second(b):
+            for g, t in ((TANK, 10), (HEAL, 20), (D1, 30), (D2, 35), (PET_OWNER, 38)):
+                b.ev(WIPE_AT + t, "bot_death", g, 0, 0, "", (1.0, 2.0, 3.0))
+            b.ev(WIPE_AT + 40, "party_wipe", PET_OWNER, 5, 0, "evidence_wipe", (1.0, 2.0, 3.0))
+        ev = self.js(self.dump("a", build_wipe(TANK_FIRST, extra=[second])))["runs"][0]["events"]
+        self.assertEqual(len(ev), 2)
+        self.assertEqual([d["t"] for d in ev[1]["deaths"]], [-30.0, -20.0, -10.0, -5.0, -2.0])
+        self.assertEqual((ev[1]["first_death"]["guid"], ev[1]["first_death"]["t"]), (TANK, -30.0))
+        self.assertTrue(ev[1]["window_clipped_at_previous_event"])
+        self.assertFalse(ev[0]["window_clipped_at_previous_event"])
+        self.assertTrue(all(x["t"] > -40 for x in ev[1]["timeline"]))
+        self.assertEqual(len(ev[0]["deaths"]), 5)
+
+    def test_log_is_streamed_not_read_whole(self):
+        d = self.dump("a", build_wipe(PRE_TANK))
+        lg = self.log("pb.log", [logline(-200, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=99)")] * 50
+                      + [logline(-52, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=15)")])
+        real_text, real_bytes = Path.read_text, Path.read_bytes
+
+        def guard(orig):
+            def f(self_, *a, **k):
+                if self_.suffix == ".log":
+                    raise AssertionError("the log was read whole")
+                return orig(self_, *a, **k)
+            return f
+        with mock.patch.object(Path, "read_text", guard(real_text)), mock.patch.object(Path, "read_bytes", guard(real_bytes)):
+            e = self.js(d, "--log", lg, "--log-utc-offset-minutes", TZ)["runs"][0]["events"][0]
+        self.assertEqual(e["max_attackers"]["value"], 15)
+
+    def test_log_iterator_is_consumed_lazily_and_only_window_lines_kept(self):
+        d = self.dump("a", build_wipe(PRE_TANK))
+        pulled = []
+
+        class Lazy:                      # no __len__, no __getitem__: only iteration
+            def __iter__(self_):
+                for i in range(5000):
+                    pulled.append(i)
+                    yield logline(-5000 - i, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=99)")
+                yield logline(-52, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=15)")
+        rep = WF.analyse_dump(d, log_lines=Lazy(), log_utc_offset_minutes=TZ)
+        self.assertEqual(rep["events"][0]["max_attackers"]["value"], 15)
+        self.assertEqual(len(pulled), 5000)
+        kept = WF.stream_log_windows(Lazy(), [(T0 + WIPE_AT * 1000 - 91_000, T0 + WIPE_AT * 1000)], TZ)
+        self.assertEqual([x["attackers"] for x in kept], [15])
+
+    def test_many_actors_without_participants_exit_2(self):
+        def extra(b):
+            for g in (900, 901, 902):
+                b.ev(WIPE_AT - 40, "combat_engaged", g, 5, 0)
+        d = self.dump("a", build_wipe(PRE_TANK, extra=[extra]))
+        rc, out, err = self.cli(d)
+        self.assertEqual((rc, out), (2, ""))
+        self.assertIn("--participants", err)
+        self.assertEqual(self.cli(d, "--all-actors")[0], 0)
+        self.assertEqual(self.cli(d, "--participants", PARTY)[0], 0)
+
+    def test_tank_guid_without_rows_exits_2(self):
+        d = self.dump("a", build_wipe(PRE_TANK))
+        rc, _, err = self.cli(d, "--tank", 777)
+        self.assertEqual(rc, 2)
+        self.assertIn("no row in the dump", err)
+
+    def test_binary_log_exits_2(self):
+        d = self.dump("a", build_wipe(PRE_TANK))
+        nul = self.tmp / "bin.log"
+        nul.write_bytes(b"\x00\x01\x02 binary")
+        self.assertEqual(self.cli(d, "--log", nul, "--log-utc-offset-minutes", TZ)[0], 2)
+        bad = self.tmp / "bad.log"
+        bad.write_bytes(logline(-52, "[Companion] x").encode() + b"\n" + b"\xff\xfe\xfa invalid utf8\n")
+        rc, _, err = self.cli(d, "--log", bad, "--log-utc-offset-minutes", TZ)
+        self.assertEqual(rc, 2)
+        self.assertIn("UTF-8", err)
 
     def test_window_seconds_limits_the_report(self):
         d = self.dump("a", build_wipe(PRE_TANK))
         e = self.js(d, "--window-seconds", 60)["runs"][0]["events"][0]
-        self.assertNotIn(D1, [c["guid"] for c in e["combat_entry_order"] if not c["entry_is_lower_bound"]])
+        self.assertEqual(e["pre_tank_engage_seconds"], 16.0)     # entry times are not limited to the window
         self.assertTrue(all(x["t"] >= -60 for x in e["timeline"]))
 
     def test_markdown_ends_with_summary_table(self):

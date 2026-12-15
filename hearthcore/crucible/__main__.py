@@ -134,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     wf.add_argument("--log", help="Playerbots.log of the run: holds, healer distance, attackers (print 'needs --log' without it)")
     wf.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC (log local time = UTC + N): needed to place log lines on the dump clock")
     wf.add_argument("--participants", metavar="GUIDS|auto", help="same filter as summarize-run: comma separated guids, or auto")
+    wf.add_argument("--all-actors", action="store_true", help="accept a dump with more than 5 distinct actor guids without --participants (rows of other companions then count)")
     wf.add_argument("--tank", type=int, metavar="GUID", help="tank low guid; without it the tank is taken only from tank_pull / nav_failure rows (exit 2 if absent or ambiguous)")
     wf.add_argument("--tank-name", help="keep only log lines of this bot name (use when the log holds several tanks)")
     wf.add_argument("--window-seconds", type=float, default=90.0, help="seconds before each wipe to report (default 90)")

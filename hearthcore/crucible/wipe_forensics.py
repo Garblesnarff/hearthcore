@@ -30,6 +30,8 @@ from .dumpfile import read_dump
 from .telemetry import decode_mask
 
 DEFAULT_WINDOW_S = 90.0
+MAX_PARTY_ACTORS = 5          # more distinct actor guids than this and no --participants: exit 2
+CHAINED_NOTE_S = 60.0          # a member's episode older than this before the tank's entry is flagged as a possible chained fight
 PRE_TANK_THRESHOLD_S = 5.0     # rule pre_tank_engage: a non-tank entered combat at least this long before the tank
 HEALER_FAR_YD = 40.0           # rule healer_far_pull: a coop_engage line with healerDist above this
 NEEDS_LOG = "needs --log"
@@ -125,56 +127,90 @@ def determine_tank(rows: Sequence[dict[str, Any]], given: int | None) -> tuple[i
 
 # ----------------------------------------------------------------------------- one window
 
-def _rel(ts_ms: int, anchor_ms: int) -> float:
-    return round((ts_ms - anchor_ms) / 1000.0, 1)
-
-
-def _combat_entries(rows: Sequence[dict[str, Any]], start_ms: int, anchor_ms: int) -> dict[int, dict[str, Any]]:
-    """Per guid: the first combat_engaged row inside [start, anchor]. A guid whose last combat row BEFORE the window is combat_engaged
-    was already fighting: its entry is the window start and ``lower_bound`` is True (it entered earlier, the time is not visible)."""
-    last_before: dict[int, str] = {}
+def build_episodes(rows: Sequence[dict[str, Any]]) -> dict[int, list[dict[str, Any]]]:
+    """Per guid, the combat episodes from the combat_engaged / combat_ended edges of the WHOLE dump (rows sorted by ts, seq).
+    ``{start_ms, end_ms}``: ``end_ms`` None = still open at the dump end; ``start_ms`` None = a combat_ended with no engaged before it
+    (the fight began before the dump). A second combat_engaged while an episode is open is the same episode (a lost edge)."""
+    eps: dict[int, list[dict[str, Any]]] = {}
     for r in rows:
-        if r["ts_ms"] < start_ms and r["event_type"] in ("combat_engaged", "combat_ended"):
-            last_before[r["guid"]] = r["event_type"]
-    out: dict[int, dict[str, Any]] = {}
-    for g, k in last_before.items():
-        if k == "combat_engaged":
-            out[g] = {"ts_ms": start_ms, "lower_bound": True}
-    for r in rows:
-        if r["event_type"] == "combat_engaged" and start_ms <= r["ts_ms"] <= anchor_ms and r["guid"] not in out:
-            out[r["guid"]] = {"ts_ms": r["ts_ms"], "lower_bound": False}
-    return out
+        if r["event_type"] not in ("combat_engaged", "combat_ended"):
+            continue
+        lst = eps.setdefault(r["guid"], [])
+        open_ep = lst[-1] if lst and lst[-1]["end_ms"] is None else None
+        if r["event_type"] == "combat_engaged":
+            if open_ep is None:
+                lst.append({"start_ms": r["ts_ms"], "end_ms": None})
+        elif open_ep is not None:
+            open_ep["end_ms"] = r["ts_ms"]
+        else:
+            lst.append({"start_ms": None, "end_ms": r["ts_ms"]})
+    return eps
 
 
-def pre_tank_engage(entries: dict[int, dict[str, Any]], tank: int) -> dict[str, Any]:
-    """tank entry minus the earliest non-tank entry, in seconds (positive = someone fought before the tank).
-    ``seconds`` is None, with a reason, when it cannot be computed."""
-    t = entries.get(tank)
-    others = {g: e for g, e in entries.items() if g != tank}
+def select_episodes(episodes: dict[int, list[dict[str, Any]]], tank: int, anchor_ms: int) -> dict[str, Any]:
+    """The fight that matters for one wipe: the tank's episode that is open at the anchor, or else the last one that began before it
+    (closed episodes before that are ignored). For every other guid, its EARLIEST episode that overlaps the tank episode: open at the
+    tank's entry (its true start may be long before the window), or starting later, but not after the anchor. ``start_ms`` None =
+    the episode began before the dump: only a lower bound exists. Returns ``{tank, members, reason}``; ``tank`` None with a reason
+    when the tank has no usable episode."""
+    cand = [e for e in episodes.get(tank, []) if e["start_ms"] is not None and e["start_ms"] <= anchor_ms]
+    if not cand:
+        unk = [e for e in episodes.get(tank, []) if e["start_ms"] is None]
+        why = ("the tank was already in combat when the dump began: its entry time is not recorded" if unk
+               else "the tank has no combat_engaged row before the anchor")
+        return {"tank": None, "members": {}, "reason": why}
+    t_ep = max(cand, key=lambda e: e["start_ms"])
+    hi = anchor_ms if t_ep["end_ms"] is None else min(anchor_ms, t_ep["end_ms"])
+    members: dict[int, dict[str, Any]] = {}
+    for g, lst in episodes.items():
+        if g == tank:
+            continue
+        ov = [e for e in lst if (e["end_ms"] is None or e["end_ms"] >= t_ep["start_ms"]) and (e["start_ms"] is None or e["start_ms"] <= hi)]
+        if ov:
+            members[g] = min(ov, key=lambda e: (e["start_ms"] is not None, e["start_ms"] or 0))
+    return {"tank": t_ep, "members": members, "reason": None}
+
+
+def pre_tank_engage(sel: dict[str, Any], first_ts_ms: int) -> dict[str, Any]:
+    """tank entry minus the earliest non-tank entry, in seconds (positive = someone fought before the tank), over the episodes of
+    ``select_episodes``. A member whose episode began before the dump (``start_ms`` None) cannot be measured: it goes to
+    ``lower_bounds`` as ``>= tank entry - first row of the dump``. ``seconds`` is None, with a reason, when nothing can be computed."""
+    t = sel["tank"]
     if t is None:
-        return {"seconds": None, "who": [], "reason": "the tank has no combat_engaged row in the window"}
-    if not others:
-        return {"seconds": None, "who": [], "reason": "no non-tank participant has a combat_engaged row in the window"}
-    if t["lower_bound"]:
-        return {"seconds": None, "who": [], "reason": "the tank was already in combat at the window start: its entry is before the window"}
-    first = min(others.items(), key=lambda kv: (kv[1]["ts_ms"], kv[0]))
-    secs = round((t["ts_ms"] - first[1]["ts_ms"]) / 1000.0, 1)
-    who = sorted((g for g, e in others.items() if (t["ts_ms"] - e["ts_ms"]) / 1000.0 >= PRE_TANK_THRESHOLD_S),
-                 key=lambda g: (others[g]["ts_ms"], g))
-    return {"seconds": secs, "who": who, "earliest": first[0], "lower_bound": first[1]["lower_bound"], "reason": None}
+        return {"seconds": None, "who": [], "lower_bounds": {}, "chained": {}, "reason": sel["reason"]}
+    known = {g: e for g, e in sel["members"].items() if e["start_ms"] is not None}
+    lower = {g: round((t["start_ms"] - first_ts_ms) / 1000.0, 1) for g, e in sel["members"].items() if e["start_ms"] is None}
+    lead = {g: round((t["start_ms"] - e["start_ms"]) / 1000.0, 1) for g, e in known.items()}
+    chained = {g: v for g, v in lead.items() if v > CHAINED_NOTE_S}
+    chained.update({g: v for g, v in lower.items() if v > CHAINED_NOTE_S})
+    base = {"who": [], "lower_bounds": lower, "chained": chained, "earliest": None, "seconds": None, "reason": None}
+    if not known:
+        base["reason"] = ("no non-tank participant has a combat episode that overlaps the tank's fight" if not lower else
+                          "every overlapping non-tank episode began before the dump")
+        return base
+    first = min(known, key=lambda g: (known[g]["start_ms"], g))
+    base.update(seconds=lead[first], earliest=first, who=sorted((g for g, v in lead.items() if v >= PRE_TANK_THRESHOLD_S),
+                                                             key=lambda g: (known[g]["start_ms"], g)))
+    return base
+
+
+def _pre_rule(pre: dict[str, Any]) -> dict[str, str]:
+    """Status of rule pre_tank_engage. Fired only on a measured lead; a lead that is only a lower bound is never a label."""
+    sec = pre["seconds"]
+    if sec is not None and sec >= PRE_TANK_THRESHOLD_S:
+        return {"status": "fired", "reason": f"pre_tank_engage_seconds={sec:g} (threshold {PRE_TANK_THRESHOLD_S:g})"}
+    if pre["lower_bounds"]:
+        lb = "; ".join(f">= {v:g} s (lower bound) for guid {g}: in combat before the dump began" for g, v in sorted(pre["lower_bounds"].items()))
+        return {"status": "not_evaluable", "reason": lb}
+    if sec is None:
+        return {"status": "not_evaluable", "reason": pre["reason"]}
+    return {"status": "not_fired", "reason": f"pre_tank_engage_seconds={sec:g} (threshold {PRE_TANK_THRESHOLD_S:g})"}
 
 
 def classify(pre: dict[str, Any], healer: dict[str, Any], boss: dict[str, Any]) -> dict[str, Any]:
     """Apply the rules (RULES_TEXT). Inputs: ``pre`` from ``pre_tank_engage``, ``healer`` = {status: fired|not_fired|not_evaluable,
     reason}, ``boss`` = {fired: bool}. Returns ``{labels, rules, unknown_reason}``; labels are in LABEL_ORDER."""
-    rules = {}
-    if pre["seconds"] is None:
-        rules["pre_tank_engage"] = {"status": "not_evaluable", "reason": pre["reason"]}
-    else:
-        fired = pre["seconds"] >= PRE_TANK_THRESHOLD_S
-        rules["pre_tank_engage"] = {"status": "fired" if fired else "not_fired",
-                                    "reason": f"pre_tank_engage_seconds={pre['seconds']:g} (threshold {PRE_TANK_THRESHOLD_S:g})"}
-    rules["healer_far_pull"] = dict(healer)
+    rules = {"pre_tank_engage": _pre_rule(pre), "healer_far_pull": dict(healer)}
     labels = [k for k in ("pre_tank_engage", "healer_far_pull") if rules[k]["status"] == "fired"]
     if not labels and boss["fired"]:
         labels.append("boss_fight")
@@ -190,22 +226,43 @@ def classify(pre: dict[str, Any], healer: dict[str, Any], boss: dict[str, Any]) 
     return {"labels": labels, "rules": rules, "unknown_reason": unknown_reason}
 
 
+def _rel(ts_ms: int, anchor_ms: int) -> float:
+    return round((ts_ms - anchor_ms) / 1000.0, 1)
+
+
 def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, tank: int, window_s: float = DEFAULT_WINDOW_S,
                   end_ms: int | None = None, place: list[float] | None = None, log_events: Sequence[dict[str, Any]] | None = None,
-                  log_state: str | None = None, boss_by_entry: dict[int, str] | None = None) -> dict[str, Any]:
+                  log_state: str | None = None, boss_by_entry: dict[int, str] | None = None,
+                  episodes: dict[int, list[dict[str, Any]]] | None = None, first_ts_ms: int | None = None,
+                  clip_ms: int | None = None) -> dict[str, Any]:
     """The report of one wipe or near-wipe. ``rows``: participant-filtered dump rows sorted by (ts_ms, seq). ``anchor_ms``: the
     party_wipe time, or for a near-wipe the first death. ``end_ms``: last death of a near-wipe fight (deaths up to it are listed).
-    ``log_events``: parsed log lines with ``utc_ms``; ``log_state``: None when usable, else the NEEDS_* text."""
+    ``episodes``: ``build_episodes`` of the WHOLE dump (combat entry is not limited to the window). ``first_ts_ms``: time of the first
+    dump row (lower bound for a fight that began before the dump). ``clip_ms``: the previous wipe's last time: this window starts after
+    it, so a second wipe does not list the first one's rows. ``log_events``: parsed log lines with ``utc_ms``; ``log_state``: None
+    when usable, else the NEEDS_* text."""
     boss_by_entry = boss_by_entry or {}
     start_ms = anchor_ms - int(window_s * 1000)
-    win = [r for r in rows if start_ms <= r["ts_ms"] <= anchor_ms]
-    entries = _combat_entries(rows, start_ms, anchor_ms)
-    pre = pre_tank_engage(entries, tank)
-    order = sorted(entries.items(), key=lambda kv: (kv[1]["ts_ms"], kv[0]))
-    tank_e = entries.get(tank)
-    combat_order = [{"guid": g, "is_tank": g == tank, "t": _rel(e["ts_ms"], anchor_ms), "entry_is_lower_bound": e["lower_bound"],
-                     "delta_to_tank_s": None if tank_e is None else round((e["ts_ms"] - tank_e["ts_ms"]) / 1000.0, 1)}
-                    for g, e in order]
+    eff_start = start_ms if clip_ms is None else max(start_ms, clip_ms + 1)
+    win = [r for r in rows if eff_start <= r["ts_ms"] <= anchor_ms]
+    episodes = build_episodes(rows) if episodes is None else episodes
+    first_ts = rows[0]["ts_ms"] if first_ts_ms is None and rows else (first_ts_ms or anchor_ms)
+    sel = select_episodes(episodes, tank, anchor_ms)
+    pre = pre_tank_engage(sel, first_ts)
+    tank_ep = sel["tank"]
+    combat_order = []
+    if tank_ep is not None:
+        for g, e in [(tank, tank_ep), *sel["members"].items()]:
+            st = e["start_ms"]
+            combat_order.append({"guid": g, "is_tank": g == tank, "t": None if st is None else _rel(st, anchor_ms),
+                                 "episode_end_t": None if e["end_ms"] is None else _rel(e["end_ms"], anchor_ms),
+                                 "entry_is_lower_bound": st is None,
+                                 "delta_to_tank_s": None if st is None else round((st - tank_ep["start_ms"]) / 1000.0, 1)})
+        combat_order.sort(key=lambda c: (c["t"] is not None, c["t"] if c["t"] is not None else 0, c["guid"]))
+    chained_notes = [f"member {g} was in a continuous fight since "
+                     + ("before the dump began" if g in pre["lower_bounds"] else f"t={_rel(tank_ep['start_ms'] - int(v * 1000), anchor_ms):g}s")
+                     + f" ({'>= ' if g in pre['lower_bounds'] else ''}{v:g} s before the tank): may be a chained fight, not a pre-pull"
+                     for g, v in sorted(pre["chained"].items())] if tank_ep is not None else []
     pulls = [{"t": _rel(r["ts_ms"], anchor_ms), "guid": r["guid"], "branch": r["detail"], "target_entry": r["val_a"],
               "target_name": boss_by_entry.get(r["val_a"]),
               "gate_readiness": {1: "ready", 0: "not_ready", -1: "unknown"}.get(r["val_b"], str(r["val_b"])),
@@ -217,10 +274,10 @@ def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, 
             "reason": ("boss in the window: " + ", ".join(f"{boss_by_entry.get(b, 'entry ' + str(b))} ({b})" for b in bosses)) if bosses else ""}
     deaths_hi = anchor_ms if end_ms is None else max(anchor_ms, end_ms)
     deaths = [{"guid": r["guid"], "t": _rel(r["ts_ms"], anchor_ms), "pos": RS._round(RS._pos(r))}
-              for r in rows if r["event_type"] == "bot_death" and start_ms <= r["ts_ms"] <= deaths_hi]
+              for r in rows if r["event_type"] == "bot_death" and eff_start <= r["ts_ms"] <= deaths_hi]
     first_death = None if not deaths else {**deaths[0], "seconds_before_anchor": -deaths[0]["t"]}
     # log-only fields
-    lw = [e for e in (log_events or []) if start_ms <= e["utc_ms"] <= anchor_ms] if log_state is None else []
+    lw = [e for e in (log_events or []) if eff_start <= e["utc_ms"] <= anchor_ms] if log_state is None else []
     coop = [e for e in lw if e["kind"] in ("coop_engage", "coop_hold_far")]
     engage = [{"t": _rel(e["utc_ms"], anchor_ms), "bot": e["bot"], "dist": e["dist"], "healer_dist": e["healer_dist"], "los": e["los"],
                "reason": e["reason"]} for e in coop if e["kind"] == "coop_engage"]
@@ -267,12 +324,13 @@ def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, 
         missing.append(f"holds, healer distance, attackers, engage decisions: {log_state}")
     if place is None:
         missing.append("place: the row has no x,y,z")
-    if tank_e is None:
-        missing.append("tank combat_engaged row")
-    return {"kind": kind, "anchor_utc": RS._iso(anchor_ms), "anchor_ms": anchor_ms, "window_s": window_s, "place": place,
+    if tank_ep is None:
+        missing.append(f"tank combat episode: {sel['reason']}")
+    return {"kind": kind, "anchor_utc": RS._iso(anchor_ms), "anchor_ms": anchor_ms, "window_s": window_s, "window_clipped_at_previous_event": eff_start > start_ms, "place": place,
             "labels": cls["labels"], "rules": cls["rules"], "unknown_reason": cls["unknown_reason"],
             "pre_tank_engage_seconds": pre["seconds"], "pre_tank_engage_who": pre["who"], "pre_tank_engage_reason": pre["reason"],
-            "pre_tank_engage_earliest": pre.get("earliest"),
+            "pre_tank_engage_earliest": pre.get("earliest"), "pre_tank_engage_lower_bounds": pre["lower_bounds"],
+            "chained_fight_notes": chained_notes,
             "combat_entry_order": combat_order, "pulls": pulls, "engage_decisions": engage if not log_state else log_state,
             "lead_decisions": leads if not log_state else log_state, "holds": holds, "max_attackers": max_att,
             "boss": boss, "first_death": first_death, "deaths": deaths, "timeline": tl, "missing": missing}
@@ -303,13 +361,51 @@ def _log_text(e: dict[str, Any]) -> str:
     return f"wipe in instance {e['instance']} (last death: {e['last_death']})"
 
 
+# ----------------------------------------------------------------------------- streaming log
+
+def iter_file_lines(path: str | Path) -> Iterable[str]:
+    """Yield the lines of a text log one at a time (never the whole file). Not UTF-8 text, or a NUL byte -> InputError."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="strict", newline=None) as f:
+            for line in f:
+                if "\x00" in line:
+                    raise InputError("the log holds NUL bytes: it is not a text log")
+                yield line
+    except UnicodeDecodeError as exc:
+        raise InputError(f"the log is not UTF-8 text ({exc.reason} at byte {exc.start})") from None
+
+
+def stream_log_windows(lines: Iterable[str], windows: Sequence[tuple[int, int]], utc_offset_minutes: int,
+                       tank_name: str | None = None) -> list[dict[str, Any]]:
+    """Read ``lines`` once, one at a time, and keep only the recognised lines whose UTC time lies in one of ``windows``
+    (``(lo_ms, hi_ms)`` inclusive). Memory is bounded by the windows, not by the log."""
+    out: list[dict[str, Any]] = []
+    for line in lines:
+        m = _TS.match(line.rstrip("\n"))
+        if not m:
+            continue
+        try:
+            ms = log_to_utc_ms(dt.datetime.fromisoformat(m[1]), utc_offset_minutes)
+        except ValueError:
+            continue
+        if not any(lo <= ms <= hi for lo, hi in windows):
+            continue
+        for e in parse_forensics_log([line]):
+            if tank_name is not None and e["kind"] != "wipe_line" and e["bot"] != tank_name:
+                continue
+            out.append({**e, "utc_ms": ms})
+    return out
+
+
 # ----------------------------------------------------------------------------- one run
 
 def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: float = DEFAULT_WINDOW_S,
-                 log_lines: Sequence[str] | None = None, log_utc_offset_minutes: int | None = None,
+                 log_lines: Iterable[str] | None = None, log_utc_offset_minutes: int | None = None,
                  participants: Iterable[int] | str | None = None, near_wipe_window_s: float = RS.NEAR_WIPE_WINDOW_S,
-                 healer_guids: Iterable[int] = (), tank_name: str | None = None) -> dict[str, Any]:
-    """One dump (+ optional log) -> the run report. Raises DumpError / SummaryError / ParticipantsError / TankError (all ValueError)."""
+                 healer_guids: Iterable[int] = (), tank_name: str | None = None, all_actors: bool = False) -> dict[str, Any]:
+    """One dump (+ optional log) -> the run report. ``log_lines`` is consumed ONCE, line by line (a generator is fine): only lines
+    inside the windows of the wipes are kept. Raises DumpError / SummaryError / ParticipantsError / TankError / InputError (all
+    ValueError)."""
     cap = read_dump(dump_dir)
     all_rows = sorted(cap["rows"], key=lambda r: r["seq"])
     start = next((r for r in all_rows if r["event_type"] == "run_start"), None)
@@ -317,6 +413,11 @@ def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: flo
         raise RS.SummaryError("the dump has no run_start event: it is not a whole run")
     pset, pmode = RS.resolve_participants(participants, dump_dir)
     pinfo = RS._participant_info(all_rows, cap["counters"], pset, pmode)
+    if tank is not None and not any(r["guid"] == tank for r in all_rows):
+        raise InputError(f"--tank {tank} has no row in the dump: check the guid")
+    if pset is None and not all_actors and pinfo["distinct_actors"] > MAX_PARTY_ACTORS:
+        raise InputError(f"the dump holds {pinfo['distinct_actors']} distinct actor guids (more than a party of {MAX_PARTY_ACTORS}): rows of "
+                         "other companions would set labels. Pass --participants GUIDS, or --all-actors to accept them")
     rows = sorted(RS.filter_participant_rows(all_rows, pset), key=lambda r: (r["ts_ms"], r["seq"]))
     wipe_rows = [r for r in rows if r["event_type"] == "party_wipe"]
     deaths = [r for r in rows if r["event_type"] == "bot_death"]
@@ -343,20 +444,22 @@ def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: flo
         raise TankError(f"the tank {tank_guid} is not in --participants: check the list or --tank")
     out["tank"] = {"guid": tank_guid, "source": source}
     st = out["log"]["status"]
-    parsed: list[dict[str, Any]] = []
-    if log_lines is not None and st is None:
-        for e in parse_forensics_log(log_lines):
-            if tank_name is not None and e["kind"] != "wipe_line" and e["bot"] != tank_name:
-                continue
-            parsed.append({**e, "utc_ms": log_to_utc_ms(e["naive"], log_utc_offset_minutes)})  # type: ignore[arg-type]
     bosses = RS.boss_names()
     pending = [(r["ts_ms"], "wipe", None, RS._round(RS._pos(r))) for r in wipe_rows]
     for n in near:
         first = next((d for d in deaths if d["ts_ms"] == n["start_ms"]), None)
         pending.append((n["start_ms"], "near_wipe", n["end_ms"], RS._round(RS._pos(first)) if first else None))
-    for ts, kind, end_ms, place in sorted(pending, key=lambda p: (p[0], p[1])):
+    pending.sort(key=lambda p: (p[0], p[1]))
+    parsed: list[dict[str, Any]] = []
+    if log_lines is not None and st is None:
+        windows = [(ts - int(window_s * 1000) - 1000, ts) for ts, _k, _e, _p in pending]
+        parsed = stream_log_windows(log_lines, windows, log_utc_offset_minutes, tank_name)  # type: ignore[arg-type]
+    episodes = build_episodes(rows)
+    prev_end: int | None = None
+    for ts, kind, end_ms, place in pending:
         ev = analyse_event(rows, ts, kind, tank=tank_guid, window_s=window_s, end_ms=end_ms, place=place, log_events=parsed,
-                           log_state=st, boss_by_entry=bosses)
+                           log_state=st, boss_by_entry=bosses, episodes=episodes, first_ts_ms=start["ts_ms"], clip_ms=prev_end)
+        prev_end = max(ts, end_ms or ts) if prev_end is None else max(prev_end, ts, end_ms or ts)
         if st is None:
             names = sorted({e["bot"] for e in parsed if e["kind"] in ("coop_engage", "coop_hold_far", "braked")
                             and ts - int(window_s * 1000) <= e["utc_ms"] <= ts})
@@ -472,9 +575,16 @@ def _event_md(e: dict[str, Any]) -> list[str]:
     L.append("- pre_tank_engage_seconds: " + (f"n/a ({e['pre_tank_engage_reason']})" if p is None else
              f"{p:g}" + (f" (non-tank before the tank by 5 s or more: {', '.join(map(str, e['pre_tank_engage_who']))}; earliest {e['pre_tank_engage_earliest']})"
                           if e["pre_tank_engage_who"] else f" (earliest non-tank: {e['pre_tank_engage_earliest']})")))
-    L.append("- Combat entry order (guid, t, delta to the tank):")
-    L += [f"  - {c['guid']}{' (tank)' if c['is_tank'] else ''}: {_t(c['t'])}{' or earlier (in combat at window start)' if c['entry_is_lower_bound'] else ''}, "
-          f"{'n/a' if c['delta_to_tank_s'] is None else format(c['delta_to_tank_s'], '+.1f') + ' s'}" for c in e["combat_entry_order"]] or ["  - none in the window"]
+    L += [f"- Lower bound only: guid {g} was in combat before the dump began: lead >= {v:g} s (not measurable, never a label)"
+          for g, v in e["pre_tank_engage_lower_bounds"].items()]
+    L += [f"- NOTE: {n}" for n in e["chained_fight_notes"]]
+    if e["window_clipped_at_previous_event"]:
+        L.append("- Window clipped: it starts after the previous wipe/near-wipe of this run (their rows are not repeated here)")
+    L.append("- Combat episode used per participant (the tank's fight at the anchor; entry = episode start, t relative to the anchor; delta to the tank's entry):")
+    L += [f"  - {c['guid']}{' (tank)' if c['is_tank'] else ''}: "
+          + ("began before the dump (entry unknown)" if c["entry_is_lower_bound"] else f"entry {_t(c['t'])}")
+          + (", still in combat" if c["episode_end_t"] is None else f", ended {_t(c['episode_end_t'])}")
+          + ("" if c["delta_to_tank_s"] is None else f", {format(c['delta_to_tank_s'], '+.1f')} s") for c in e["combat_entry_order"]] or ["  - none"]
     L.append("- Pulls (dump `tank_pull`): " + ("none in the window" if not e["pulls"] else f"{len(e['pulls'])}"))
     L += [f"  - {_t(p['t'])} {p['branch']} target {p['target_entry']}{' (' + p['target_name'] + ')' if p['target_name'] else ''}, "
           f"gate {p['gate_readiness']}, tank at {_xyz(p['tank_pos'])}; distance and reason are not in the dump" for p in e["pulls"]]
@@ -509,7 +619,6 @@ def run_cli(a: Any, out=None, err=None) -> int:
     """Exit 0: a report was printed (also with 0 wipes). Exit 2: unusable input. ``a`` is the argparse namespace."""
     import sys
     from .dumpfile import DumpError
-    from .logchannel import read_lines
     out, err = out or sys.stdout, err or sys.stderr
 
     def bad(msg: str) -> int:
@@ -524,7 +633,13 @@ def run_cli(a: Any, out=None, err=None) -> int:
             return bad(f"--log file not found: {a.log}")
         if a.log_utc_offset_minutes is not None and not a.log:
             return bad("--log-utc-offset-minutes needs --log")
-        log_lines = read_lines(Path(a.log)) if a.log else None
+        if a.log:
+            with open(a.log, "rb") as f:     # a cheap look at the start: a binary file is refused even when no wipe needs the log
+                head = f.read(65536)
+            if b"\x00" in head:
+                return bad(f"--log {a.log} is not a text log (NUL bytes)")
+            import codecs
+            codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
         try:
             part = None if a.participants is None else ("auto" if a.participants == "auto" else RS.parse_participants(a.participants))
         except RS.ParticipantsError as exc:
@@ -532,13 +647,15 @@ def run_cli(a: Any, out=None, err=None) -> int:
         runs = []
         for d in a.dump_dirs:
             try:
-                runs.append(analyse_dump(d, tank=a.tank, window_s=a.window_seconds, log_lines=log_lines,
+                runs.append(analyse_dump(d, tank=a.tank, window_s=a.window_seconds, log_lines=iter_file_lines(a.log) if a.log else None,
                                          log_utc_offset_minutes=a.log_utc_offset_minutes, participants=part,
-                                         near_wipe_window_s=a.near_wipe_window, healer_guids=a.healer, tank_name=a.tank_name))
+                                         near_wipe_window_s=a.near_wipe_window, healer_guids=a.healer, tank_name=a.tank_name, all_actors=a.all_actors))
             except TankError as exc:
                 return bad(f"{d}: {exc}")
-            except (DumpError, RS.SummaryError, RS.ParticipantsError) as exc:
+            except (DumpError, RS.SummaryError, RS.ParticipantsError, InputError) as exc:
                 return bad(f"{d}: {exc}")
+    except UnicodeDecodeError as exc:
+        return bad(f"--log is not UTF-8 text: {exc.reason}")
     except OSError as exc:
         return bad(str(exc))
     rep = build_report(runs, as_set=a.as_set)
