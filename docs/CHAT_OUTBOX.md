@@ -1,5 +1,7 @@
 # Companion chat outbox runbook
 
+The feature is OFF by default on both the Python side and the game side.
+
 **Owner decision 2026-12-14: no content filtering is wanted; the child rules stay in the code, switched off.**
 
 This page describes only what the code does. Sources: `hearthcore/chatter.py`, `ops/sql/companion_chat_outbox.sql`, `ops/chat_filter_eval.py`, `ProcessChatOutbox` in `mod-playerbots-companions/src/Bot/CompanionBrain.cpp`, `mod-playerbots-companions/src/Bot/CompanionChatFilterLogic.h`, the call site in `hearthcore/bridge.py` and the pacing gate in `hearthcore/budget.py`.
@@ -81,7 +83,7 @@ A refused message is never rewritten.
 
 Nothing below is done by any script or PR.
 
-1. Create the table. Run `ops/sql/companion_chat_outbox.sql` against the characters database by hand. Do this **before** step 3: the game side checks once per worldserver run whether the table exists and remembers the answer (`gChatOutboxTableChecked`). If you enable the key first, the table is not found until the worldserver restarts.
+1. Create the table. Run `ops/sql/companion_chat_outbox.sql` by hand, as the owner, in the characters database that the worldserver uses (the same one `CharacterDatabase` queries). Do this **before** step 3: the game side checks once per worldserver run whether the table exists and remembers the answer (`gChatOutboxTableChecked`). If you enable the key first, the table is not found until the worldserver restarts.
 2. Python: set `HEARTHCORE_CHAT_ENABLED=1` and `HEARTHCORE_SMART_PACING=1` in `.env`. Check that `ANTHROPIC_API_KEY` is set. The next brain cycle picks it up (each cycle is a new process).
 3. Game: set `AiPlayerbot.Companion.ChatOutbox.Enabled = 1` in the playerbots conf. The consumer reads the key on every pass (every 60 seconds).
 4. Optional: set the audience keys (`ChildModeAll`, `ChildAccounts`) and, only if wanted, `AllowWhisper`, `AllowMail`, `AllowedRecipients`.
