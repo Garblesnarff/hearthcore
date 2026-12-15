@@ -31,18 +31,19 @@ from .telemetry import decode_mask
 
 DEFAULT_WINDOW_S = 90.0
 MAX_PARTY_ACTORS = 5          # more distinct actor guids than this and no --participants: exit 2
-CHAINED_NOTE_S = 60.0          # a member's episode older than this before the tank's entry is flagged as a possible chained fight
+CHAINED_FIGHT_S = 60.0         # a member's overlapping episode older than this before the tank's entry is a continuous (chained) fight, not a pre-pull
 PRE_TANK_THRESHOLD_S = 5.0     # rule pre_tank_engage: a non-tank entered combat at least this long before the tank
 HEALER_FAR_YD = 40.0           # rule healer_far_pull: a coop_engage line with healerDist above this
 NEEDS_LOG = "needs --log"
 NEEDS_OFFSET = "needs --log-utc-offset-minutes"
-LABEL_ORDER = ("pre_tank_engage", "healer_far_pull", "boss_fight", "unknown")
+LABEL_ORDER = ("pre_tank_engage", "chained_fight", "healer_far_pull", "boss_fight", "unknown")
 HEURISTIC_NOTE = ("The labels are heuristics. Each one is a fixed rule over the rows and log lines of the window (rules below); "
                   "none of them proves a cause. More than one label may apply.")
 RULES_TEXT = {
-    "pre_tank_engage": f"a non-tank participant has a combat_engaged row >= {PRE_TANK_THRESHOLD_S:g} s before the tank's combat_engaged row",
+    "pre_tank_engage": f"a non-tank participant's combat episode began >= {PRE_TANK_THRESHOLD_S:g} s and <= {CHAINED_FIGHT_S:g} s before the tank's entry",
+    "chained_fight": f"a non-tank participant's overlapping combat episode began MORE than {CHAINED_FIGHT_S:g} s before the tank's entry (a continuous fight, not a pre-pull; replaces pre_tank_engage for that member)",
     "healer_far_pull": f"a `branch=coop_engage` log line in the window has healerDist > {HEALER_FAR_YD:g} yd (needs --log and --log-utc-offset-minutes)",
-    "boss_fight": "a boss_engaged row, or a tank_pull whose target entry is a known route boss, is in the window, and neither rule above fired",
+    "boss_fight": "a boss_engaged row, or a tank_pull whose target entry is a known route boss, is in the window, and no rule above fired",
     "unknown": "no rule above fired, or the data a rule needs is missing (the output says which)",
 }
 LIMITS = ("combat_engaged comes from a 2 s poll of companion Players (PollSeconds, default 2): entry times have about 2 s resolution; "
@@ -177,41 +178,49 @@ def pre_tank_engage(sel: dict[str, Any], first_ts_ms: int) -> dict[str, Any]:
     ``lower_bounds`` as ``>= tank entry - first row of the dump``. ``seconds`` is None, with a reason, when nothing can be computed."""
     t = sel["tank"]
     if t is None:
-        return {"seconds": None, "who": [], "lower_bounds": {}, "chained": {}, "reason": sel["reason"]}
+        return {"seconds": None, "who": [], "chained_who": [], "lower_bounds": {}, "chained": {}, "reason": sel["reason"]}
     known = {g: e for g, e in sel["members"].items() if e["start_ms"] is not None}
     lower = {g: round((t["start_ms"] - first_ts_ms) / 1000.0, 1) for g, e in sel["members"].items() if e["start_ms"] is None}
     lead = {g: round((t["start_ms"] - e["start_ms"]) / 1000.0, 1) for g, e in known.items()}
-    chained = {g: v for g, v in lead.items() if v > CHAINED_NOTE_S}
-    chained.update({g: v for g, v in lower.items() if v > CHAINED_NOTE_S})
-    base = {"who": [], "lower_bounds": lower, "chained": chained, "earliest": None, "seconds": None, "reason": None}
+    chained = {g: v for g, v in lead.items() if v > CHAINED_FIGHT_S}
+    chained.update({g: v for g, v in lower.items() if v > CHAINED_FIGHT_S})
+    base = {"who": [], "chained_who": [], "lower_bounds": lower, "chained": chained, "earliest": None, "seconds": None, "reason": None}
     if not known:
         base["reason"] = ("no non-tank participant has a combat episode that overlaps the tank's fight" if not lower else
                           "every overlapping non-tank episode began before the dump")
         return base
     first = min(known, key=lambda g: (known[g]["start_ms"], g))
-    base.update(seconds=lead[first], earliest=first, who=sorted((g for g, v in lead.items() if v >= PRE_TANK_THRESHOLD_S),
-                                                             key=lambda g: (known[g]["start_ms"], g)))
+    order = lambda gs: sorted(gs, key=lambda g: (known[g]["start_ms"], g))  # noqa: E731
+    base.update(seconds=lead[first], earliest=first,
+                who=order(g for g, v in lead.items() if PRE_TANK_THRESHOLD_S <= v <= CHAINED_FIGHT_S),
+                chained_who=order(g for g, v in lead.items() if v > CHAINED_FIGHT_S))
     return base
 
 
-def _pre_rule(pre: dict[str, Any]) -> dict[str, str]:
-    """Status of rule pre_tank_engage. Fired only on a measured lead; a lead that is only a lower bound is never a label."""
+def _pre_rules(pre: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Status of rules pre_tank_engage (lead 5..60 s) and chained_fight (lead > 60 s). Fired only on a measured lead; a lead that is
+    only a lower bound (the fight began before the dump) is never a label."""
     sec = pre["seconds"]
-    if sec is not None and sec >= PRE_TANK_THRESHOLD_S:
-        return {"status": "fired", "reason": f"pre_tank_engage_seconds={sec:g} (threshold {PRE_TANK_THRESHOLD_S:g})"}
-    if pre["lower_bounds"]:
-        lb = "; ".join(f">= {v:g} s (lower bound) for guid {g}: in combat before the dump began" for g, v in sorted(pre["lower_bounds"].items()))
-        return {"status": "not_evaluable", "reason": lb}
-    if sec is None:
-        return {"status": "not_evaluable", "reason": pre["reason"]}
-    return {"status": "not_fired", "reason": f"pre_tank_engage_seconds={sec:g} (threshold {PRE_TANK_THRESHOLD_S:g})"}
+    out = {}
+    for key, who, what in (("pre_tank_engage", pre["who"], f"member(s) {pre['who']} entered {PRE_TANK_THRESHOLD_S:g}..{CHAINED_FIGHT_S:g} s before the tank"),
+                           ("chained_fight", pre.get("chained_who", []), f"member(s) {pre.get('chained_who')} were in a fight more than {CHAINED_FIGHT_S:g} s before the tank (earliest lead {sec} s)")):
+        if who:
+            out[key] = {"status": "fired", "reason": what}
+        elif pre["lower_bounds"]:
+            out[key] = {"status": "not_evaluable", "reason": "; ".join(
+                f">= {v:g} s (lower bound) for guid {g}: in combat before the dump began" for g, v in sorted(pre["lower_bounds"].items()))}
+        elif sec is None:
+            out[key] = {"status": "not_evaluable", "reason": pre["reason"]}
+        else:
+            out[key] = {"status": "not_fired", "reason": f"pre_tank_engage_seconds={sec:g} (pre_tank_engage {PRE_TANK_THRESHOLD_S:g}..{CHAINED_FIGHT_S:g} s, chained_fight > {CHAINED_FIGHT_S:g} s)"}
+    return out
 
 
 def classify(pre: dict[str, Any], healer: dict[str, Any], boss: dict[str, Any]) -> dict[str, Any]:
     """Apply the rules (RULES_TEXT). Inputs: ``pre`` from ``pre_tank_engage``, ``healer`` = {status: fired|not_fired|not_evaluable,
     reason}, ``boss`` = {fired: bool}. Returns ``{labels, rules, unknown_reason}``; labels are in LABEL_ORDER."""
-    rules = {"pre_tank_engage": _pre_rule(pre), "healer_far_pull": dict(healer)}
-    labels = [k for k in ("pre_tank_engage", "healer_far_pull") if rules[k]["status"] == "fired"]
+    rules = {**_pre_rules(pre), "healer_far_pull": dict(healer)}
+    labels = [k for k in ("pre_tank_engage", "chained_fight", "healer_far_pull") if rules[k]["status"] == "fired"]
     if not labels and boss["fired"]:
         labels.append("boss_fight")
         rules["boss_fight"] = {"status": "fired", "reason": boss["reason"]}
@@ -259,6 +268,16 @@ def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, 
                                  "entry_is_lower_bound": st is None,
                                  "delta_to_tank_s": None if st is None else round((st - tank_ep["start_ms"]) / 1000.0, 1)})
         combat_order.sort(key=lambda c: (c["t"] is not None, c["t"] if c["t"] is not None else 0, c["guid"]))
+    def prev_ended(g: int, ep: dict[str, Any]) -> Any:
+        lst = episodes.get(g, [])
+        i = next((k for k, x in enumerate(lst) if x is ep), -1)
+        prev = lst[i - 1] if i > 0 else None
+        return "none in dump" if prev is None or prev["end_ms"] is None else _rel(prev["end_ms"], anchor_ms)
+    ctx = None
+    if tank_ep is not None and pre["earliest"] is not None:
+        eg = pre["earliest"]
+        ctx = {"member": eg, "member_previous_combat_ended_t": prev_ended(eg, sel["members"][eg]),
+               "tank_previous_combat_ended_t": prev_ended(tank, tank_ep)}
     chained_notes = [f"member {g} was in a continuous fight since "
                      + ("before the dump began" if g in pre["lower_bounds"] else f"t={_rel(tank_ep['start_ms'] - int(v * 1000), anchor_ms):g}s")
                      + f" ({'>= ' if g in pre['lower_bounds'] else ''}{v:g} s before the tank): may be a chained fight, not a pre-pull"
@@ -330,7 +349,7 @@ def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, 
             "labels": cls["labels"], "rules": cls["rules"], "unknown_reason": cls["unknown_reason"],
             "pre_tank_engage_seconds": pre["seconds"], "pre_tank_engage_who": pre["who"], "pre_tank_engage_reason": pre["reason"],
             "pre_tank_engage_earliest": pre.get("earliest"), "pre_tank_engage_lower_bounds": pre["lower_bounds"],
-            "chained_fight_notes": chained_notes,
+            "chained_fight_notes": chained_notes, "earliest_member_context": ctx, "chained_who": pre["chained_who"],
             "combat_entry_order": combat_order, "pulls": pulls, "engage_decisions": engage if not log_state else log_state,
             "lead_decisions": leads if not log_state else log_state, "holds": holds, "max_attackers": max_att,
             "boss": boss, "first_death": first_death, "deaths": deaths, "timeline": tl, "missing": missing}
@@ -578,6 +597,11 @@ def _event_md(e: dict[str, Any]) -> list[str]:
     L += [f"- Lower bound only: guid {g} was in combat before the dump began: lead >= {v:g} s (not measurable, never a label)"
           for g, v in e["pre_tank_engage_lower_bounds"].items()]
     L += [f"- NOTE: {n}" for n in e["chained_fight_notes"]]
+    if e["earliest_member_context"] and ({"pre_tank_engage", "chained_fight"} & set(e["labels"])):
+        c = e["earliest_member_context"]
+        fmt = lambda v: v if isinstance(v, str) else _t(v)  # noqa: E731
+        L.append(f"- Previous combat_ended before the episodes used: earliest member {c['member']}: {fmt(c['member_previous_combat_ended_t'])}; "
+                 f"tank: {fmt(c['tank_previous_combat_ended_t'])}")
     if e["window_clipped_at_previous_event"]:
         L.append("- Window clipped: it starts after the previous wipe/near-wipe of this run (their rows are not repeated here)")
     L.append("- Combat episode used per participant (the tank's fight at the anchor; entry = episode start, t relative to the anchor; delta to the tank's entry):")

@@ -336,7 +336,9 @@ class Reports(Base):
         order = {c["guid"]: c for c in e["combat_entry_order"]}
         self.assertEqual((order[D1]["t"], order[D1]["delta_to_tank_s"]), (-200.0, -140.0))
         self.assertEqual(e["pre_tank_engage_seconds"], 140.0)
-        self.assertEqual(e["labels"], ["pre_tank_engage"])
+        self.assertEqual(e["labels"], ["chained_fight"])       # > 60 s: a continuous fight, not a pre-pull
+        self.assertEqual(e["rules"]["pre_tank_engage"]["status"], "not_fired")
+        self.assertEqual(e["chained_who"], [D1])
         self.assertTrue(any("chained fight" in n and f"member {D1}" in n for n in e["chained_fight_notes"]))
 
     def test_member_without_start_row_gives_lower_bound(self):
@@ -353,6 +355,35 @@ class Reports(Base):
         # a measured lead of another member still fires
         b2 = build_wipe({TANK: -73, D2: -89}, extra=[lambda b: b.ev(WIPE_AT - 30, "combat_ended", D1, 0, 0)])
         self.assertEqual(self.js(self.dump("b", b2))["runs"][0]["events"][0]["labels"], ["pre_tank_engage"])
+
+    def test_boundary_60_is_pre_tank_engage_and_60_1_is_chained_fight(self):
+        self.assertEqual(WF.CHAINED_FIGHT_S, 60.0)
+        at60 = self.js(self.dump("a", build_wipe({TANK: -60, D1: -120}, pull_at=-55)))["runs"][0]["events"][0]
+        self.assertEqual((at60["pre_tank_engage_seconds"], at60["labels"]), (60.0, ["pre_tank_engage"]))
+        over = self.js(self.dump("b", build_wipe({TANK: -60, D1: -120.1}, pull_at=-55)))["runs"][0]["events"][0]
+        self.assertEqual((over["pre_tank_engage_seconds"], over["labels"]), (60.1, ["chained_fight"]))
+        low = self.js(self.dump("c", build_wipe({TANK: -60, D1: -64.9}, pull_at=-55)))["runs"][0]["events"][0]
+        self.assertEqual(low["labels"], ["unknown"])
+        five = self.js(self.dump("d", build_wipe({TANK: -60, D1: -65}, pull_at=-55)))["runs"][0]["events"][0]
+        self.assertEqual(five["labels"], ["pre_tank_engage"])
+
+    def test_both_labels_for_different_members(self):
+        e = self.js(self.dump("a", build_wipe({TANK: -60, D1: -200, D2: -80}, pull_at=-55)))["runs"][0]["events"][0]
+        self.assertEqual(e["labels"], ["pre_tank_engage", "chained_fight"])
+        self.assertEqual((e["pre_tank_engage_who"], e["chained_who"]), ([D2], [D1]))
+
+    def test_previous_combat_ended_context(self):
+        def extra(b):
+            b.ev(WIPE_AT - 150, "combat_engaged", D1, 5, 0)
+            b.ev(WIPE_AT - 140, "combat_ended", D1, 1, 0)
+            b.ev(WIPE_AT - 130, "combat_engaged", TANK, 5, 0)
+            b.ev(WIPE_AT - 125, "combat_ended", TANK, 1, 0)
+        e = self.js(self.dump("a", build_wipe({TANK: -60, D1: -80}, pull_at=-55, extra=[extra])))["runs"][0]["events"][0]
+        self.assertEqual(e["labels"], ["pre_tank_engage"])
+        self.assertEqual(e["earliest_member_context"], {"member": D1, "member_previous_combat_ended_t": -140.0, "tank_previous_combat_ended_t": -125.0})
+        self.assertIn("Previous combat_ended", self.cli(self.dump("b", build_wipe({TANK: -60, D1: -80}, pull_at=-55, extra=[extra])))[1])
+        none = self.js(self.dump("c", build_wipe(PRE_TANK)))["runs"][0]["events"][0]["earliest_member_context"]
+        self.assertEqual((none["member_previous_combat_ended_t"], none["tank_previous_combat_ended_t"]), ("none in dump", "none in dump"))
 
     def test_closed_earlier_episode_is_ignored(self):
         # 102 fought at -85..-80 (a finished fight), then entered at -20; the tank entered at -22: 102 is 2 s AFTER the tank
@@ -481,9 +512,9 @@ class Reports(Base):
         # the same log is applied to all three dumps (same clock), so b gets healer_far_pull, c too (it fires before boss_fight)
         cnt = rep["label_counts"]
         self.assertEqual((cnt["runs"], cnt["events"], cnt["wipes"]), (3, 3, 3))
-        self.assertEqual(cnt["labels_all_events"], {"pre_tank_engage": 1, "healer_far_pull": 3, "boss_fight": 0, "unknown": 0})
+        self.assertEqual(cnt["labels_all_events"], {"pre_tank_engage": 1, "chained_fight": 0, "healer_far_pull": 3, "boss_fight": 0, "unknown": 0})
         rep2 = self.js("--set", a, b, c)
-        self.assertEqual(rep2["label_counts"]["labels_all_events"], {"pre_tank_engage": 1, "healer_far_pull": 0, "boss_fight": 1, "unknown": 1})
+        self.assertEqual(rep2["label_counts"]["labels_all_events"], {"pre_tank_engage": 1, "chained_fight": 0, "healer_far_pull": 0, "boss_fight": 1, "unknown": 1})
         rc, out, _ = self.cli("--set", a, b, c)
         self.assertIn("## Label counts over 3 run(s)", out)
         self.assertEqual(len(rep2["summary_table"]), 3)
