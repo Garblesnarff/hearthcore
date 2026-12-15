@@ -2884,81 +2884,24 @@ CompanionCraft::Offer CompanionCraft::EvaluateGatherFarm(Player* bot, bool activ
             std::string const leaseKey = "gather:" + std::to_string(targetLeather);
             if (CompanionLease::MayTry(low, leaseKey))
             {
-                struct HuntSpot { uint32 mapId; float x, y, z; uint32 minBotLvl; uint32 minMobLvl; };
-                std::vector<HuntSpot> spots;
-                if (bot->GetMapId() == 0)
-                {
-                    if (curSkin < 75)
-                    {
-                        spots.push_back({0, -9460.0f, -670.0f, 56.0f, 5, 5});    // Elwynn Forest (Lv 5-9 wolves/bears/boars)
-                        spots.push_back({0, -5620.0f, -490.0f, 396.0f, 5, 6});   // Dun Morogh (Lv 6-10 wolves/boars/bears)
-                    }
-                    else if (curSkin < 125)
-                    {
-                        spots.push_back({0, -5230.0f, -2950.0f, 323.0f, 12, 12}); // Loch Modan (Lv 12-16 bears/boars/crocs)
-                        spots.push_back({0, -10420.0f, 1080.0f, 35.0f, 12, 12});  // Westfall (Lv 12-17 boars/vultures)
-                        spots.push_back({0, -3540.0f, -2580.0f, 12.0f, 21, 21});  // Wetlands (Lv 21-26 crocs/raptors, Medium Leather)
-                    }
-                    else if (curSkin < 205)
-                    {
-                        spots.push_back({0, -3540.0f, -2580.0f, 12.0f, 21, 21});  // Wetlands bridge for skill 125-149 (Lv 21-26)
-                        spots.push_back({0, -11900.0f, -400.0f, 35.0f, 30, 30});  // Stranglethorn Vale (Lv 30-36 tigers/panthers/raptors, Heavy Leather)
-                        spots.push_back({0, -1550.0f, -2450.0f, 55.0f, 32, 32});  // Arathi Highlands (Lv 32-36 raptors, Heavy Leather)
-                    }
-                    else if (curSkin < 250)
-                    {
-                        spots.push_back({0, -11900.0f, -400.0f, 35.0f, 30, 30});  // STV bridge for skill 205-209 (Lv 30-36)
-                        spots.push_back({0, -100.0f, -3450.0f, 120.0f, 42, 42});  // The Hinterlands (Lv 42-46 wolves/owlbeasts, Thick Leather)
-                    }
-                    else
-                    {
-                        spots.push_back({0, 1750.0f, -1750.0f, 62.0f, 50, 50});   // Western Plaguelands (Lv 50-54 bears/spiders, Rugged Leather)
-                    }
-                }
-                else if (bot->GetMapId() == 1)
-                {
-                    if (curSkin < 75)
-                    {
-                        spots.push_back({1, -1080.0f, -3080.0f, 92.0f, 12, 12});  // The Barrens (Lv 12-16 plainstriders/lions/zhevras, mainland Kalimdor)
-                        spots.push_back({1, 6160.0f, 380.0f, 20.0f, 12, 12});     // Darkshore (Lv 12-16 bears/crawlers, mainland Kalimdor)
-                        spots.push_back({1, 9860.0f, 1020.0f, 1308.0f, 5, 5});    // Teldrassil (Lv 5-9 sabers/spiders/owls)
-                    }
-                    else if (curSkin < 125)
-                    {
-                        spots.push_back({1, 6160.0f, 380.0f, 20.0f, 12, 12});     // Darkshore (Lv 12-18 bears/crawlers/moonstalkers)
-                        spots.push_back({1, 2750.0f, -1500.0f, 95.0f, 19, 19});   // Ashenvale (Lv 19-24 bears/wolves, Medium Leather)
-                    }
-                    else if (curSkin < 205)
-                    {
-                        spots.push_back({1, 2750.0f, -1500.0f, 95.0f, 19, 19});   // Ashenvale bridge for skill 125-174 (Lv 19-24)
-                        spots.push_back({1, -3620.0f, -3800.0f, 35.0f, 35, 35});  // Dustwallow Marsh (Lv 35-38 crocs/raptors, Heavy Leather)
-                        spots.push_back({1, -4400.0f, 1100.0f, 35.0f, 40, 40});   // Feralas (Lv 40-44 bears/wolves, Heavy Leather)
-                    }
-                    else if (curSkin < 250)
-                    {
-                        spots.push_back({1, -4400.0f, 1100.0f, 35.0f, 40, 40});   // Feralas (Lv 40-46 bears/wolves/yetis, Thick Leather)
-                        spots.push_back({1, -7450.0f, -3850.0f, 12.0f, 43, 43});  // Tanaris (Lv 43-47 hyenas/rocs/scorpids, Thick Leather)
-                    }
-                    else
-                    {
-                        spots.push_back({1, -7100.0f, -1350.0f, -270.0f, 50, 50}); // Un'Goro Crater (Lv 50-55 raptors/gorillas, Rugged Leather)
-                        spots.push_back({1, 6600.0f, -4550.0f, 710.0f, 53, 53});   // Winterspring (Lv 53-57 bears/sabers/yetis, Rugged Leather)
-                    }
-                }
+                auto const spots = CompanionLeaseLogic::SkinningHuntSpotsFor(bot->GetMapId(), curSkin);
 
                 Place bestSpot;
+                uint32 bestMinMobLvl = 0;
                 float bestDist = std::numeric_limits<float>::max();
-                for (HuntSpot const& hs : spots)
+                for (CompanionLeaseLogic::SkinningHuntSpot const& hs : spots)
                 {
                     if (bot->GetLevel() < hs.minBotLvl)
                         continue;
                     if (!CompanionLeaseLogic::CanSkinSpot(curSkin, hs.minMobLvl))
                         continue;
                     float const d = bot->GetDistance(hs.x, hs.y, hs.z);
-                    if (d < bestDist &&
+                    if (CompanionLeaseLogic::IsBetterSkinningSpot(hs.minMobLvl, d, bestSpot.valid, bestMinMobLvl,
+                                                                  bestDist) &&
                         !sCompanionBotMgr.IsPointTooDangerous(bot, hs.mapId, hs.x, hs.y, hs.z) &&
                         !sCompanionBotMgr.IsPathTooDangerous(bot, hs.mapId, hs.x, hs.y, hs.z))
                     {
+                        bestMinMobLvl = hs.minMobLvl;
                         bestDist = d;
                         bestSpot.valid = true;
                         bestSpot.mapId = hs.mapId;

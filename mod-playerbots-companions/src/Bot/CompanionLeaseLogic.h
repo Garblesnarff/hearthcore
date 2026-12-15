@@ -48,6 +48,93 @@ inline bool CanSkinSpot(std::uint32_t skill, std::uint32_t minMobLevel)
     return skill >= SkinningReq(minMobLevel);
 }
 
+// #324 D7: Pure skinning hunt spot table & ranking — prefers the highest minMobLvl spot the bot can
+// legally skin (and meets minBotLvl for), breaking ties by shortest distance.
+struct SkinningHuntSpot
+{
+    std::uint32_t mapId = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    std::uint32_t minBotLvl = 0;
+    std::uint32_t minMobLvl = 0;
+};
+
+inline std::vector<SkinningHuntSpot> SkinningHuntSpotsFor(std::uint32_t mapId, std::uint32_t curSkin)
+{
+    std::vector<SkinningHuntSpot> spots;
+    if (mapId == 0)
+    {
+        if (curSkin < 75)
+        {
+            spots.push_back({0, -9460.0f, -670.0f, 56.0f, 5, 5});    // Elwynn Forest (Lv 5-9)
+            spots.push_back({0, -5620.0f, -490.0f, 396.0f, 5, 6});   // Dun Morogh (Lv 6-10)
+        }
+        else if (curSkin < 125)
+        {
+            spots.push_back({0, -5230.0f, -2950.0f, 323.0f, 12, 12}); // Loch Modan (Lv 12-16)
+            spots.push_back({0, -10420.0f, 1080.0f, 35.0f, 12, 12});  // Westfall (Lv 12-17)
+            spots.push_back({0, -3540.0f, -2580.0f, 12.0f, 21, 21});  // Wetlands (Lv 21-26)
+        }
+        else if (curSkin < 205)
+        {
+            spots.push_back({0, -3540.0f, -2580.0f, 12.0f, 21, 21});  // Wetlands bridge (skill 125-149)
+            spots.push_back({0, -11900.0f, -400.0f, 35.0f, 30, 30});  // Stranglethorn Vale (Lv 30-36)
+            spots.push_back({0, -1550.0f, -2450.0f, 55.0f, 32, 32});  // Arathi Highlands (Lv 32-36)
+        }
+        else if (curSkin < 250)
+        {
+            spots.push_back({0, -11900.0f, -400.0f, 35.0f, 30, 30});  // STV bridge (skill 205-209)
+            spots.push_back({0, -100.0f, -3450.0f, 120.0f, 42, 42});  // The Hinterlands (Lv 42-46)
+        }
+        else
+        {
+            spots.push_back({0, 1750.0f, -1750.0f, 62.0f, 50, 50});   // Western Plaguelands (Lv 50-54)
+        }
+    }
+    else if (mapId == 1)
+    {
+        if (curSkin < 75)
+        {
+            spots.push_back({1, -1080.0f, -3080.0f, 92.0f, 12, 12});  // The Barrens (Lv 12-16)
+            spots.push_back({1, 6160.0f, 380.0f, 20.0f, 12, 12});     // Darkshore (Lv 12-16)
+            spots.push_back({1, 9860.0f, 1020.0f, 1308.0f, 5, 5});    // Teldrassil (Lv 5-9)
+        }
+        else if (curSkin < 125)
+        {
+            spots.push_back({1, 6160.0f, 380.0f, 20.0f, 12, 12});     // Darkshore (Lv 12-18)
+            spots.push_back({1, 2750.0f, -1500.0f, 95.0f, 19, 19});   // Ashenvale (Lv 19-24)
+        }
+        else if (curSkin < 205)
+        {
+            spots.push_back({1, 2750.0f, -1500.0f, 95.0f, 19, 19});   // Ashenvale bridge (skill 125-174)
+            spots.push_back({1, -3620.0f, -3800.0f, 35.0f, 35, 35});  // Dustwallow Marsh (Lv 35-38)
+            spots.push_back({1, -4400.0f, 1100.0f, 35.0f, 40, 40});   // Feralas (Lv 40-44)
+        }
+        else if (curSkin < 250)
+        {
+            spots.push_back({1, -4400.0f, 1100.0f, 35.0f, 40, 40});   // Feralas (Lv 40-46)
+            spots.push_back({1, -7450.0f, -3850.0f, 12.0f, 43, 43});  // Tanaris (Lv 43-47)
+        }
+        else
+        {
+            spots.push_back({1, -7100.0f, -1350.0f, -270.0f, 50, 50}); // Un'Goro Crater (Lv 50-55)
+            spots.push_back({1, 6600.0f, -4550.0f, 710.0f, 53, 53});   // Winterspring (Lv 53-57)
+        }
+    }
+    return spots;
+}
+
+inline bool IsBetterSkinningSpot(std::uint32_t candMinMobLvl, float candDist, bool hasBest,
+                                 std::uint32_t bestMinMobLvl, float bestDist)
+{
+    if (!hasBest)
+        return true;
+    if (candMinMobLvl != bestMinMobLvl)
+        return candMinMobLvl > bestMinMobLvl;
+    return candDist < bestDist;
+}
+
 // Pure net-progress travel keep-alive state for long-distance gather/craft travel.
 // Keeps a lease alive on genuine net progress toward the destination (destDist improves by >= 15 yd)
 // or for at most MAX_DETOUR_HOPS (3) 25 yd anchor hops during a terrain/aggro detour.
