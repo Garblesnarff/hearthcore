@@ -82,9 +82,13 @@ int main()
         ctrl.RecordCreatureKill(2, 36, 646, true, T0 + 40);
         ctrl.RecordCreatureKill(2, 36, 645, true, T0 + 50);
 
-        // Advance waypointIndex to Captain Greenskin (-59.6, -820.1, 41.6) while standing near Cookie
+        // Advance waypointIndex from Cookie through Ship Ramp Lower (-104.0), Ship Ramp Upper (-113.0), to Greenskin (-59.62)
         float wx = 0, wy = 0, wz = 0;
         CHECK(ctrl.NextProgressionWaypoint(2, 36, -67.6f, -853.7f, 17.1f, T0 + 55, wx, wy, wz));
+        CHECK(std::fabs(wx - (-104.0f)) < 1.0f);  // Ship Ramp Lower
+        CHECK(ctrl.NextProgressionWaypoint(2, 36, -104.0f, -801.3f, 21.0f, T0 + 56, wx, wy, wz));
+        CHECK(std::fabs(wx - (-113.0f)) < 1.0f);  // Ship Ramp Upper
+        CHECK(ctrl.NextProgressionWaypoint(2, 36, -113.0f, -812.0f, 30.2f, T0 + 57, wx, wy, wz));
         CHECK(std::fabs(wx - (-59.62f)) < 1.0f);  // Greenskin
 
         // Tank dies (non-wipe) and revives at mine entrance (-16.4, -383.1, 61.8), 438 yd from Greenskin.
