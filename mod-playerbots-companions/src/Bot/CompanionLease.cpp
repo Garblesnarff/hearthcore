@@ -607,7 +607,7 @@ void CompanionLease::ClearStallCooldownsOnTeleport(uint32 lowGuid)
     if (it == gLeases.end())
         return;
     std::string const& activeKey = it->second.info.active ? it->second.info.dest.key : std::string();
-    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+    uint32 const nowSec = NowSec();
     CompanionLeaseLogic::ClearStallCooldownOnTeleport(it->second.dests, activeKey, nowSec);
 }
 

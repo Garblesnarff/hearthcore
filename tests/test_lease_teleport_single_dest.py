@@ -116,6 +116,7 @@ int main() {
 
     def test_lease_cpp_wiring(self) -> None:
         src = (MIRROR / "src" / "Bot" / "CompanionLease.cpp").read_text(encoding="utf-8")
+        self.assertIn("uint32 const nowSec = NowSec();", src)
         self.assertIn("CompanionLeaseLogic::ClearStallCooldownOnTeleport(it->second.dests, activeKey, nowSec);", src)
 
 

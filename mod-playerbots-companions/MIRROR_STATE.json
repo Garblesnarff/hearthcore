@@ -50,7 +50,7 @@
     "src/Bot/CompanionHotspotOptLogic.h": "2fcdf429553eb37a4ddb10e71ce66fac33422b3d405f48710e53b2cabb2277c7",
     "src/Bot/CompanionHunterAmmoLogic.h": "71f0d3d1fedd23837d7f42ba1c10293d60a69ac79062bb238d6c79252eef8e4c",
     "src/Bot/CompanionItemDisposition.h": "2e6ed2b402b45f0f334ae388c5e7be604fb3ff63aafeebbb8269c719f443bc29",
-    "src/Bot/CompanionLease.cpp": "96dabea61a1c542e301a54379b2a972c69b044fca4d8b93b0ee1eb271c3a5db6",
+    "src/Bot/CompanionLease.cpp": "4584f738950431ccaebb6b63dbe88a299da13eff207de5e148936779b4995d94",
     "src/Bot/CompanionLease.h": "ccd53a7813020a7896fc8b78b1cc6691bc2c45362adecffed7dbd0b7871c3290",
     "src/Bot/CompanionLeaseLogic.h": "1b4db61350ab22e5323e744d7d214b2c0271ef305dc58e385a31156d99929640",
     "src/Bot/CompanionLfgBridgeLogic.h": "8abc983b66cabf387caf8d0560bc39091b2afe73fb3ddcf6418ff7b52d6fed65",
