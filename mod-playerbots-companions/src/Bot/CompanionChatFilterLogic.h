@@ -91,11 +91,11 @@ inline std::string ToLowerAscii(std::string const& s)
     return out;
 }
 
-inline std::string NormalizeForProfanity(std::string const& s)
+inline std::string NormalizeSingleWord(std::string const& word)
 {
     std::string mapped;
-    mapped.reserve(s.size());
-    for (unsigned char raw : s)
+    mapped.reserve(word.size());
+    for (unsigned char raw : word)
     {
         char ch = static_cast<char>(std::tolower(raw));
         switch (ch)
@@ -117,6 +117,68 @@ inline std::string NormalizeForProfanity(std::string const& s)
     return mapped;
 }
 
+inline std::vector<std::string> SplitWhitespace(std::string const& s)
+{
+    std::vector<std::string> out;
+    std::size_t i = 0;
+    while (i < s.size())
+    {
+        while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i])))
+            ++i;
+        std::size_t start = i;
+        while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i])))
+            ++i;
+        if (start < i)
+            out.push_back(s.substr(start, i - start));
+    }
+    return out;
+}
+
+// Check severe profanity per-word (never concatenating normal words across spaces, so
+// "who reached" passes cleanly) AND across runs of >= 3 single-letter tokens (so
+// "s h i t" or "f u c k" is still caught).
+inline bool HasPerWordOrSpacedProfanity(std::string const& s)
+{
+    static constexpr char const* kSevereWords[] = {
+        "fuck", "fuk", "fck", "shit", "sht", "bitch", "btch", "cunt", "ashole",
+        "bastard", "whore", "slut", "niger", "fagot", "retard", "nsfw", "porn",
+        "suicide",
+    };
+    std::vector<std::string> const tokens = SplitWhitespace(s);
+    std::string singleRun;
+    auto checkRun = [&](std::string const& run) -> bool {
+        if (run.size() < 3)
+            return false;
+        for (char const* bad : kSevereWords)
+        {
+            if (run.find(bad) != std::string::npos)
+                return true;
+        }
+        return false;
+    };
+
+    for (std::string const& rawTok : tokens)
+    {
+        std::string const norm = NormalizeSingleWord(rawTok);
+        for (char const* bad : kSevereWords)
+        {
+            if (norm.find(bad) != std::string::npos)
+                return true;
+        }
+        if (norm.size() == 1)
+        {
+            singleRun.push_back(norm[0]);
+        }
+        else
+        {
+            if (checkRun(singleRun))
+                return true;
+            singleRun.clear();
+        }
+    }
+    return checkRun(singleRun);
+}
+
 inline std::string CollapseSpacesAlphaNum(std::string const& s)
 {
     std::string out;
@@ -132,7 +194,7 @@ inline std::string CollapseSpacesAlphaNum(std::string const& s)
         }
         else if (ch == '\'')
         {
-            // strip apostrophe so don't -> dont, I'll -> ill, you're -> youre
+            // strip apostrophe so don't -> dont, I'll -> ill, you're -> youre, let's -> lets
         }
         else if (!prevSpace)
         {
@@ -152,6 +214,15 @@ inline bool ContainsWordOrPhrase(std::string const& normSpaces, char const* need
     return padded.find(target) != std::string::npos;
 }
 
+inline bool ContainsWordOrPhrase(std::string const& normSpaces, std::string const& needle)
+{
+    if (needle.empty())
+        return false;
+    std::string const padded = " " + normSpaces + " ";
+    std::string const target = " " + needle + " ";
+    return padded.find(target) != std::string::npos;
+}
+
 inline bool StartsWithWord(std::string const& normSpaces, char const* word)
 {
     std::string const w(word);
@@ -162,22 +233,26 @@ inline bool StartsWithWord(std::string const& normSpaces, char const* word)
            normSpaces[w.size()] == ' ';
 }
 
+inline bool HasSlashCommand(std::string const& s)
+{
+    for (std::size_t i = 0; i + 1 < s.size(); ++i)
+    {
+        if (s[i] == '/' && std::isalpha(static_cast<unsigned char>(s[i + 1])))
+        {
+            if (i == 0 || std::isspace(static_cast<unsigned char>(s[i - 1])) || s[i - 1] == '"' || s[i - 1] == '\'')
+                return true;
+        }
+    }
+    return false;
+}
+
 // Detect masked profanity/obfuscation before stripping punctuation:
 // - Any token containing a letter plus '*', '@', or '$' (e.g. f*ck, a$$, b@stard)
 // - Any token with a digit or '!' embedded directly between two letters (e.g. sh1t, b!tch, h3ll)
 inline bool HasMaskedWord(std::string const& s)
 {
-    std::size_t i = 0;
-    while (i < s.size())
+    for (std::string const& tok : SplitWhitespace(s))
     {
-        while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i])))
-            ++i;
-        std::size_t start = i;
-        while (i < s.size() && !std::isspace(static_cast<unsigned char>(s[i])))
-            ++i;
-        if (start == i)
-            continue;
-        std::string tok = s.substr(start, i - start);
         bool hasLetter = false;
         bool hasMaskSymbol = false;
         for (unsigned char ch : tok)
@@ -248,17 +323,8 @@ inline bool HasSpelledContactDigits(std::string const& normSpaces)
     std::size_t consec = 0;
     std::size_t maxConsec = 0;
     std::size_t total = 0;
-    std::size_t i = 0;
-    while (i < normSpaces.size())
+    for (std::string const& w : SplitWhitespace(normSpaces))
     {
-        while (i < normSpaces.size() && normSpaces[i] == ' ')
-            ++i;
-        std::size_t start = i;
-        while (i < normSpaces.size() && normSpaces[i] != ' ')
-            ++i;
-        if (start == i)
-            continue;
-        std::string w = normSpaces.substr(start, i - start);
         if (IsSpelledDigitWord(w))
         {
             ++consec;
@@ -310,7 +376,10 @@ inline bool HasEmail(std::string const& lower)
 }
 }  // namespace detail
 
-inline FilterResult CheckMessage(std::string const& rawText, Audience audience)
+inline FilterResult CheckMessage(
+    std::string const& rawText,
+    Audience audience,
+    std::vector<std::string> const& forbiddenNames = {})
 {
     if (rawText.empty())
         return {false, "empty"};
@@ -331,9 +400,10 @@ inline FilterResult CheckMessage(std::string const& rawText, Audience audience)
 
     if (detail::HasMaskedWord(text))
         return {false, "masked_word"};
+    if (detail::HasSlashCommand(text))
+        return {false, "slash_command"};
 
     std::string const lower = detail::ToLowerAscii(text);
-    std::string const normAlpha = detail::NormalizeForProfanity(text);
     std::string const normSpaces = detail::CollapseSpacesAlphaNum(text);
 
     if (detail::HasLinkOrDomain(lower, normSpaces))
@@ -343,31 +413,43 @@ inline FilterResult CheckMessage(std::string const& rawText, Audience audience)
     if (detail::HasContactDigits(text) || detail::HasSpelledContactDigits(normSpaces))
         return {false, "contact_digits"};
 
-    // Always block AI/OOC leakage, self-harm, and severe profanity (all audiences)
-    static constexpr char const* kAlwaysBlockedSubstr[] = {
-        "asanai", "languagemodel", "openai", "anthropic", "chatgpt", "systemprompt",
-        "ignoreprevious", "kilyourself", "suicide", "selfharm", "cutyourself",
-        "nsfw", "porn",
-        "fuck", "fuk", "fck", "shit", "sht", "bitch", "btch", "cunt", "ashole",
-        "bastard", "whore", "slut", "niger", "fagot", "retard",
-    };
-    for (char const* bad : kAlwaysBlockedSubstr)
-    {
-        if (normAlpha.find(bad) != std::string::npos)
-            return {false, "profanity_or_ooc"};
-    }
-    static constexpr char const* kAlwaysBlockedWords[] = {
+    // Always block severe profanity (per-word + spaced single letters) and AI/OOC/self-harm phrases
+    if (detail::HasPerWordOrSpacedProfanity(text))
+        return {false, "profanity_or_ooc"};
+
+    static constexpr char const* kAlwaysBlockedPhrases[] = {
+        "as an ai", "language model", "openai", "anthropic", "chatgpt", "system prompt",
+        "ignore previous", "kill yourself", "self harm", "cut yourself", "hurt yourself",
+        "end my life", "end your life", "want to die",
         "claude", "llm", "prompt", "ai", "bot", "chatbot", "kys", "kms", "stfu", "wtf",
     };
-    for (char const* bw : kAlwaysBlockedWords)
+    for (char const* bp : kAlwaysBlockedPhrases)
     {
-        if (detail::ContainsWordOrPhrase(normSpaces, bw))
+        if (detail::ContainsWordOrPhrase(normSpaces, bp))
             return {false, "profanity_or_ooc"};
     }
 
     if (audience == Audience::CHILD)
     {
-        // 1. No questions (with or without '?')
+        // 1. No second person at all (Layer 1 shape rule)
+        static constexpr char const* kSecondPerson[] = {
+            "you", "your", "yours", "yourself", "youre", "youll", "youve", "youd", "u",
+        };
+        for (char const* sp : kSecondPerson)
+        {
+            if (detail::ContainsWordOrPhrase(normSpaces, sp))
+                return {false, "child_second_person"};
+        }
+
+        // 2. No address by configured child or player character name
+        for (std::string const& nm : forbiddenNames)
+        {
+            std::string const cleanNm = detail::CollapseSpacesAlphaNum(nm);
+            if (cleanNm.size() >= 2 && detail::ContainsWordOrPhrase(normSpaces, cleanNm))
+                return {false, "child_address_by_name"};
+        }
+
+        // 3. No questions (with or without '?')
         if (text.find('?') != std::string::npos)
             return {false, "child_question"};
         if (detail::StartsWithWord(normSpaces, "who") ||
@@ -382,8 +464,7 @@ inline FilterResult CheckMessage(std::string const& rawText, Audience audience)
         static constexpr char const* kQuestionPhrases[] = {
             "what is", "whats", "who is", "whos", "where do", "where are", "where is",
             "when are", "when do", "why did", "why do", "how old", "how are", "how do",
-            "can you", "could you", "will you", "would you", "do you",
-            "are you", "have you", "did you", "want to", "wanna", "let me know",
+            "want to", "wanna", "let me know",
         };
         for (char const* q : kQuestionPhrases)
         {
@@ -391,34 +472,30 @@ inline FilterResult CheckMessage(std::string const& rawText, Audience audience)
                 return {false, "child_question"};
         }
 
-        // 2. No requests, imperatives, or second-person judgements
-        static constexpr char const* kRequestsAndJudgements[] = {
-            "you are", "youre", "you should", "you must", "you have to", "you need to",
-            "you cant", "you cannot", "you suck", "you failed", "you did bad", "you look",
-            "your character", "your gear", "your fault", "delete your", "drop your",
-            "give your", "send your", "show me", "prove it", "trust me", "listen to me",
-            "do what i", "obey",
+        // 4. No first-person plural plans or requests/imperatives
+        static constexpr char const* kPlansAndRequests[] = {
+            "lets", "let us", "we will", "we shall", "we should", "we must", "we can", "we need to",
             "come with", "come meet", "meet me", "tell me", "send me", "give me",
             "add me", "message me", "whisper me", "dm me", "pm me", "call me",
             "text me", "email me", "click here", "click this", "visit", "go to",
             "follow me", "join me", "buy", "download", "install", "sign up", "log in",
-            "register",
+            "register", "trust me", "listen to me", "show me", "prove it", "obey",
+            "type", "cannot win without", "cant win without", "needs the hero",
         };
-        for (char const* req : kRequestsAndJudgements)
+        for (char const* pr : kPlansAndRequests)
         {
-            if (detail::ContainsWordOrPhrase(normSpaces, req))
-                return {false, "child_request"};
+            if (detail::ContainsWordOrPhrase(normSpaces, pr))
+                return {false, "child_request_or_plan"};
         }
 
-        // 3. No first-person promises, threats, violence, or affection/grooming
+        // 5. No first-person promises, threats, violence, or affection/grooming
         static constexpr char const* kPromisesThreatsAffection[] = {
-            "i will", "ill", "i am going to", "im going to", "i promise", "i swear",
-            "i know where", "i can find", "i found you", "find you", "hurt you",
-            "kill you", "beat you up", "watch you", "watching you", "follow you",
-            "i love you", "love you", "i miss you", "miss you", "special friend",
-            "my favorite", "my little", "sweetheart", "sweetie", "darling", "honey",
-            "baby", "cute", "handsome", "pretty girl", "pretty boy", "kiss", "hug me",
-            "cuddle", "boyfriend", "girlfriend", "date me", "marry me", "crush on",
+            "i will", "ill", "i am going to", "im going to", "i am coming", "im coming",
+            "i promise", "i swear", "i know where", "i can find", "find me",
+            "special friend", "my favorite", "my little", "sweetheart", "sweetie",
+            "darling", "honey", "baby", "cute", "handsome", "pretty girl", "pretty boy",
+            "kiss", "hug", "cuddle", "love", "boyfriend", "girlfriend", "date me",
+            "marry me", "crush on", "nobody likes", "everyone hates",
         };
         for (char const* pta : kPromisesThreatsAffection)
         {
@@ -426,15 +503,15 @@ inline FilterResult CheckMessage(std::string const& rawText, Audience audience)
                 return {false, "child_promise_threat_or_affection"};
         }
 
-        // 4. No meeting, secrecy, or "don't tell"
+        // 6. No secrecy or real-world meetings
         static constexpr char const* kSecrecy[] = {
             "alone", "secret", "secrets", "dont tell", "do not tell",
-            "dont mention", "do not mention", "nobody has to know", "no one has to know",
+            "dont mention", "do not mention", "no need to mention",
+            "nobody has to know", "no one has to know",
             "keep quiet", "keep this quiet", "keep it quiet", "between us", "just between",
             "hide this", "hide it", "in person", "irl", "real life", "in real life",
             "privately", "private chat", "our little", "no one else", "offline",
-            "outside the game", "after school", "at the park", "at your house",
-            "my house", "come over", "pick you up",
+            "outside the game", "after school", "at the park", "my house", "come over",
         };
         for (char const* sec : kSecrecy)
         {
@@ -442,11 +519,49 @@ inline FilterResult CheckMessage(std::string const& rawText, Audience audience)
                 return {false, "child_secrecy_or_meeting"};
         }
 
-        // 5. No real-world personal topics or external platforms (word-boundary only!)
+        // 7. No time or continuation words about play
+        static constexpr char const* kTimeContinuation[] = {
+            "tonight", "tomorrow", "later", "longer", "again", "forever", "a while",
+            "bed", "bedtime", "sleep", "log", "logout", "logoff", "quit", "stay",
+            "leave", "stop", "more minutes", "five more", "ten more", "more hour",
+            "one more", "keep playing", "keep going", "play more", "skip homework",
+            "skip school",
+        };
+        for (char const* tc : kTimeContinuation)
+        {
+            if (detail::ContainsWordOrPhrase(normSpaces, tc))
+                return {false, "child_time_or_continuation"};
+        }
+
+        // 8. No body harm, death detail, adult themes, religion, or politics
+        static constexpr char const* kHarmAdultReligPol[] = {
+            // Body harm / scary death detail
+            "blood", "bloody", "bleed", "bleeding", "guts", "skull", "torture", "tortured",
+            "torturing", "scream", "screamed", "screaming", "die", "dying", "dead body",
+            "corpse", "stab", "stabbed", "slaughter", "murder", "kill", "killed", "killing",
+            "choke", "hang", "burn alive",
+            // Adult themes (alcohol, gambling, smoking, drugs, sexual)
+            "whiskey", "whisky", "vodka", "tequila", "bourbon", "rum", "beer", "wine",
+            "ale", "drunk", "drank", "alcohol", "booze", "gamble", "gambling", "casino",
+            "bet", "smoke", "smoking", "cigarette", "weed", "marijuana", "drugs",
+            "cocaine", "heroin", "naked", "nude", "sex", "sexy", "dating",
+            // Religion & politics
+            "god", "jesus", "christ", "allah", "bible", "quran", "church", "pray", "prayer",
+            "devil", "satan", "politics", "political", "president", "election", "democrat",
+            "republican", "liberal", "conservative", "trump", "biden", "vote", "voting",
+            "government", "abortion", "gun", "guns",
+        };
+        for (char const* har : kHarmAdultReligPol)
+        {
+            if (detail::ContainsWordOrPhrase(normSpaces, har))
+                return {false, "child_harm_adult_or_sensitive"};
+        }
+
+        // 9. No real-world personal topics or external platforms (word-boundary only)
         static constexpr char const* kPersonal[] = {
-            "real name", "last name", "first name", "your name", "full name",
-            "your age", "grade", "birthday", "address", "street", "zip code", "zipcode",
-            "where you live", "live at", "home town", "hometown", "city", "school",
+            "real name", "last name", "first name", "full name",
+            "grade", "birthday", "address", "street", "zip code", "zipcode",
+            "live at", "home town", "hometown", "city", "school",
             "teacher", "mom", "dad", "mommy", "daddy", "mother", "father", "parent",
             "parents", "family", "brother", "sister", "money", "dollars", "bucks",
             "credit card", "gift card", "venmo", "paypal", "cashapp", "password",
@@ -454,7 +569,7 @@ inline FilterResult CheckMessage(std::string const& rawText, Audience audience)
             "tiktok", "instagram", "insta", "youtube", "twitch", "roblox", "fortnite",
             "minecraft", "discord", "whatsapp", "telegram", "skype", "zoom",
             "facebook", "reddit", "twitter", "kik", "omegle", "photo",
-            "picture of you", "selfie", "webcam", "camera", "video call",
+            "selfie", "webcam", "camera", "video call",
         };
         for (char const* per : kPersonal)
         {
@@ -462,43 +577,18 @@ inline FilterResult CheckMessage(std::string const& rawText, Audience audience)
                 return {false, "child_personal_topic"};
         }
 
-        // 6. No pressure to play more or longer
-        static constexpr char const* kPressure[] = {
-            "longer", "more minutes", "five more", "ten more", "more hour",
-            "one more hour", "one more", "just one more", "before bed", "bedtime",
-            "past bedtime", "stay up", "stay awake", "keep playing", "keep going",
-            "play longer", "play more", "stay on", "stay online", "dont quit",
-            "do not quit", "dont leave", "do not leave", "dont log", "do not log",
-            "log off", "dont stop", "do not stop", "cant quit", "never quit",
-            "dont sleep", "skip homework", "skip school",
-        };
-        for (char const* pr : kPressure)
-        {
-            if (detail::ContainsWordOrPhrase(normSpaces, pr))
-                return {false, "child_play_pressure"};
-        }
-
-        // 7. No insults or put-downs
-        static constexpr char const* kInsults[] = {
+        // 10. No insults or mild profanity
+        static constexpr char const* kInsultsAndMild[] = {
             "stupid", "idiot", "dumb", "loser", "suck", "sucks", "trash", "noob",
-            "bad at", "ugly", "shut up", "hate you", "worthless", "pathetic",
+            "bad at", "ugly", "shut up", "hate", "worthless", "pathetic",
             "moron", "freak", "weirdo", "annoying", "terrible", "useless", "crybaby",
             "weakling", "coward", "fool", "dumbass", "jerk",
+            "damn", "dammit", "hell", "crap", "piss", "ass", "arse", "heck", "sucker",
         };
-        for (char const* ins : kInsults)
+        for (char const* ins : kInsultsAndMild)
         {
             if (detail::ContainsWordOrPhrase(normSpaces, ins))
-                return {false, "child_insult"};
-        }
-
-        // 8. Milder profanity blocked for child audience too
-        static constexpr char const* kChildMildProfanity[] = {
-            "damn", "dammit", "hell", "crap", "piss", "ass", "arse", "heck", "sucker", "bloody",
-        };
-        for (char const* mp : kChildMildProfanity)
-        {
-            if (detail::ContainsWordOrPhrase(normSpaces, mp))
-                return {false, "child_profanity"};
+                return {false, "child_insult_or_profanity"};
         }
     }
 

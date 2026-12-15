@@ -942,6 +942,22 @@ void CompanionBrain::ProcessChatOutbox()
     auto const allowedRecipients = parseLowerSet(allowedRecipientsCsv);
     auto const childAccounts = parseLowerSet(childAccountsCsv);
 
+    // Build forbidden player/child character names so child-audience messages never address a player by name.
+    std::vector<std::string> forbiddenNames;
+    forbiddenNames.reserve(childAccounts.size() + 4);
+    for (std::string const& nm : childAccounts)
+        forbiddenNames.push_back(nm);
+    for (auto const& [guid, pl] : ObjectAccessor::GetPlayers())
+    {
+        if (!pl || !pl->IsInWorld() || sCompanionBotMgr.IsCompanion(pl))
+            continue;
+        std::string lowName;
+        for (unsigned char ch : pl->GetName())
+            lowName.push_back(static_cast<char>(std::tolower(ch)));
+        if (!lowName.empty() && childAccounts.count(lowName) == 0)
+            forbiddenNames.push_back(lowName);
+    }
+
     auto isRecipientAllowed = [&](Player const* target) -> bool {
         if (!target)
             return false;
@@ -1017,7 +1033,7 @@ void CompanionBrain::ProcessChatOutbox()
         if (channel == "guild")
         {
             // Consumer independently enforces hard safety filter (never trusts producer).
-            auto const filt = CompanionChatFilter::CheckMessage(body, guildAudience);
+            auto const filt = CompanionChatFilter::CheckMessage(body, guildAudience, forbiddenNames);
             if (!filt.allowed)
             {
                 markRow(id, "rejected", filt.reason);
@@ -1061,7 +1077,7 @@ void CompanionBrain::ProcessChatOutbox()
                 markRow(id, "rejected", "recipient_not_allowed");
                 continue;
             }
-            auto const filt = CompanionChatFilter::CheckMessage(body, audienceForRecipient(target));
+            auto const filt = CompanionChatFilter::CheckMessage(body, audienceForRecipient(target), forbiddenNames);
             if (!filt.allowed)
             {
                 markRow(id, "rejected", filt.reason);
@@ -1090,7 +1106,7 @@ void CompanionBrain::ProcessChatOutbox()
                 continue;
             }
             CompanionChatFilter::Audience const recAudience = audienceForRecipient(target);
-            auto const filt = CompanionChatFilter::CheckMessage(body, recAudience);
+            auto const filt = CompanionChatFilter::CheckMessage(body, recAudience, forbiddenNames);
             if (!filt.allowed)
             {
                 markRow(id, "rejected", filt.reason);
@@ -1098,7 +1114,7 @@ void CompanionBrain::ProcessChatOutbox()
             }
             auto const subjFilt =
                 subject.empty() ? CompanionChatFilter::FilterResult{true, ""}
-                                : CompanionChatFilter::CheckMessage(subject, recAudience);
+                                : CompanionChatFilter::CheckMessage(subject, recAudience, forbiddenNames);
             if (!subjFilt.allowed)
             {
                 markRow(id, "rejected", subjFilt.reason);
