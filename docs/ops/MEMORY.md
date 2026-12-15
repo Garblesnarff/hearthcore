@@ -6,7 +6,8 @@ Status: tools added, nothing installed. The owner installs the timers by hand (s
 
 - Host: 8 GB Ubuntu box. Swap is 3.6 GiB of zram plus a 4 GiB swap file. `vm.swappiness = 15`.
 - The `worldserver` process runs inside the docker container `ac-worldserver`. The host sees it in `/proc`.
-- Its size grows by about **70 MiB per hour** when RSS and swap are counted together.
+- **Baseline:** about **3.65 GiB** (RSS + swap) 15 minutes after a start with 65 bots online. This is the size the server needs, not growth.
+- **Growth (corrected 2026-12-15):** about +150 MiB in the first hour (warm-up), then about 44 MiB per hour over the next hour and a half, and about **29 MiB per hour averaged over 26 hours** (roughly 0.7 GiB per day). An earlier figure of 70 MiB per hour was wrong: it compared an RSS-only value just after a start with RSS + swap a day later. These numbers come from few samples; the sampler below gives the real curve.
 - Earlier reports recorded RSS only (about 1.9 GiB). They missed 2.5 to 2.7 GiB that the kernel had swapped out.
 - After 26 hours the real size was **4.4 GiB** and host swap was **93% full**.
 - A restart returns the memory.
