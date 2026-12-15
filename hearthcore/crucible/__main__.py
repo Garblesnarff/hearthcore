@@ -126,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     sr.add_argument("--near-wipe-window", type=float, default=60.0, help="seconds between deaths that still belong to one fight (default 60)")
     sr.add_argument("--healer", action="append", type=int, default=[], metavar="GUID", help="healer guid (repeatable): a healer death counts as a near-wipe")
     sr.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC: keeps only log lines inside each run's window")
+    sr.add_argument("--participants", metavar="GUIDS|auto", help="comma separated guids (e.g. 1670,1671,1672,1673,1674): per-actor events count only for them; "
+                    "auto = the party the dump records (exit 2 when it records none)")
     ck = sub.add_parser("check-run", help="automatic PASS/FAIL/UNKNOWN for one bot-only dungeon run (#17); exit 0/1/2; reads files only")
     ck.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
     ck.add_argument("--route", choices=("deadmines",), default="deadmines")
@@ -134,6 +136,10 @@ def main(argv: list[str] | None = None) -> int:
     ck.add_argument("--log", help="Playerbots.log (read with the summary; no criterion depends on it)")
     ck.add_argument("--format", choices=("md", "json"), default="md")
     ck.add_argument("--allow-humans-online", action="store_true", help="a human online (_humans_online_max > 0) is UNKNOWN, not FAIL: group membership is not recorded; never PASS")
+    ck.add_argument("--participants", metavar="GUIDS|auto", help="comma separated guids (e.g. 1670,1671,1672,1673,1674): per-actor events count only for them; "
+                    "auto = the party the dump records (exit 2 when it records none)")
+    ck.add_argument("--lifecycle-state", metavar="STATE", help="the run's final lifecycle state, exactly 'completed (boss_killed:e639:b7:l4)': second evidence for "
+                    "criterion 5 when boss_killed rows are missing (never for a missing final boss)")
     ck.add_argument("--set", action="store_true", dest="as_set", help="several runs: one row per run, counts, pass rate with 95%% interval; exit 0")
     vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
@@ -261,11 +267,20 @@ def main(argv: list[str] | None = None) -> int:
             log_lines = read_lines(Path(a.log)) if a.log else None
             # One log shared by several runs can only be split by time: without an offset it is not applied per run.
             per_run = log_lines is not None and (a.log_utc_offset_minutes is not None or len(a.dump_dirs) == 1)
+            from .runsummary import ParticipantsError, parse_participants
+            try:
+                part = None if a.participants is None else ("auto" if a.participants == "auto" else parse_participants(a.participants))
+            except ParticipantsError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
             runs = []
             for d in a.dump_dirs:
                 try:
                     runs.append(summarize_run(d, log_lines=log_lines, window_s=a.near_wipe_window, healer_guids=a.healer,
-                                              log_utc_offset_minutes=a.log_utc_offset_minutes, apply_log=per_run))
+                                              log_utc_offset_minutes=a.log_utc_offset_minutes, apply_log=per_run, participants=part))
+                except ParticipantsError as exc:
+                    print(f"error: {d}: {exc}", file=sys.stderr)
+                    return 2
                 except ValueError as exc:
                     raise SummaryError(f"{d}: {exc}") from None
             whole = summarize_log(log_lines) if log_lines is not None and not per_run else None
@@ -280,11 +295,23 @@ def main(argv: list[str] | None = None) -> int:
             if not a.as_set and len(a.dump_dirs) != 1:
                 raise ValueError("check-run judges ONE run: pass one dump_dir, or --set for several")
             log_lines = read_lines(Path(a.log)) if a.log else None
+            from .runsummary import ParticipantsError, parse_participants
+            try:
+                part = None if a.participants is None else ("auto" if a.participants == "auto" else parse_participants(a.participants))
+                if a.lifecycle_state is not None:
+                    RC.parse_lifecycle_state(a.lifecycle_state)
+            except (ParticipantsError, RC.LifecycleError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
             results = []
             for d in a.dump_dirs:
                 try:
                     results.append(RC.check_run(d, route=a.route, max_wipes=a.max_wipes, max_minutes=a.max_minutes,
-                                              allow_humans_online=a.allow_humans_online, log_lines=log_lines))
+                                              allow_humans_online=a.allow_humans_online, log_lines=log_lines,
+                                              participants=part, lifecycle_state=a.lifecycle_state))
+                except ParticipantsError as exc:
+                    print(f"error: {d}: {exc}", file=sys.stderr)
+                    return 2
                 except DumpError as exc:
                     if a.as_set:
                         raise ValueError(f"{d}: {exc}") from None

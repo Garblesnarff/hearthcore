@@ -351,5 +351,136 @@ class Refusals(Base):
         self.assertIn("--log file not found", err)
 
 
+LAB = (1670, 1671, 1672, 1673, 1674)
+LAB_ARG = ",".join(map(str, LAB))
+
+
+def mixed(attempt=1, world_deaths=30, mask=0) -> Builder:
+    """Lab bots 1670..1674 in the dungeon plus open-world companions 2001.. far away: the shape of the first real dump."""
+    b = Builder(attempt, mask=mask)
+    b.ev(100, "boss_killed", 1670, 644, 0, "", (-100.0, -500.0, 20.0))
+    b.ev(200, "bot_death", 1671, 0, 0, "", (-90.0, -480.0, 20.0))
+    for i in range(world_deaths):  # open world: pairs of deaths within a minute make "near-wipes"
+        b.ev(300 + 20 * i, "bot_death", 2001 + i % 20, 0, 0, "", (1000.0 + 100 * (i % 20), 50.0, 5.0))
+    for g in (2001, 2002, 2003):
+        b.ev(900, "stuck_detected", g, 0, 0, "idle")
+    b.ev(950, "party_wipe", 2004, 4, 0, "evidence_wipe", (1.0, 2.0, 3.0))
+    b.ev(960, "nav_failure", 2005, 1234, 1, "1.0,2.0,3.0", (1.0, 2.0, 3.0))
+    b.ev(970, "bot_login", 2006, 1, 0, "poll")
+    return b
+
+
+class ParticipantParsing(unittest.TestCase):
+    def test_valid(self):
+        self.assertEqual(RS.parse_participants(" 1670, 1671 ,1672"), frozenset({1670, 1671, 1672}))
+
+    def test_malformed(self):
+        for bad in ("", " ", "1670,", ",1670", "1670,,1671", "abc", "1670;1671", "0", "-5", "1670,1670", "1.5", "1670 1671", "\u0661\u0662"):
+            with self.assertRaises(RS.ParticipantsError, msg=bad):
+                RS.parse_participants(bad)
+
+
+class ParticipantFilter(Base):
+    def run_(self, b, **kw):
+        return RS.summarize_run(write_dump(self.tmp / f"m{len(list(self.tmp.iterdir()))}", *b.finish(3000)), **kw)
+
+    def test_without_filter_everything_counts_and_warns(self):
+        s = self.run_(mixed())
+        self.assertEqual((s["deaths"]["total"], s["stalls"], s["wipes"]["count"]), (31, 3, 1))
+        w = s["participants"]["warning"]
+        self.assertEqual(w, "22 distinct actors in dump; verdict covers all of them; use --participants")
+        self.assertEqual((s["participants"]["mode"], s["participants"]["rows_excluded"]), ("none", 0))
+
+    def test_filter_counts_only_lab_bots(self):
+        s = self.run_(mixed(), participants=LAB)
+        self.assertEqual((s["deaths"]["total"], s["deaths"]["by_member"], s["stalls"], s["wipes"]["count"], s["nav_failures"]["count"]),
+                         (1, {"1671": 1}, 0, 0, 0))
+        self.assertEqual([b["entry"] for b in s["bosses_killed"]["list"]], [644])
+        self.assertEqual(s["near_wipes"]["count"], 0)
+        p = s["participants"]
+        self.assertEqual((p["mode"], p["guids"], p["warning"]), ("given", list(LAB), None))
+        self.assertEqual(p["rows_excluded"], 30 + 3 + 1 + 1 + 1)
+        self.assertEqual(p["excluded_by_type"], {"bot_death": 30, "stuck_detected": 3, "bot_login": 1, "nav_failure": 1, "party_wipe": 1})
+        self.assertEqual(s["integrity"]["events"], p["rows_total"])  # integrity covers the WHOLE dump
+
+    def test_unfiltered_near_wipes_come_from_world_actors(self):
+        self.assertGreater(self.run_(mixed())["near_wipes"]["count"], 0)
+
+    def test_two_lab_deaths_still_a_near_wipe(self):
+        b = mixed(world_deaths=0)
+        b.ev(210, "bot_death", 1672, 0, 0, "", (-91.0, -480.0, 20.0))
+        s = self.run_(b, participants=LAB)
+        self.assertEqual((s["near_wipes"]["count"], s["near_wipes"]["list"][0]["guids"]), (1, [1671, 1672]))
+
+    def test_zero_row_participant_gets_a_note(self):
+        s = self.run_(mixed(), participants=LAB + (1699,))
+        self.assertEqual(s["participants"]["zero_row_guids"], [1672, 1673, 1674, 1699])
+        self.assertTrue(any("participant 1699 has no event rows" in n for n in s["participants"]["notes"]))
+
+    def test_actor_event_without_actor_is_noted_and_counted(self):
+        b = mixed(world_deaths=0)
+        b.ev(400, "stuck_detected", 0, 0, 0, "combat")
+        s = self.run_(b, participants=LAB)
+        self.assertEqual(s["stalls"], 1)
+        self.assertTrue(any("1 stuck_detected row(s) have guid 0" in n and "ARE counted" in n for n in s["participants"]["notes"]))
+
+    def test_no_actor_events_are_kept(self):
+        s = self.run_(mixed(), participants=(9999,))
+        self.assertEqual((s["start"], s["end"] is not None, s["integrity"]["events"]), (s["start"], True, s["participants"]["rows_total"]))
+        self.assertEqual((s["deaths"]["total"], s["bosses_killed"]["count"]), (0, 0))
+
+    def test_counter_rows_are_filtered_and_reported(self):
+        rows, counters = mixed().finish(3000)
+        counters += [{"guid": 1670, "counter_key": "hp_samples", "value": 4}, {"guid": 2001, "counter_key": "hp_samples", "value": 9}]
+        s = RS.summarize_run(write_dump(self.tmp / "c", rows, counters), participants=LAB)
+        self.assertEqual(s["participants"]["counter_rows_excluded"], 1)
+
+    def test_auto_with_recorded_members(self):
+        d = write_dump(self.tmp / "a", *mixed().finish(3000))
+        side = json.loads((d / "dump.json").read_text())
+        side["participants"] = list(LAB)
+        (d / "dump.json").write_text(json.dumps(side))
+        s = RS.summarize_run(d, participants="auto")
+        self.assertEqual((s["participants"]["mode"], s["participants"]["guids"], s["deaths"]["total"]), ("auto", list(LAB), 1))
+
+    def test_auto_without_recorded_members_is_refused(self):
+        d = write_dump(self.tmp / "n", *mixed().finish(3000))
+        with self.assertRaises(RS.ParticipantsError) as cm:
+            RS.summarize_run(d, participants="auto")
+        self.assertIn("does not record the party members", str(cm.exception))
+
+    def test_auto_with_malformed_recorded_members_is_refused(self):
+        for bad in ([], [1, 1], ["1670"], [True], "1670", [0]):
+            d = write_dump(self.tmp / f"x{len(list(self.tmp.iterdir()))}", *mixed().finish(3000))
+            side = json.loads((d / "dump.json").read_text())
+            side["participants"] = bad
+            (d / "dump.json").write_text(json.dumps(side))
+            with self.assertRaises(RS.ParticipantsError, msg=repr(bad)):
+                RS.summarize_run(d, participants="auto")
+
+    def test_cli_md_and_json(self):
+        d = write_dump(self.tmp / "cli", *mixed().finish(3000))
+        rc, out, _ = self.cli(d)
+        self.assertEqual(rc, 0)
+        self.assertIn("WARNING (run 1): 22 distinct actors in dump; verdict covers all of them; use --participants", out)
+        self.assertIn("Participant filter: none (all actors); rows excluded: 0 of", out)
+        rc, out, _ = self.cli(d, "--participants", LAB_ARG)
+        self.assertIn("Participant filter: given 1670,1671,1672,1673,1674; rows excluded: 36 of", out)
+        self.assertNotIn("distinct actors in dump", out)
+        rc, out, _ = self.cli(d, "--participants", LAB_ARG, "--format", "json")
+        p = json.loads(out)["runs"][0]["participants"]
+        self.assertEqual((p["mode"], p["rows_excluded"], p["guids"]), ("given", 36, list(LAB)))
+
+    def test_cli_exit_2(self):
+        d = write_dump(self.tmp / "cli2", *mixed().finish(3000))
+        for bad in ("1670,,1671", "x", "", "0"):
+            rc, _, err = self.cli(d, "--participants", bad)
+            self.assertEqual(rc, 2, bad)
+            self.assertIn("--participants", err)
+        rc, _, err = self.cli(d, "--participants", "auto")
+        self.assertEqual(rc, 2)
+        self.assertIn("does not record the party members", err)
+
+
 if __name__ == "__main__":
     unittest.main()

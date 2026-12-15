@@ -19,11 +19,12 @@ Native writers (mod-playerbots-companions/src/Bot): ``_dropped_total`` Companion
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Sequence
 
 from .compare import wilson_interval
-from .runsummary import SummaryError, boss_names, summarize_run
+from .runsummary import FINAL_BOSS_ENTRY, SummaryError, boss_names, describe_filter, summarize_run
 from .telemetry import decode_mask
 
 PASS, FAIL, UNKNOWN = "PASS", "FAIL", "UNKNOWN"
@@ -49,6 +50,26 @@ CONTRACT = (
     (9, "capability mask", "every event type the criteria above rely on is in the mask (run_start.val_b); a mask of 0 is 'missing'",
      ("run_start", "run_end", "boss_killed", "party_wipe", "stuck_detected")),
 )
+LIFECYCLE_RE = re.compile(r"(?:completed \(boss_killed:e([0-9]{1,9}):b([0-9]{1,9}):l([0-9]{1,9})\)"
+                          r"|boss_killed:e([0-9]{1,9}):b([0-9]{1,9}):l([0-9]{1,9}))", re.ASCII)
+PET_DEFECT = "credited by lifecycle state, telemetry row missing (known defect: kill by pet)"
+
+
+class LifecycleError(ValueError):
+    """``--lifecycle-state`` is not exactly ``completed (boss_killed:e<entry>:b<count>:l<n>)`` or the bare ``boss_killed:e<entry>:b<count>:l<n>``."""
+
+
+def parse_lifecycle_state(text: str) -> dict[str, int]:
+    """Strict parse of the native completion token (CompanionCoopLifecycleLogic.h:447, ``FormatCompletionOutcomeReason``): ``e`` = final
+    boss entry killed, ``b`` = number of boss entries the run recorded as killed, ``l`` = looted item count. Anything else raises."""
+    m = LIFECYCLE_RE.fullmatch(text) if isinstance(text, str) else None
+    if not m:
+        raise LifecycleError(f"--lifecycle-state {text!r} is not 'completed (boss_killed:e<entry>:b<count>:l<n>)' "
+                             "(or the bare 'boss_killed:e<entry>:b<count>:l<n>'; digits only)")
+    g = [int(x) for x in m.groups() if x is not None]
+    return {"entry": g[0], "bosses": g[1], "loot": g[2]}
+
+
 HUMAN_NOTE = ("A human ONLINE is not the same as a human IN THE GROUP. The counter is the most real (non-bot) players online "
               "on the whole server in one periodic poll; the dump has no per-player or group-membership record.")
 
@@ -75,8 +96,8 @@ def _missing_events(mask: Any, needed: Sequence[str]) -> list[str]:
 
 
 def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
-                  allow_humans_online: bool = False) -> dict[str, Any]:
-    """Judge one ``summarize_run`` result. Pure."""
+                  allow_humans_online: bool = False, lifecycle: dict[str, int] | None = None) -> dict[str, Any]:
+    """Judge one ``summarize_run`` result. Pure. ``lifecycle`` is a parsed ``--lifecycle-state`` (second evidence for criterion 5)."""
     mask, integ = s["capability_mask"], s["integrity"]
     dropped, seq_max, events = integ["dropped_total"], integ["seq_max"], integ["events"]
     lost = bool(dropped)  # None (unknown) is handled by criterion 3, not here
@@ -145,12 +166,28 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
     else:
         miss = [f"{n} ({e})" for e, n in need.items() if e not in killed]
         ev5 = f"killed {len(need) - len(miss)} of {len(need)}" + (f"; missing: {', '.join(miss)}" if miss else "")
+        credit = None  # lifecycle state as second evidence: never for a missing FINAL boss, never when rows may have been lost
+        if miss and lifecycle is not None:
+            if FINAL_BOSS_ENTRY not in killed:
+                credit = f"not credited: the final boss ({FINAL_BOSS_ENTRY}) has no boss_killed row"
+            elif lifecycle["entry"] != FINAL_BOSS_ENTRY:
+                credit = f"not credited: lifecycle final boss is e{lifecycle['entry']}, the route's final boss is {FINAL_BOSS_ENTRY}"
+            elif lifecycle["bosses"] < len(need):
+                credit = f"not credited: lifecycle reports b{lifecycle['bosses']}, the route needs {len(need)} bosses"
+            elif lost or unproven("boss_killed"):
+                credit = "not credited: boss_killed rows are not reliable here (events dropped or mask bit cleared)"
+            else:
+                credit = ""
         if not miss:  # the kill rows are present, so they prove themselves
             rows.append(_row(5, "all bosses", PASS, ev5, thr5))
+        elif credit == "":
+            ev5c = (f"killed {len(need) - len(miss)} of {len(need)} in telemetry; missing: {', '.join(miss)}; {PET_DEFECT}; "
+                    f"lifecycle e{lifecycle['entry']} b{lifecycle['bosses']} l{lifecycle['loot']}")
+            rows.append(_row(5, "all bosses", PASS, ev5c, thr5, "second evidence is the operator-supplied --lifecycle-state; the dump does not contain it"))
         elif lost or unproven("boss_killed"):
-            rows.append(_row(5, "all bosses", UNKNOWN, ev5, thr5, "events were dropped: a missing kill may be a lost row" if lost else unproven("boss_killed")))
+            rows.append(_row(5, "all bosses", UNKNOWN, ev5, thr5, ("events were dropped: a missing kill may be a lost row" if lost else unproven("boss_killed")) + (f"; {credit}" if credit else "")))
         else:
-            rows.append(_row(5, "all bosses", FAIL, ev5, thr5))
+            rows.append(_row(5, "all bosses", FAIL, ev5, thr5, credit or ""))
     # 6
     wc = s["wipes"]["count"]
     thr6 = f"party_wipe count <= {wipe_limit} ({limit_note})"
@@ -202,23 +239,28 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
     status = overall([r["status"] for r in rows])
     return {"scenario": s["scenario"], "run_id": s["run_id"], "build_rev": s["build_rev"], "route": "deadmines", "overall": status,
             "exit_code": EXIT[status], "criteria": rows, "max_wipes": wipe_limit, "max_wipes_source": "given" if max_wipes is not None else "default",
-            "max_minutes": max_minutes}
+            "max_minutes": max_minutes, "participants": s.get("participants"),
+            "lifecycle_state": None if lifecycle is None else {"entry": lifecycle["entry"], "bosses": lifecycle["bosses"], "loot": lifecycle["loot"],
+                                                               "source": "operator (--lifecycle-state); not in the dump"}}
 
 
 def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
-              allow_humans_online: bool = False, log_lines: Sequence[str] | None = None) -> dict[str, Any]:
-    """Read one dump (through ``summarize_run``) and judge it. Raises ``DumpError`` when the dump is refused."""
+              allow_humans_online: bool = False, log_lines: Sequence[str] | None = None,
+              participants: Any = None, lifecycle_state: str | None = None) -> dict[str, Any]:
+    """Read one dump (through ``summarize_run``) and judge it. Raises ``DumpError`` when the dump is refused, ``ParticipantsError`` for a
+    bad or unrecorded ``participants`` and ``LifecycleError`` for a malformed ``lifecycle_state``."""
+    lifecycle = None if lifecycle_state is None else parse_lifecycle_state(lifecycle_state)
     if route not in ROUTES:
         raise ValueError(f"unknown route {route!r}: known routes are {', '.join(ROUTES)}")
     try:
-        s = summarize_run(dump_dir, log_lines=log_lines)
+        s = summarize_run(dump_dir, log_lines=log_lines, participants=participants)
     except SummaryError as exc:
         no_start = "no run_start" in str(exc)
         rows = [_row(c[0], c[1], FAIL if (c[0] == 1 and no_start) else UNKNOWN, str(exc), c[2]) for c in CONTRACT]
         st = overall([r["status"] for r in rows])
         return {"scenario": None, "run_id": None, "build_rev": None, "route": route, "overall": st, "exit_code": EXIT[st], "criteria": rows,
-                "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes}
-    out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online)
+                "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes, "participants": None, "lifecycle_state": None}
+    out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online, lifecycle=lifecycle)
     out["route"] = route
     return out
 
@@ -246,8 +288,14 @@ def format_json(results: Sequence[dict[str, Any]], summary: dict[str, Any] | Non
 
 def format_markdown(r: dict[str, Any]) -> str:
     lines = [f"## check-run: {r['overall']} (exit {r['exit_code']})", "",
-             f"Run: {r['scenario']} #{r['run_id']} rev {r['build_rev'] or '-'}; route {r['route']}", "",
-             "| # | criterion | result | evidence | threshold |", "|---|---|---|---|---|"]
+             f"Run: {r['scenario']} #{r['run_id']} rev {r['build_rev'] or '-'}; route {r['route']}"]
+    p = r.get("participants")
+    if p:
+        if p["warning"]:
+            lines.append(f"WARNING: {p['warning']}")
+        lines.append(describe_filter(p))
+        lines += [f"Note: {n}" for n in p["notes"]]
+    lines += ["", "| # | criterion | result | evidence | threshold |", "|---|---|---|---|---|"]
     for c in r["criteria"]:
         cell = lambda v: str(v).replace("|", "\\|")  # noqa: E731
         lines.append(f"| {c['id']} | {c['name']} | {c['status']} | {cell(c['evidence'])} | {cell(c['threshold'])} |")
@@ -263,6 +311,7 @@ def format_set_markdown(results: Sequence[dict[str, Any]], paths: Sequence[str],
     for p, r in zip(paths, results):
         bad = ", ".join(f"{c['id']} {c['name']} {c['status']}" for c in r["criteria"] if c["status"] != PASS) or "-"
         lines.append(f"| {p} | {r['scenario']} #{r['run_id']} | {r['overall']} | {bad} |")
+    lines += [f"WARNING ({p}): {r['participants']['warning']}" for p, r in zip(paths, results) if r.get("participants") and r["participants"]["warning"]]
     lines += ["", f"PASS {summary['pass']} / FAIL {summary['fail']} / UNKNOWN {summary['unknown']} of {summary['runs']} runs"]
     if summary["pass_rate"] is not None:
         lo, hi = summary["ci95"]

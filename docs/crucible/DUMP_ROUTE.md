@@ -78,7 +78,7 @@ Exit 0: valid and conclusive. Exit 2: the capture is invalid or inconclusive (fo
 
 ```
 python3 -m hearthcore.crucible summarize-run dump-A dump-B [--log Playerbots.log] [--format md|json] \
-  [--near-wipe-window 60] [--healer GUID ...] [--log-utc-offset-minutes N]
+  [--near-wipe-window 60] [--healer GUID ...] [--log-utc-offset-minutes N] [--participants GUIDS|auto]
 ```
 
 Sample (SYNTHETIC dumps, not a real run):
@@ -102,12 +102,34 @@ What it cannot know, and says so:
 - With several dumps and no `--log-utc-offset-minutes`, the log is NOT applied per run: branch counts print once as "whole log, not scoped to a run" and each run keeps its telemetry state. If telemetry and the log disagree on the final state, both are printed.
 - Lead `branch=<kind>@<N>s` samples and the separate `branch=<kind> key=value` lines (with a `coop_hold_far` split by `reason=`) are two tables. Both are rate-limited in the game, so they are samples, not occurrences.
 
+### Only the lab bots: `--participants`
+
+The dump holds the events of EVERY companion on the server, not only the bots in the dungeon. Without a filter, deaths, stalls and near-wipes of open-world companions count too, and the verdict is wrong. Both commands take the same option:
+
+```
+python3 -m hearthcore.crucible summarize-run dump-A --participants 1670,1671,1672,1673,1674
+python3 -m hearthcore.crucible check-run dump-A --participants 1670,1671,1672,1673,1674 --lifecycle-state "completed (boss_killed:e639:b7:l4)"
+```
+
+- The list is the low guids of the lab bots: decimal numbers, comma separated, no empty item, no zero, no duplicate. Anything else exits 2.
+- Which column names the actor: the `guid` column of `events.tsv` (the player's low guid, `PushFor` in `CompanionTelemetry.cpp`). `bot_death`: the victim. `party_wipe`: the last member to die. `boss_killed`: the killer. `stuck_detected`: the stuck bot. `nav_failure`: the tank. `run_start`, `run_end` and `scenario_mark` have guid 0 (no actor) and are always kept. In `counters.tsv` the `guid` column is the bot; guid 0 rows are run-level and always kept.
+- With the filter, a row with an actor counts only when its guid is in the list. A `bot_death`, `party_wipe`, `boss_killed`, `stuck_detected` or `nav_failure` row with guid 0 cannot be attributed: it is counted and the output says so in a note.
+- Integrity facts (`events`, `_seq_max`, rows after `run_end`) always use the whole dump.
+- The output states the filter and the number of rows (and counter rows) excluded. A listed guid with no rows in the dump gets a note.
+- Without `--participants`, when the dump holds events of actors, the output prints `N distinct actors in dump; verdict covers all of them; use --participants`. `check-run` prints it next to the verdict.
+- `--participants auto` uses the party members the dump records. The native producer does NOT record them (`run_start.detail` is the build identity only; `party_formed` carries a hash). The only recognised record is an optional `participants` list (distinct positive integers) that the operator adds to `dump.json`. Without it, `auto` exits 2 and nothing is guessed. The list is not covered by the sidecar hashes.
+
+### Boss kills that telemetry missed: `--lifecycle-state`
+
+A kill by a hunter pet can leave no `boss_killed` row (known defect, fix is native). The lifecycle state (`completed (boss_killed:e<final boss entry>:b<boss count>:l<loot count>)`, `FormatCompletionOutcomeReason` in `CompanionCoopLifecycleLogic.h`) is NOT in `events.tsv`, `counters.tsv` or `dump.json`; it is in the `Opportunity #N finalized as` log line. Pass it with `--lifecycle-state`. Criterion 5 becomes PASS only when all of these hold: the final boss (639) has a `boss_killed` row before `run_end`, the state says `e639`, its `b` count is at least the number of route bosses, no events were dropped and the `boss_killed` mask bit is set. The evidence then names the missing entries and says `credited by lifecycle state, telemetry row missing (known defect: kill by pet)`. A missing final boss is never credited. The state is operator input: the check cannot verify it. A string of any other shape exits 2.
+
 ## Automatic run check (issue #17)
 
 `check-run` judges ONE run against the contract below and prints one line per criterion: PASS, FAIL or UNKNOWN, with the evidence value and the threshold. It reuses `summarize-run` for all parsing and writes nothing.
 
 ```
-python3 -m hearthcore.crucible check-run <dump_dir> [--route deadmines] [--max-wipes N] [--max-minutes M] [--log FILE] [--format md|json]
+python3 -m hearthcore.crucible check-run <dump_dir> [--route deadmines] [--max-wipes N] [--max-minutes M] [--log FILE] [--format md|json] \
+  [--participants GUIDS|auto] [--lifecycle-state "completed (boss_killed:e639:b7:l4)"]
 python3 -m hearthcore.crucible check-run --set <dump_dir> <dump_dir> ...
 ```
 
