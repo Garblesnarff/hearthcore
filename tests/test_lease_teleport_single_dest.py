@@ -67,9 +67,39 @@ int main() {
         dests["hunt:stv"].lastReason = "unsafe-route";
         dests["hunt:stv"].lastAttemptSec = 1500;
 
-        assert(!ClearStallCooldownOnTeleport(dests, ""));
+        assert(!ClearStallCooldownOnTeleport(dests, "", 1600));
         assert(dests.count("hunt:stv") == 1);
         assert(dests.count("hunt:elwynn") == 1);
+    }
+
+    // 5. Empty map / unknown trigger clears nothing.
+    {
+        std::unordered_map<std::string, DestRecord> empty;
+        assert(!ClearStallCooldownOnTeleport(empty, "hunt:missing", 2000));
+        assert(!ClearStallCooldownOnTeleport(empty, "", 2000));
+    }
+
+    // 6. owner: key tie at same lastAttemptSec: owner: key is skipped, real destination is cleared.
+    {
+        std::unordered_map<std::string, DestRecord> dests;
+        dests["owner:gather"].lastReason = "stall";
+        dests["owner:gather"].lastAttemptSec = 2000;
+        dests["hunt:westfall"].lastReason = "stall";
+        dests["hunt:westfall"].lastAttemptSec = 2000;
+
+        assert(ClearStallCooldownOnTeleport(dests, "", 2100));
+        assert(dests.count("owner:gather") == 1);
+        assert(dests.count("hunt:westfall") == 0);
+    }
+
+    // 7. Fallback record older than 900 s is kept (nothing cleared).
+    {
+        std::unordered_map<std::string, DestRecord> dests;
+        dests["hunt:old"].lastReason = "stall";
+        dests["hunt:old"].lastAttemptSec = 1000;
+
+        assert(!ClearStallCooldownOnTeleport(dests, "", 2000, 900));
+        assert(dests.count("hunt:old") == 1);
     }
     return 0;
 }
@@ -86,7 +116,7 @@ int main() {
 
     def test_lease_cpp_wiring(self) -> None:
         src = (MIRROR / "src" / "Bot" / "CompanionLease.cpp").read_text(encoding="utf-8")
-        self.assertIn("CompanionLeaseLogic::ClearStallCooldownOnTeleport(it->second.dests, activeKey);", src)
+        self.assertIn("CompanionLeaseLogic::ClearStallCooldownOnTeleport(it->second.dests, activeKey, nowSec);", src)
 
 
 if __name__ == "__main__":

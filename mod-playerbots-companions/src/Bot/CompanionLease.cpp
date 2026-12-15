@@ -607,7 +607,8 @@ void CompanionLease::ClearStallCooldownsOnTeleport(uint32 lowGuid)
     if (it == gLeases.end())
         return;
     std::string const& activeKey = it->second.info.active ? it->second.info.dest.key : std::string();
-    CompanionLeaseLogic::ClearStallCooldownOnTeleport(it->second.dests, activeKey);
+    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+    CompanionLeaseLogic::ClearStallCooldownOnTeleport(it->second.dests, activeKey, nowSec);
 }
 
 namespace
