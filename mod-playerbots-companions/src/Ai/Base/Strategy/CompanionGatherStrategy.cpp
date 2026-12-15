@@ -445,8 +445,8 @@ public:
             if (bot)
             {
                 std::lock_guard<std::mutex> lock(gMutex);
-                auto it = gState.find(bot->GetGUID().GetCounter());
-                if (it != gState.end() && !it->second.working.IsEmpty())
+                auto it = gStates.find(bot->GetGUID().GetCounter());
+                if (it != gStates.end() && !it->second.working.IsEmpty())
                 {
                     it->second.working.Clear();
                     it->second.workingSinceMs = 0;
