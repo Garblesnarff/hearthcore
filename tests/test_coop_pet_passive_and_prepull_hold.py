@@ -64,12 +64,27 @@ int main() {
     // 7b. Not authorized coop group: NEVER passive
     { auto in = BasePet(); in.inAuthorizedCoopGroup = false; assert(!ShouldCoopPetHoldPassive(in)); }
 
-    // --- ShouldRestorePetDefensive (stateless restore) ---
-    assert(ShouldRestorePetDefensive(true, false, false, true));   // passive outside coop dungeon -> restore!
-    assert(ShouldRestorePetDefensive(true, true, false, true));    // passive inside coop dungeon after tank engages -> restore!
-    assert(!ShouldRestorePetDefensive(true, true, true, true));    // actively holding passive pre-pull -> keep passive
-    assert(!ShouldRestorePetDefensive(true, false, false, false)); // already defensive -> no-op
-    assert(!ShouldRestorePetDefensive(false, false, false, true)); // non-companion -> never touch
+    // --- ShouldRestoreTrackedCoopPetDefensive (restore ONLY what this module set) ---
+    // Owner-ordered passive in an owner-led dungeon (not tracked by us): stays passive!
+    assert(!ShouldRestoreTrackedCoopPetDefensive(/*coopTracked=*/false, /*wantCoopPassive=*/false));
+    // Open-world or raid passive (e.g. AQ40 twins) not set by us: stays passive!
+    assert(!ShouldRestoreTrackedCoopPetDefensive(/*coopTracked=*/false, /*wantCoopPassive=*/false));
+    // Our passive + still holding pre-pull: stays passive
+    assert(!ShouldRestoreTrackedCoopPetDefensive(/*coopTracked=*/true, /*wantCoopPassive=*/true));
+    // Our passive + left dungeon / group became owner-led / tank engaged / coop off: restored!
+    assert(ShouldRestoreTrackedCoopPetDefensive(/*coopTracked=*/true, /*wantCoopPassive=*/false));
+
+    // --- ShouldRestoreCoopPetOnLoginCrash (one-shot login crash recovery only) ---
+    // Crash case at login: companion + pet passive + dungeon map + NOT grouped with owner -> restored!
+    assert(ShouldRestoreCoopPetOnLoginCrash(true, true, true, false));
+    // Owner-ordered passive in owner-led dungeon -> stays passive!
+    assert(!ShouldRestoreCoopPetOnLoginCrash(true, true, true, true));
+    // Open-world passive not in a dungeon -> stays passive!
+    assert(!ShouldRestoreCoopPetOnLoginCrash(true, true, false, false));
+    // Already defensive -> no-op
+    assert(!ShouldRestoreCoopPetOnLoginCrash(true, false, true, false));
+    // Non-companion (human/random bot) -> never touch
+    assert(!ShouldRestoreCoopPetOnLoginCrash(false, true, true, false));
 
     // --- ShouldCoopMemberHoldPrePull ---
     // 8. Bot-only coop dungeon, tank walking out of combat, member unattacked, group out of combat: hold
@@ -109,17 +124,23 @@ int main() {
         lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
         pb = (MIRROR / "src" / "Script" / "Playerbots.cpp").read_text(encoding="utf-8")
         self.assertIn("ShouldCoopPetHoldPassive(in)", cls)
-        self.assertIn("ShouldRestorePetDefensive(", cls)
-        self.assertIn("RestorePetDefensiveIfOutsideCoop(Player* player)", cls)
+        self.assertIn("ShouldRestoreTrackedCoopPetDefensive(coopTracked, wantPassive)", cls)
+        self.assertIn("ShouldRestoreCoopPetOnLoginCrash(", cls)
+        self.assertNotIn("ShouldRestorePetDefensive(", cls)
+        self.assertIn("void OnLogin(Player* player)", cls)
+        self.assertIn("void OnLogout(Player* player)", cls)
+        self.assertIn("logout before save", cls)
         self.assertIn("pet->SetReactState(REACT_PASSIVE)", cls)
         self.assertIn("pet->SetReactState(REACT_DEFENSIVE)", cls)
         self.assertIn("cls_coop_pet", cls)
         self.assertIn("ShouldCoopMemberHoldPrePull(preIn)", lead)
-        self.assertIn("preIn.groupInCombat = GroupInCombat(group)", lead)
+        self.assertIn("preIn.groupInCombat = GroupInCombat(group, bot)", lead)
+        self.assertIn("gPreTankLogAt.erase(lowGuid)", lead)
         self.assertIn("coop_pre_tank_block member={} target={} tankDist={:.1f}", lead)
-        self.assertIn("CompanionClass::RestorePetDefensiveIfOutsideCoop(player)", pb)
-        self.assertIn("CompanionClass::OnLogout(", pb)
-        self.assertIn("OnPlayerMapChanged(Player* player)", pb)
+        self.assertIn("CompanionClass::OnLogin(player)", pb)
+        self.assertIn("CompanionClass::OnLogout(player)", pb)
+        self.assertIn("CompanionLead::OnLogout(lowGuid)", pb)
+        self.assertNotIn("OnPlayerMapChanged(Player* player)", pb)
 
 
 if __name__ == "__main__":

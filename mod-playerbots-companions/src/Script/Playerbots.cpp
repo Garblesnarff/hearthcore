@@ -320,14 +320,8 @@ public:
         }
         else if (sCompanionBotMgr.IsCompanion(player))
         {
-            CompanionClass::RestorePetDefensiveIfOutsideCoop(player);
+            CompanionClass::OnLogin(player);
         }
-    }
-
-    void OnPlayerMapChanged(Player* player) override
-    {
-        if (player && sCompanionBotMgr.IsCompanion(player))
-            CompanionClass::RestorePetDefensiveIfOutsideCoop(player);
     }
 
     bool OnPlayerBeforeTeleport(Player* /*player*/, uint32 /*mapid*/, float /*x*/, float /*y*/, float /*z*/,
@@ -809,9 +803,11 @@ public:
             CompanionBrain::OnCompanionLogout(player->GetGUID().GetCounter());
         if (player)
         {
-            CompanionLease::OnLogout(player->GetGUID().GetCounter());
-            CompanionClass::OnLogout(player->GetGUID().GetCounter());
-            sCompanionBotMgr.OnCompanionLogout(player->GetGUID().GetCounter());
+            uint32 const lowGuid = player->GetGUID().GetCounter();
+            CompanionLease::OnLogout(lowGuid);
+            CompanionClass::OnLogout(player);
+            CompanionLead::OnLogout(lowGuid);
+            sCompanionBotMgr.OnCompanionLogout(lowGuid);
         }
 
         if (PlayerbotMgr* playerbotMgr = GET_PLAYERBOT_MGR(player))

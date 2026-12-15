@@ -84,10 +84,11 @@ Action* CreateCompanionClassAction(PlayerbotAI* botAI, std::string const& name);
 namespace CompanionClass
 {
 void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
-// Stateless pet restore (#326): restores REACT_DEFENSIVE if a companion's pet is REACT_PASSIVE outside a bot-only coop dungeon.
-void RestorePetDefensiveIfOutsideCoop(Player* player);
-// Clears per-bot pet tracking on logout (#326).
-void OnLogout(uint32 lowGuid);
+// One-shot login crash recovery (#326): restores REACT_DEFENSIVE only if a companion logs in on a
+// dungeon map, not grouped with its owner, with a REACT_PASSIVE pet (saved before a crash).
+void OnLogin(Player* player);
+// Restores REACT_DEFENSIVE before pet save if tracked in gCoopPassivePets, then clears per-bot tracking (#326).
+void OnLogout(Player* player);
 }  // namespace CompanionClass
 
 #endif

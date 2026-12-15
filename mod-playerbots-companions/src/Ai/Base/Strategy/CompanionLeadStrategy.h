@@ -126,6 +126,7 @@ Action* CreateCompanionChainPullAction(PlayerbotAI* botAI);
 namespace CompanionLead
 {
 void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
+void OnLogout(uint32 lowGuid);
 }  // namespace CompanionLead
 
 #endif

@@ -191,15 +191,22 @@ inline bool ShouldCoopPetHoldPassive(CoopPetHoldInput const& in)
     return !in.tankInCombat && !in.tankHasAggro && !in.groupInCombat;
 }
 
-// Stateless restore rule (#326 review): because AzerothCore saves pet reactstate to character_pet
-// (Pet::SavePetToDB), any companion pet found on REACT_PASSIVE outside a bot-only coop dungeon — or
-// once the coop pre-pull hold ends — must be restored to REACT_DEFENSIVE even with no in-memory state.
-inline bool ShouldRestorePetDefensive(bool isCompanion, bool inBotOnlyCoopDungeon, bool wantCoopPassive,
-                                      bool petIsPassive)
+// Restore only what this module set (#326 re-review):
+// 1. In-memory tracked restore: restore REACT_DEFENSIVE ONLY when this module tracked the pet in
+//    gCoopPassivePets and the pre-pull hold no longer applies (tank engaged, left dungeon, group
+//    became owner-led, or coop off). Never overrides owner-ordered passive or raid passive.
+inline bool ShouldRestoreTrackedCoopPetDefensive(bool coopTracked, bool wantCoopPassive)
 {
-    if (!isCompanion || !petIsPassive)
-        return false;
-    return !inBotOnlyCoopDungeon || !wantCoopPassive;
+    return coopTracked && !wantCoopPassive;
+}
+
+// 2. Crash-while-passive recovery (one-shot at login only): if the server crashed while a
+//    companion's pet was saved as REACT_PASSIVE in a bot-only dungeon, restore on login only
+//    when the login map is a dungeon and the bot is NOT grouped with its owner.
+inline bool ShouldRestoreCoopPetOnLoginCrash(bool isCompanion, bool petIsPassive, bool loginMapIsDungeon,
+                                             bool isGroupedWithOwner)
+{
+    return isCompanion && petIsPassive && loginMapIsDungeon && !isGroupedWithOwner;
 }
 
 // #284 / #308 N7: Bot-only coop pre-pull member hold — non-tank, non-healer members must not engage targets

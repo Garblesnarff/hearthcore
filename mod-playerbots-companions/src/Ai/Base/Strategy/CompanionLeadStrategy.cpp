@@ -186,14 +186,20 @@ std::unordered_map<uint32, ObjectGuid> gGroupLead;   // group low guid -> electe
 std::unordered_map<uint32, std::unordered_set<uint32>> gKnownGroupHealers;  // group low guid -> known healer low guids (Issue #35)
 uint32 gLastLeadPruneMs = 0;
 
-bool GroupInCombat(Group* group)
+std::unordered_map<uint32, uint32> gPreTankLogAt;  // member low guid -> uptime sec of last coop_pre_tank_block log
+
+bool GroupInCombat(Group* group, Player const* reference = nullptr)
 {
     if (!group)
         return false;
     for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
     {
         Player* member = itr->GetSource();
-        if (member && member->IsInWorld() && member->IsInCombat())
+        if (!member || !member->IsInWorld())
+            continue;
+        if (reference && !SameExactInstance(reference, member))
+            continue;
+        if (member->IsInCombat())
             return true;
     }
     return false;
@@ -1611,27 +1617,29 @@ Unit* AssistTarget(PlayerbotAI* botAI, std::string* reason)
             tankSame && (!tank->getAttackers().empty() ||
                          (tank->GetVictim() && tank->GetVictim()->IsAlive() && tank->GetVictim()->IsInCombat()));
         preIn.memberAttacked = !bot->getAttackers().empty();
-        preIn.groupInCombat = GroupInCombat(group);
+        preIn.groupInCombat = GroupInCombat(group, bot);
         if (CompanionPullReadinessLogic::ShouldCoopMemberHoldPrePull(preIn))
         {
-            static std::mutex preTankLogMutex;
-            static std::unordered_map<uint32, uint32> preTankLogAt;
             uint32 const low = bot->GetGUID().GetCounter();
             uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
             bool shouldLog = false;
             {
-                std::lock_guard<std::mutex> lk(preTankLogMutex);
-                auto it = preTankLogAt.find(low);
-                if (it == preTankLogAt.end() || nowSec - it->second >= 10)
+                std::lock_guard<std::mutex> lk(gStateMutex);
+                auto it = gPreTankLogAt.find(low);
+                if (it == gPreTankLogAt.end() || nowSec - it->second >= 10)
                 {
-                    preTankLogAt[low] = nowSec;
+                    gPreTankLogAt[low] = nowSec;
                     shouldLog = true;
                 }
             }
             if (shouldLog)
             {
-                Unit* v = bot->GetVictim();
-                uint32 const targetEntry = (v && v->IsCreature()) ? v->GetEntry() : 0u;
+                Unit* pullTarget = (tankSame && tank->GetVictim() && tank->GetVictim()->IsAlive())
+                                       ? tank->GetVictim()
+                                       : SkullUnit(botAI, true);
+                if (!pullTarget)
+                    pullTarget = bot->GetVictim();
+                uint32 const targetEntry = (pullTarget && pullTarget->IsCreature()) ? pullTarget->GetEntry() : 0u;
                 float const tankDist = tankSame ? bot->GetDistance(tank) : -1.0f;
                 LOG_INFO("playerbots", "[Companion] coop_pre_tank_block member={} target={} tankDist={:.1f}",
                          bot->GetName(), targetEntry, tankDist);
@@ -3631,5 +3639,11 @@ void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
     out.emplace_back("lead_killorders", killOrders);
     out.emplace_back("lead_chaincache", chainCache);
     out.emplace_back("lead_coop_hold", coopHold);
+}
+
+void OnLogout(uint32 lowGuid)
+{
+    std::lock_guard<std::mutex> lock(gStateMutex);
+    gPreTankLogAt.erase(lowGuid);
 }
 }  // namespace CompanionLead
