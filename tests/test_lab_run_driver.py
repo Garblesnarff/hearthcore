@@ -79,7 +79,7 @@ if [[ "$sql" == *"WHERE guid BETWEEN 1670 AND 1674 AND online=1"* ]]; then
   exit 0
 fi
 if [[ "$sql" == *"NOT LIKE 'RNDBOT%'"* ]]; then
-  if [ "{mode}" = "human_midrun" ] && [ -f "{state_dir}/polled" ]; then
+  if ([ "{mode}" = "human_midrun" ] || [ "{mode}" = "human_active" ]) && [ -f "{state_dir}/polled" ]; then
     echo "1"
   else
     echo "0"
@@ -87,7 +87,13 @@ if [[ "$sql" == *"NOT LIKE 'RNDBOT%'"* ]]; then
   exit 0
 fi
 if [[ "$sql" == *"WHERE creator_guid=1670 AND state IN ('assembling','active')"* ]]; then
-  echo "0"
+  if [ "{mode}" = "existing_opp" ]; then
+    echo "1"
+  elif [ "{mode}" = "db_empty" ]; then
+    echo ""
+  else
+    echo "0"
+  fi
   exit 0
 fi
 if [[ "$sql" == *"AND event_type='run_end'"* ]]; then
@@ -115,6 +121,15 @@ if [[ "$sql" == *"INSERT INTO acore_characters.companion_opportunities"* ]]; the
   exit 0
 fi
 if [[ "$sql" == *"SELECT state, group_guid"* ]]; then
+  if [ "{mode}" = "human_active" ]; then
+    if [ ! -f "{state_dir}/polled" ]; then
+      touch "{state_dir}/polled"
+      echo "active 1 q1 2"
+    else
+      echo "completed 1 q1 2"
+    fi
+    exit 0
+  fi
   touch "{state_dir}/polled"
   if [ "{mode}" = "timeout" ] || [ "{mode}" = "signal" ]; then
     echo "active 1 q1 2"
@@ -178,6 +193,7 @@ exit 0
     env["PLAYERBOTS_LOG"] = str(plog)
     env["WORLDSERVER_CONSOLE_SH"] = str(console_sh)
     env["LAB_DRIVER_LOCK_FILE"] = str(tmp / "driver.lock")
+    env["LAB_DRIVER_TEST_MODE"] = "1"
     env["LAB_DRIVER_FAST"] = "1"
     env["LAB_DRIVER_POLL_MAX"] = "3"
     return env, state_dir, tmp / "out"
@@ -268,7 +284,7 @@ class TestLabRunDriver(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
             log_txt = (out_dir / "driver.log").read_text(encoding="utf-8")
             self.assertIn("human logged in mid-run", log_txt)
             self.assertIn("stopping driver because human logged in mid-run", log_txt)
@@ -276,6 +292,55 @@ class TestLabRunDriver(unittest.TestCase):
             self.assertIn("operator_human_online", docker_log)
             py_log = (state_dir / "python.log").read_text(encoding="utf-8")
             self.assertIn("--allow-humans-online", py_log)
+
+    def test_human_while_active_lets_run_finish_and_exits_nonzero(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, state_dir, out_dir = _setup_stub_env(Path(td), mode="human_active", check_rc=2)
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "dm-hact", "--runs", "2", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+            log_txt = (out_dir / "driver.log").read_text(encoding="utf-8")
+            self.assertIn("human logged in mid-run (state=active)", log_txt)
+            self.assertIn("RUN_COMPLETE 1 state=completed", log_txt)
+            self.assertNotIn("run 2:", log_txt)
+            self.assertFalse((out_dir / "done").exists())
+            docker_log = (state_dir / "docker.log").read_text(encoding="utf-8")
+            self.assertNotIn("operator_human_online", docker_log)
+            py_log = (state_dir / "python.log").read_text(encoding="utf-8")
+            self.assertIn("--allow-humans-online", py_log)
+
+    def test_refusal_on_existing_opp_does_not_harm_other_run(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, state_dir, out_dir = _setup_stub_env(Path(td), mode="existing_opp")
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "dm-refuse", "--runs", "1", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            docker_log = (state_dir / "docker.log").read_text(encoding="utf-8")
+            self.assertNotIn("SET days_mask=0", docker_log)
+            self.assertFalse((state_dir / "console.log").exists())
+
+    def test_empty_db_query_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, state_dir, out_dir = _setup_stub_env(Path(td), mode="db_empty")
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "dm-dbdown", "--runs", "1", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            log_txt = (out_dir / "driver.log").read_text(encoding="utf-8")
+            self.assertIn("non-integer", log_txt)
+            docker_log = (state_dir / "docker.log").read_text(encoding="utf-8")
+            self.assertNotIn("SET days_mask=0", docker_log)
 
     def test_timeout_cancels_opportunity_and_stops(self) -> None:
         with tempfile.TemporaryDirectory() as td:

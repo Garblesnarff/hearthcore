@@ -27,12 +27,20 @@ REPO_SLUG="Garblesnarff/hearthcore"
 PLOG="${PLAYERBOTS_LOG:-$HOME/AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log}"
 CONSOLE_SH="${WORLDSERVER_CONSOLE_SH:-$HOME/companion-tests/task-20261209/console.sh}"
 LOCK_FILE="${LAB_DRIVER_LOCK_FILE:-/tmp/hearthcore-lab-run-driver.lock}"
-POLL_MAX="${LAB_DRIVER_POLL_MAX:-240}"
+POLL_MAX=240
+FAST_MODE=0
+if [ "${LAB_DRIVER_TEST_MODE:-0}" = "1" ]; then
+  echo "WARNING: LAB_DRIVER_TEST_MODE=1 active (test pacing overrides enabled)" >&2
+  [ "${LAB_DRIVER_FAST:-0}" = "1" ] && FAST_MODE=1
+  if [ -n "${LAB_DRIVER_POLL_MAX:-}" ] && [[ "${LAB_DRIVER_POLL_MAX}" =~ ^[1-9][0-9]*$ ]]; then
+    POLL_MAX="${LAB_DRIVER_POLL_MAX}"
+  fi
+fi
 DRY_RUN=0
 
-# Optional test-only fast pacing (0 skips real sleeps when running with stubs).
+# Optional test-only fast pacing (only honoured when LAB_DRIVER_TEST_MODE=1).
 do_sleep() {
-  if [ "${LAB_DRIVER_FAST:-0}" = "1" ]; then
+  if [ "$FAST_MODE" = "1" ]; then
     return 0
   fi
   sleep "$1"
@@ -156,12 +164,19 @@ fi
 NAMES="Proofwarden Proofmend Proofshot Proofhex Proofblade"
 ACTIVE_OPP=""
 TELEMETRY_OPEN=0
+CLEANUP_ARMED=0
 CLEANED_UP=0
 
 log() { echo "$(date -Is) $*" | tee -a "$OUT_DIR/driver.log"; }
 q()  { docker exec ac-database sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" -N -e \"$1\" 2>/dev/null"; }
 qb() { docker exec ac-database sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" --batch -e \"$1\" 2>/dev/null"; }
 qt() { docker exec ac-database sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" -t -e \"$1\" 2>/dev/null"; }
+require_uint() {
+  local val="$1" label="$2"
+  if [[ ! "$val" =~ ^[0-9]+$ ]]; then
+    stop "DB query for $label returned non-integer ('$val')"
+  fi
+}
 humans() { q "SELECT COUNT(*) FROM acore_characters.characters c JOIN acore_auth.account a ON a.id=c.account WHERE c.online=1 AND a.username NOT LIKE 'RNDBOT%' AND a.username NOT REGEXP '^(PARTY|GUILD|DUNGEONLAB)[0-9]*\\\$'"; }
 labonline() { q "SELECT COUNT(*) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674 AND online=1"; }
 running() { [ "$(docker inspect ac-worldserver -f '{{.State.Status}}' 2>/dev/null)" = running ]; }
@@ -171,6 +186,7 @@ past_cutoff() { [ "$CUTOFF_EPOCH" -gt 0 ] && [ "$(date +%s)" -ge "$CUTOFF_EPOCH"
 
 cleanup() {
   local rc=$?
+  [ "$CLEANUP_ARMED" = 1 ] || return "$rc"
   [ "$CLEANED_UP" = 1 ] && return 0
   CLEANED_UP=1
   if [ -n "$ACTIVE_OPP" ]; then
@@ -189,9 +205,12 @@ trap 'cleanup' EXIT
 
 stop() { log "$1, STOP"; exit 1; }
 wait_lab() {
-  for _ in $(seq 1 $(( $2 * 4 ))); do
-    [ "$(labonline)" = "$1" ] && return 0
-    past_cutoff && return 2
+  local want="$1" mins="$2" respect_cutoff="${3:-1}"
+  for _ in $(seq 1 $(( mins * 4 ))); do
+    [ "$(labonline)" = "$want" ] && return 0
+    if [ "$respect_cutoff" = "1" ] && past_cutoff; then
+      return 2
+    fi
     do_sleep 15
   done
   return 1
@@ -204,34 +223,41 @@ roster() {
       SELECT ci.guid owner, ci.slot, ii.itemEntry FROM acore_characters.character_inventory ci JOIN acore_characters.item_instance ii ON ii.guid=ci.item WHERE ci.guid BETWEEN 1670 AND 1674 AND ci.bag=0 AND ci.slot<19 ORDER BY ci.guid, ci.slot;"
 }
 
-# Refuse to start if any lab opportunity is already assembling/active.
+# Refuse to start if any lab opportunity is already assembling/active (BEFORE arming cleanup so we never disturb it).
 existing_opp=$(q "SELECT COUNT(*) FROM acore_characters.companion_opportunities WHERE creator_guid=1670 AND state IN ('assembling','active')")
-if [ "${existing_opp:-0}" != "0" ]; then
+require_uint "$existing_opp" "existing_opp"
+if [ "$existing_opp" != "0" ]; then
   stop "refusing to start: $existing_opp lab opportunity already assembling/active"
 fi
+CLEANUP_ARMED=1
 
 log "driver start (scenario=$SCENARIO runs=$MAX_RUNS cutoff=${CUTOFF_HHMM:-none} cutoff_epoch=$CUTOFF_EPOCH fixture=F284-lab18)"
+HUMAN_ABORTED=0
 for n in $(seq 1 "$MAX_RUNS"); do
   if past_cutoff; then
     log "run $n: past cutoff $CUTOFF_HHMM, stopping cleanly before starting new run"
     break
   fi
 
-  # Refuse a (scenario, attempt) that already has telemetry rows.
+  # Refuse a (scenario, attempt) that already has telemetry rows (fail closed on empty/non-numeric).
   existing_rows=$(q "SELECT COUNT(*) FROM acore_characters.companion_telemetry_events WHERE scenario_id='$SCENARIO' AND attempt_id=$n")
-  if [ "${existing_rows:-0}" != "0" ]; then
+  require_uint "$existing_rows" "existing_rows"
+  if [ "$existing_rows" != "0" ]; then
     stop "run $n: scenario=$SCENARIO attempt=$n already has $existing_rows telemetry rows"
   fi
 
   waited=0
-  while ! running || [ "$(humans)" != 0 ]; do
+  while true; do
     running || stop "run $n: server not running"
+    h_now=$(humans)
+    require_uint "$h_now" "humans_online"
+    [ "$h_now" = "0" ] && break
     if past_cutoff; then
       log "run $n: past cutoff while waiting for 0 humans, stopping cleanly"
       break 2
     fi
     [ $waited -ge 60 ] && stop "run $n: human stayed online 60 min"
-    log "run $n: human online ($(humans)), waiting"; do_sleep 60; waited=$((waited+1))
+    log "run $n: human online ($h_now), waiting"; do_sleep 60; waited=$((waited+1))
   done
 
   plog_boot_bytes=$(stat -c%s "$PLOG" 2>/dev/null || echo 0)
@@ -239,7 +265,7 @@ for n in $(seq 1 "$MAX_RUNS"); do
     for g in $NAMES; do con ".revive $g"; con ".tele name $g Stormwind"; done
   fi
   shift_to 127
-  wait_lab 5 15
+  wait_lab 5 15 1
   wrc=$?
   if [ "$wrc" = 2 ]; then
     log "run $n: past cutoff while waiting for lab login, stopping cleanly"
@@ -267,6 +293,9 @@ for n in $(seq 1 "$MAX_RUNS"); do
   [ $ok = 1 ] || stop "run $n: telemetry begin did not take"
 
   opp=$(q "INSERT INTO acore_characters.companion_opportunities (schema_version,revision,kind,creator_guid,faction,guild_id,dungeon_map_id,difficulty,roles_json,state,created_at,recruit_until,estimated_minutes,group_guid,outcome_reason,is_shadow,lfg_dungeon_id,native_queue_id,native_proposal_id,native_run_id,correlation_key) VALUES (1,1,'dungeon_run',1670,'alliance',6,36,0,'{\\\"damage\\\":3,\\\"healer\\\":1,\\\"tank\\\":1}','assembling',UNIX_TIMESTAMP(),UNIX_TIMESTAMP()+1800,45,0,'',0,6,'',0,'',''); SELECT LAST_INSERT_ID();")
+  if [[ ! "$opp" =~ ^[1-9][0-9]*$ ]]; then
+    stop "run $n: INSERT opportunity returned invalid id ('$opp')"
+  fi
   ACTIVE_OPP="$opp"
   q "UPDATE acore_characters.companion_opportunities SET correlation_key=CONCAT('opp:',id,':rev1') WHERE id=$opp;
      INSERT INTO acore_characters.companion_opportunity_interests (opportunity_id,opportunity_revision,persona_id,character_guid,role,state,reason_code,available_until,reserved_until,created_at,updated_at) VALUES
@@ -284,15 +313,20 @@ for n in $(seq 1 "$MAX_RUNS"); do
     read -r st gg nq np <<< "$row"
     case "$st" in completed|aborted|cancelled|expired|failed|drained) timed_out=0; break ;; esac
     running || stop "run $n: server stopped during the run"
-    if [ "$(humans)" != "0" ]; then
-      human_seen=1
-      log "run $n: human logged in mid-run (state=$st); marking human_online"
+    h_poll=$(humans)
+    require_uint "$h_poll" "humans_poll"
+    if [ "$h_poll" != "0" ]; then
+      if [ "$human_seen" = 0 ]; then
+        human_seen=1
+        log "run $n: human logged in mid-run (state=$st); marking human_online"
+      fi
       if [ "$st" = "assembling" ]; then
         q "UPDATE acore_characters.companion_opportunities SET state='cancelled', outcome_reason='operator_human_online' WHERE id=$opp AND state IN ('assembling')"
         st="cancelled"
+        timed_out=0
+        break
       fi
-      timed_out=0
-      break
+      # If already active in dungeon, let the active run finish cleanly without kicking bots mid-fight.
     fi
     if [ "${gg:-0}" != 0 ] || [ "${np:-0}" != 0 ]; then
       [ $formed = 0 ] && log "run $n: proposal/group seen (proposal=$np group=$gg)"; formed=1
@@ -382,15 +416,21 @@ for n in $(seq 1 "$MAX_RUNS"); do
   fi
 
   shift_to 0
-  wait_lab 0 15 || stop "run $n: the lab bots did not log out within 15 min"
+  # Logout wait MUST ignore cutoff so bots are always cleanly logged out.
+  wait_lab 0 15 0 || stop "run $n: the lab bots did not log out within 15 min"
   [ "$(q "SELECT COUNT(*) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674 AND level=18")" = 5 ] || \
     stop "run $n: a lab bot is no longer level 18 (XP lock failed)"
   log "run $n: lab bots offline, still level 18 (xp: $(q "SELECT GROUP_CONCAT(xp) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674"))"
   if [ "$human_seen" = 1 ]; then
+    HUMAN_ABORTED=1
     log "run $n: stopping driver because human logged in mid-run"
     break
   fi
   [ "$n" -lt "$MAX_RUNS" ] && do_sleep 120
 done
+if [ "$HUMAN_ABORTED" = 1 ]; then
+  log "driver STOPPED (human_online)"
+  exit 3
+fi
 log "driver DONE"
 echo DONE > "$OUT_DIR/done"
