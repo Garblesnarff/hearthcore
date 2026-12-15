@@ -43,8 +43,6 @@ PER_RECIPIENT_WHISPER_COOLDOWN_SEC = 60 * 60
 OUTBOX_TTL_SEC = 20 * 60
 CHAT_AUDIT_RETENTION_SEC = 90 * 86400
 
-DEFAULT_PLAYERBOTS_CONF = Path("/home/wonky/AzerothCore/azerothcore-wotlk/env/dist/etc/modules/playerbots.conf")
-
 _TYPO_MAP = {
     "\u2014": "-",    # em-dash
     "\u2013": "-",    # en-dash
@@ -201,12 +199,16 @@ def chat_feature_enabled() -> bool:
 
 
 def child_mode_all_enabled() -> bool:
-    raw = (os.getenv("HEARTHCORE_CHAT_CHILD_MODE_ALL") or "1").strip().lower()
-    return raw not in ("0", "false", "no", "off")
+    """Default OFF (owner decision 2026-12-14): adult audience by default unless explicitly enabled."""
+    raw = (os.getenv("HEARTHCORE_CHAT_CHILD_MODE_ALL") or "0").strip().lower()
+    return raw in ("1", "true", "yes", "on")
 
 
 def _read_child_accounts_from_playerbots_conf() -> set[str]:
-    conf_path = Path(os.getenv("HEARTHCORE_PLAYERBOTS_CONF") or DEFAULT_PLAYERBOTS_CONF)
+    raw_path = (os.getenv("HEARTHCORE_PLAYERBOTS_CONF") or "").strip()
+    if not raw_path:
+        return set()
+    conf_path = Path(raw_path)
     if not conf_path.is_file():
         return set()
     try:
@@ -224,7 +226,7 @@ def _read_child_accounts_from_playerbots_conf() -> set[str]:
 
 
 def configured_child_accounts() -> set[str]:
-    """Single source of truth: env override if set, else AiPlayerbot.Companion.ChatOutbox.ChildAccounts in playerbots.conf."""
+    """Single source of truth: env override if set, else AiPlayerbot.Companion.ChatOutbox.ChildAccounts in HEARTHCORE_PLAYERBOTS_CONF."""
     if "HEARTHCORE_CHAT_CHILD_ACCOUNTS" in os.environ:
         raw = (os.getenv("HEARTHCORE_CHAT_CHILD_ACCOUNTS") or "").strip()
         return {tok.strip().lower() for tok in raw.split(",") if tok.strip()}
@@ -232,12 +234,12 @@ def configured_child_accounts() -> set[str]:
 
 
 def resolve_audience(humans_online: list[dict[str, Any]], recipient_name: str = "") -> str:
-    """Return 'child' when child_mode_all is on, child accounts config is unset, or any child is online/recipient."""
+    """Return 'child' only when child_mode_all is enabled or a configured child account is online/recipient; else 'adult'."""
     if child_mode_all_enabled():
         return "child"
     child_set = configured_child_accounts()
     if not child_set:
-        return "child"  # fail-safe default
+        return "adult"
     if recipient_name and recipient_name.strip().lower() in child_set:
         return "child"
     for h in humans_online:
@@ -889,7 +891,9 @@ def generate_in_game_message(
         )
         if not cap_ok:
             allowed, reject = False, cap_rej
-    if allowed and not check_event_grounding(raw_txt, str(sender_profile.get("name") or ""), trigger_event):
+    if allowed and audience == "child" and not check_event_grounding(
+        raw_txt, str(sender_profile.get("name") or ""), trigger_event
+    ):
         allowed, reject = False, "ungrounded_event"
 
     budget.settle(
@@ -903,19 +907,22 @@ def generate_in_game_message(
         return None, reject, raw_txt, ""
 
     clean_ascii = normalize_typographic_ascii(raw_txt)
-    sec_fn = safety_http_post_fn if safety_http_post_fn is not None else http_post_fn
-    safe_ok, safe_reject, safety_verdict = verify_message_with_safety_model(
-        text=clean_ascii,
-        audience=audience,
-        budget=budget,
-        sender_id=sender_id,
-        http_post_fn=sec_fn,
-        now_ts=now_ts,
-    )
-    if not safe_ok:
-        return None, safe_reject, raw_txt, safety_verdict
+    # Second-pass safety classifier runs ONLY for child audience (owner decision 2026-12-14).
+    if audience == "child":
+        sec_fn = safety_http_post_fn if safety_http_post_fn is not None else http_post_fn
+        safe_ok, safe_reject, safety_verdict = verify_message_with_safety_model(
+            text=clean_ascii,
+            audience=audience,
+            budget=budget,
+            sender_id=sender_id,
+            http_post_fn=sec_fn,
+            now_ts=now_ts,
+        )
+        if not safe_ok:
+            return None, safe_reject, raw_txt, safety_verdict
+        return clean_ascii, "", raw_txt, safety_verdict
 
-    return clean_ascii, "", raw_txt, safety_verdict
+    return clean_ascii, "", raw_txt, ""
 
 
 def build_outbox_insert_sql(

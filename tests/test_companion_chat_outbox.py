@@ -339,27 +339,37 @@ int main() {
         with tempfile.TemporaryDirectory() as tmp:
             conf = Path(tmp) / "playerbots.conf"
             conf.write_text('AiPlayerbot.Companion.ChatOutbox.ChildAccounts = "Logan, Kid2"\n', encoding="utf-8")
-            env_clean = {k: v for k, v in os.environ.items() if k != "HEARTHCORE_CHAT_CHILD_ACCOUNTS"}
+            env_clean = {
+                k: v for k, v in os.environ.items()
+                if k not in ("HEARTHCORE_CHAT_CHILD_ACCOUNTS", "HEARTHCORE_PLAYERBOTS_CONF")
+            }
+            # When unset, returns empty set (no hardcoded home path)
+            with patch.dict(os.environ, env_clean, clear=True):
+                self.assertEqual(configured_child_accounts(), set())
             env_clean["HEARTHCORE_PLAYERBOTS_CONF"] = str(conf)
             with patch.dict(os.environ, env_clean, clear=True):
                 self.assertEqual(configured_child_accounts(), {"logan", "kid2"})
 
-    def test_audience_resolution_from_config(self) -> None:
-        with patch.dict(os.environ, {"HEARTHCORE_CHAT_CHILD_MODE_ALL": "1"}, clear=False):
+    def test_audience_resolution_defaults_to_adult(self) -> None:
+        env_clean = {
+            k: v for k, v in os.environ.items()
+            if k not in ("HEARTHCORE_CHAT_CHILD_MODE_ALL", "HEARTHCORE_CHAT_CHILD_ACCOUNTS", "HEARTHCORE_PLAYERBOTS_CONF")
+        }
+        # Default: adult audience (no child rules unless explicitly enabled)
+        with patch.dict(os.environ, env_clean, clear=True):
+            self.assertEqual(resolve_audience([{"name": "Wonky"}]), "adult")
+        # Explicit ChildModeAll=1 -> child always
+        with patch.dict(os.environ, {**env_clean, "HEARTHCORE_CHAT_CHILD_MODE_ALL": "1"}, clear=True):
             self.assertEqual(resolve_audience([{"name": "Wonky"}]), "child")
+        # Configured child accounts -> child only when child is online/recipient
         with patch.dict(
             os.environ,
-            {"HEARTHCORE_CHAT_CHILD_MODE_ALL": "0", "HEARTHCORE_CHAT_CHILD_ACCOUNTS": "logan,kid2"},
-            clear=False,
+            {**env_clean, "HEARTHCORE_CHAT_CHILD_MODE_ALL": "0", "HEARTHCORE_CHAT_CHILD_ACCOUNTS": "logan,kid2"},
+            clear=True,
         ):
             self.assertEqual(resolve_audience([{"name": "Wonky"}]), "adult")
             self.assertEqual(resolve_audience([{"name": "Wonky"}, {"name": "Logan"}]), "child")
-        with patch.dict(
-            os.environ,
-            {"HEARTHCORE_CHAT_CHILD_MODE_ALL": "0", "HEARTHCORE_CHAT_CHILD_ACCOUNTS": ""},
-            clear=False,
-        ):
-            self.assertEqual(resolve_audience([{"name": "Wonky"}]), "child")
+            self.assertEqual(resolve_audience([{"name": "Wonky"}], recipient_name="Logan"), "child")
 
     def test_select_chat_model_gates_on_surplus(self) -> None:
         self.assertIsNone(select_chat_model({"enabled": False, "tier": "max_quality"}))
@@ -403,21 +413,27 @@ int main() {
                     "usage": {"input_tokens": 300, "output_tokens": 18},
                 }
 
-            def safety_allow(_payload):
+            safety_calls: list[dict] = []
+
+            def safety_allow(payload):
+                safety_calls.append(payload)
                 return {
                     "model": "claude-haiku-5-5",
                     "content": [{"type": "text", "text": "ALLOW"}],
                     "usage": {"input_tokens": 120, "output_tokens": 2},
                 }
 
-            env = {
+            # 1. Default adult audience: skips classifier (0 extra calls) and allows normal chat
+            env_adult = {
                 "HEARTHCORE_CHAT_ENABLED": "1",
+                "HEARTHCORE_CHAT_CHILD_MODE_ALL": "0",
+                "HEARTHCORE_CHAT_CHILD_ACCOUNTS": "",
                 "HEARTHCORE_SMART_PACING": "1",
                 "HEARTHCORE_MONTHLY_BUDGET_USD": "25.00",
                 "HEARTHCORE_CREDIT_RESET": "2026-12-30",
             }
-            with patch.dict(os.environ, env, clear=False):
-                res = maybe_enqueue_companion_chat(
+            with patch.dict(os.environ, env_adult, clear=False):
+                res_adult = maybe_enqueue_companion_chat(
                     db_path=db,
                     budget=ledger,
                     world_ctx={
@@ -430,22 +446,14 @@ int main() {
                     http_post_fn=gen_ok,
                     safety_http_post_fn=safety_allow,
                 )
-            self.assertEqual(res["queued"], 1)
-            self.assertEqual(len(sql_captured), 1)
-            self.assertIn(" - ", res["body"])
-
-            # Verify safety_verdict + safety_model recorded in chat_audit
-            conn = sqlite3.connect(db)
-            row = conn.execute(
-                "SELECT status, safety_verdict, safety_model FROM chat_audit WHERE event_source_id = 99"
-            ).fetchone()
-            conn.close()
-            self.assertEqual(row, ("queued", "ALLOW", "claude-haiku-5-5"))
+            self.assertEqual(res_adult["queued"], 1)
+            self.assertEqual(len(safety_calls), 0)
+            self.assertIn(" - ", res_adult["body"])
 
             updated = sync_outbox_delivery_status(db, sql_exec=lambda _q: [[99, "sent", ""]])
             self.assertEqual(updated, 1)
 
-            # Verify refused message preserves raw text in chat_audit for parent review
+            # 2. Opt-in child mode (HEARTHCORE_CHAT_CHILD_MODE_ALL=1): runs classifier + child rules + audits refused text
             conn = sqlite3.connect(db)
             conn.execute(
                 "INSERT INTO event_journal (id, character_id, event_type, summary, is_milestone, created_at) VALUES (100, 'kelda', 'skill_milestone', 'Leatherworking reached 150', 1, ?)",
@@ -463,7 +471,8 @@ int main() {
                     "usage": {"input_tokens": 300, "output_tokens": 18},
                 }
 
-            with patch.dict(os.environ, env, clear=False):
+            env_child = {**env_adult, "HEARTHCORE_CHAT_CHILD_MODE_ALL": "1"}
+            with patch.dict(os.environ, env_child, clear=False):
                 res2 = maybe_enqueue_companion_chat(
                     db_path=db,
                     budget=ledger,

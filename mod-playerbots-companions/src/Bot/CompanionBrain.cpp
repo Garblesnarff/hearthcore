@@ -912,9 +912,9 @@ void CompanionBrain::ProcessChatOutbox()
     if (!rows)
         return;
 
-    // First live period defaults: guild channel only, child rules for every message.
+    // Defaults (owner decision 2026-12-14): guild channel only, adult audience unless ChildModeAll or ChildAccounts is set.
     bool const childModeAll =
-        sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.ChatOutbox.ChildModeAll", true, false);
+        sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.ChatOutbox.ChildModeAll", false, false);
     bool const allowWhisper =
         sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.ChatOutbox.AllowWhisper", false, false);
     bool const allowMail =
@@ -974,7 +974,7 @@ void CompanionBrain::ProcessChatOutbox()
         if (childModeAll)
             return true;
         if (childAccounts.empty())
-            return true;   // fail-safe: apply child rules if child accounts config is unset
+            return false;
         for (auto const& [guid, pl] : ObjectAccessor::GetPlayers())
         {
             if (!pl || !pl->IsInWorld() || sCompanionBotMgr.IsCompanion(pl))
@@ -992,8 +992,10 @@ void CompanionBrain::ProcessChatOutbox()
         anyChildOnline() ? CompanionChatFilter::Audience::CHILD : CompanionChatFilter::Audience::ADULT;
 
     auto audienceForRecipient = [&](Player const* target) -> CompanionChatFilter::Audience {
-        if (childModeAll || childAccounts.empty() || !target)
+        if (childModeAll)
             return CompanionChatFilter::Audience::CHILD;
+        if (childAccounts.empty() || !target)
+            return CompanionChatFilter::Audience::ADULT;
         std::string lowName;
         for (unsigned char ch : target->GetName())
             lowName.push_back(static_cast<char>(std::tolower(ch)));
