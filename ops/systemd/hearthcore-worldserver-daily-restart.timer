@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the guarded Hearthcore worldserver restart daily at 04:30 local time
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

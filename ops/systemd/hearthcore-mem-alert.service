@@ -1,0 +1,14 @@
+[Unit]
+Description=Hearthcore low-swap and large-worldserver alert (sends the ALERT line through hearthcore.alerts)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/hearthcore
+EnvironmentFile=-%h/hearthcore/.env
+ExecStart=/bin/bash %h/hearthcore/ops/mem_alert.sh --send
+TimeoutStartSec=30
+Nice=15
+NoNewPrivileges=yes
+UMask=0077
+StandardOutput=journal
+StandardError=journal
