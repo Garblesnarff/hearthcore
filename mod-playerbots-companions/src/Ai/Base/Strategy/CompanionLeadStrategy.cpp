@@ -28,6 +28,7 @@
 #include "CellImpl.h"
 #include "CompanionBotMgr.h"
 #include "CompanionBrain.h"
+#include "CompanionCoopLifecycleLogic.h"
 #include "CompanionDuty.h"
 #include "CompanionGatherStrategy.h"
 #include "Creature.h"
@@ -475,6 +476,10 @@ struct LeadBranchNote
 };
 std::unordered_map<uint32, LeadBranchNote> gLeadBranch;
 std::unordered_map<uint32, ObjectGuid> gLastAttack;    // low guid -> last attack target (empty = follow tank)
+std::unordered_map<uint32, CompanionCoopLifecycle::CoopParkDeathTracker> gParkDeathTrackers;  // #284 tank low guid -> member deaths while tank alive & out of combat
+struct MemberDeathStamp { uint32 atSec = 0; uint32 instanceId = 0; };
+std::unordered_map<uint32, MemberDeathStamp> gMemberDiedAt;      // #284 member low guid -> last coop dungeon death (gates route rejoin to 180s)
+std::unordered_map<uint32, uint32> gRejoinStartedAt;             // #284 member low guid -> uptime sec rejoin started (120s active cap)
 std::unordered_map<uint32, ObjectGuid> gNotYetSaid;    // low guid -> skull already refused with "Not yet."
 std::unordered_map<uint32, ObjectGuid> gChainLogged;   // low guid -> skull already logged as a chain pull
 std::unordered_map<uint32, ObjectGuid> gChainPulled;   // low guid -> unit the chain pull opened on
@@ -1234,6 +1239,43 @@ void NoteDeath(Player* victim)
     Group* group = victim->GetGroup();
     if (!group)
         return;
+    // #284 (a,b): In bot-only coop dungeons, mark member death time (for bounded 180s graveyard-return route rejoin)
+    // and record non-tank deaths against the lead tank when the tank is alive and out of combat.
+    if (!sCompanionBotMgr.IsGroupedWithOwner(victim) && sCompanionBotMgr.IsInAuthorizedCoopGroup(victim))
+    {
+        uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+        uint32 const instId = victim->GetInstanceId();
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            gMemberDiedAt[victim->GetGUID().GetCounter()] = {nowSec, instId};
+            gRejoinStartedAt.erase(victim->GetGUID().GetCounter());
+        }
+        if (Player* tank = GroupLead(group, victim);
+            tank && tank != victim && tank->IsAlive() && !tank->IsInCombat() && SameExactInstance(victim, tank))
+        {
+            float safeX = 0.0f, safeY = 0.0f, safeZ = 0.0f;
+            std::size_t segIdx = 0;
+            if (CompanionBrain::SelectCoopPreviousSafeWaypoint(tank, safeX, safeY, safeZ, &segIdx))
+            {
+                uint32 const tankLow = tank->GetGUID().GetCounter();
+                bool triggered = false;
+                uint32 deaths = 0;
+                {
+                    std::lock_guard<std::mutex> lock(gStateMutex);
+                    auto& tracker = gParkDeathTrackers[tankLow];
+                    triggered = tracker.RecordMemberDeath(tank->GetPositionX(), tank->GetPositionY(),
+                                                          tank->GetPositionZ(), nowSec, segIdx, safeX, safeY, safeZ,
+                                                          instId);
+                    deaths = tracker.deathsAtSpot;
+                }
+                if (triggered)
+                    LOG_INFO("playerbots",
+                             "[Companion] {} retreat_regroup armed after {} member deaths while tank out of combat at ({:.1f},{:.1f},{:.1f}) -> safe wp ({:.1f},{:.1f},{:.1f})",
+                             tank->GetName(), deaths, tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(),
+                             safeX, safeY, safeZ);
+            }
+        }
+    }
     // Map-local lookups only; a released ghost is on another map and so counts as dead.
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
@@ -2314,6 +2356,12 @@ struct CoopHoldState
 std::mutex gCoopStateMutex;
 std::unordered_map<uint32, CoopHoldState> gCoopHoldStates;
 
+void ClearCoopHoldState(uint32 tankLow)
+{
+    std::lock_guard<std::mutex> lk(gCoopStateMutex);
+    gCoopHoldStates.erase(tankLow);
+}
+
 // Issue #284: Bot-only coop lead tank helper. When the tank has no living victim (including when stuck in the
 // non-combat engine while another group member is already in combat), return the nearest living hostile creature
 // attacking any same-instance group member (or their guardian pet). Zero effect on owner-led groups.
@@ -2322,12 +2370,21 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI)
     if (!botAI)
         return nullptr;
     Player* bot = botAI->GetBot();
-    if (!bot || !bot->IsAlive() || !bot->GetGroup() || !CompanionLead::IsGroupLead(bot))
+    if (!bot)
         return nullptr;
     if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
         return nullptr;
-    if (Unit* curVictim = bot->GetVictim(); curVictim && curVictim->IsAlive() && curVictim->IsInWorld())
+    uint32 const tankLow = bot->GetGUID().GetCounter();
+    if (!bot->IsAlive() || !bot->GetGroup() || !CompanionLead::IsGroupLead(bot))
+    {
+        ClearCoopHoldState(tankLow);
         return nullptr;
+    }
+    if (Unit* curVictim = bot->GetVictim(); curVictim && curVictim->IsAlive() && curVictim->IsInWorld())
+    {
+        ClearCoopHoldState(tankLow);
+        return nullptr;
+    }
 
     Group* group = bot->GetGroup();
     Unit* best = nullptr;
@@ -2362,7 +2419,6 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI)
             }
         }
     }
-    uint32 const tankLow = bot->GetGUID().GetCounter();
     uint32 const nowMs = getMSTime();
 
     // Cache per bot per tick (150 ms) so the 5 callers per tick do not rebuild navmesh paths 5x.
@@ -2501,19 +2557,23 @@ Player* FindCoopTankForAttackedMember(Player* bot)
 {
     if (!bot || !bot->IsAlive() || !bot->GetGroup())
         return nullptr;
+    if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+        return nullptr;
     Player* tank = CompanionLead::GroupLead(bot->GetGroup(), bot);
     bool const tankAliveSame = (tank && tank != bot && tank->IsAlive() && SameExactInstance(bot, tank));
     if (!tankAliveSame)
         return nullptr;
 
-    // Verify tank is actively holding in coop_hold_far for an attacker whose victim is this member,
-    // and the tank has no threat on that attacker yet.
+    // Verify tank is actively holding in coop_hold_far (fresh within COOP_HOLD_FRESH_MS) for an attacker
+    // that is still alive and targeting this member, and the tank has no threat on that attacker yet.
     bool holdingForMe = false;
     ObjectGuid heldAttackerGuid;
+    uint32 const nowMs = getMSTime();
     {
         std::lock_guard<std::mutex> lk(gCoopStateMutex);
         auto it = gCoopHoldStates.find(tank->GetGUID().GetCounter());
-        if (it != gCoopHoldStates.end() && it->second.holding && it->second.victimGuid == bot->GetGUID())
+        if (it != gCoopHoldStates.end() && it->second.holding && it->second.victimGuid == bot->GetGUID() &&
+            getMSTimeDiff(it->second.evalAtMs, nowMs) <= CompanionPullReadinessLogic::COOP_HOLD_FRESH_MS)
         {
             holdingForMe = true;
             heldAttackerGuid = it->second.attackerGuid;
@@ -2522,13 +2582,14 @@ Player* FindCoopTankForAttackedMember(Player* bot)
     if (!holdingForMe)
         return nullptr;
 
-    bool tankHasThreat = false;
-    if (Unit* att = ObjectAccessor::GetUnit(*bot, heldAttackerGuid); att && att->IsAlive() && att->IsInWorld())
-        tankHasThreat = (att->GetThreatMgr().GetThreat(tank) > 0.0f);
+    Unit* att = ObjectAccessor::GetUnit(*bot, heldAttackerGuid);
+    if (!att || !att->IsAlive() || !att->IsInWorld() || !SameExactInstance(bot, att) || att->GetVictim() != bot)
+        return nullptr;
+    bool const tankHasThreat = (att->GetThreatMgr().GetThreat(tank) > 0.0f);
 
     CompanionPullReadinessLogic::CoopMemberMoveInput in;
-    in.isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
-    in.inAuthorizedCoopGroup = sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+    in.isGroupedWithOwner = false;
+    in.inAuthorizedCoopGroup = true;
     in.isTank = CompanionLead::IsGroupLead(bot);
     in.isHealer = PlayerbotAI::IsHeal(bot);
     in.isRanged = PlayerbotAI::IsRanged(bot);
@@ -2545,6 +2606,127 @@ Player* FindCoopTankForAttackedMember(Player* bot)
     return tank;
 }
 
+// #284 (b): When 2+ non-tank members died while the bot-only coop tank was alive & out of combat at one spot,
+// retreat to the fixed safe route waypoint recorded when armed (90s expiry, max 2/segment, 4/run). Zero effect on owner-led groups.
+bool TankNeedsSafeRetreat(Player* bot, float& outX, float& outY, float& outZ)
+{
+    if (!bot || !bot->IsAlive() || bot->IsInCombat() || !bot->GetGroup() || !CompanionLead::IsGroupLead(bot))
+        return false;
+    if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+        return false;
+    uint32 const low = bot->GetGUID().GetCounter();
+    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+    uint32 const instId = bot->GetInstanceId();
+    bool timedOut = false;
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        auto it = gParkDeathTrackers.find(low);
+        if (it == gParkDeathTrackers.end())
+            return false;
+        it->second.ResetIfNewRun(instId);
+        if (!it->second.IsRetreatActive(nowSec, &timedOut))
+        {
+            if (!timedOut)
+                return false;
+        }
+        else
+        {
+            outX = it->second.retreatX;
+            outY = it->second.retreatY;
+            outZ = it->second.retreatZ;
+        }
+    }
+    if (timedOut)
+    {
+        std::string away;
+        for (GroupReference* itr = bot->GetGroup()->GetFirstMember(); itr != nullptr; itr = itr->next())
+        {
+            Player* m = itr->GetSource();
+            if (!m || m == bot || !m->IsAlive() || !SameExactInstance(bot, m))
+                continue;
+            if (bot->GetDistance(m) > 25.0f)
+            {
+                if (!away.empty())
+                    away += ",";
+                away += m->GetName();
+            }
+        }
+        LOG_INFO("playerbots", "[Companion] {} branch=retreat_timeout away={}", bot->GetName(),
+                 away.empty() ? "none" : away);
+        return false;
+    }
+    if (bot->GetDistance(outX, outY, outZ) <= 12.0f)
+    {
+        bool allNear = true;
+        for (GroupReference* itr = bot->GetGroup()->GetFirstMember(); itr != nullptr; itr = itr->next())
+        {
+            Player* m = itr->GetSource();
+            if (!m || m == bot || !m->IsAlive() || !SameExactInstance(bot, m))
+                continue;
+            if (bot->GetDistance(m) > 25.0f)
+            {
+                allNear = false;
+                break;
+            }
+        }
+        if (allNear)
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            gParkDeathTrackers[low].ClearRetreat();
+            return false;
+        }
+    }
+    return true;
+}
+
+// #284 (a): Graveyard-return follower rejoins tank along route waypoints ONLY if the member died/revived
+// within the last 180 s in the same instance (bounded to 120 s active rejoin, ends at <= 25 yd from tank).
+// Zero effect on owner-led groups.
+bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, float& outZ, std::size_t* outWpIdx = nullptr)
+{
+    if (!bot || !bot->IsAlive() || bot->IsInCombat() || !bot->GetGroup() || CompanionLead::IsGroupLead(bot) ||
+        PlayerbotAI::IsHeal(bot))
+        return false;
+    if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+        return false;
+    uint32 const low = bot->GetGUID().GetCounter();
+    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+    uint32 const instId = bot->GetInstanceId();
+    bool rejoinTimedOut = false;
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        auto dit = gMemberDiedAt.find(low);
+        if (dit == gMemberDiedAt.end() || dit->second.instanceId != instId || nowSec < dit->second.atSec ||
+            (nowSec - dit->second.atSec) > 180u)
+            return false;
+        auto sit = gRejoinStartedAt.find(low);
+        if (sit == gRejoinStartedAt.end())
+            gRejoinStartedAt[low] = nowSec;
+        else if (nowSec >= sit->second && (nowSec - sit->second) > 120u)
+        {
+            gMemberDiedAt.erase(low);
+            gRejoinStartedAt.erase(low);
+            rejoinTimedOut = true;
+        }
+    }
+    if (rejoinTimedOut)
+    {
+        LOG_INFO("playerbots", "[Companion] {} branch=rejoin_timeout", bot->GetName());
+        return false;
+    }
+    Player* tank = CompanionLead::GroupLead(bot->GetGroup(), bot);
+    if (!tank || tank == bot || !tank->IsAlive() || !SameExactInstance(bot, tank))
+        return false;
+    if (!CompanionBrain::SelectCoopRejoinWaypoint(bot, tank, outX, outY, outZ, outWpIdx))
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        gMemberDiedAt.erase(low);
+        gRejoinStartedAt.erase(low);
+        return false;
+    }
+    return true;
+}
+
 class CompanionLeadReadyTrigger : public Trigger
 {
 public:
@@ -2554,8 +2736,11 @@ public:
         CompanionLead::ClearKillOrderIfIdle(botAI);
         if (CoopGroupAttacker(botAI) != nullptr)
             return true;
-        Unit* const pullTarget = CompanionLead::PickPullTarget(botAI);
         Player* bot = botAI->GetBot();
+        float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+        if (TankNeedsSafeRetreat(bot, rx, ry, rz))
+            return true;
+        Unit* const pullTarget = CompanionLead::PickPullTarget(botAI);
         LogLeadDecision(bot, pullTarget);
         if (pullTarget != nullptr)
             return true;
@@ -2616,6 +2801,9 @@ public:
     bool IsActive() override
     {
         if (FindCoopTankForAttackedMember(botAI->GetBot()) != nullptr)
+            return true;
+        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+        if (FindCoopRejoinWaypointForFollower(botAI->GetBot(), wx, wy, wz))
             return true;
         std::string reason;
         Unit* target = CompanionLead::AssistTarget(botAI, &reason);
@@ -2679,6 +2867,12 @@ public:
             context->GetValue<Unit*>("current target")->Set(attacker);
             NoteTankAttack(attacker);
             return Attack(attacker);
+        }
+        float rx = 0.0f, ry = 0.0f, rz = 0.0f;
+        if (TankNeedsSafeRetreat(bot, rx, ry, rz))
+        {
+            NoteLeadBranch(bot, "retreat_regroup");
+            return MoveTo(bot->GetMapId(), rx, ry, rz);
         }
         bool far = false;
         Unit* target = CompanionLead::PickPullTarget(botAI, &far);
@@ -3095,6 +3289,29 @@ public:
     {
         if (Player* tank = FindCoopTankForAttackedMember(botAI->GetBot()))
             return MoveTo(tank, CompanionPullReadinessLogic::COOP_MEMBER_STOP_YARDS);
+        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+        std::size_t wpIdx = 0;
+        if (FindCoopRejoinWaypointForFollower(botAI->GetBot(), wx, wy, wz, &wpIdx))
+        {
+            Player* bot = botAI->GetBot();
+            static std::mutex rejoinLogMutex;
+            static std::unordered_map<uint32, uint32> rejoinLogAt;
+            uint32 const low = bot->GetGUID().GetCounter();
+            uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+            bool shouldLog = false;
+            {
+                std::lock_guard<std::mutex> lk(rejoinLogMutex);
+                auto it = rejoinLogAt.find(low);
+                if (it == rejoinLogAt.end() || nowSec - it->second >= 10)
+                {
+                    rejoinLogAt[low] = nowSec;
+                    shouldLog = true;
+                }
+            }
+            if (shouldLog)
+                LOG_INFO("playerbots", "[Companion] {} branch=rejoin_route wp={}", bot->GetName(), wpIdx);
+            return MoveTo(bot->GetMapId(), wx, wy, wz);
+        }
         std::string reason;
         Unit* target = CompanionLead::AssistTarget(botAI, &reason);
         if (!target)
@@ -3106,6 +3323,9 @@ public:
     bool isUseful() override
     {
         if (FindCoopTankForAttackedMember(botAI->GetBot()) != nullptr)
+            return true;
+        float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+        if (FindCoopRejoinWaypointForFollower(botAI->GetBot(), wx, wy, wz))
             return true;
         Unit* target = CompanionLead::AssistTarget(botAI);
         return target && botAI->GetBot()->GetVictim() != target;
@@ -3309,3 +3529,57 @@ void CompanionChainStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     triggers.push_back(
         new TriggerNode("companion chain ready", { NextAction("companion chain pull", ACTION_HIGH + 5.0f) }));
 }
+
+namespace CompanionLead
+{
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t unreachBlk = 0, unreachApp = 0;
+    {
+        std::lock_guard<std::mutex> lock(gUnreachableMutex);
+        unreachBlk = gUnreachable.BlockedSize();
+        unreachApp = gUnreachable.ApproachSize();
+    }
+    std::size_t groupLead = 0;
+    {
+        std::lock_guard<std::mutex> lock(gLeadMutex);
+        groupLead = gGroupLead.size();
+    }
+    std::size_t wipes = 0, healers = 0, tether = 0, farCache = 0, waitLog = 0, branch = 0;
+    std::size_t lastAtk = 0, persist = 0, tankAtk = 0, killOrders = 0, chainCache = 0;
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        wipes = gWipes.Size();
+        healers = gKnownGroupHealers.size();
+        tether = gHealerTether.size();
+        farCache = gFarCache.size();
+        waitLog = gWaitLog.size();
+        branch = gLeadBranch.size();
+        lastAtk = gLastAttack.size();
+        persist = gPersist.size();
+        tankAtk = gTankAttackStart.size();
+        killOrders = gKillOrders.size();
+        chainCache = gChainCache.size();
+    }
+    std::size_t coopHold = 0;
+    {
+        std::lock_guard<std::mutex> lock(gCoopStateMutex);
+        coopHold = gCoopHoldStates.size();
+    }
+    out.emplace_back("lead_unreach_blk", unreachBlk);
+    out.emplace_back("lead_unreach_app", unreachApp);
+    out.emplace_back("lead_wipes", wipes);
+    out.emplace_back("lead_groups", groupLead);
+    out.emplace_back("lead_healers", healers);
+    out.emplace_back("lead_tether", tether);
+    out.emplace_back("lead_farcache", farCache);
+    out.emplace_back("lead_waitlog", waitLog);
+    out.emplace_back("lead_branch", branch);
+    out.emplace_back("lead_lastatk", lastAtk);
+    out.emplace_back("lead_persist", persist);
+    out.emplace_back("lead_tank_atk", tankAtk);
+    out.emplace_back("lead_killorders", killOrders);
+    out.emplace_back("lead_chaincache", chainCache);
+    out.emplace_back("lead_coop_hold", coopHold);
+}
+}  // namespace CompanionLead

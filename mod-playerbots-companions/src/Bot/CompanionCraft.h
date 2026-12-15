@@ -362,6 +362,7 @@ public:
     static Color ColorFor(uint32 value, uint32 yellowAt, uint32 greyAt);
     // Registers craft, fish and gather with the lease's "why not" (once).
     static void RegisterActivities();
+    static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 };
 
 #endif

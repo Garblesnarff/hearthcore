@@ -265,3 +265,13 @@ bool CompanionMail::QueueVisit(Player* bot, ObjectGuid mailbox)
     return PlayerbotWorldThreadProcessor::instance().QueueOperation(
         std::make_unique<CompanionMailOperation>(bot->GetGUID(), mailbox));
 }
+
+void CompanionMail::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t next = 0;
+    {
+        std::lock_guard<std::mutex> lk(gMailMutex);
+        next = gNextVisitSec.size();
+    }
+    out.emplace_back("mail_next", next);
+}

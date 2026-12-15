@@ -707,4 +707,27 @@ bool HandleCommand(ChatHandler* handler, std::string const& args)
                              st.rateLimited, st.droppedRing, st.droppedRowCap, st.flushed);
     return true;
 }
+
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t queue = 0, counters = 0, tank = 0, boss = 0, doors = 0, legPath = 0;
+    {
+        std::lock_guard<std::mutex> lock(gMutex);
+        queue = gBuffer.Pending();
+        counters = gCounters.Size();
+        tank = gTankTarget.size();
+        boss = gBossEngagedMs.size();
+        doors = gDoorNearSeen.size();
+        legPath = gLegPathLast.size();
+    }
+    // gSnap and gPos are world-thread-only (same thread as CompanionBotMgr::Update).
+    out.emplace_back("telem_queue", queue);
+    out.emplace_back("telem_counters", counters);
+    out.emplace_back("telem_tank", tank);
+    out.emplace_back("telem_boss", boss);
+    out.emplace_back("telem_doors", doors);
+    out.emplace_back("telem_legpath", legPath);
+    out.emplace_back("telem_snap", gSnap.size());
+    out.emplace_back("telem_pos", gPos.size());
+}
 }  // namespace CompanionTelemetry

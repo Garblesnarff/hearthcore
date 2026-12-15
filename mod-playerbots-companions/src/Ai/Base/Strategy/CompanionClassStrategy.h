@@ -81,4 +81,9 @@ public:
 Trigger* CreateCompanionClassTrigger(PlayerbotAI* botAI, std::string const& name);
 Action* CreateCompanionClassAction(PlayerbotAI* botAI, std::string const& name);
 
+namespace CompanionClass
+{
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
+}  // namespace CompanionClass
+
 #endif

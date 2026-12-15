@@ -606,17 +606,9 @@ void CompanionLease::ClearStallCooldownsOnTeleport(uint32 lowGuid)
     auto it = gLeases.find(lowGuid);
     if (it == gLeases.end())
         return;
-    auto& dests = it->second.dests;
-    for (auto dit = dests.begin(); dit != dests.end();)
-    {
-        std::string const& r = dit->second.lastReason;
-        bool const isDanger =
-            (r == "danger" || r == "pause-cap" || r == "corpse-camp-escape" || r == "unsafe-route");
-        if (!isDanger)
-            dit = dests.erase(dit);
-        else
-            ++dit;
-    }
+    std::string const& activeKey = it->second.info.active ? it->second.info.dest.key : std::string();
+    uint32 const nowSec = NowSec();
+    CompanionLeaseLogic::ClearStallCooldownOnTeleport(it->second.dests, activeKey, nowSec);
 }
 
 namespace
@@ -1048,4 +1040,25 @@ std::string CompanionLease::StatusLine(uint32 lowGuid)
         out << ", no progress for " << (now > info.lastProgressSec ? now - info.lastProgressSec : 0) << "s";
     out << ".";
     return out.str();
+}
+
+void CompanionLease::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t bots = 0, dests = 0, blocks = 0, logs = 0, reg = 0;
+    {
+        std::lock_guard<std::mutex> lock(gLeaseMutex);
+        bots = gLeases.size();
+        reg = gRegistered.size();
+        for (auto const& kv : gLeases)
+        {
+            dests += kv.second.dests.size();
+            blocks += kv.second.blocks.size();
+            logs += kv.second.lastLogSec.size();
+        }
+    }
+    out.emplace_back("lease_bots", bots);
+    out.emplace_back("lease_dests", dests);
+    out.emplace_back("lease_blocks", blocks);
+    out.emplace_back("lease_logs", logs);
+    out.emplace_back("lease_reg", reg);
 }

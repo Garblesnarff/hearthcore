@@ -192,6 +192,7 @@ public:
     static std::vector<std::string> WhyLines(uint32 lowGuid);
     // World thread (GM command). The dock table, one line each.
     static std::vector<std::string> TableLines();
+    static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 };
 
 #endif

@@ -1503,3 +1503,33 @@ Action* CreateCompanionClassAction(PlayerbotAI* botAI, std::string const& name)
         return new RogueOpenerAction(botAI);
     return nullptr;
 }
+
+namespace CompanionClass
+{
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t opts = 0, use = 0, elixir = 0, diamond = 0, opener = 0;
+    {
+        std::lock_guard<std::mutex> lk(gOptionMutex);
+        opts = gOptions.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gUseMutex);
+        use = gUseTimes.size();
+        elixir = gElixirMs.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gPetMutex);
+        diamond = gDiamondActive.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gOpenerMutex);
+        opener = gOpenerStart.size();
+    }
+    out.emplace_back("cls_opts", opts);
+    out.emplace_back("cls_use", use);
+    out.emplace_back("cls_elixir", elixir);
+    out.emplace_back("cls_diamond", diamond);
+    out.emplace_back("cls_opener", opener);
+}
+}  // namespace CompanionClass
