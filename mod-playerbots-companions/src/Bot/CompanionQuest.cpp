@@ -3481,3 +3481,21 @@ CompanionQuest::FlightPlan CompanionQuest::PlanFlight(Player* bot, uint32 mapId,
     out.seconds = r.seconds;
     return out;
 }
+
+void CompanionQuest::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t states = 0, rep = 0;
+    {
+        std::lock_guard<std::mutex> lk(gStateMutex);
+        states = gStates.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gRepMutex);
+        rep = gRepGoals.size();
+    }
+    out.emplace_back("quest_states", states);
+    out.emplace_back("quest_enders", gEnders.size());
+    out.emplace_back("quest_hubs", gHubs.size());
+    out.emplace_back("quest_mounts", gMountOffers.size());
+    out.emplace_back("quest_rep", rep);
+}

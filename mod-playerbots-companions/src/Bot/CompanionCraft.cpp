@@ -3623,3 +3623,45 @@ std::vector<std::string> CompanionCraft::CraftLines(Player* bot)
     lines.push_back(score.str());
     return lines;
 }
+
+void CompanionCraft::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t opts = 0, bots = 0, indexes = 0, mill = 0, prospect = 0, nodes = 0, ranks = 0, enchants = 0, de = 0;
+    {
+        std::lock_guard<std::mutex> lk(gOptionMutex);
+        opts = gOptions.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gMutex);
+        bots = gBots.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gIndexMutex);
+        indexes = gIndexes.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gLootMutex);
+        mill = gMillLoot.size();
+        prospect = gProspectLoot.size();
+        nodes = gGatherNodesByItem.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gRankMutex);
+        ranks = gRankSpells.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gEnchantStateMutex);
+        for (auto const& kv : gSelfAppliedEnchants)
+            enchants += kv.second.size();
+        de = gSessionDisenchants.size();
+    }
+    out.emplace_back("craft_opts", opts);
+    out.emplace_back("craft_bots", bots);
+    out.emplace_back("craft_indexes", indexes);
+    out.emplace_back("craft_mill", mill);
+    out.emplace_back("craft_prospect", prospect);
+    out.emplace_back("craft_nodes", nodes);
+    out.emplace_back("craft_ranks", ranks);
+    out.emplace_back("craft_enchants", enchants);
+    out.emplace_back("craft_de", de);
+}

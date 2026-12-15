@@ -9,6 +9,11 @@
 
 #include "Define.h"
 
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
 class Aura;
 enum AuraRemoveMode : uint8;
 class Player;
@@ -186,6 +191,7 @@ void ApproachPoint(Player* bot, WorldObject* target, float& x, float& y, float& 
 // more than INTERACTION_DISTANCE from the target without getting 5 yd closer to it than the bot is (dead end).
 // gap = distance from the path end to the target; pathType = PathType flags.
 bool CheckApproach(Player* bot, WorldObject* target, float x, float y, float z, float& gap, uint32& pathType);
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 }  // namespace CompanionTrip
 
 #endif

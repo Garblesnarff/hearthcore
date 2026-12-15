@@ -780,4 +780,14 @@ bool NextPoint(Player* bot, uint32 mapId, float x, float y, float z, float& outX
     outZ = plan.wp.z;
     return true;
 }
+
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t routes = 0;
+    {
+        std::lock_guard<std::mutex> lk(gRouteMutex);
+        routes = gRoutes.size();
+    }
+    out.emplace_back("route_states", routes);
+}
 }  // namespace CompanionRoute

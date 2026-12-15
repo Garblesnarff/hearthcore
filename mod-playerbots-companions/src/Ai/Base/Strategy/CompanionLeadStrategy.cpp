@@ -3309,3 +3309,57 @@ void CompanionChainStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
     triggers.push_back(
         new TriggerNode("companion chain ready", { NextAction("companion chain pull", ACTION_HIGH + 5.0f) }));
 }
+
+namespace CompanionLead
+{
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t unreachBlk = 0, unreachApp = 0;
+    {
+        std::lock_guard<std::mutex> lock(gUnreachableMutex);
+        unreachBlk = gUnreachable.BlockedSize();
+        unreachApp = gUnreachable.ApproachSize();
+    }
+    std::size_t groupLead = 0;
+    {
+        std::lock_guard<std::mutex> lock(gLeadMutex);
+        groupLead = gGroupLead.size();
+    }
+    std::size_t wipes = 0, healers = 0, tether = 0, farCache = 0, waitLog = 0, branch = 0;
+    std::size_t lastAtk = 0, persist = 0, tankAtk = 0, killOrders = 0, chainCache = 0;
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        wipes = gWipes.Size();
+        healers = gKnownGroupHealers.size();
+        tether = gHealerTether.size();
+        farCache = gFarCache.size();
+        waitLog = gWaitLog.size();
+        branch = gLeadBranch.size();
+        lastAtk = gLastAttack.size();
+        persist = gPersist.size();
+        tankAtk = gTankAttackStart.size();
+        killOrders = gKillOrders.size();
+        chainCache = gChainCache.size();
+    }
+    std::size_t coopHold = 0;
+    {
+        std::lock_guard<std::mutex> lock(gCoopStateMutex);
+        coopHold = gCoopHoldStates.size();
+    }
+    out.emplace_back("lead_unreach_blk", unreachBlk);
+    out.emplace_back("lead_unreach_app", unreachApp);
+    out.emplace_back("lead_wipes", wipes);
+    out.emplace_back("lead_groups", groupLead);
+    out.emplace_back("lead_healers", healers);
+    out.emplace_back("lead_tether", tether);
+    out.emplace_back("lead_farcache", farCache);
+    out.emplace_back("lead_waitlog", waitLog);
+    out.emplace_back("lead_branch", branch);
+    out.emplace_back("lead_lastatk", lastAtk);
+    out.emplace_back("lead_persist", persist);
+    out.emplace_back("lead_tank_atk", tankAtk);
+    out.emplace_back("lead_killorders", killOrders);
+    out.emplace_back("lead_chaincache", chainCache);
+    out.emplace_back("lead_coop_hold", coopHold);
+}
+}  // namespace CompanionLead
