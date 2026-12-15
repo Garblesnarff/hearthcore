@@ -1,6 +1,6 @@
 {
   "azerothcore_sha": "d01b06014",
-  "file_count": 91,
+  "file_count": 92,
   "file_sha256": {
     "src/Ai/Base/Actions/AcceptInvitationAction.cpp": "9a6791903fc94e6d9077468e5f57b96bc07e163574de1e8b138b6b9ef1b6c781",
     "src/Ai/Base/Actions/EquipAction.cpp": "d9423c836d3b79af12c593fe4bc8b2c499f18237805a92847121fc248417816f",
@@ -37,7 +37,7 @@
     "src/Bot/CompanionCraftDemandLogic.h": "1758d19a70e5c350cb669384c3dc422db8cb64b4eda8296b5e2db1b50c6a649b",
     "src/Bot/CompanionDangerLogic.h": "1455fc859819c4877a493f8f91fbc94b9aad091c96fdb464f3dde924c958d57a",
     "src/Bot/CompanionDemandReconcileLogic.h": "66a57d01dd48afdd75644b6dbdd3ad8efa36da8179acf18f789b72332e46be1c",
-    "src/Bot/CompanionDuty.cpp": "9315979369fdc00ce9ab0f4fd542aa51eb4572ac2785dde38ea0486979143882",
+    "src/Bot/CompanionDuty.cpp": "c2dde35542f36b00eb227e036cae2b58d6a7ba0b8b5fc0ba479fd01f98c3631a",
     "src/Bot/CompanionDuty.h": "df0070843328dc46caadef3f992db8bad9202d1569c444ba37099e1bc9247438",
     "src/Bot/CompanionElixirLogic.h": "c78cdc47dcd4199ce8251200055832311ad2beb745a79701ab80f572895caa12",
     "src/Bot/CompanionEnchantLogic.h": "0a8027a155da0a78426de34d7159d066629063ca3717b8992f5663ee42f8ceaa",
@@ -92,7 +92,8 @@
     "src/Bot/CompanionWorkOrderLogic.h": "0b326891e5520cc63d26456a5d7b35a737ac363fe47186614c8a4b6ea6c137a4",
     "src/Bot/PlayerbotAI.h": "1c546298d778797140d2a8944246aaa20ff97291c4be562c9c4c7ae6783e156e",
     "src/Script/PlayerbotCommandScript.cpp": "0636899e240f1f8d59fe390f05323880b362a777bab574ceeeee446babafd034",
-    "src/Script/Playerbots.cpp": "aef791a87499d6ca957ed13a83b402ce4a2f721616337e7e9b7bb1a1e82330b9"
+    "src/Script/Playerbots.cpp": "aef791a87499d6ca957ed13a83b402ce4a2f721616337e7e9b7bb1a1e82330b9",
+    "src/Bot/CompanionHunterAmmoLogic.h": "eebbdde062f80e54eaf1205f1a775194714c8fb2e259705a7785e91c5645a65c"
   },
   "mod_playerbots_sha": "6940845a",
   "mod_playerbots_upstream_base": "7bae1b5c",

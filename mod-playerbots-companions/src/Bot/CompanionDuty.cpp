@@ -5,6 +5,7 @@
  */
 
 #include "CompanionDuty.h"
+#include "CompanionHunterAmmoLogic.h"
 #include "CompanionLife.h"
 #include "CompanionTelemetry.h"
 #include "CompanionMail.h"
@@ -100,6 +101,7 @@ struct DutyState
     bool noRightsLogged = false;
     bool bankFullLogged = false;
     CompanionRepair::Stall repairStall;                 // last repair visit that restored nothing (funds or vendor)
+    uint32 ammoBuyFailedAt = 0;                         // last vendor visit where ammo was needed but 0 bought
 };
 
 struct GuildBankSnapshot
@@ -720,20 +722,51 @@ bool VendorEntrySellsHunterAmmo(Player* bot, uint32 vendorEntry, uint32 wantSub)
     return vendorEntry && VendorItemListSellsHunterAmmo(bot, sObjectMgr->GetNpcVendorItemList(vendorEntry), wantSub);
 }
 
+// True when a Hunter can actually store at least one additional projectile of `wantSub`
+// (either a free general bag slot, or an existing partial stack below its max stack size).
+bool HasRoomForMoreAmmo(Player* bot, uint32 wantSub)
+{
+    if (!bot || !wantSub)
+        return false;
+    if (bot->GetFreeInventorySpace() > 0)
+        return true;
+    auto hasPartial = [&](Item* item) -> bool {
+        if (!item)
+            return false;
+        ItemTemplate const* proto = item->GetTemplate();
+        return proto && proto->Class == ITEM_CLASS_PROJECTILE && proto->SubClass == wantSub &&
+               item->GetCount() < item->GetMaxStackCount();
+    };
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        if (hasPartial(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot)))
+            return true;
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        Bag* bag = bot->GetBagByPos(bagSlot);
+        if (!bag)
+            continue;
+        for (uint32 s = 0; s < bag->GetBagSize(); ++s)
+            if (hasPartial(bag->GetItemByPos(s)))
+                return true;
+    }
+    return false;
+}
+
 // Restocks Hunter bullets/arrows at any vendor that carries them whenever ammo is below 400.
-void TryBuyHunterAmmo(Player* bot, Creature* vendor)
+// Returns the number of rounds bought (0 if nothing could be purchased).
+uint32 TryBuyHunterAmmo(Player* bot, Creature* vendor)
 {
     if (!bot || !vendor || bot->getClass() != CLASS_HUNTER ||
         !bot->GetNPCIfCanInteractWith(vendor->GetGUID(), UNIT_NPC_FLAG_VENDOR))
-        return;
+        return 0;
     uint32 wantSub = 0;
     uint32 haveAmmo = CountHunterAmmo(bot, wantSub);
     if (!wantSub || haveAmmo >= 400)
-        return;
+        return 0;
 
     VendorItemData const* vItems = vendor->GetVendorItems();
     if (!vItems || vItems->Empty())
-        return;
+        return 0;
 
     float const discount = bot->GetReputationPriceDiscount(vendor);
     uint8 const lvl = bot->GetLevel();
@@ -766,10 +799,10 @@ void TryBuyHunterAmmo(Player* bot, Creature* vendor)
         }
     }
     if (!bestItem)
-        return;
+        return 0;
 
     uint32 bought = 0;
-    for (int tries = 0; tries < 5 && haveAmmo < 1000 && bot->GetMoney() >= bestPrice; ++tries)
+    for (int tries = 0; tries < 5 && haveAmmo < CompanionHunterAmmo::kTopUpTarget && bot->GetMoney() >= bestPrice; ++tries)
     {
         if (!bot->BuyItemFromVendorSlot(vendor->GetGUID(), bestSlot, bestItem, 1, NULL_BAG, NULL_SLOT))
             break;
@@ -784,6 +817,7 @@ void TryBuyHunterAmmo(Player* bot, Creature* vendor)
                  proto ? proto->Name1 : "ammo", bought, vendor->GetName(), haveAmmo);
         CompanionDuty::RecordLedger(bot->GetGUID().GetCounter(), "buy", bestItem, bought, -1, "hunter ammo");
     }
+    return bought;
 }
 
 constexpr float CONSUMABLE_BANK_NEED = 75.0f;
@@ -1605,20 +1639,35 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
     float fullPct = total ? 100.0f * used / total : 0.0f;
     float fullNeed = std::clamp((fullPct - 50.0f) * 2.0f, 0.0f, 100.0f);
     // A sell or bank need only exists when there is something to sell or bank; fullness alone never creates one.
-    // Exception: a Hunter low on ammo (< 250) urgently visits an ammo-selling vendor to restock bullets/arrows
-    // (ignoring travel penalty so gather/craft/quest cannot starve a Hunter out of ammo).
+    // Two-tier Hunter ammo restock (PR #303): <100 urgent (160, no travel penalty), 100-249 non-urgent (90,
+    // with travel penalty), gated on room for a stack, dungeon/coop exclusion, and 1800s buy-failure fallback.
     float sellNeed = sellCount ? std::min(100.0f, fullNeed + sellCount) : 0.0f;
     uint32 wantAmmoSub = 0;
-    bool hunterNeedsAmmo = false;
-    if (bot->getClass() == CLASS_HUNTER && bot->GetMoney() >= 20)
+    CompanionHunterAmmo::AmmoNeedDecision ammoDec;
+    if (bot->getClass() == CLASS_HUNTER)
     {
         uint32 const haveAmmo = CountHunterAmmo(bot, wantAmmoSub);
-        if (haveAmmo < 250 && wantAmmoSub != 0 && (bot->GetFreeInventorySpace() > 0 || haveAmmo > 0))
+        uint32 lastFail = 0;
         {
-            hunterNeedsAmmo = true;
-            sellNeed = std::max(sellNeed, 160.0f);
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            if (auto it = gStates.find(low); it != gStates.end())
+                lastFail = it->second.ammoBuyFailedAt;
         }
+        CompanionHunterAmmo::AmmoNeedInput ain;
+        ain.isHunter = true;
+        ain.inDungeonOrCoop =
+            (bot->GetMap() && bot->GetMap()->IsDungeon()) || sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+        ain.moneyCopper = bot->GetMoney();
+        ain.haveAmmo = haveAmmo;
+        ain.hasMatchingWeapon = (wantAmmoSub != 0);
+        ain.hasRoomForStack = HasRoomForMoreAmmo(bot, wantAmmoSub);
+        ain.nowSec = NowSec();
+        ain.lastBuyFailSec = lastFail;
+        ammoDec = CompanionHunterAmmo::EvaluateAmmoNeed(ain);
+        if (ammoDec.needsAmmo)
+            sellNeed = std::max(sellNeed, ammoDec.need);
     }
+    bool const hunterNeedsAmmo = ammoDec.needsAmmo;
     brk.Mark("bag_scan");
 
     // Issue #49: Take ONE guild bank snapshot for this evaluation pass and share it across
@@ -1736,7 +1785,7 @@ void CompanionDuty::Evaluate(PlayerbotAI* botAI)
         // visiting a non-ammo vendor like an armor merchant when out of ammo with sellCount == 0).
         if (!chosenVendor && sellCount > 0)
             chosenVendor = FirstAllowed(low, vendors);
-        float const sellTravelW = hunterNeedsAmmo ? 0.0f : travelW;
+        float const sellTravelW = ammoDec.ignoreTravelPenalty ? 0.0f : travelW;
         if (chosenVendor)
             Fill(sell, "sell", sellNeed, sellW, sellTravelW, chosenVendor, bot);
         else if (hunterNeedsAmmo)
@@ -2158,13 +2207,29 @@ bool CompanionDuty::PerformDuty(PlayerbotAI* botAI, std::string const& name, Wor
             return false;
         uint32 const unsold = SellAtVendor(bot, botAI, vendor);
         TryBuyStarterBags(bot, vendor);
-        TryBuyHunterAmmo(bot, vendor);
+        uint32 ammoSub = 0;
+        bool const wantedAmmo = (bot->getClass() == CLASS_HUNTER &&
+                                 CountHunterAmmo(bot, ammoSub) < CompanionHunterAmmo::kNormalBelow && ammoSub != 0);
+        uint32 const ammoBought = TryBuyHunterAmmo(bot, vendor);
+        bool ammoFailed = false;
+        if (wantedAmmo)
+        {
+            uint32 const low = bot->GetGUID().GetCounter();
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            if (ammoBought > 0)
+                gStates[low].ammoBuyFailedAt = 0;
+            else
+            {
+                gStates[low].ammoBuyFailedAt = NowSec();
+                ammoFailed = true;
+            }
+        }
         // A vendor that also repairs: repair in the same visit.
         if (vendor->HasNpcFlag(UNIT_NPC_FLAG_REPAIR))
             RepairAt(bot, vendor);
-        // Items left unsold keep the sell need up: report a failure, so the lease cools this vendor down and its
-        // retry budget applies (no re-sell loop at the same vendor).
-        return unsold == 0;
+        // Items left unsold or a failed ammo restock keep the need up: report a failure so the lease cools this
+        // vendor down and its retry budget applies (no endless vendor loop).
+        return unsold == 0 && !ammoFailed;
     }
     if (name == "repair")
     {
