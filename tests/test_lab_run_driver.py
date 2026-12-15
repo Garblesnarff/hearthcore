@@ -1,12 +1,186 @@
 """Tests for ops/lab_run_driver.sh (#308 N8 unattended lab run driver)."""
 from __future__ import annotations
 
+import os
+import re
+import signal
+import stat
 import subprocess
+import tempfile
+import time
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DRIVER = ROOT / "ops" / "lab_run_driver.sh"
+
+# Exact allowed SQL write statements in ops/lab_run_driver.sh (per #321 review).
+ALLOWED_SQL_WRITE_PATTERNS = [
+    r"UPDATE acore_characters\.companion_schedule SET days_mask=\$1 WHERE shift_group='dungeon-lab'",
+    r"INSERT INTO acore_characters\.companion_opportunities \(",
+    r"UPDATE acore_characters\.companion_opportunities SET correlation_key=",
+    r"INSERT INTO acore_characters\.companion_opportunity_interests \(",
+    r"UPDATE acore_characters\.companion_opportunities SET state='cancelled', outcome_reason=",
+]
+
+
+def _make_executable(path: Path, content: str) -> None:
+    path.write_text(content, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+def _setup_stub_env(tmp: Path, *, mode: str = "happy", check_rc: int = 0) -> tuple[dict[str, str], Path, Path]:
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    state_dir = tmp / "state"
+    state_dir.mkdir()
+    plog = tmp / "Playerbots.log"
+    plog.write_text("old boot line\n", encoding="utf-8")
+    console_sh = tmp / "console.sh"
+
+    _make_executable(
+        console_sh,
+        f"""#!/usr/bin/env bash
+echo "$1" >> "{state_dir}/console.log"
+if [[ "$1" == ".companion telemetry begin "* ]]; then
+  rest="${{1#.companion telemetry begin }}"
+  scn="${{rest%% *}}"
+  att="${{rest##* }}"
+  echo "telemetry begin scenario=$scn attempt=$att" >> "{plog}"
+fi
+if [[ "$1" == ".companion schedule reload" ]]; then
+  echo "owner 'Labnoowner' state=unresolved_assignment" >> "{plog}"
+fi
+exit 0
+""",
+    )
+
+    # Stub docker: handles inspect + exec mysql queries cleanly.
+    _make_executable(
+        bin_dir / "docker",
+        f"""#!/usr/bin/env bash
+echo "$*" >> "{state_dir}/docker.log"
+if [ "$1" = "inspect" ]; then
+  echo "running"
+  exit 0
+fi
+sql="$*"
+# Track days_mask updates to toggle labonline
+if [[ "$sql" == *"SET days_mask=127"* ]]; then
+  echo "5" > "{state_dir}/labonline"
+  exit 0
+fi
+if [[ "$sql" == *"SET days_mask=0"* ]]; then
+  echo "0" > "{state_dir}/labonline"
+  exit 0
+fi
+if [[ "$sql" == *"WHERE guid BETWEEN 1670 AND 1674 AND online=1"* ]]; then
+  cat "{state_dir}/labonline" 2>/dev/null || echo "0"
+  exit 0
+fi
+if [[ "$sql" == *"NOT LIKE 'RNDBOT%'"* ]]; then
+  if [ "{mode}" = "human_midrun" ] && [ -f "{state_dir}/polled" ]; then
+    echo "1"
+  else
+    echo "0"
+  fi
+  exit 0
+fi
+if [[ "$sql" == *"WHERE creator_guid=1670 AND state IN ('assembling','active')"* ]]; then
+  echo "0"
+  exit 0
+fi
+if [[ "$sql" == *"AND event_type='run_end'"* ]]; then
+  echo "1"
+  exit 0
+fi
+if [[ "$sql" == *"FROM acore_characters.companion_telemetry_events WHERE scenario_id="* ]] && [[ "$sql" == *"COUNT(*)"* ]]; then
+  echo "0"
+  exit 0
+fi
+if [[ "$sql" == *"EXISTS (SELECT 1 FROM acore_characters.character_talent"* ]]; then
+  echo "5"
+  exit 0
+fi
+if [[ "$sql" == *"WHERE guid BETWEEN 1670 AND 1674 AND level=18"* ]]; then
+  echo "5"
+  exit 0
+fi
+if [[ "$sql" == *"GROUP_CONCAT(xp)"* ]]; then
+  echo "0,0,0,0,0"
+  exit 0
+fi
+if [[ "$sql" == *"INSERT INTO acore_characters.companion_opportunities"* ]]; then
+  echo "99"
+  exit 0
+fi
+if [[ "$sql" == *"SELECT state, group_guid"* ]]; then
+  touch "{state_dir}/polled"
+  if [ "{mode}" = "timeout" ] || [ "{mode}" = "signal" ]; then
+    echo "active 1 q1 2"
+    [ "{mode}" = "signal" ] && sleep 2
+  elif [ "{mode}" = "human_midrun" ]; then
+    echo "assembling 0 - 0"
+  else
+    echo "completed 1 q1 2"
+  fi
+  exit 0
+fi
+if [[ "$sql" == *"SELECT outcome_reason"* ]]; then
+  echo "boss_killed:e639:b7:l4"
+  exit 0
+fi
+if [[ "$sql" == *"FROM acore_characters.companion_telemetry_events"* ]] && [[ "$sql" == *"ORDER BY seq"* ]]; then
+  printf "id\\tscenario_id\\tattempt_id\\tseq\\tts_ms\\tevent_type\\tguid\\tgroup_id\\tinstance_id\\tmap_id\\tval_a\\tval_b\\tdetail\\tx\\ty\\tz\\n"
+  exit 0
+fi
+if [[ "$sql" == *"FROM acore_characters.companion_telemetry_counters"* ]]; then
+  printf "scenario_id\\tattempt_id\\tguid\\tcounter_key\\tvalue\\n"
+  exit 0
+fi
+exit 0
+""",
+    )
+
+    # Stub python3 that delegates dump-sidecar/summarize-run/check-run with controlled exit code.
+    _make_executable(
+        bin_dir / "python3",
+        f"""#!/usr/bin/env bash
+echo "$*" >> "{state_dir}/python.log"
+if [[ "$*" == *"dump-sidecar"* ]]; then
+  echo '{{"schema":"crucible-dump/1"}}' > "$4/dump.json"
+  exit 0
+fi
+if [[ "$*" == *"check-run"* ]]; then
+  echo "## check-run: STUB (exit {check_rc})"
+  echo "stderr diagnostic should not be posted" >&2
+  exit {check_rc}
+fi
+if [[ "$*" == *"summarize-run"* ]]; then
+  echo "| scenario | run | final state |"
+  exit 0
+fi
+exec /usr/bin/python3 "$@"
+""",
+    )
+
+    _make_executable(
+        bin_dir / "gh",
+        f"""#!/usr/bin/env bash
+echo "$*" >> "{state_dir}/gh.args"
+cat >> "{state_dir}/gh.body"
+exit 0
+""",
+    )
+
+    env = os.environ.copy()
+    env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+    env["PLAYERBOTS_LOG"] = str(plog)
+    env["WORLDSERVER_CONSOLE_SH"] = str(console_sh)
+    env["LAB_DRIVER_LOCK_FILE"] = str(tmp / "driver.lock")
+    env["LAB_DRIVER_FAST"] = "1"
+    env["LAB_DRIVER_POLL_MAX"] = "3"
+    return env, state_dir, tmp / "out"
 
 
 class TestLabRunDriver(unittest.TestCase):
@@ -14,44 +188,133 @@ class TestLabRunDriver(unittest.TestCase):
         r = subprocess.run(["bash", "-n", str(DRIVER)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_dry_run_valid_scenario(self) -> None:
+    def test_sql_write_scope_guard(self) -> None:
+        """Fail if any new UPDATE/INSERT/DELETE appears outside the documented allowlist."""
+        text = DRIVER.read_text(encoding="utf-8")
+        writes = []
+        for lineno, line in enumerate(text.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            if re.search(r"\b(UPDATE|INSERT\s+INTO|DELETE\s+FROM)\b", stripped):
+                writes.append((lineno, stripped))
+        self.assertGreaterEqual(len(writes), 5)
+        for lineno, stmt in writes:
+            matched = any(re.search(pat, stmt) for pat in ALLOWED_SQL_WRITE_PATTERNS)
+            self.assertTrue(matched, f"Unexpected SQL write at line {lineno}: {stmt}")
+
+    def test_rejects_newline_uppercase_bad_cutoff_and_bad_issue(self) -> None:
+        bad_cases = [
+            ["--dry-run"],
+            ["--scenario", "dm-night-A", "--dry-run"],
+            ["--scenario", "abc\nx;DROP", "--dry-run"],
+            ["--scenario", "dm-test", "--runs", "0", "--dry-run"],
+            ["--scenario", "dm-test", "--cutoff", "2900", "--dry-run"],
+            ["--scenario", "dm-test", "--cutoff", "2360", "--dry-run"],
+            ["--scenario", "dm-test", "--post-issue", "12\n34", "--dry-run"],
+            ["--scenario", "dm-test", "--repo", "bad repo", "--dry-run"],
+        ]
+        for args in bad_cases:
+            r = subprocess.run(["bash", str(DRIVER), *args], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, f"Expected exit 2 for {args}, got {r.returncode}: {r.stdout}")
+
+    def test_cutoff_across_midnight_computes_future_epoch(self) -> None:
+        # 2330 must always be accepted and resolve to a future epoch (> now).
+        now = int(time.time())
         r = subprocess.run(
-            ["bash", str(DRIVER), "--scenario", "dm-night-b", "--runs", "3", "--cutoff", "0430", "--dry-run"],
+            ["bash", str(DRIVER), "--scenario", "dm-night-b", "--cutoff", "2330", "--dry-run"],
             capture_output=True,
             text=True,
         )
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("DRY_RUN scenario=dm-night-b runs=3 cutoff=0430", r.stdout)
+        m = re.search(r"cutoff_epoch=(\d+)", r.stdout)
+        self.assertIsNotNone(m, r.stdout)
+        self.assertGreater(int(m.group(1)), now)
 
-    def test_rejects_uppercase_or_missing_scenario(self) -> None:
-        r_missing = subprocess.run(["bash", str(DRIVER), "--dry-run"], capture_output=True, text=True)
-        self.assertEqual(r_missing.returncode, 2)
-        r_upper = subprocess.run(
-            ["bash", str(DRIVER), "--scenario", "dm-night-A", "--dry-run"], capture_output=True, text=True
-        )
-        self.assertEqual(r_upper.returncode, 2)
-        self.assertIn("lowercase", r_upper.stderr)
+    def test_happy_path_and_check_run_exit_codes(self) -> None:
+        for check_rc, expected_verdict in ((0, "PASS"), (1, "FAIL"), (2, "UNKNOWN")):
+            with tempfile.TemporaryDirectory() as td:
+                env, state_dir, out_dir = _setup_stub_env(Path(td), mode="happy", check_rc=check_rc)
+                r = subprocess.run(
+                    [
+                        "bash",
+                        str(DRIVER),
+                        "--scenario",
+                        "dm-stub-ok",
+                        "--runs",
+                        "1",
+                        "--out-dir",
+                        str(out_dir),
+                        "--post-issue",
+                        "308",
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                log_txt = (out_dir / "driver.log").read_text(encoding="utf-8")
+                self.assertIn(f"verdict={expected_verdict}", log_txt)
+                gh_body = (state_dir / "gh.body").read_text(encoding="utf-8")
+                self.assertIn(f"verdict=`{expected_verdict}`", gh_body)
+                self.assertNotIn("stderr diagnostic should not be posted", gh_body)
 
-    def test_rejects_bad_runs_or_cutoff(self) -> None:
-        r_runs = subprocess.run(
-            ["bash", str(DRIVER), "--scenario", "dm-test", "--runs", "0", "--dry-run"], capture_output=True, text=True
-        )
-        self.assertEqual(r_runs.returncode, 2)
-        r_cut = subprocess.run(
-            ["bash", str(DRIVER), "--scenario", "dm-test", "--cutoff", "9999", "--dry-run"],
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(r_cut.returncode, 2)
+    def test_human_midrun_cancels_and_stops(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, state_dir, out_dir = _setup_stub_env(Path(td), mode="human_midrun", check_rc=2)
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "dm-human", "--runs", "2", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            log_txt = (out_dir / "driver.log").read_text(encoding="utf-8")
+            self.assertIn("human logged in mid-run", log_txt)
+            self.assertIn("stopping driver because human logged in mid-run", log_txt)
+            docker_log = (state_dir / "docker.log").read_text(encoding="utf-8")
+            self.assertIn("operator_human_online", docker_log)
+            py_log = (state_dir / "python.log").read_text(encoding="utf-8")
+            self.assertIn("--allow-humans-online", py_log)
 
-    def test_dump_route_and_crucible_wiring(self) -> None:
-        text = DRIVER.read_text(encoding="utf-8")
-        self.assertIn("hearthcore.crucible dump-sidecar", text)
-        self.assertIn("hearthcore.crucible check-run", text)
-        self.assertIn("hearthcore.crucible summarize-run", text)
-        self.assertIn("ORDER BY seq", text)
-        self.assertIn("ORDER BY guid, counter_key", text)
-        self.assertIn("Labnoowner", text)
+    def test_timeout_cancels_opportunity_and_stops(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, state_dir, out_dir = _setup_stub_env(Path(td), mode="timeout")
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "dm-timeout", "--runs", "2", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            log_txt = (out_dir / "driver.log").read_text(encoding="utf-8")
+            self.assertIn("TIMEOUT", log_txt)
+            docker_log = (state_dir / "docker.log").read_text(encoding="utf-8")
+            self.assertIn("operator_run_timeout", docker_log)
+            self.assertIn("SET days_mask=0", docker_log)
+
+    def test_signal_cleanup_resets_schedule_cancels_opp_and_ends_telemetry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, state_dir, out_dir = _setup_stub_env(Path(td), mode="signal")
+            proc = subprocess.Popen(
+                ["bash", str(DRIVER), "--scenario", "dm-sig", "--runs", "1", "--out-dir", str(out_dir)],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            # Wait until poll loop starts (polled marker created)
+            for _ in range(50):
+                if (state_dir / "polled").exists():
+                    break
+                time.sleep(0.05)
+            proc.send_signal(signal.SIGTERM)
+            proc.communicate(timeout=10)
+            docker_log = (state_dir / "docker.log").read_text(encoding="utf-8")
+            console_log = (state_dir / "console.log").read_text(encoding="utf-8")
+            self.assertIn("operator_driver_cleanup", docker_log)
+            self.assertIn("SET days_mask=0", docker_log)
+            self.assertIn(".companion telemetry end", console_log)
 
 
 if __name__ == "__main__":
