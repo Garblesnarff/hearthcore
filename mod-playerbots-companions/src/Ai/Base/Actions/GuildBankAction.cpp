@@ -1097,6 +1097,12 @@ uint8 GuildBankAction::PickupKind(CompanionDuty::BankSlot const& bankSlot)
         ItemUsage const usage = botAI->GetAiObjectContext()->GetValue<ItemUsage>("item usage", qualifier)->Get();
         c.isUpgrade = assigned || usage == ITEM_USAGE_EQUIP || usage == ITEM_USAGE_REPLACE;
         c.equipAllowed = sCompanionBotMgr.CanEquip(bot, proto);
+        bool const isEngGoggles =
+            (proto->Class == ITEM_CLASS_ARMOR && proto->InventoryType == INVTYPE_HEAD &&
+             proto->RequiredSkill == SKILL_ENGINEERING && bot->HasSkill(SKILL_ENGINEERING));
+        c.isArmorFallback = !assigned && c.equipAllowed && !isEngGoggles && !sCompanionBotMgr.ArmorTypeAllowed(bot, proto);
+        if (c.isArmorFallback)
+            c.preferredGuildmateCanUse = sCompanionBotMgr.HasPreferredArmorGuildmate(bot, proto);
     }
     return static_cast<uint8>(CompanionBankPickup::Decide(c));
 }
