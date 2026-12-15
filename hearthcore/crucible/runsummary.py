@@ -242,6 +242,7 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
     seqs = [r["seq"] for r in rows]
     dropped = cnt.get((0, "_dropped_total"))
     seq_max = cnt.get((0, "_seq_max"))
+    humans_max = cnt.get((0, "_humans_online_max"))
     warnings = []
     if dropped:
         warnings.append(f"{dropped} events were dropped by the producer: counts below are lower bounds")
@@ -280,7 +281,8 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
         "branch_notes": count_branch_notes(log_lines, window) if use_log else None,
         "spirit_releases": None,
         "not_recorded": [],
-        "integrity": {"events": len(rows), "seq_max": seq_max, "dropped_total": dropped, "warnings": warnings},
+        "integrity": {"events": len(rows), "seq_max": seq_max, "dropped_total": dropped, "warnings": warnings,
+                      "humans_online_max": humans_max, "identity": ident or None},
     }
     for field, etype in _COUNT_EVENTS.items():
         if recorded(etype):

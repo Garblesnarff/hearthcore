@@ -126,6 +126,14 @@ def main(argv: list[str] | None = None) -> int:
     sr.add_argument("--near-wipe-window", type=float, default=60.0, help="seconds between deaths that still belong to one fight (default 60)")
     sr.add_argument("--healer", action="append", type=int, default=[], metavar="GUID", help="healer guid (repeatable): a healer death counts as a near-wipe")
     sr.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC: keeps only log lines inside each run's window")
+    ck = sub.add_parser("check-run", help="automatic PASS/FAIL/UNKNOWN for one bot-only dungeon run (#17); exit 0/1/2; reads files only")
+    ck.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
+    ck.add_argument("--route", choices=("deadmines",), default="deadmines")
+    ck.add_argument("--max-wipes", type=int, help="wipes allowed (default 2: the dump does not record the run's own limit)")
+    ck.add_argument("--max-minutes", type=float, default=120.0, help="duration limit in minutes (default 120)")
+    ck.add_argument("--log", help="Playerbots.log (read with the summary; no criterion depends on it)")
+    ck.add_argument("--format", choices=("md", "json"), default="md")
+    ck.add_argument("--set", action="store_true", dest="as_set", help="several runs: one row per run, counts, pass rate with 95%% interval; exit 0")
     vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
@@ -261,6 +269,30 @@ def main(argv: list[str] | None = None) -> int:
                     raise SummaryError(f"{d}: {exc}") from None
             whole = summarize_log(log_lines) if log_lines is not None and not per_run else None
             print(format_json(runs, whole) if a.format == "json" else format_markdown(runs, whole), end="" if a.format == "md" else "\n")
+            return 0
+        if a.cmd == "check-run":
+            from . import runcheck as RC
+            from .dumpfile import DumpError
+            from .logchannel import read_lines
+            if a.log and not Path(a.log).is_file():
+                raise ValueError(f"--log file not found: {a.log}")
+            if not a.as_set and len(a.dump_dirs) != 1:
+                raise ValueError("check-run judges ONE run: pass one dump_dir, or --set for several")
+            log_lines = read_lines(Path(a.log)) if a.log else None
+            results = []
+            for d in a.dump_dirs:
+                try:
+                    results.append(RC.check_run(d, route=a.route, max_wipes=a.max_wipes, max_minutes=a.max_minutes, log_lines=log_lines))
+                except DumpError as exc:
+                    if a.as_set:
+                        raise ValueError(f"{d}: {exc}") from None
+                    print(f"error: {d}: {exc}", file=sys.stderr)
+                    return 2  # cannot decide: the dump is refused
+            if not a.as_set:
+                print(RC.format_json(results) if a.format == "json" else RC.format_markdown(results[0]), end="" if a.format == "md" else "\n")
+                return results[0]["exit_code"]
+            summ = RC.set_summary(results)
+            print(RC.format_json(results, summ) if a.format == "json" else RC.format_set_markdown(results, a.dump_dirs, summ), end="" if a.format == "md" else "\n")
             return 0
         if a.cmd == "verify-target":
             rep = verify_target(os.environ)
