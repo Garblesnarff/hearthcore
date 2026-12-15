@@ -16,6 +16,7 @@
 #include "AttackersValue.h"
 #include "CellImpl.h"
 #include "CompanionBotMgr.h"
+#include "CompanionCoopGatherLogic.h"
 #include "CompanionCraft.h"
 #include "CompanionCraftStrategy.h"
 #include "CompanionDuty.h"
@@ -120,7 +121,33 @@ bool Eligible(Player* bot)
     if (!mgr.IsCompanion(bot) || !CompanionCraft::AreaEnabled("Gather"))
         return false;
     if (bot->GetMap()->IsDungeon())
-        return (mgr.IsGroupedWithOwner(bot) || mgr.IsInAuthorizedCoopGroup(bot)) && !GroupInCombat(bot);
+    {
+        if (GroupInCombat(bot))
+            return false;
+        if (mgr.IsGroupedWithOwner(bot))
+            return true;
+        if (!mgr.IsInAuthorizedCoopGroup(bot))
+            return false;
+        Group* grp = bot->GetGroup();
+        if (!grp)
+            return false;
+        std::vector<CompanionCoopGatherLogic::CoopDungeonGatherMember> members;
+        for (Group::MemberSlot const& slot : grp->GetMemberSlots())
+        {
+            Player* m = ObjectAccessor::FindConnectedPlayer(slot.guid);
+            CompanionCoopGatherLogic::CoopDungeonGatherMember gm;
+            if (m && m->IsInWorld() && m->GetMapId() == bot->GetMapId() &&
+                m->GetInstanceId() == bot->GetInstanceId())
+            {
+                gm.alive = m->IsAlive();
+                gm.inSameInstance = true;
+                gm.inCombat = m->IsInCombat();
+                gm.distToGatherer = (m == bot) ? 0.0f : bot->GetDistance(m);
+            }
+            members.push_back(gm);
+        }
+        return CompanionCoopGatherLogic::AllowDungeonGather(false, true, false, members);
+    }
     if (!bot->HasSkill(SKILL_MINING) && !bot->HasSkill(SKILL_HERBALISM) && !bot->HasSkill(SKILL_SKINNING))
         return false;
     return NeedsGather(bot) && !GroupInCombat(bot);

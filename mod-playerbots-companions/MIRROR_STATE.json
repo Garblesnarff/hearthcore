@@ -1,6 +1,6 @@
 {
   "azerothcore_sha": "d01b06014",
-  "file_count": 93,
+  "file_count": 94,
   "file_sha256": {
     "src/Ai/Base/Actions/AcceptInvitationAction.cpp": "9a6791903fc94e6d9077468e5f57b96bc07e163574de1e8b138b6b9ef1b6c781",
     "src/Ai/Base/Actions/EquipAction.cpp": "d9423c836d3b79af12c593fe4bc8b2c499f18237805a92847121fc248417816f",
@@ -16,7 +16,7 @@
     "src/Ai/Base/Strategy/CompanionCraftStrategy.h": "f293171e2c69e9bff6cb05219df8370542d36b914fa7c720a95a166d8738e1bb",
     "src/Ai/Base/Strategy/CompanionDutyStrategy.cpp": "475b5a5d07615a2ef3266494723e894530750fec2805310b6c503662c9229c08",
     "src/Ai/Base/Strategy/CompanionDutyStrategy.h": "40af2738e8017ed4a4f0043253d7ad6a05aaa0b69bac06046b4d4bb3d85dcf5d",
-    "src/Ai/Base/Strategy/CompanionGatherStrategy.cpp": "4f853de42259cf862309d8cf84d8033e655d73cdc7d6fdb67738e77ec4eabfc1",
+    "src/Ai/Base/Strategy/CompanionGatherStrategy.cpp": "6e417d51468ad29af2603327dc0aec1601a20708cc0bd86aa773a01c2613a68f",
     "src/Ai/Base/Strategy/CompanionGatherStrategy.h": "0e36397dbe05faec8b610a587b7ad327dbe0be513306b5ef6de33a2cea08dd09",
     "src/Ai/Base/Strategy/CompanionLeadStrategy.cpp": "094a03b19cec66cd117f9912dcdcb256a33539659b05793cfd147e9afa80aeff",
     "src/Ai/Base/Strategy/CompanionLeadStrategy.h": "33d263d15d5b4e82a9efbc05f40a54787bc9e877724a1f57aa6558eba0524b5a",
@@ -32,6 +32,7 @@
     "src/Bot/CompanionCoopAuthLogic.h": "32aeeb428091e7110751a6acc481ec6b0d221e27c7f43fb949a906de3dceace6",
     "src/Bot/CompanionCoopCorpseLogic.h": "fea67d353c0eae2b90fb834d50eb872fb4512f55fcce10af4c613180e37923fe",
     "src/Bot/CompanionCoopDrainLogic.h": "2aaabe071ae0cf90a0096e920811b9f1333b1022122cd6e873b206e21d688b3e",
+    "src/Bot/CompanionCoopGatherLogic.h": "b495dd7469df80bb77014a9df3dd8ee78b8594772de53e01a87df24da7d2c024",
     "src/Bot/CompanionCoopLifecycleLogic.h": "3f5cbdaf2b8e77c06281e7c18e852fe897d9b46bd5e8314ebd12b36b0e250237",
     "src/Bot/CompanionCraft.cpp": "419904a8991d94e969a967909a23f60c232809c61e608890aa4dab4164bc2923",
     "src/Bot/CompanionCraft.h": "ecc7b977c3abdd0c76f0b405b7220cf81349bfc6e816781e14565ad9078811be",
@@ -82,7 +83,7 @@
     "src/Bot/CompanionSpendLogic.h": "2565830b5299efb8a3dfabe772ef8dcddbfa2c75301e68a3648208a5cb561ff9",
     "src/Bot/CompanionStateMergeLogic.h": "37228918deb30b157a327a9a3b7bd622ebcd4316d9cabe05de3c72a27e43fc5d",
     "src/Bot/CompanionTankPullLogic.h": "9bc8ad5150ebebe5fc51857b8ac9caab6635032664d7575ba8db546a1ebd3e8c",
-    "src/Bot/CompanionTelemetry.cpp": "78b6580af69505dc119c033c7ff705d9c832d6b3d548e0909831519ddff70ad7",
+    "src/Bot/CompanionTelemetry.cpp": "8cf57af91da39a568aa2dec2b8298d9fd7498d813ea622ce27d65c213d756fea",
     "src/Bot/CompanionTelemetry.h": "daefe6bb636de2cb5e4d5c8d480e17ae6f75ffe81a8a1193b45efcd4cbf279c1",
     "src/Bot/CompanionTelemetryLogic.h": "dde3b191a95c4ff466675637e9b057b81c17aa9ba368382043ce787fc43e2613",
     "src/Bot/CompanionTransport.cpp": "67e25f6372e440e4e5c4e21ce9d29c692dc05d3902ff8f2e68473d0dfde994a1",
