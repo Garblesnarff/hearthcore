@@ -198,6 +198,10 @@ public:
     static bool IsCoopGroupReadyForPull(Group const* group);
     static bool PeekCoopProgressionWaypoint(Player const* bot, float& outX, float& outY, float& outZ);
     static bool NextCoopProgressionWaypoint(Player const* bot, float& outX, float& outY, float& outZ);
+    static bool SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY, float& outZ,
+                                         std::size_t* outWpIdx = nullptr);
+    static bool SelectCoopPreviousSafeWaypoint(Player const* bot, float& outX, float& outY, float& outZ,
+                                               std::size_t* outSegmentIdx = nullptr);
     static CompanionCoopLifecycle::MemberControlDecision EvaluateCoopLifecycleMember(
         Player const* bot, Group const* group, uint64 opportunityId, uint32 targetMapId, uint32 electedTankLeadGuid);
     // World thread only: drives cooperative LFG queue/leave/deferred-proposal & dungeon completion polling safely
