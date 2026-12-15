@@ -189,6 +189,7 @@ public:
     static std::vector<std::string> RelationLines(std::string const& botNameFilter);
     static std::vector<std::string> WorkOrderLines();
     static std::vector<std::string> WeeklyEventLines();
+    static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 };
 
 #endif

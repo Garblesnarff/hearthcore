@@ -232,6 +232,9 @@ private:
     static std::atomic<uint32> _withdrawCapStacks;
     static std::atomic<float> _searchRange;
     static std::atomic<uint32> _bankMaxStacks;
+
+public:
+    static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 };
 
 #endif

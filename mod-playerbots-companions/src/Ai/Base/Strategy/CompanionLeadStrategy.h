@@ -10,7 +10,9 @@
 #include "NonCombatStrategy.h"
 #include "ObjectGuid.h"
 
+#include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 class Group;
@@ -120,5 +122,10 @@ Action* CreateCompanionLeadOnAction(PlayerbotAI* botAI);
 Action* CreateCompanionLeadOffAction(PlayerbotAI* botAI);
 Trigger* CreateCompanionChainReadyTrigger(PlayerbotAI* botAI);
 Action* CreateCompanionChainPullAction(PlayerbotAI* botAI);
+
+namespace CompanionLead
+{
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
+}  // namespace CompanionLead
 
 #endif

@@ -9,6 +9,11 @@
 
 #include "Define.h"
 
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
 class Player;
 
 // Companion trip route (aggro-aware). Companions only, trips only; behind AiPlayerbot.Companion.TripAggroRoute.Enabled
@@ -46,6 +51,7 @@ namespace CompanionRoute
 // Walk target for the current trip leg. Returns true with (x, y, z) set to the waypoint to walk to instead of the leg
 // target (a detour around aggro creatures). Returns false when the caller should walk to the leg target itself.
 bool NextPoint(Player* bot, uint32 mapId, float x, float y, float z, float& outX, float& outY, float& outZ);
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 }  // namespace CompanionRoute
 
 #endif  // PLAYERBOTS_COMPANIONROUTE_H

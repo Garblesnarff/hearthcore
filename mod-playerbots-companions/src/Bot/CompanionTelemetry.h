@@ -12,7 +12,10 @@
 
 #include "Define.h"
 
+#include <cstddef>
 #include <string>
+#include <utility>
+#include <vector>
 
 class ChatHandler;
 class Creature;
@@ -61,6 +64,7 @@ void OnAbility(uint32 lowGuid, uint32 spellId, uint8 outcome, char const* reason
 
 // .companion telemetry <begin <scenario_id> <attempt> | mark <label> | end | status | flush>
 bool HandleCommand(ChatHandler* handler, std::string const& args);
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 }  // namespace CompanionTelemetry
 
 #endif

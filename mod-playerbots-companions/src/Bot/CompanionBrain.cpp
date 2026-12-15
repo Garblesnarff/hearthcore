@@ -4227,3 +4227,56 @@ bool CompanionBrain::WearNow(Player* bot, Item* item)
     return worn && worn->GetEntry() == entry;
 }
 
+void CompanionBrain::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t bankReq = 0, props = 0, grpTok = 0;
+    std::size_t binds = 0, disbands = 0, exits = 0, drained = 0, failCd = 0, admBlk = 0;
+    std::size_t lfgEv = 0, outcomes = 0, completed = 0, recEntered = 0, weights = 0;
+    {
+        std::lock_guard<std::mutex> lk(gBankReqMutex);
+        bankReq = gBankRequests.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gPropMutex);
+        props = gActiveOrderProps.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gGroupTokenMutex);
+        grpTok = gGroupTokens.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gCoopQueueMutex);
+        binds = gPendingCoopBinds.size();
+        disbands = gPendingCoopDisbands.size();
+        exits = gPendingCoopExits.size();
+        drained = gPendingDrainedOpps.size();
+        failCd = gFailedBindCooldown.size();
+        admBlk = gAdmissionBlockedOpps.size();
+        lfgEv = gPendingLfgEvents.size();
+        outcomes = gPendingCoopOutcomes.size();
+        completed = gPendingCompletedOpps.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(gLfgBridgeMutex);
+        recEntered = gRecordedRunEnteredOpps.size();
+    }
+    {
+        std::lock_guard<std::mutex> lk(_weightMutex);
+        weights = _weights.size();
+    }
+    out.emplace_back("brain_bank_req", bankReq);
+    out.emplace_back("brain_props", props);
+    out.emplace_back("brain_grp_tok", grpTok);
+    out.emplace_back("brain_coop_binds", binds);
+    out.emplace_back("brain_coop_disbands", disbands);
+    out.emplace_back("brain_coop_exits", exits);
+    out.emplace_back("brain_coop_drained", drained);
+    out.emplace_back("brain_coop_failcd", failCd);
+    out.emplace_back("brain_coop_admblk", admBlk);
+    out.emplace_back("brain_coop_lfg", lfgEv);
+    out.emplace_back("brain_coop_out", outcomes);
+    out.emplace_back("brain_coop_done", completed);
+    out.emplace_back("brain_coop_entered", recEntered);
+    out.emplace_back("brain_weights", weights);
+}
+

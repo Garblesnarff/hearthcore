@@ -11,6 +11,11 @@
 #include "ObjectGuid.h"
 #include "Strategy.h"
 
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
 class Action;
 class PlayerbotAI;
 class Trigger;
@@ -60,5 +65,10 @@ Trigger* CreateCompanionGatherTrigger(PlayerbotAI* botAI);
 Action* CreateCompanionGatherAction(PlayerbotAI* botAI);
 Trigger* CreateCompanionWeaponsTrigger(PlayerbotAI* botAI);
 Action* CreateCompanionRestoreWeaponsAction(PlayerbotAI* botAI);
+
+namespace CompanionGather
+{
+void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
+}  // namespace CompanionGather
 
 #endif

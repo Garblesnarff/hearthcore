@@ -224,6 +224,8 @@ public:
     static std::string StatusLine(uint32 lowGuid);
     // The activity names "why not" accepts.
     static std::vector<std::string> const& ActivityNames();
+    // Diagnostic memory stats (#308 N2): read-only container sizes.
+    static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 };
 
 #endif

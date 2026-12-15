@@ -2310,3 +2310,31 @@ std::vector<std::string> CompanionLife::WorkOrderLines()
     }
     return out;
 }
+
+void CompanionLife::AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
+{
+    std::size_t profiles = 0, names = 0, events = 0, evSeq = 0, ordSeq = 0;
+    std::size_t tabRights = 0, craftEv = 0, pairBond = 0, proposals = 0;
+    {
+        std::lock_guard<std::mutex> lk(gLifeMutex);
+        profiles = gProfiles.size();
+        names = gGuidByLowerName.size();
+        for (auto const& kv : gEvents)
+            events += kv.second.size();
+        evSeq = gEventSeqByGuid.size();
+        ordSeq = gOrderSeqById.size();
+        tabRights = gBankTabRights.size();
+        craftEv = gLastCraftEventSec.size();
+        pairBond = gLastPairBondSec.size();
+        proposals = gOwnerProposals.size();
+    }
+    out.emplace_back("life_profiles", profiles);
+    out.emplace_back("life_names", names);
+    out.emplace_back("life_events", events);
+    out.emplace_back("life_ev_seq", evSeq);
+    out.emplace_back("life_ord_seq", ordSeq);
+    out.emplace_back("life_tab_rights", tabRights);
+    out.emplace_back("life_craft_ev", craftEv);
+    out.emplace_back("life_pair_bond", pairBond);
+    out.emplace_back("life_proposals", proposals);
+}
