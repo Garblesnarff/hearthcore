@@ -146,7 +146,28 @@ bool Eligible(Player* bot)
             }
             members.push_back(gm);
         }
-        return CompanionCoopGatherLogic::AllowDungeonGather(false, true, false, members);
+        bool const allowed = CompanionCoopGatherLogic::AllowDungeonGather(false, true, false, members);
+        if (!allowed)
+        {
+            static std::mutex blockLogMutex;
+            static std::unordered_map<uint32, uint32> blockLogAt;
+            uint32 const low = bot->GetGUID().GetCounter();
+            uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+            bool shouldLog = false;
+            {
+                std::lock_guard<std::mutex> lk(blockLogMutex);
+                auto it = blockLogAt.find(low);
+                if (it == blockLogAt.end() || nowSec - it->second >= 15)
+                {
+                    blockLogAt[low] = nowSec;
+                    shouldLog = true;
+                }
+            }
+            if (shouldLog)
+                LOG_INFO("playerbots", "Companion {}: coop dungeon gather blocked (party spread > 15 yd or not ready)",
+                         bot->GetName());
+        }
+        return allowed;
     }
     if (!bot->HasSkill(SKILL_MINING) && !bot->HasSkill(SKILL_HERBALISM) && !bot->HasSkill(SKILL_SKINNING))
         return false;
@@ -420,7 +441,20 @@ public:
     {
         Player* bot = botAI->GetBot();
         if (!Eligible(bot))
+        {
+            if (bot)
+            {
+                std::lock_guard<std::mutex> lock(gMutex);
+                auto it = gState.find(bot->GetGUID().GetCounter());
+                if (it != gState.end() && !it->second.working.IsEmpty())
+                {
+                    it->second.working.Clear();
+                    it->second.workingSinceMs = 0;
+                    it->second.logged = false;
+                }
+            }
             return false;
+        }
         uint32 const low = bot->GetGUID().GetCounter();
         uint32 const now = getMSTime();
         {
