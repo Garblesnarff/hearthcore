@@ -41,13 +41,13 @@ class MemReportTests(unittest.TestCase):
     def test_steady_growth_gives_slope_and_projection(self):
         # 70 MB per hour, one sample every 10 minutes for 5 hours.
         lines = [csv_line(m, m * 60, 3000 + 70 * m / 60) for m in range(0, 301, 10)]
-        rep = mem_report.build_report(mem_report.load_rows(make_csv(lines)), floor_mb=512)
+        rep = mem_report.build_report(mem_report.load_rows(make_csv(lines)), floor_mib=512)
         self.assertEqual(len(rep["runs"]), 1)
         run = rep["runs"][0]
-        self.assertAlmostEqual(run["growth_mb_per_hour"], 70.0, delta=0.5)
+        self.assertAlmostEqual(run["growth_mib_per_hour"], 70.0, delta=0.5)
         self.assertEqual(run["hours"], 5.0)
-        self.assertAlmostEqual(run["first_total_mb"], 3000.0, delta=0.1)
-        self.assertAlmostEqual(run["last_total_mb"], 3350.0, delta=0.1)
+        self.assertAlmostEqual(run["first_total_mib"], 3000.0, delta=0.1)
+        self.assertAlmostEqual(run["last_total_mib"], 3350.0, delta=0.1)
         # headroom 3000 MB, floor 512 MB: (3000 - 512) / 70 = 35.5 hours
         self.assertAlmostEqual(run["hours_to_floor"], 35.5, delta=0.5)
 
@@ -56,21 +56,21 @@ class MemReportTests(unittest.TestCase):
         b = [csv_line(m, (m - 130) * 60, 1500 + 20 * (m - 130) / 60) for m in range(130, 251, 10)]
         rep = mem_report.build_report(mem_report.load_rows(make_csv(a + b)))
         self.assertEqual(len(rep["runs"]), 2)
-        self.assertAlmostEqual(rep["runs"][0]["growth_mb_per_hour"], 50.0, delta=0.5)
-        self.assertAlmostEqual(rep["runs"][1]["growth_mb_per_hour"], 20.0, delta=0.5)
-        self.assertLess(rep["runs"][1]["first_total_mb"], rep["runs"][0]["last_total_mb"])
+        self.assertAlmostEqual(rep["runs"][0]["growth_mib_per_hour"], 50.0, delta=0.5)
+        self.assertAlmostEqual(rep["runs"][1]["growth_mib_per_hour"], 20.0, delta=0.5)
+        self.assertLess(rep["runs"][1]["first_total_mib"], rep["runs"][0]["last_total_mib"])
 
     def test_too_few_points(self):
         rows = mem_report.load_rows(make_csv([csv_line(0, 100, 2000), csv_line(10, 700, 2010)]))
         run = mem_report.build_report(rows)["runs"][0]
-        self.assertIsNone(run["growth_mb_per_hour"])
+        self.assertIsNone(run["growth_mib_per_hour"])
         self.assertIsNone(run["hours_to_floor"])
         self.assertIn("too few", run["note"])
 
     def test_no_growth_has_no_projection(self):
         lines = [csv_line(m, m * 60, 2000.0) for m in range(0, 61, 10)]
         run = mem_report.build_report(mem_report.load_rows(make_csv(lines)))["runs"][0]
-        self.assertEqual(run["growth_mb_per_hour"], 0.0)
+        self.assertEqual(run["growth_mib_per_hour"], 0.0)
         self.assertIsNone(run["hours_to_floor"])
 
     def test_no_process_rows_are_skipped(self):
@@ -182,7 +182,7 @@ class ShellToolTests(unittest.TestCase):
     def test_alert_low_swap(self):
         self.write_meminfo(swap_free_kb=500_000)
         self.add_proc()
-        res = self.run_sh("mem_alert.sh")
+        res = self.run_sh("mem_alert.sh", HEARTHCORE_MEM_ALERT_STATE=str(Path(self.td.name) / "a1"))
         self.assertEqual(res.returncode, 1)
         self.assertEqual(len(res.stdout.strip().splitlines()), 1)
         self.assertTrue(res.stdout.startswith("ALERT"))
@@ -191,12 +191,59 @@ class ShellToolTests(unittest.TestCase):
     def test_alert_big_worldserver_and_threshold_env(self):
         self.write_meminfo(swap_free_kb=3_000_000)
         self.add_proc(rss_kb=2_000_000, swap_kb=3_500_000)
-        res = self.run_sh("mem_alert.sh")
+        res = self.run_sh("mem_alert.sh", HEARTHCORE_MEM_ALERT_STATE=str(Path(self.td.name) / "a2"))
         self.assertEqual(res.returncode, 1)
         self.assertTrue(res.stdout.startswith("ALERT"))
         self.assertIn("worldserver", res.stdout)
         res = self.run_sh("mem_alert.sh", HEARTHCORE_WORLD_TOTAL_MAX_MB="9000")
         self.assertEqual(res.returncode, 0)
+
+    def test_alert_state_first_repeat_suppressed_repeat_after_window_and_recovery(self):
+        self.write_meminfo(swap_free_kb=500_000)
+        state = Path(self.td.name) / "st" / "alert.state"
+        kw = dict(HEARTHCORE_MEM_ALERT_STATE=str(state))
+        res = self.run_sh("mem_alert.sh", **kw)
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue(res.stdout.startswith("ALERT"))
+        res = self.run_sh("mem_alert.sh", **kw)
+        self.assertEqual(res.returncode, 0)
+        self.assertTrue(res.stdout.startswith("suppressed: ALERT"))
+        key, ts = state.read_text().split()
+        state.write_text(f"{key} {int(ts) - 61 * 60}\n")
+        res = self.run_sh("mem_alert.sh", **kw)
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue(res.stdout.startswith("ALERT"))
+        # a different condition alerts at once
+        state.write_text(f"total {int(ts)}\n")
+        self.assertEqual(self.run_sh("mem_alert.sh", **kw).returncode, 1)
+        # recovery
+        self.write_meminfo(swap_free_kb=3_000_000)
+        res = self.run_sh("mem_alert.sh", **kw)
+        self.assertEqual(res.returncode, 0)
+        self.assertTrue(res.stdout.startswith("RECOVERED"))
+        self.assertFalse(state.exists())
+        res = self.run_sh("mem_alert.sh", **kw)
+        self.assertEqual((res.returncode, res.stdout), (0, ""))
+
+    def test_two_worldserver_processes_prefer_highest_rss(self):
+        self.write_meminfo()
+        self.add_proc(pid=100, rss_kb=500_000, swap_kb=100_000)
+        self.add_proc(pid=20, rss_kb=1_500_000, swap_kb=2_000_000)
+        res = self.run_sh("mem_sample.sh", "--print-only")
+        self.assertIn(",ok,20,", res.stdout)
+        self.assertIn("multiple=2", res.stderr)
+        res = self.run_sh("mem_alert.sh", HEARTHCORE_WORLD_TOTAL_MAX_MB="3000",
+                          HEARTHCORE_MEM_ALERT_STATE=str(Path(self.td.name) / "s"))
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("3417 MiB", res.stdout)
+
+    def test_alert_unreadable_status_says_size_unknown(self):
+        self.write_meminfo()
+        self.add_proc(pid=55)
+        (self.proc / "55" / "status").write_text("Name:\tworldserver\n")
+        res = self.run_sh("mem_alert.sh", HEARTHCORE_MEM_ALERT_STATE=str(Path(self.td.name) / "s"))
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("worldserver size unknown", res.stdout)
 
     def test_alert_no_process_with_good_swap_is_quiet(self):
         self.write_meminfo()
@@ -236,7 +283,7 @@ class ShellToolTests(unittest.TestCase):
         self.assertTrue(marker.exists())
 
     def test_bash_syntax_of_every_script(self):
-        for name in ("mem_sample.sh", "mem_alert.sh", "worldserver-daily-restart.sh"):
+        for name in ("mem_sample.sh", "mem_alert.sh", "worldserver-daily-restart.sh", "mem_common.sh"):
             res = subprocess.run(["bash", "-n", str(OPS / name)], capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, res.stderr)
 

@@ -12,6 +12,7 @@
 #   HEARTHCORE_TMP_DIR             directory whose tmpfs use is reported (default: /tmp)
 #   HEARTHCORE_BOTS_ONLINE_CMD     command that prints the number of bots online (default: none, column left empty)
 #   PROC_ROOT, SYS_ROOT            alternative /proc and /sys trees (used by tests)
+# When more than one process matches, the one with the highest VmRSS is sampled and a note `multiple=<n>` goes to stderr.
 # Columns: see HEADER below. Sizes are in kB unless the name says otherwise.
 set -uo pipefail
 
@@ -26,7 +27,7 @@ print_only=0
 case "${1:-}" in
   --print-only) print_only=1 ;;
   "") ;;
-  -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
   *) echo "usage: $0 [--print-only]" >&2; exit 0 ;;
 esac
 
@@ -34,20 +35,6 @@ ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 meminfo_kb() { awk -v k="$1:" '$1 == k { print $2; exit }' "$PROC_ROOT/meminfo" 2>/dev/null; }
 status_kb() { awk -v k="$2:" '$1 == k { print $2; exit }' "$PROC_ROOT/$1/status" 2>/dev/null; }
-
-find_pid() {
-  local p d c
-  if [[ -n "${WORLDSERVER_PID:-}" ]]; then
-    [[ "$WORLDSERVER_PID" =~ ^[0-9]+$ && -r "$PROC_ROOT/$WORLDSERVER_PID/status" ]] && echo "$WORLDSERVER_PID"
-    return 0
-  fi
-  for d in "$PROC_ROOT"/[0-9]*; do
-    [[ -d "$d" ]] || continue
-    c="$(cat "$d/comm" 2>/dev/null || true)"
-    if [[ "$c" == "$NAME" ]]; then p="${d##*/}"; echo "$p"; return 0; fi
-  done
-  return 0
-}
 
 proc_uptime_s() {
   # Process uptime = system uptime - start time (field 22 of stat, in clock ticks).
@@ -60,7 +47,11 @@ proc_uptime_s() {
   fi
 }
 
-pid="$(find_pid)"
+# shellcheck source=ops/mem_common.sh
+. "$(dirname "${BASH_SOURCE[0]}")/mem_common.sh"
+select_worldserver "$PROC_ROOT" "$NAME"
+pid="$WS_PID"
+if (( WS_MATCHES > 1 )); then echo "note: multiple=$WS_MATCHES worldserver processes; sampling pid $pid (highest VmRSS)" >&2; fi
 mem_avail="$(meminfo_kb MemAvailable)"
 swap_total="$(meminfo_kb SwapTotal)"
 swap_free="$(meminfo_kb SwapFree)"
