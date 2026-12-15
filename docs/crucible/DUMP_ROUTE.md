@@ -175,3 +175,115 @@ Example (SYNTHETIC dump, not a real run; a run with 3 wipes and no human counter
 - It does not prove that no human helped: it sees only humans online during a poll, not group members and not GM commands (there is no event for them).
 - It was written without a real dump. All tests use synthetic dumps. The first real dumps may show that a counter or mask behaves differently from this contract; treat the first results as a test of the check, not of the bots.
 
+
+## The seconds before each wipe (`wipe-forensics`)
+
+`wipe-forensics` replaces the hand-made "90 seconds before the wipe" report. It reads the dump (and optionally the log) and writes nothing.
+
+```
+python3 -m hearthcore.crucible wipe-forensics <dump_dir> [--log Playerbots.log --log-utc-offset-minutes N] [--participants GUIDS|auto] \
+  [--tank GUID] [--tank-name NAME] [--all-actors] [--window-seconds 90] [--near-wipe-window 60] [--healer GUID] [--format md|json]
+python3 -m hearthcore.crucible wipe-forensics --set <dump_dir> <dump_dir> ...      # adds a count of labels over all runs
+```
+
+- One report per `party_wipe` and per near-wipe. The participant filter, the dump loader and the near-wipe rule are the ones of `summarize-run` (`--healer` and `--near-wipe-window` mean the same). For a near-wipe the window ends at its first death.
+- Exit 0: a report was printed (also with no wipes: "no wipes"). Exit 2: unusable input (refused dump, bad `--participants`, missing `--log` file, no tank, `--window-seconds` not positive, several dumps without `--set`).
+- **The tank.** `--tank GUID` wins. Otherwise only rows that state the tank are used: `tank_pull` (emitted by the tank pull action) and `nav_failure` (the tank cannot reach a target). One distinct guid is the tank. None, or several, exit 2 and ask for `--tank`. Class and name are never used. With no wipe and no near-wipe no tank is needed.
+- **Log time.** The log has local time without a zone. `--log-utc-offset-minutes N` says log local time = UTC + N (same meaning as in `summarize-run`; a log on UTC-6 is `-360`). Without it the log is read but its lines are not placed on the dump clock, and every log field prints `needs --log-utc-offset-minutes`. Without `--log` they print `needs --log`. Nothing is guessed.
+- **Labels are heuristics**, printed with the rule that fired: `pre_tank_engage` (a non-tank participant's combat episode began >= 5 s and <= 60 s before the tank's entry), `chained_fight` (a non-tank participant's overlapping episode began MORE than 60 s before the tank's entry: a continuous fight, not a pre-pull; it replaces `pre_tank_engage` for that member; the 60 s is the constant `CHAINED_FIGHT_S`, so exactly 60.0 s is `pre_tank_engage` and 60.1 s is `chained_fight`), `healer_far_pull` (a `branch=coop_engage` log line in the window with `healerDist` > 40), `boss_fight` (a `boss_engaged` row, or a `tank_pull` on a known route boss, in the window, and no label above fired), `unknown` (no rule fired or data is missing; the reason is printed). More than one label may apply, in that order (two different members can give both `pre_tank_engage` and `chained_fight`). For every wipe with `pre_tank_engage` or `chained_fight` the report prints the time of the earliest member's previous `combat_ended` and of the tank's previous `combat_ended` (or "none in dump"), so a reader sees whether the tank left a fight the member was still in.
+- **Combat episodes.** Entry times come from `combat_engaged` / `combat_ended` edges of the WHOLE dump, not only the window. The fight that counts is the tank's episode open at the wipe (or the last one that began before it); finished earlier episodes are ignored, for the tank and for the members. A member's entry is the start of its earliest episode that overlaps the tank's fight, even if that began long before the window. The output prints the episode used per participant.
+- `pre_tank_engage_seconds` = tank entry minus the earliest non-tank entry (positive = someone fought before the tank).
+- **`not_evaluable`.** A rule prints `not_evaluable` when its data is missing. For `pre_tank_engage` this includes a member whose fight began before the dump (a `combat_ended` with no `combat_engaged` before it): only `>= N s (lower bound)` is known, and a lower bound never sets the label. A measured lead of another member can still fire it.
+- **Chained-fight note.** When a member's episode began more than 60 s before the tank's entry, the report adds "member was in a continuous fight since <t>: may be a chained fight, not a pre-pull" next to the `chained_fight` label. `--set` counts include `chained_fight`.
+- **Overlapping windows.** The window of a wipe starts after the previous wipe or near-wipe of the same run; their deaths and rows are not repeated (`window_clipped_at_previous_event`).
+- **The log is streamed**, line by line; only lines inside the windows are kept. A log that is not UTF-8 text exits 2.
+- **Other actors.** Without `--participants`, a dump with more than 5 distinct actor guids exits 2 (rows of world companions would set labels). `--all-actors` accepts it. `--tank GUID` with no row in the dump exits 2.
+
+Where each output field comes from:
+
+| Output field | Source | Where in the native code |
+|---|---|---|
+| combat entry order, deltas to the tank, `pre_tank_engage_seconds` | dump `combat_engaged` (guid, ts_ms; a = group size) | 2 s poll `CompanionTelemetry.cpp:252`, transition `CompanionTelemetryLogic.h:531` |
+| pulls: branch (`normal`/`chain`), target entry, gate readiness, tank position | dump `tank_pull` (val_a, val_b, detail, x,y,z) | `OnTankPull` `CompanionTelemetry.cpp:412` |
+| the tank (without `--tank`) | dump `tank_pull` / `nav_failure` guid | `CompanionTelemetry.cpp:433`, `docs/crucible/NATIVE_TELEMETRY.md` |
+| boss in the window | dump `boss_engaged` (val_a = boss entry), `tank_pull` entry | `OnBossEngaged` `CompanionTelemetry.cpp:570` |
+| deaths, first death, position | dump `bot_death` (guid = victim, x,y,z) | `OnBotDeath` `CompanionTelemetry.cpp:357` |
+| wipe time and place | dump `party_wipe` (x,y,z = last to die) | `OnPartyWipe` `CompanionTelemetry.cpp:364` |
+| holds by reason, healer distance | log `branch=coop_hold_far dist= healerDist= los= reason=` | `CompanionLeadStrategy.cpp:2546` |
+| engage decisions (distance, healer distance, reason), `healer_far_pull` | log `branch=coop_engage ...` | `CompanionLeadStrategy.cpp:2543` |
+| max attackers | log `braked stale pull path on combat entry (attackers=N)` | `CompanionBotMgr.cpp:2094` |
+| lead target name and distance (lead=true lines) | log `lead decision: target= targetDist= ... branch=<kind>@<N>s` | `CompanionLeadStrategy.cpp:2786` |
+| "last death" name cross-check | log `wipe in instance N (last death: name)` | `CompanionLeadStrategy.cpp:1291` |
+
+Not recorded anywhere, so never printed as a value: a pet's combat entry, an attackers count in the dump (`combat_engaged` `a` is the group size), member names in the dump (guids are printed), a distance or reason on a `tank_pull` row, and a link between one `tank_pull` row and one log line (so pulls and engage decisions are listed side by side, not joined). `healerDist` is 0 when the group has no healer, so 0 cannot fire the rule. `combat_engaged` has about 2 s resolution and can be dropped by the producer's rate limit; log lines have whole seconds and are rate-limited (coop lines once per 5 s per tank).
+
+Sample: the exact output of the command below on a SYNTHETIC dump and log (built from the real row and line formats, tank guid 101; NOT a real run):
+
+```
+python3 -m hearthcore.crucible wipe-forensics <dump_dir> --participants 101,102,103,104,105 --log <Playerbots.log> --log-utc-offset-minutes -360
+
+# wipe-forensics
+
+NOTE: The labels are heuristics. Each one is a fixed rule over the rows and log lines of the window (rules below); none of them proves a cause. More than one label may apply.
+
+Rules:
+- `pre_tank_engage`: a non-tank participant's combat episode began >= 5 s and <= 60 s before the tank's entry
+- `chained_fight`: a non-tank participant's overlapping combat episode began MORE than 60 s before the tank's entry (a continuous fight, not a pre-pull; replaces pre_tank_engage for that member)
+- `healer_far_pull`: a `branch=coop_engage` log line in the window has healerDist > 40 yd (needs --log and --log-utc-offset-minutes)
+- `boss_fight`: a boss_engaged row, or a tank_pull whose target entry is a known route boss, is in the window, and no rule above fired
+- `unknown`: no rule above fired, or the data a rule needs is missing (the output says which)
+
+Limits: combat_engaged comes from a 2 s poll of companion Players (PollSeconds, default 2): entry times have about 2 s resolution; pets are not polled, so a pet's combat entry is not recorded anywhere. combat_engaged is not a milestone event: the producer's dedup and rate limit can drop rows. Log lines carry whole seconds and are rate-limited (coop lines once per 5 s per tank, lead decision once per 15 s per bot).
+
+## Run deadmines-autonomous #1
+
+- Participant filter: given 101,102,103,104,105; rows excluded: 0 of 14 (0 other actors; by type: none); counter rows excluded: 0; participants with rows: 5 of 5
+- Log: given, log clock = UTC -360 min
+- Tank: guid 101 (from tank_pull/nav_failure rows (guid = the tank))
+
+### wipe at 2026-05-28T20:43:20Z, place -20.5,-375,52, window 90 s before
+
+- Labels: pre_tank_engage  (heuristic)
+  - rule `pre_tank_engage`: fired: member(s) [104, 105, 102, 103] entered 5..60 s before the tank
+  - rule `chained_fight`: not_fired: pre_tank_engage_seconds=16 (pre_tank_engage 5..60 s, chained_fight > 60 s)
+  - rule `healer_far_pull`: not_fired: no coop_engage line in the window with healerDist > 40 (0 engage line(s) seen; lines are rate-limited)
+  - rule `boss_fight`: not_fired: no boss in the window
+- pre_tank_engage_seconds: 16 (non-tank before the tank by 5 s or more: 104, 105, 102, 103; earliest 104)
+- Previous combat_ended before the episodes used: earliest member 104: none in dump; tank: none in dump
+- Combat episode used per participant (the tank's fight at the anchor; entry = episode start, t relative to the anchor; delta to the tank's entry):
+  - 104: entry -89.0s, still in combat, -16.0 s
+  - 105: entry -89.0s, still in combat, -16.0 s
+  - 102: entry -87.0s, still in combat, -14.0 s
+  - 103: entry -81.0s, still in combat, -8.0 s
+  - 101 (tank): entry -73.0s, still in combat, +0.0 s
+- Pulls (dump `tank_pull`): 1
+  - -65.0s normal target 4416, gate ready, tank at -30,-340,50; distance and reason are not in the dump
+- Engage decisions (log, `branch=coop_engage`): none in the window
+- Holds (`coop_hold_far`): 1 line(s)
+  - reason pack_on_path: 1 line(s), max healerDist 28.8
+- Max attackers: 15 (from `braked stale pull path` lines only; the dump has no attackers count)
+- First death: guid 101 at -48.0s (48 s before the anchor), -29.8,-370,52
+- Deaths in order: 101@-48.0s, 102@-30.0s, 103@-20.0s, 104@-12.0s, 105@-3.0s
+- Timeline (t relative to the anchor):
+  - -89.0s [dump] combat_engaged guid=104
+  - -89.0s [dump] combat_engaged guid=105
+  - -87.0s [dump] combat_engaged guid=102
+  - -81.0s [dump] combat_engaged guid=103
+  - -73.0s [dump] combat_engaged guid=101 (tank)
+  - -65.0s [dump] tank_pull target=4416 normal guid=101 (tank)
+  - -65.0s [log] coop_hold_far dist=40.1 healerDist=28.8 los=1 reason=pack_on_path
+  - -52.0s [log] braked stale pull path on combat entry (attackers=15)
+  - -48.0s [dump] bot_death at (-29.8, -370, 52) guid=101 (tank)
+  - -30.0s [dump] bot_death at (-28, -370, 52) guid=102
+  - -20.0s [dump] bot_death at (-27, -370, 52) guid=103
+  - -12.0s [dump] bot_death at (-26.2, -370, 52) guid=104
+  - -3.0s [dump] bot_death at (-25.3, -370, 52) guid=105
+  - -1.0s [log] wipe in instance 9 (last death: Proofblade)
+  - 0.0s [dump] party_wipe at (-20.5, -375, 52) guid=105
+
+## Summary table
+
+| run | kind | time (UTC) | place x,y,z | labels | pre_tank_engage_seconds | max attackers | first death |
+|---|---|---|---|---|---|---|---|
+| 1 | wipe | 2026-05-28T20:43:20Z | -20.5,-375,52 | pre_tank_engage | 16.0 | 15 | guid 101 at -48.0s |
+```

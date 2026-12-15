@@ -31,6 +31,7 @@
 #include "CompanionQuest.h"
 #include "CompanionTransport.h"
 #include "CompanionTrip.h"
+#include "GuildBankAction.h"
 
 #include "GameGraveyard.h"
 
@@ -3177,6 +3178,7 @@ void CompanionBotMgr::LogMemoryStats()
     CompanionGather::AppendMemStats(stats);
     CompanionClass::AppendMemStats(stats);
     CompanionMail::AppendMemStats(stats);
+    GuildBankAction::AppendMemStats(stats);
 
     LOG_INFO("playerbots", "{}", CompanionMemStatsLogic::FormatMemStatsLine(w, stats));
 }

@@ -7,7 +7,10 @@
 #ifndef PLAYERBOTS_GUILDBANKACTION_H
 #define PLAYERBOTS_GUILDBANKACTION_H
 
+#include <cstddef>
 #include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "CompanionDuty.h"
@@ -45,6 +48,8 @@ public:
     void LearnCarriedRecipe();
     // Puts on ordered gear and sockets carried glyphs. True when a glyph cast started.
     bool UseCarriedOrders(std::vector<Item*> const& carried);
+    // Diagnostic memory stats (#308 N2b): read-only container sizes.
+    static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 
 private:
     uint8 PickupKind(CompanionDuty::BankSlot const& bankSlot);   // CompanionBankPickup::Kind as uint8

@@ -113,9 +113,30 @@ public:
     // True when this call newly blocks the target (so it is announced once).
     bool Block(std::uint32_t tank, std::uint64_t target, std::uint32_t nowMs)
     {
+        if (_blocked.size() > 32)
+            Prune(nowMs);
         bool const was = Blocked(tank, target, nowMs);
         _blocked[{tank, target}] = nowMs;
         return !was;
+    }
+
+    // Erases expired _blocked and _approach entries so long-running servers stay bounded (#308 R3).
+    void Prune(std::uint32_t nowMs)
+    {
+        for (auto it = _blocked.begin(); it != _blocked.end();)
+        {
+            if (nowMs - it->second >= BLOCK_MS)
+                it = _blocked.erase(it);
+            else
+                ++it;
+        }
+        for (auto it = _approach.begin(); it != _approach.end();)
+        {
+            if (nowMs - it->second.lastMs > GAP_MS)
+                it = _approach.erase(it);
+            else
+                ++it;
+        }
     }
 
     bool Blocked(std::uint32_t tank, std::uint64_t target, std::uint32_t nowMs) const
