@@ -1,0 +1,14 @@
+[Unit]
+Description=Hearthcore worldserver memory sampler (RSS + swap, appends one CSV row)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/hearthcore
+EnvironmentFile=-%h/hearthcore/.env
+ExecStart=/bin/bash %h/hearthcore/ops/mem_sample.sh
+TimeoutStartSec=30
+Nice=15
+NoNewPrivileges=yes
+UMask=0077
+StandardOutput=journal
+StandardError=journal
