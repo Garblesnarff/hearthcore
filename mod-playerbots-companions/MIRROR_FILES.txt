@@ -42,6 +42,7 @@ src/Bot/CompanionEvalContextLogic.h
 src/Bot/CompanionExperienceLogic.h
 src/Bot/CompanionHeirloomPolicy.h
 src/Bot/CompanionHotspotOptLogic.h
+src/Bot/CompanionHunterAmmoLogic.h
 src/Bot/CompanionItemDisposition.h
 src/Bot/CompanionLease.cpp
 src/Bot/CompanionLease.h
