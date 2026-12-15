@@ -242,13 +242,28 @@ struct CoopParkDeathTracker
     float retreatY = 0.0f;
     float retreatZ = 0.0f;
 
+    std::uint32_t runInstanceId = 0;
     std::size_t lastSegmentIdx = 0;
     std::uint32_t retreatsInSegment = 0;
     std::uint32_t retreatsInRun = 0;
 
-    bool RecordMemberDeath(float tankX, float tankY, float tankZ, std::uint32_t nowSec,
-                           std::size_t segmentIdx, float safeWpX, float safeWpY, float safeWpZ)
+    void ResetIfNewRun(std::uint32_t instanceId)
     {
+        if (instanceId != 0 && runInstanceId != instanceId)
+        {
+            ClearRetreat();
+            runInstanceId = instanceId;
+            lastSegmentIdx = 0;
+            retreatsInSegment = 0;
+            retreatsInRun = 0;
+        }
+    }
+
+    bool RecordMemberDeath(float tankX, float tankY, float tankZ, std::uint32_t nowSec,
+                           std::size_t segmentIdx, float safeWpX, float safeWpY, float safeWpZ,
+                           std::uint32_t instanceId = 0)
+    {
+        ResetIfNewRun(instanceId);
         if (retreatActive)
             return false;
         float const dx = tankX - spotX;
@@ -289,13 +304,17 @@ struct CoopParkDeathTracker
         return true;
     }
 
-    bool IsRetreatActive(std::uint32_t nowSec)
+    bool IsRetreatActive(std::uint32_t nowSec, bool* outTimedOut = nullptr)
     {
+        if (outTimedOut)
+            *outTimedOut = false;
         if (!retreatActive)
             return false;
         if (nowSec >= retreatArmedAt && (nowSec - retreatArmedAt) >= kRetreatTimeoutSec)
         {
             ClearRetreat();
+            if (outTimedOut)
+                *outTimedOut = true;
             return false;
         }
         return true;

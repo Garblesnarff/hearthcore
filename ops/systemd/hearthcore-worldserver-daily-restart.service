@@ -1,0 +1,16 @@
+[Unit]
+Description=Hearthcore guarded daily worldserver restart (refuses when humans are online or a lab run is active)
+OnFailure=hearthcore-failure@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/hearthcore
+# HEARTHCORE_HUMANS_ONLINE_CMD, HEARTHCORE_LAB_RUN_ACTIVE_CMD and HEARTHCORE_WORLD_RESTART_CMD must be set here.
+# When any is missing the script refuses and restarts nothing.
+EnvironmentFile=-%h/hearthcore/.env
+ExecStart=/bin/bash %h/hearthcore/ops/worldserver-daily-restart.sh
+TimeoutStartSec=600
+NoNewPrivileges=yes
+UMask=0077
+StandardOutput=journal
+StandardError=journal

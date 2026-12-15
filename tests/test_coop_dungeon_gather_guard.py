@@ -88,6 +88,8 @@ int main() {
         src = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionGatherStrategy.cpp").read_text(encoding="utf-8")
         self.assertIn('#include "CompanionCoopGatherLogic.h"', src)
         self.assertIn("CompanionCoopGatherLogic::AllowDungeonGather(false, true, false, members)", src)
+        self.assertIn("coop dungeon gather blocked", src)
+        self.assertIn("it->second.workingSinceMs = 0;", src)
 
 
 if __name__ == "__main__":

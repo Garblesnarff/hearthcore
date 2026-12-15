@@ -57,20 +57,26 @@ int main() {
     // (b) CoopParkDeathTracker: 1 death does not arm retreat; 2nd death arms fixed retreat target;
     // expires after 90 s; capped at 2 per segment and 4 per run.
     CoopParkDeathTracker tr;
-    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1000, 10, -104.0f, -801.3f, 21.0f));
+    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1000, 10, -104.0f, -801.3f, 21.0f, 101));
     assert(!tr.IsRetreatActive(1010) && tr.deathsAtSpot == 1);
-    assert(tr.RecordMemberDeath(-113.3f, -813.3f, 30.2f, 1025, 10, -104.0f, -801.3f, 21.0f));
+    assert(tr.RecordMemberDeath(-113.3f, -813.3f, 30.2f, 1025, 10, -104.0f, -801.3f, 21.0f, 101));
     assert(tr.IsRetreatActive(1050) && std::fabs(tr.retreatX - (-104.0f)) < 0.5f);
     // Expires at 90s
     assert(!tr.IsRetreatActive(1025 + CoopParkDeathTracker::kRetreatTimeoutSec));
 
     // Second retreat in same segment (allowed: max 2/segment)
-    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1200, 10, -104.0f, -801.3f, 21.0f));
-    assert(tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1210, 10, -104.0f, -801.3f, 21.0f));
+    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1200, 10, -104.0f, -801.3f, 21.0f, 101));
+    assert(tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1210, 10, -104.0f, -801.3f, 21.0f, 101));
     tr.ClearRetreat();
     // Third retreat in same segment: blocked by max 2/segment
-    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1300, 10, -104.0f, -801.3f, 21.0f));
-    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1310, 10, -104.0f, -801.3f, 21.0f));
+    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1300, 10, -104.0f, -801.3f, 21.0f, 101));
+    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1310, 10, -104.0f, -801.3f, 21.0f, 101));
+
+    // New run (new instanceId 102) resets per-run and per-segment retreat counters!
+    assert(!tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1400, 10, -104.0f, -801.3f, 21.0f, 102));
+    assert(tr.RecordMemberDeath(-113.0f, -812.0f, 30.2f, 1410, 10, -104.0f, -801.3f, 21.0f, 102));
+    bool timedOut = false;
+    assert(!tr.IsRetreatActive(1410 + CoopParkDeathTracker::kRetreatTimeoutSec, &timedOut) && timedOut);
 
     // Death far from previous spot resets counter instead of arming retreat.
     CoopParkDeathTracker tr2;
@@ -98,6 +104,12 @@ int main() {
         self.assertIn("FindCoopRejoinWaypointForFollower", lead)
         self.assertIn('NoteLeadBranch(bot, "retreat_regroup")', lead)
         self.assertIn("branch=rejoin_route wp={}", lead)
+        self.assertIn("branch=retreat_timeout away={}", lead)
+        self.assertIn("branch=rejoin_timeout", lead)
+        # Ensure #304 FindCoopTankForAttackedMember runs before FindCoopRejoinWaypointForFollower
+        idx_304 = lead.index("FindCoopTankForAttackedMember(botAI->GetBot())")
+        idx_307 = lead.index("FindCoopRejoinWaypointForFollower(botAI->GetBot(), wx, wy, wz)")
+        self.assertLess(idx_304, idx_307)
 
 
 if __name__ == "__main__":

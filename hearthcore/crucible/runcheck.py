@@ -1,0 +1,272 @@
+"""check-run: an automatic PASS / FAIL / UNKNOWN for ONE complete bot-only dungeon run (issue #17), read from a file dump.
+
+It reuses ``runsummary.summarize_run`` for all parsing (it does not parse a dump itself) and judges the summary against an
+explicit contract, ``CONTRACT`` below. Nothing is read from a database, nothing is written.
+
+Rules that never bend:
+  * UNKNOWN is never turned into PASS. Overall PASS needs every criterion PASS; any FAIL gives FAIL; otherwise UNKNOWN.
+  * A criterion that relies on an event type is UNKNOWN when the run's capability mask (``run_start.val_b``) is 0 or has
+    that bit cleared, unless the dump itself proves the answer (an event that is present is present).
+  * When events were dropped, a count can only be a lower bound: "no wipes / no stalls / all bosses" PASS becomes UNKNOWN.
+    A FAIL stays FAIL (a lower bound that is already too high is too high).
+
+Native writers (mod-playerbots-companions/src/Bot): ``_dropped_total`` CompanionTelemetry.cpp:673, ``_seq_max`` :676,
+``_humans_online_max`` :677 (counted at :238-243 and :309), capability mask = ``run_start.val_b`` :631 (built by
+``ImplementedMask`` CompanionTelemetryLogic.h:102). The native wipe limit is NOT written to the dump
+(CompanionCoopLifecycleLogic.h:45 default 3, abort when wipeCount >= limit at :543-546; config
+``AiPlayerbot.Companion.Coop.MaxWipes``, CompanionBrain.cpp:2430).
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Sequence
+
+from .compare import wilson_interval
+from .runsummary import SummaryError, boss_names, summarize_run
+from .telemetry import decode_mask
+
+PASS, FAIL, UNKNOWN = "PASS", "FAIL", "UNKNOWN"
+DEFAULT_MAX_WIPES = 2          # the dump does not record the run's own limit; same default as continuation.DEFAULT_MAX_WIPE_RETRIES
+DEFAULT_MAX_MINUTES = 120.0
+ROUTES = ("deadmines",)
+MIN_SET_RUNS = 10
+Z95 = 1.96
+SET_WARNING = "n runs: this interval is wide; do not compare sets on fewer than 10 runs each"
+EXIT = {PASS: 0, FAIL: 1, UNKNOWN: 2}
+IDENT_KEYS = ("rev", "core", "realm", "boot")
+
+# id, name, rule, event types relied on
+CONTRACT = (
+    (1, "run_start", "run_start present, detail parses as schema1|rev=|core=|realm=|boot= (rev is reported)", ("run_start",)),
+    (2, "run_end", "run_end present and no event row follows the last run_end", ("run_end",)),
+    (3, "integrity", "_dropped_total == 0 and _seq_max == number of events; both counters must exist", ()),
+    (4, "no human", "_humans_online_max == 0 (max real players online in one poll); counter must exist", ()),
+    (5, "all bosses", "every boss of the route (experiments/deadmines/stages.json) has a boss_killed event", ("boss_killed",)),
+    (6, "wipes", "party_wipe count <= --max-wipes", ("party_wipe",)),
+    (7, "no stall", "zero stuck_detected events and telemetry state is not 'stalled'", ("stuck_detected",)),
+    (8, "duration", "run_start to run_end <= --max-minutes", ("run_start", "run_end")),
+    (9, "capability mask", "every event type the criteria above rely on is in the mask (run_start.val_b); a mask of 0 is 'missing'",
+     ("run_start", "run_end", "boss_killed", "party_wipe", "stuck_detected")),
+)
+HUMAN_NOTE = ("A human ONLINE is not the same as a human IN THE GROUP. The counter is the most real (non-bot) players online "
+              "on the whole server in one periodic poll; the dump has no per-player or group-membership record.")
+
+
+def _row(cid: int, name: str, status: str, evidence: Any, threshold: str, note: str = "") -> dict[str, Any]:
+    return {"id": cid, "name": name, "status": status, "evidence": evidence, "threshold": threshold, "note": note}
+
+
+def overall(statuses: Sequence[str]) -> str:
+    """PASS only if all PASS; FAIL if any FAIL; else UNKNOWN. Empty is UNKNOWN."""
+    if not statuses:
+        return UNKNOWN
+    if FAIL in statuses:
+        return FAIL
+    return PASS if all(s == PASS for s in statuses) else UNKNOWN
+
+
+def _missing_events(mask: Any, needed: Sequence[str]) -> list[str]:
+    """Event types in ``needed`` that the mask does not vouch for. A missing mask vouches for nothing."""
+    if mask == "missing" or not isinstance(mask, int):
+        return list(needed)
+    can = decode_mask(mask)
+    return [e for e in needed if e not in can]
+
+
+def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
+                  allow_humans_online: bool = False) -> dict[str, Any]:
+    """Judge one ``summarize_run`` result. Pure."""
+    mask, integ = s["capability_mask"], s["integrity"]
+    dropped, seq_max, events = integ["dropped_total"], integ["seq_max"], integ["events"]
+    lost = bool(dropped)  # None (unknown) is handled by criterion 3, not here
+    wipe_limit = DEFAULT_MAX_WIPES if max_wipes is None else max_wipes
+    limit_note = ("default used: the dump does not record the run's own wipe limit" if max_wipes is None
+                  else "limit given with --max-wipes")
+    rows: list[dict[str, Any]] = []
+
+    def unproven(*events_needed: str) -> str:
+        miss = _missing_events(mask, events_needed)
+        if not miss:
+            return ""
+        return ("capability mask missing" if mask == "missing" else "not in capability mask: " + ", ".join(miss))
+
+    # 1
+    ident = integ.get("identity")
+    if ident and all(ident.get(k) for k in IDENT_KEYS):
+        rows.append(_row(1, "run_start", PASS, f"rev={ident['rev']} core={ident['core']} realm={ident['realm']} boot={ident['boot']}",
+                         CONTRACT[0][2]))
+    else:
+        rows.append(_row(1, "run_start", UNKNOWN, f"run_start detail not a full identity: {ident}", CONTRACT[0][2],
+                         "run_start exists but its detail is not schema1|rev=|core=|realm=|boot= (producer before #283?)"))
+    # 2
+    late = integ.get("rows_after_run_end", 0)
+    if s["end"] is not None and late:
+        rows.append(_row(2, "run_end", FAIL, f"run_end at {s['end']}, {late} event row(s) after it", CONTRACT[1][2],
+                         "rows after run_end: the run is not closed or the dump mixes runs; they are not counted for criterion 5"))
+    elif s["end"] is not None:
+        rows.append(_row(2, "run_end", PASS, f"run_end at {s['end']}, no rows after it", CONTRACT[1][2]))
+    elif unproven("run_end"):
+        rows.append(_row(2, "run_end", UNKNOWN, "no run_end row", CONTRACT[1][2], unproven("run_end")))
+    else:
+        rows.append(_row(2, "run_end", FAIL, "no run_end row", CONTRACT[1][2], "the run is cut off or still going"))
+    # 3
+    ev = f"events={events} _seq_max={seq_max} _dropped_total={dropped}"
+    seq_warn = [w for w in integ["warnings"] if "_seq_max" in w]
+    if dropped is None or seq_max is None:
+        rows.append(_row(3, "integrity", UNKNOWN, ev, CONTRACT[2][2], "counter missing: " + ", ".join(
+            n for n, v in (("_dropped_total", dropped), ("_seq_max", seq_max)) if v is None)))
+    elif dropped > 0 or seq_max != events or seq_warn:
+        why = ([f"{dropped} events dropped"] if dropped > 0 else []) + ([f"_seq_max {seq_max} != {events} events"] if seq_max != events else []) + seq_warn
+        rows.append(_row(3, "integrity", FAIL, ev, CONTRACT[2][2], "; ".join(why)))
+    else:
+        rows.append(_row(3, "integrity", PASS, ev, CONTRACT[2][2]))
+    # 4
+    h = integ.get("humans_online_max")
+    if h is None:
+        rows.append(_row(4, "no human", UNKNOWN, "_humans_online_max not recorded", CONTRACT[3][2],
+                         "counter absent (producer before #283). " + HUMAN_NOTE))
+    elif h > 0 and allow_humans_online:
+        rows.append(_row(4, "no human", UNKNOWN, f"_humans_online_max={h}", CONTRACT[3][2],
+                         "human online on the server; group membership is not recorded (--allow-humans-online). " + HUMAN_NOTE))
+    elif h > 0:
+        rows.append(_row(4, "no human", FAIL, f"_humans_online_max={h}", CONTRACT[3][2], HUMAN_NOTE))
+    else:
+        rows.append(_row(4, "no human", PASS, "_humans_online_max=0", CONTRACT[3][2],
+                         "no real player was seen in any poll; a login between two polls would not be seen. " + HUMAN_NOTE))
+    # 5
+    need = boss_names()
+    killed = set(integ["boss_entries_before_end"]) if s["bosses_killed"]["count"] is not None else None  # kills after run_end do not count
+    thr5 = CONTRACT[4][2]
+    if not need:
+        rows.append(_row(5, "all bosses", UNKNOWN, "route spec unreadable", thr5))
+    elif killed is None:
+        rows.append(_row(5, "all bosses", UNKNOWN, "boss_killed not recorded", thr5, unproven("boss_killed")))
+    else:
+        miss = [f"{n} ({e})" for e, n in need.items() if e not in killed]
+        ev5 = f"killed {len(need) - len(miss)} of {len(need)}" + (f"; missing: {', '.join(miss)}" if miss else "")
+        if not miss:  # the kill rows are present, so they prove themselves
+            rows.append(_row(5, "all bosses", PASS, ev5, thr5))
+        elif lost or unproven("boss_killed"):
+            rows.append(_row(5, "all bosses", UNKNOWN, ev5, thr5, "events were dropped: a missing kill may be a lost row" if lost else unproven("boss_killed")))
+        else:
+            rows.append(_row(5, "all bosses", FAIL, ev5, thr5))
+    # 6
+    wc = s["wipes"]["count"]
+    thr6 = f"party_wipe count <= {wipe_limit} ({limit_note})"
+    if wc is None:
+        rows.append(_row(6, "wipes", UNKNOWN, "party_wipe not recorded", thr6, unproven("party_wipe")))
+    elif wc > wipe_limit:
+        rows.append(_row(6, "wipes", FAIL, f"wipes={wc}", thr6))
+    elif lost or unproven("party_wipe"):
+        rows.append(_row(6, "wipes", UNKNOWN, f"wipes={wc} (lower bound)", thr6,
+                         "events were dropped: more wipes may have happened" if lost else unproven("party_wipe") + ": a 0 may mean not recorded"))
+    else:
+        rows.append(_row(6, "wipes", PASS, f"wipes={wc}", thr6, limit_note))
+    # 7
+    st = s["stalls"]
+    thr7 = CONTRACT[6][2]
+    if st is None:
+        rows.append(_row(7, "no stall", UNKNOWN, "stuck_detected not recorded", thr7, unproven("stuck_detected")))
+    elif st > 0:
+        rows.append(_row(7, "no stall", FAIL, f"stuck_detected={st} telemetry_state={s['telemetry_state']}", thr7))
+    elif s["telemetry_state"] == "stalled" and _missing_events(mask, ("boss_killed", "party_wipe")):
+        rows.append(_row(7, "no stall", UNKNOWN, f"stuck_detected=0 telemetry_state=stalled", thr7,
+                         "the derived 'stalled' state needs boss_killed and party_wipe rows; " + unproven("boss_killed", "party_wipe")))
+    elif s["telemetry_state"] == "stalled":
+        rows.append(_row(7, "no stall", FAIL, f"stuck_detected=0 telemetry_state=stalled", thr7))
+    elif lost or unproven("stuck_detected"):
+        rows.append(_row(7, "no stall", UNKNOWN, f"stuck_detected={st} (lower bound)", thr7,
+                         "events were dropped" if lost else unproven("stuck_detected") + ": a 0 may mean not recorded"))
+    else:
+        rows.append(_row(7, "no stall", PASS, f"stuck_detected=0 telemetry_state={s['telemetry_state']}", thr7,
+                         f"nav_failure events ({s['nav_failures']['count']}) are reported in summarize-run, not judged here"))
+    # 8
+    thr8 = f"duration <= {max_minutes:g} min"
+    if s["end"] is None:
+        rows.append(_row(8, "duration", UNKNOWN, f"{s['duration_min']:g} min so far (no run_end)", thr8, "no run_end: the duration is not final"))
+    elif s["duration_min"] > max_minutes:
+        rows.append(_row(8, "duration", FAIL, f"{s['duration_min']:g} min", thr8))
+    else:
+        rows.append(_row(8, "duration", PASS, f"{s['duration_min']:g} min", thr8))
+    # 9
+    relied = CONTRACT[8][3]
+    miss = _missing_events(mask, relied)
+    if mask == "missing":
+        rows.append(_row(9, "capability mask", UNKNOWN, "mask missing (run_start val_b is 0)", CONTRACT[8][2],
+                         "criteria 5, 6, 7 cannot be proven from a missing mask"))
+    elif miss:
+        rows.append(_row(9, "capability mask", UNKNOWN, "not in mask: " + ", ".join(miss), CONTRACT[8][2]))
+    else:
+        rows.append(_row(9, "capability mask", PASS, f"mask {mask:#x} covers {', '.join(relied)}", CONTRACT[8][2]))
+    status = overall([r["status"] for r in rows])
+    return {"scenario": s["scenario"], "run_id": s["run_id"], "build_rev": s["build_rev"], "route": "deadmines", "overall": status,
+            "exit_code": EXIT[status], "criteria": rows, "max_wipes": wipe_limit, "max_wipes_source": "given" if max_wipes is not None else "default",
+            "max_minutes": max_minutes}
+
+
+def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
+              allow_humans_online: bool = False, log_lines: Sequence[str] | None = None) -> dict[str, Any]:
+    """Read one dump (through ``summarize_run``) and judge it. Raises ``DumpError`` when the dump is refused."""
+    if route not in ROUTES:
+        raise ValueError(f"unknown route {route!r}: known routes are {', '.join(ROUTES)}")
+    try:
+        s = summarize_run(dump_dir, log_lines=log_lines)
+    except SummaryError as exc:
+        no_start = "no run_start" in str(exc)
+        rows = [_row(c[0], c[1], FAIL if (c[0] == 1 and no_start) else UNKNOWN, str(exc), c[2]) for c in CONTRACT]
+        st = overall([r["status"] for r in rows])
+        return {"scenario": None, "run_id": None, "build_rev": None, "route": route, "overall": st, "exit_code": EXIT[st], "criteria": rows,
+                "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes}
+    out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online)
+    out["route"] = route
+    return out
+
+
+def set_summary(results: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Counts and the PASS rate with a 95% Wilson interval (``compare.wilson_interval``). UNKNOWN counts as not-PASS in the
+    rate, so the rate is a floor, never a flattering number."""
+    n = len(results)
+    c = {k: sum(r["overall"] == k for r in results) for k in (PASS, FAIL, UNKNOWN)}
+    out: dict[str, Any] = {"runs": n, **{k.lower(): v for k, v in c.items()}, "pass_rate": None, "ci95": None, "warning": None}
+    if n:
+        lo, hi = wilson_interval(c[PASS], n, Z95)
+        out["pass_rate"], out["ci95"] = round(c[PASS] / n, 3), [round(lo, 3), round(hi, 3)]
+    if n < MIN_SET_RUNS:
+        out["warning"] = SET_WARNING
+    return out
+
+
+def format_json(results: Sequence[dict[str, Any]], summary: dict[str, Any] | None = None) -> str:
+    """One result (no ``summary``): the result dict plus the human note. A set: ``{runs, set, human_note}``."""
+    if summary is None:
+        return json.dumps({**results[0], "human_note": HUMAN_NOTE}, indent=2, sort_keys=True)
+    return json.dumps({"runs": list(results), "set": summary, "human_note": HUMAN_NOTE}, indent=2, sort_keys=True)
+
+
+def format_markdown(r: dict[str, Any]) -> str:
+    lines = [f"## check-run: {r['overall']} (exit {r['exit_code']})", "",
+             f"Run: {r['scenario']} #{r['run_id']} rev {r['build_rev'] or '-'}; route {r['route']}", "",
+             "| # | criterion | result | evidence | threshold |", "|---|---|---|---|---|"]
+    for c in r["criteria"]:
+        cell = lambda v: str(v).replace("|", "\\|")  # noqa: E731
+        lines.append(f"| {c['id']} | {c['name']} | {c['status']} | {cell(c['evidence'])} | {cell(c['threshold'])} |")
+    notes = [f"- {c['id']} {c['name']}: {c['note']}" for c in r["criteria"] if c["note"]]
+    if notes:
+        lines += ["", "Notes:", *notes]
+    lines += ["", "This check reads a dump after the fact. It does not prove the bots returned to normal play afterwards."]
+    return "\n".join(lines) + "\n"
+
+
+def format_set_markdown(results: Sequence[dict[str, Any]], paths: Sequence[str], summary: dict[str, Any]) -> str:
+    lines = ["| dump | run | result | failed or unknown criteria |", "|---|---|---|---|"]
+    for p, r in zip(paths, results):
+        bad = ", ".join(f"{c['id']} {c['name']} {c['status']}" for c in r["criteria"] if c["status"] != PASS) or "-"
+        lines.append(f"| {p} | {r['scenario']} #{r['run_id']} | {r['overall']} | {bad} |")
+    lines += ["", f"PASS {summary['pass']} / FAIL {summary['fail']} / UNKNOWN {summary['unknown']} of {summary['runs']} runs"]
+    if summary["pass_rate"] is not None:
+        lo, hi = summary["ci95"]
+        lines.append(f"Pass rate {summary['pass_rate']:.1%} (95% Wilson interval {lo:.1%} to {hi:.1%}; UNKNOWN counts as not PASS)")
+    if summary["warning"]:
+        lines.append(summary["warning"])
+    return "\n".join(lines) + "\n"
