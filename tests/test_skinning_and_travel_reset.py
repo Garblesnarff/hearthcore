@@ -53,6 +53,28 @@ int main() {
     // Now genuine progress toward B (335 -> 310) keeps travel alive!
     assert(ShouldKeepTravelAlive(st, 0, 90.0f, 0.0f, 310.0f, 400.0f, 0.0f));
     assert(st.bestDestDist == 310.0f);
+    // 4. Table-walk test (#324 D7): EVERY skill 1..300 on both Map 0 and Map 1 has >= 1 eligible spot (no dead-zones)
+    for (std::uint32_t mapId : {0u, 1u}) {
+        for (std::uint32_t skill = 1u; skill <= 300u; ++skill) {
+            std::uint32_t const botLvl = std::max<std::uint32_t>(10u, skill / 5u + 2u);
+            auto const spots = SkinningHuntSpotsFor(mapId, skill);
+            bool found = false;
+            for (auto const& hs : spots) {
+                if (botLvl >= hs.minBotLvl && CanSkinSpot(skill, hs.minMobLvl)) {
+                    found = true;
+                    break;
+                }
+            }
+            assert(found);
+        }
+    }
+
+    // 5. Highest minMobLvl preference (#324 D7): higher minMobLvl beats closer distance; tie breaks by distance
+    assert(IsBetterSkinningSpot(30, 5000.0f, true, 21, 100.0f));   // STV (30) beats closer Wetlands (21)
+    assert(!IsBetterSkinningSpot(21, 100.0f, true, 30, 5000.0f));
+    assert(IsBetterSkinningSpot(12, 400.0f, true, 12, 900.0f));    // tie on minMobLvl: closer wins
+    assert(!IsBetterSkinningSpot(12, 900.0f, true, 12, 400.0f));
+    assert(IsBetterSkinningSpot(5, 9999.0f, false, 0, 0.0f));      // first valid spot always wins
     return 0;
 }
 """
@@ -74,6 +96,8 @@ int main() {
         self.assertIn("CompanionLeaseLogic::SkinningReq(cr->GetLevel())", craft_st)
         self.assertNotIn("auto skinReq =", craft_st)
         self.assertIn("CompanionLeaseLogic::CanSkinSpot(curSkin, hs.minMobLvl)", craft)
+        self.assertIn("CompanionLeaseLogic::SkinningHuntSpotsFor(bot->GetMapId(), curSkin)", craft)
+        self.assertIn("CompanionLeaseLogic::IsBetterSkinningSpot(", craft)
         self.assertIn("NoteTravelMovement(bot, low, dist, run.gatherSpot.x, run.gatherSpot.y)", craft_st)
 
 
