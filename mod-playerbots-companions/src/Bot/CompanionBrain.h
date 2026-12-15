@@ -138,6 +138,8 @@ public:
     static bool MarkProposalCompleted(uint32 lowGuid, uint64 proposalId, uint32 progressDelta,
                                       uint64 expectedOrderId = 0, uint32 expectedSnapshotRev = 0);
     static void ReloadProposals();
+    // Opt-in companion_chat_outbox consumer (AiPlayerbot.Companion.ChatOutbox.Enabled = 0 by default).
+    static void ProcessChatOutbox();
 
     // Phase II Cooperative Mode (Cards II-05/II-06, Issues #11, #12, #22, gated by AiPlayerbot.Companion.Coop.Enabled = 0).
     static CompanionCoopDrain::CoopMode GetCoopMode();

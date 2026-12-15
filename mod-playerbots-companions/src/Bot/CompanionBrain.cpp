@@ -5,6 +5,7 @@
  */
 
 #include "CompanionBrain.h"
+#include "CompanionChatFilterLogic.h"
 #include "CompanionEvalContextLogic.h"
 #include "CompanionItemDisposition.h"
 #include "CompanionPoisonLogic.h"
@@ -44,6 +45,7 @@
 #include "ItemUsageValue.h"
 #include "LFGMgr.h"
 #include "Log.h"
+#include "Mail.h"
 #include "Map.h"
 #include "MapMgr.h"
 #include "ObjectAccessor.h"
@@ -81,6 +83,8 @@ std::unordered_map<uint32, ActiveOrderProp> gActiveOrderProps;  // lowGuid -> ac
 CompanionWorkOrderLogic::BoundedIdSet gTerminalPropIds;         // prevents stale ReloadProposals from resurrecting terminal proposals (Issue #37)
 bool gPropMissingLogged = false;
 bool gOverrideMissingLogged = false;
+bool gChatOutboxTableChecked = false;
+bool gChatOutboxTablePresent = false;
 
 std::mutex gCoopMutex;
 CompanionCoopAuth::Registry gCoopRegistry;  // Issue #11: exact native group & roster authorization registry
@@ -867,12 +871,270 @@ void CompanionBrain::Update(uint32 elapsed)
         _proposalTimer = 0;
         ReloadProposals();
         ReloadCoopMemberships();
+        ProcessChatOutbox();
     }
 }
 
 bool CompanionBrain::IsLevelingGuideMat(uint32 entry)
 {
     return LevelingGuideMats().count(entry) > 0;
+}
+
+void CompanionBrain::ProcessChatOutbox()
+{
+    // Kill switch: stops all delivery immediately when 0 (default OFF).
+    if (!sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.ChatOutbox.Enabled", false, false))
+        return;
+
+    if (!gChatOutboxTableChecked)
+    {
+        gChatOutboxTableChecked = true;
+        QueryResult tbl = CharacterDatabase.Query("SHOW TABLES LIKE 'companion_chat_outbox'");
+        gChatOutboxTablePresent = (tbl != nullptr);
+        if (!gChatOutboxTablePresent)
+            LOG_INFO("playerbots", "Companion chat outbox: companion_chat_outbox table absent, skipping");
+    }
+    if (!gChatOutboxTablePresent)
+        return;
+
+    uint32 const nowSec = static_cast<uint32>(GameTime::GetGameTime().count());
+    CharacterDatabase.Execute(
+        "UPDATE companion_chat_outbox SET status = 'expired', fail_reason = 'ttl_expired' "
+        "WHERE status = 'queued' AND expires_at <= {}",
+        nowSec);
+
+    QueryResult rows = CharacterDatabase.Query(
+        "SELECT id, sender_guid, channel, target_guid, subject, body, use_case "
+        "FROM companion_chat_outbox "
+        "WHERE status = 'queued' AND expires_at > {} "
+        "ORDER BY id ASC LIMIT 3",
+        nowSec);
+    if (!rows)
+        return;
+
+    // Defaults (owner decision 2026-12-14): guild channel only, adult audience unless ChildModeAll or ChildAccounts is set.
+    bool const childModeAll =
+        sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.ChatOutbox.ChildModeAll", false, false);
+    bool const allowWhisper =
+        sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.ChatOutbox.AllowWhisper", false, false);
+    bool const allowMail =
+        sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.ChatOutbox.AllowMail", false, false);
+    std::string const allowedRecipientsCsv =
+        sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.ChatOutbox.AllowedRecipients", "", false);
+    std::string const childAccountsCsv =
+        sConfigMgr->GetOption<std::string>("AiPlayerbot.Companion.ChatOutbox.ChildAccounts", "", false);
+
+    auto parseLowerSet = [](std::string const& csv) {
+        std::unordered_set<std::string> out;
+        std::stringstream ss(csv);
+        std::string tok;
+        while (std::getline(ss, tok, ','))
+        {
+            std::string clean;
+            for (unsigned char ch : tok)
+                if (!std::isspace(ch))
+                    clean.push_back(static_cast<char>(std::tolower(ch)));
+            if (!clean.empty())
+                out.insert(clean);
+        }
+        return out;
+    };
+    auto const allowedRecipients = parseLowerSet(allowedRecipientsCsv);
+    auto const childAccounts = parseLowerSet(childAccountsCsv);
+
+    // Build forbidden player/child character names so child-audience messages never address a player by name.
+    std::vector<std::string> forbiddenNames;
+    forbiddenNames.reserve(childAccounts.size() + 4);
+    for (std::string const& nm : childAccounts)
+        forbiddenNames.push_back(nm);
+    for (auto const& [guid, pl] : ObjectAccessor::GetPlayers())
+    {
+        if (!pl || !pl->IsInWorld() || sCompanionBotMgr.IsCompanion(pl))
+            continue;
+        std::string lowName;
+        for (unsigned char ch : pl->GetName())
+            lowName.push_back(static_cast<char>(std::tolower(ch)));
+        if (!lowName.empty() && childAccounts.count(lowName) == 0)
+            forbiddenNames.push_back(lowName);
+    }
+
+    auto isRecipientAllowed = [&](Player const* target) -> bool {
+        if (!target)
+            return false;
+        std::string lowName;
+        for (unsigned char ch : target->GetName())
+            lowName.push_back(static_cast<char>(std::tolower(ch)));
+        if (!allowedRecipients.empty())
+            return allowedRecipients.count(lowName) > 0;
+        // Default: only configured owners may receive whispers/mail when no explicit allowlist is set.
+        return sCompanionBotMgr.FindOwnerOnline() == target;
+    };
+
+    auto anyChildOnline = [&]() -> bool {
+        if (childModeAll)
+            return true;
+        if (childAccounts.empty())
+            return false;
+        for (auto const& [guid, pl] : ObjectAccessor::GetPlayers())
+        {
+            if (!pl || !pl->IsInWorld() || sCompanionBotMgr.IsCompanion(pl))
+                continue;
+            std::string lowName;
+            for (unsigned char ch : pl->GetName())
+                lowName.push_back(static_cast<char>(std::tolower(ch)));
+            if (childAccounts.count(lowName) > 0)
+                return true;
+        }
+        return false;
+    };
+
+    CompanionChatFilter::Audience const guildAudience =
+        anyChildOnline() ? CompanionChatFilter::Audience::CHILD : CompanionChatFilter::Audience::ADULT;
+
+    auto audienceForRecipient = [&](Player const* target) -> CompanionChatFilter::Audience {
+        if (childModeAll)
+            return CompanionChatFilter::Audience::CHILD;
+        if (childAccounts.empty() || !target)
+            return CompanionChatFilter::Audience::ADULT;
+        std::string lowName;
+        for (unsigned char ch : target->GetName())
+            lowName.push_back(static_cast<char>(std::tolower(ch)));
+        return childAccounts.count(lowName) > 0 ? CompanionChatFilter::Audience::CHILD
+                                                : CompanionChatFilter::Audience::ADULT;
+    };
+
+    auto markRow = [&](uint64 id, char const* st, char const* reason) {
+        CharacterDatabase.Execute(
+            "UPDATE companion_chat_outbox SET status = '{}', sent_at = {}, fail_reason = '{}' WHERE id = {}",
+            st, (std::string(st) == "sent" ? nowSec : 0u), reason, id);
+    };
+
+    do
+    {
+        Field* f = rows->Fetch();
+        uint64 const id = f[0].Get<uint64>();
+        uint32 const senderGuid = f[1].Get<uint32>();
+        std::string const channel = f[2].Get<std::string>();
+        uint32 const targetGuid = f[3].Get<uint32>();
+        std::string const subject = f[4].Get<std::string>();
+        std::string const body = f[5].Get<std::string>();
+
+        Player* sender = ObjectAccessor::FindPlayerByLowGUID(senderGuid);
+        if (!sender || !sender->IsInWorld() || !sCompanionBotMgr.IsCompanion(sender))
+        {
+            markRow(id, "skipped", "sender_offline");
+            continue;
+        }
+        PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(sender);
+        if (!botAI)
+        {
+            markRow(id, "skipped", "no_bot_ai");
+            continue;
+        }
+
+        if (channel == "guild")
+        {
+            // Consumer independently enforces hard safety filter (never trusts producer).
+            auto const filt = CompanionChatFilter::CheckMessage(body, guildAudience, forbiddenNames);
+            if (!filt.allowed)
+            {
+                markRow(id, "rejected", filt.reason);
+                continue;
+            }
+            if (!sender->IsAlive() || sender->IsInCombat())
+            {
+                markRow(id, "skipped", "sender_busy");
+                continue;
+            }
+            if (!sCompanionBotMgr.FindOwnerOnline() && !sCompanionBotMgr.FindOwnerOnlineFor(sender))
+            {
+                markRow(id, "skipped", "no_owner_online");
+                continue;
+            }
+            // Mark sent BEFORE dispatching so a crash can never double-send.
+            markRow(id, "sent", "");
+            botAI->SayToGuild(body);
+            LOG_INFO("playerbots", "[CompanionChat] {} sent guild message id={}", sender->GetName(), id);
+        }
+        else if (channel == "whisper")
+        {
+            if (!allowWhisper)
+            {
+                markRow(id, "rejected", "whisper_disabled");
+                continue;
+            }
+            if (!sender->IsAlive() || sender->IsInCombat())
+            {
+                markRow(id, "skipped", "sender_busy");
+                continue;
+            }
+            Player* target = targetGuid ? ObjectAccessor::FindPlayerByLowGUID(targetGuid) : nullptr;
+            if (!target || !target->IsInWorld())
+            {
+                markRow(id, "skipped", "target_offline");
+                continue;
+            }
+            if (!isRecipientAllowed(target))
+            {
+                markRow(id, "rejected", "recipient_not_allowed");
+                continue;
+            }
+            auto const filt = CompanionChatFilter::CheckMessage(body, audienceForRecipient(target), forbiddenNames);
+            if (!filt.allowed)
+            {
+                markRow(id, "rejected", filt.reason);
+                continue;
+            }
+            markRow(id, "sent", "");
+            botAI->Whisper(body, target->GetName());
+            LOG_INFO("playerbots", "[CompanionChat] {} whispered {} id={}", sender->GetName(), target->GetName(), id);
+        }
+        else if (channel == "mail")
+        {
+            if (!allowMail)
+            {
+                markRow(id, "rejected", "mail_disabled");
+                continue;
+            }
+            Player* target = targetGuid ? ObjectAccessor::FindPlayerByLowGUID(targetGuid) : nullptr;
+            if (!target || !target->IsInWorld())
+            {
+                markRow(id, "skipped", "target_offline");
+                continue;
+            }
+            if (!isRecipientAllowed(target))
+            {
+                markRow(id, "rejected", "recipient_not_allowed");
+                continue;
+            }
+            CompanionChatFilter::Audience const recAudience = audienceForRecipient(target);
+            auto const filt = CompanionChatFilter::CheckMessage(body, recAudience, forbiddenNames);
+            if (!filt.allowed)
+            {
+                markRow(id, "rejected", filt.reason);
+                continue;
+            }
+            auto const subjFilt =
+                subject.empty() ? CompanionChatFilter::FilterResult{true, ""}
+                                : CompanionChatFilter::CheckMessage(subject, recAudience, forbiddenNames);
+            if (!subjFilt.allowed)
+            {
+                markRow(id, "rejected", subjFilt.reason);
+                continue;
+            }
+            markRow(id, "sent", "");
+            CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+            MailDraft draft(subject.empty() ? "A note from a guildmate" : subject, body);
+            draft.SendMailTo(trans, MailReceiver(target, targetGuid), MailSender(sender));
+            CharacterDatabase.CommitTransaction(trans);
+            LOG_INFO("playerbots", "[CompanionChat] {} sent mail note id={} to {}", sender->GetName(), id,
+                     target->GetName());
+        }
+        else
+        {
+            markRow(id, "rejected", "unknown_channel");
+        }
+    } while (rows->NextRow());
 }
 
 bool CompanionBrain::IsRequestedMat(uint32 entry, uint32* outMinCount)
