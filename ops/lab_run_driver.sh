@@ -25,6 +25,7 @@ LOG_UTC_OFFSET=""
 POST_ISSUE=""
 REPO_SLUG="Garblesnarff/hearthcore"
 PLOG="${PLAYERBOTS_LOG:-$HOME/AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log}"
+LIVE_POS_JSON="${LAB_DRIVER_LIVE_POS_JSON:-$(dirname "$PLOG")/live_positions.json}"
 CONSOLE_SH="${WORLDSERVER_CONSOLE_SH:-$HOME/companion-tests/task-20261209/console.sh}"
 LOCK_FILE="${LAB_DRIVER_LOCK_FILE:-/tmp/hearthcore-lab-run-driver.lock}"
 POLL_MAX=240
@@ -276,9 +277,28 @@ for n in $(seq 1 "$MAX_RUNS"); do
   do_sleep 60
   con ".saveall"; do_sleep 5
   fixture_ok || { roster > "$OUT_DIR/run$n-roster-fixturefail.txt"; stop "run $n: fixture check failed (level/xp/talents)"; }
-  # Check XP-cap lock line ONLY in bytes written after plog_boot_bytes (never stale log lines).
-  if ! tail -c "+$((plog_boot_bytes + 1))" "$PLOG" 2>/dev/null | grep -a -q "owner 'Labnoowner' state=unresolved_assignment"; then
-    stop "run $n: fresh XP-cap lock line not found after login"
+  # Verify XP-cap fail-closed lock: prefer live_positions.json (updated every 3s from live worldserver memory;
+  # Playerbots.log deduplicates the Labnoowner transition once per server boot).
+  xp_lock_ok=0
+  if [ -f "$LIVE_POS_JSON" ]; then
+    if python3 - "$LIVE_POS_JSON" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+by_g = {u.get("g"): u for u in d.get("units", [])}
+ok = all(
+    g in by_g and by_g[g].get("xp_fail_closed") is True and by_g[g].get("xp_eligible") is False
+    for g in (1670, 1671, 1672, 1673, 1674)
+)
+sys.exit(0 if ok else 1)
+PYEOF
+    then
+      xp_lock_ok=1
+    fi
+  elif tail -c "+$((plog_boot_bytes + 1))" "$PLOG" 2>/dev/null | grep -a -q "owner 'Labnoowner' state=unresolved_assignment"; then
+    xp_lock_ok=1
+  fi
+  if [ "$xp_lock_ok" != 1 ]; then
+    stop "run $n: XP-cap fail-closed lock check failed (live_positions.json / Playerbots.log)"
   fi
   log "run $n: fixture OK (level 18, xp 0, talents); humans online at start=$(humans)"
   roster > "$OUT_DIR/run$n-roster-before.txt"

@@ -342,6 +342,56 @@ class TestLabRunDriver(unittest.TestCase):
             docker_log = (state_dir / "docker.log").read_text(encoding="utf-8")
             self.assertNotIn("SET days_mask=0", docker_log)
 
+    def test_live_positions_xp_cap_lock_check(self) -> None:
+        import json
+
+        # 1. Valid live_positions.json passes even when Playerbots.log has no new Labnoowner line
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            env, _, out_dir = _setup_stub_env(tmp, mode="happy", check_rc=0)
+            live = tmp / "live_positions.json"
+            live.write_text(
+                json.dumps(
+                    {
+                        "t": 1,
+                        "units": [
+                            {"g": g, "xp_fail_closed": True, "xp_eligible": False, "owner_name": "Labnoowner"}
+                            for g in range(1670, 1675)
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env["LAB_DRIVER_LIVE_POS_JSON"] = str(live)
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "dm-live-ok", "--runs", "1", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+        # 2. Unlocked lab bot in live_positions.json fails closed
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            env, _, out_dir = _setup_stub_env(tmp, mode="happy", check_rc=0)
+            live = tmp / "live_positions.json"
+            units = [
+                {"g": g, "xp_fail_closed": True, "xp_eligible": False, "owner_name": "Labnoowner"}
+                for g in range(1670, 1674)
+            ]
+            units.append({"g": 1674, "xp_fail_closed": False, "xp_eligible": True, "owner_name": "Wonky"})
+            live.write_text(json.dumps({"t": 1, "units": units}), encoding="utf-8")
+            env["LAB_DRIVER_LIVE_POS_JSON"] = str(live)
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "dm-live-bad", "--runs", "1", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("XP-cap fail-closed lock check failed", (out_dir / "driver.log").read_text(encoding="utf-8"))
+
     def test_timeout_cancels_opportunity_and_stops(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             env, state_dir, out_dir = _setup_stub_env(Path(td), mode="timeout")
