@@ -975,6 +975,16 @@ void CompanionBrain::ProcessChatOutbox()
     CompanionChatFilter::Audience const guildAudience =
         anyChildOnline() ? CompanionChatFilter::Audience::CHILD : CompanionChatFilter::Audience::ADULT;
 
+    auto audienceForRecipient = [&](Player const* target) -> CompanionChatFilter::Audience {
+        if (childModeAll || childAccounts.empty() || !target)
+            return CompanionChatFilter::Audience::CHILD;
+        std::string lowName;
+        for (unsigned char ch : target->GetName())
+            lowName.push_back(static_cast<char>(std::tolower(ch)));
+        return childAccounts.count(lowName) > 0 ? CompanionChatFilter::Audience::CHILD
+                                                : CompanionChatFilter::Audience::ADULT;
+    };
+
     auto markRow = [&](uint64 id, char const* st, char const* reason) {
         CharacterDatabase.Execute(
             "UPDATE companion_chat_outbox SET status = '{}', sent_at = {}, fail_reason = '{}' WHERE id = {}",
@@ -991,14 +1001,6 @@ void CompanionBrain::ProcessChatOutbox()
         std::string const subject = f[4].Get<std::string>();
         std::string const body = f[5].Get<std::string>();
 
-        // Consumer independently enforces hard safety filter (never trusts producer).
-        auto const filt = CompanionChatFilter::CheckMessage(body, guildAudience);
-        if (!filt.allowed)
-        {
-            markRow(id, "rejected", filt.reason);
-            continue;
-        }
-
         Player* sender = ObjectAccessor::FindPlayerByLowGUID(senderGuid);
         if (!sender || !sender->IsInWorld() || !sCompanionBotMgr.IsCompanion(sender))
         {
@@ -1014,6 +1016,13 @@ void CompanionBrain::ProcessChatOutbox()
 
         if (channel == "guild")
         {
+            // Consumer independently enforces hard safety filter (never trusts producer).
+            auto const filt = CompanionChatFilter::CheckMessage(body, guildAudience);
+            if (!filt.allowed)
+            {
+                markRow(id, "rejected", filt.reason);
+                continue;
+            }
             if (!sender->IsAlive() || sender->IsInCombat())
             {
                 markRow(id, "skipped", "sender_busy");
@@ -1052,6 +1061,12 @@ void CompanionBrain::ProcessChatOutbox()
                 markRow(id, "rejected", "recipient_not_allowed");
                 continue;
             }
+            auto const filt = CompanionChatFilter::CheckMessage(body, audienceForRecipient(target));
+            if (!filt.allowed)
+            {
+                markRow(id, "rejected", filt.reason);
+                continue;
+            }
             markRow(id, "sent", "");
             botAI->Whisper(body, target->GetName());
             LOG_INFO("playerbots", "[CompanionChat] {} whispered {} id={}", sender->GetName(), target->GetName(), id);
@@ -1074,9 +1089,16 @@ void CompanionBrain::ProcessChatOutbox()
                 markRow(id, "rejected", "recipient_not_allowed");
                 continue;
             }
+            CompanionChatFilter::Audience const recAudience = audienceForRecipient(target);
+            auto const filt = CompanionChatFilter::CheckMessage(body, recAudience);
+            if (!filt.allowed)
+            {
+                markRow(id, "rejected", filt.reason);
+                continue;
+            }
             auto const subjFilt =
                 subject.empty() ? CompanionChatFilter::FilterResult{true, ""}
-                                : CompanionChatFilter::CheckMessage(subject, guildAudience);
+                                : CompanionChatFilter::CheckMessage(subject, recAudience);
             if (!subjFilt.allowed)
             {
                 markRow(id, "rejected", subjFilt.reason);
