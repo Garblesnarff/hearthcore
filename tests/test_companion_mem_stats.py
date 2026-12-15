@@ -49,6 +49,12 @@ int main() {
     assert(unreach.BlockedSize() == 0 && unreach.ApproachSize() == 0);
     unreach.Block(1670, 9999, 5000);
     assert(unreach.BlockedSize() == 1);
+    // Prune drops expired entries (>= BLOCK_MS) and keeps fresh ones
+    unreach.Block(1670, 8888, 5000 + CompanionPull::BLOCK_MS - 1000);
+    unreach.Prune(5000 + CompanionPull::BLOCK_MS);
+    assert(unreach.BlockedSize() == 1);
+    assert(!unreach.Blocked(1670, 9999, 5000 + CompanionPull::BLOCK_MS));
+    assert(unreach.Blocked(1670, 8888, 5000 + CompanionPull::BLOCK_MS));
     return 0;
 }
 """
@@ -82,8 +88,14 @@ int main() {
             "CompanionGather::AppendMemStats(stats)",
             "CompanionClass::AppendMemStats(stats)",
             "CompanionMail::AppendMemStats(stats)",
+            "GuildBankAction::AppendMemStats(stats)",
         ]:
             self.assertIn(call, src)
+        gb = (MIRROR / "src" / "Ai" / "Base" / "Actions" / "GuildBankAction.cpp").read_text(encoding="utf-8")
+        self.assertIn("gb_refusal_log", gb)
+        self.assertIn("gRefusalLogSec.size() > 64", gb)
+        lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
+        self.assertIn("gTankAttackStart.size() > 32", lead)
 
 
 if __name__ == "__main__":
