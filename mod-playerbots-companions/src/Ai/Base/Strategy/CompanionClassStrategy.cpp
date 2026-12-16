@@ -1492,19 +1492,16 @@ void ApplyPaladinBlessingOverlay(PlayerbotAI* botAI, Player* bot, bool wantActiv
     if (!botAI || !bot)
         return;
     uint32 const lowGuid = bot->GetGUID().GetCounter();
-    char const* const defaultStock =
-        botAI->HasSpell("blessing of kings") ? "bkings" : (botAI->HasSpell("blessing of might") ? "bmight" : nullptr);
     CompanionPullReadinessLogic::PaladinBlessingOverlayDiff diff;
     {
         std::lock_guard<std::mutex> lk(gPaladinBlessingOverlayMutex);
         auto it = gPaladinBlessingOverlay.find(lowGuid);
-        CompanionPullReadinessLogic::PaladinBlessingOverlayState scratch;
-        auto& state = (it != gPaladinBlessingOverlay.end())
-                          ? it->second
-                          : (wantActive ? gPaladinBlessingOverlay[lowGuid] : scratch);
+        if (!wantActive && it == gPaladinBlessingOverlay.end())
+            return;
+        auto& state = (it != gPaladinBlessingOverlay.end()) ? it->second : gPaladinBlessingOverlay[lowGuid];
         diff = CompanionPullReadinessLogic::StepPaladinBlessingOverlay(
             state, wantActive, manageCompanionNc,
-            [botAI](char const* name) { return botAI->HasStrategy(name, BOT_STATE_NON_COMBAT); }, defaultStock);
+            [botAI](char const* name) { return botAI->HasStrategy(name, BOT_STATE_NON_COMBAT); });
         if (it != gPaladinBlessingOverlay.end() && !state.active)
             gPaladinBlessingOverlay.erase(it);
     }

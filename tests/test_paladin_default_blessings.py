@@ -153,19 +153,28 @@ int main() {
         assert(strats == dbSnapshot);
     }
 
-    // 6. Stateless repair after relog/restart: stock blessings persisted OFF, no overlay entry, not grouped ->
-    //    one sync re-asserts default stock blessing; subsequent sync is a no-op.
+    // 6a. Stock off, no overlay entry, not grouped, empty list (wantActive=false) -> nothing changes (same as master).
     {
         std::set<std::string> strats = {"companion class nc", "baoe"};
         PaladinBlessingOverlayState st;  // inactive, no remembered state
         auto has = [&](char const* s) { return strats.count(s) > 0; };
 
-        auto d1 = StepPaladinBlessingOverlay(st, false, false, has, "bkings");
-        apply_diff(strats, d1);
-        assert(strats.count("bkings") == 1);
+        auto d = StepPaladinBlessingOverlay(st, false, false, has);
+        assert(d.add.empty() && d.remove.empty());
+        assert(strats.size() == 2 && strats.count("bkings") == 0 && strats.count("bmight") == 0);
+    }
 
-        auto d2 = StepPaladinBlessingOverlay(st, false, false, has, "bkings");
-        assert(d2.add.empty() && d2.remove.empty());
+    // 6b. Aldric ungrouped (non-empty Blessings list -> wantActive=true, manageCompanionNc=false) ->
+    //     removes stock blessings (matching master's set) without adding/removing companion class nc.
+    {
+        std::set<std::string> strats = {"companion class nc", "bmight", "bwisdom", "bkings", "bsanc", "baoe"};
+        PaladinBlessingOverlayState st;
+        auto has = [&](char const* s) { return strats.count(s) > 0; };
+
+        apply_diff(strats, StepPaladinBlessingOverlay(st, true, false, has));
+        assert(strats.count("companion class nc") == 1 && strats.count("baoe") == 1);
+        assert(strats.count("bmight") == 0 && strats.count("bwisdom") == 0 &&
+               strats.count("bkings") == 0 && strats.count("bsanc") == 0);
     }
     return 0;
 }

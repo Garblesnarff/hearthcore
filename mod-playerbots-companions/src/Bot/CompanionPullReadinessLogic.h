@@ -1220,14 +1220,10 @@ template <typename HasStrategyFn>
 inline PaladinBlessingOverlayDiff StepPaladinBlessingOverlay(PaladinBlessingOverlayState& state,
                                                              bool wantActive,
                                                              bool manageCompanionNc,
-                                                             HasStrategyFn&& hasStrategy,
-                                                             char const* defaultStockBlessing = nullptr)
+                                                             HasStrategyFn&& hasStrategy)
 {
     static constexpr char const* kStockBlessingStrategies[] = {
         "bmight", "bwisdom", "bkings", "bsanc", "bdps", "bstats", "bhealth", "bmana",
-    };
-    static constexpr char const* kPrimaryStockBlessings[] = {
-        "bmight", "bwisdom", "bkings", "bsanc",
     };
 
     PaladinBlessingOverlayDiff diff;
@@ -1280,22 +1276,6 @@ inline PaladinBlessingOverlayDiff StepPaladinBlessingOverlay(PaladinBlessingOver
         return diff;
     }
 
-    // Stateless repair: if no overlay entry exists (e.g. after logout/restart where a queued `co`
-    // command persisted stock blessings OFF), re-assert a stock blessing when none is active.
-    if (defaultStockBlessing && *defaultStockBlessing)
-    {
-        bool hasAnyPrimary = false;
-        for (char const* primary : kPrimaryStockBlessings)
-        {
-            if (hasStrategy(primary))
-            {
-                hasAnyPrimary = true;
-                break;
-            }
-        }
-        if (!hasAnyPrimary)
-            diff.add.emplace_back(defaultStockBlessing);
-    }
     return diff;
 }
 }  // namespace CompanionPullReadinessLogic
