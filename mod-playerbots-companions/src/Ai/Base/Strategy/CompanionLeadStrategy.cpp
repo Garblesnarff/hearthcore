@@ -2929,8 +2929,9 @@ public:
             bool const isDruid = (bot->getClass() == CLASS_DRUID);
             bool const inBear =
                 isDruid && (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
-            bool const isDrinking = botAI->HasAura("drink", bot);
-            bool const isEating = botAI->HasAura("food", bot);
+            bool const isDrinking = IsDrinking(bot);
+            bool const isEating =
+                (bot->getStandState() == UNIT_STAND_STATE_SIT && bot->HasAuraType(SPELL_AURA_MOD_REGEN));
             bool const isCasting = bot->IsNonMeleeSpellCast(false);
             if (CompanionPullReadinessLogic::ShouldCoopDruidShiftBearBeforeLead(
                     ownerGrouped, authCoop, inDungeon, isDruid, inBear, bot->IsAlive(), bot->IsMounted(), isDrinking,
@@ -3190,13 +3191,20 @@ public:
                 if (inBearForm && !botAI->CanCastSpell(slot.castSpell, bot))
                 {
                     // Druid self-buffs (Thorns, Mark of the Wild) require caster form out of combat.
-                    // #333 Fix 1: skip strip while GCD is active, record 10s attempt cooldown BEFORE
-                    // stripping (so a failed cast never flip-flops Bear <-> Caster), and shift back to Bear after.
-                    SpellInfo const* buffInfo = sSpellMgr->GetSpellInfo(spellId);
-                    if (buffInfo && bot->GetGlobalCooldownMgr().HasGlobalCooldown(buffInfo))
-                        continue;
+                    // #333 Fix 1 (bot-only coop ONLY — owner-led keeps exact master behaviour):
+                    // skip strip while GCD is active, record 10s attempt cooldown BEFORE stripping,
+                    // and shift back to Bear after casting.
+                    bool const coopOnly =
+                        !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+                    if (coopOnly)
+                    {
+                        SpellInfo const* buffInfo = sSpellMgr->GetSpellInfo(spellId);
+                        if (buffInfo && bot->GetGlobalCooldownMgr().HasGlobalCooldown(buffInfo))
+                            continue;
+                    }
                     if (bot->GetPower(POWER_MANA) >= bot->GetMaxPower(POWER_MANA) / 4)
                     {
+                        if (coopOnly)
                         {
                             std::lock_guard<std::mutex> lock(pullOpenerMutex);
                             lastBuffAttemptMs[buffKey] = nowMs;
@@ -3205,10 +3213,13 @@ public:
                         if (botAI->CanCastSpell(slot.castSpell, bot) && botAI->CastSpell(slot.castSpell, bot))
                         {
                             recordBuff(slot.castSpell);
-                            if (botAI->CanCastSpell("dire bear form", bot))
-                                botAI->CastSpell("dire bear form", bot);
-                            else if (botAI->CanCastSpell("bear form", bot))
-                                botAI->CastSpell("bear form", bot);
+                            if (coopOnly)
+                            {
+                                if (botAI->CanCastSpell("dire bear form", bot))
+                                    botAI->CastSpell("dire bear form", bot);
+                                else if (botAI->CanCastSpell("bear form", bot))
+                                    botAI->CastSpell("bear form", bot);
+                            }
                             return true;
                         }
                     }

@@ -63,15 +63,21 @@ int main() {
         lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
         self.assertIn("ShouldCoopDruidShiftBearBeforeLead(", lead)
         self.assertIn("ownerGrouped, authCoop, inDungeon, isDruid, inBear", lead)
+        self.assertIn("IsDrinking(bot)", lead)
+        self.assertIn("SPELL_AURA_MOD_REGEN", lead)
         self.assertIn("isEating, isCasting", lead)
+        self.assertIn("bool const coopOnly =", lead)
         self.assertIn("HasGlobalCooldown(buffInfo)", lead)
         self.assertIn("coop_bear_form_shift before_lead", lead)
         self.assertIn("gBearShiftLogAt.erase(lowGuid)", lead)
         self.assertLess(lead.index("ShouldCoopDruidShiftBearBeforeLead("), lead.index("Unit* attacker = CoopGroupAttacker(botAI)"))
-        # Cooldown must be recorded BEFORE RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT)
+        # All three pre-pull buff changes sit under coopOnly guard; cooldown recorded before strip
+        coop_idx = lead.index("bool const coopOnly =")
+        buff_block = lead[coop_idx:]
+        self.assertIn("HasGlobalCooldown(buffInfo)", buff_block)
         self.assertLess(
-            lead.index("lastBuffAttemptMs[buffKey] = nowMs;"),
-            lead.index("bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);"),
+            buff_block.index("lastBuffAttemptMs[buffKey] = nowMs;"),
+            buff_block.index("bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);"),
         )
 
 
