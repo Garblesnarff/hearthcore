@@ -17,6 +17,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
         env:
           HEARTHCORE_REQUIRE_LUA: "1"
+          HEARTHCORE_REQUIRE_GPP: "1"
       - run: python -m hearthcore validate-roster
       - run: python -m hearthcore plan --character brannoc --snapshot examples/brannoc.json
       - run: python -m hearthcore replay --character brannoc --snapshot examples/brannoc.json
