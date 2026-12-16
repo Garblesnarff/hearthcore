@@ -3291,15 +3291,14 @@ public:
         // in non-combat, engage if reachable; if combat is ONLY with unreachable/blocked attackers (no LOS and no
         // complete path, e.g. through ship deck), retreat BACK to the previous safe waypoint so distance makes the
         // mob evade and reset by normal game rules (bounded at 45 s -> named abort coop_unreachable_combat).
-        bool onlyUnreachableCombat = false;
-        if (Unit* attacker = CoopGroupAttacker(botAI, &onlyUnreachableCombat))
+        if (Unit* attacker = CoopGroupAttacker(botAI))
         {
             NoteLeadBranch(bot, "coop_engage");
             context->GetValue<Unit*>("current target")->Set(attacker);
             NoteTankAttack(attacker);
             return Attack(attacker);
         }
-        if (onlyUnreachableCombat && bot)
+        if (bot)
         {
             uint32 elapsedMs = 0, uEntry = 0;
             float ux = 0.0f, uy = 0.0f, uz = 0.0f;
@@ -4000,7 +3999,6 @@ public:
                         {
                             bool const moved = MoveTo(bot->GetMapId(), wpX, wpY, wpZ);
                             NoteLeadBranch(bot, "coop_unreachable_retreat");
-                            LogWaypoint(bot, wpX, wpY, wpZ, moved);
                             return moved;
                         }
                     }
