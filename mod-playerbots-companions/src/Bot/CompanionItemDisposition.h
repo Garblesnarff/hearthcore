@@ -218,6 +218,98 @@ inline bool CanExecuteDisenchant(ItemContext const& ctx, uint32_t expectedEntry)
     return EvaluateProtection(ctx).allowDisenchant;
 }
 
+// #300: Off-spec / alternate-role gear classification (behind AiPlayerbot.Companion.ProtectOffSpecGear, default off).
+enum class BotRole : uint8_t
+{
+    TANK = 0,
+    HEALER = 1,
+    MELEE_DPS = 2,
+    CASTER_DPS = 3,
+};
+
+struct AlternateRoleItemInfo
+{
+    uint8_t playerClass = 0;           // 1=War,2=Pal,3=Hun,4=Rog,5=Pri,6=DK,7=Sha,8=Mag,9=Loc,11=Dru
+    BotRole activeRole = BotRole::MELEE_DPS;
+    uint32_t botLevel = 1;
+    uint32_t requiredLevel = 0;
+    uint32_t quality = 1;
+    uint32_t itemLevel = 0;
+    bool isEquipment = false;
+    bool isUsableByBotClass = false;
+    bool isSoulbound = false;
+    bool isShield = false;
+    bool isTwoHandWeapon = false;
+    bool hasTankStats = false;         // Defense / Dodge / Parry / Block rating
+    bool hasHealerCasterStats = false; // Intellect+Spirit or Spell Power / MP5
+    bool hasMeleeStats = false;        // Strength / Agility / Attack Power / Crit
+    bool hasFeralTankStats = false;    // Stamina + Agility/Armor (Druid tank)
+};
+
+inline bool IsHybridClass(uint8_t cls)
+{
+    // Warrior(1), Paladin(2), Priest(5), DeathKnight(6), Shaman(7), Druid(11)
+    return cls == 1 || cls == 2 || cls == 5 || cls == 6 || cls == 7 || cls == 11;
+}
+
+inline bool IsAlternateRoleGearCandidate(AlternateRoleItemInfo const& in)
+{
+    if (!in.isEquipment || in.quality < QUALITY_UNCOMMON || !in.isUsableByBotClass)
+        return false;
+    if (!in.isSoulbound && in.requiredLevel > in.botLevel + FUTURE_GEAR_BAG_LOOKAHEAD)
+        return false;
+    if (!IsHybridClass(in.playerClass))
+        return false;
+
+    // 1. Tank alt-role (Warrior, Paladin, DK, Druid when not currently Tank)
+    if (in.activeRole != BotRole::TANK)
+    {
+        if (in.playerClass == 1 || in.playerClass == 2 || in.playerClass == 6)
+        {
+            if (in.isShield || in.hasTankStats)
+                return true;
+        }
+        else if (in.playerClass == 11)
+        {
+            if (in.hasTankStats || in.hasFeralTankStats)
+                return true;
+        }
+    }
+
+    // 2. Healer / Caster alt-role (Paladin, Druid, Shaman, Priest)
+    if (in.hasHealerCasterStats)
+    {
+        if ((in.playerClass == 2 || in.playerClass == 7 || in.playerClass == 11) &&
+            in.activeRole != BotRole::HEALER && in.activeRole != BotRole::CASTER_DPS)
+            return true;
+        if (in.playerClass == 5 && (in.activeRole == BotRole::HEALER || in.activeRole == BotRole::CASTER_DPS))
+            return true;
+    }
+
+    // 3. Melee / Physical DPS alt-role (Warrior, Paladin, Druid, Shaman, DK when currently Tank or Healer)
+    if (in.activeRole == BotRole::TANK || in.activeRole == BotRole::HEALER)
+    {
+        if (in.playerClass == 1 || in.playerClass == 2 || in.playerClass == 6 || in.playerClass == 7 ||
+            in.playerClass == 11)
+        {
+            if (in.isTwoHandWeapon || in.hasMeleeStats)
+                return true;
+        }
+    }
+
+    return false;
+}
+
+// Per-slot 1-item cap: returns true only for the highest-itemLevel candidate in that equipment slot
+// (tie-broken deterministically by highest itemEntry).
+inline bool IsBestAltRoleForSlot(uint32_t itemLevel, uint32_t itemEntry,
+                                 uint32_t bestItemLevel, uint32_t bestItemEntry)
+{
+    if (itemLevel != bestItemLevel)
+        return itemLevel > bestItemLevel;
+    return itemEntry >= bestItemEntry;
+}
+
 }  // namespace CompanionItemDisposition
 
 #endif  // HEARTHCORE_COMPANION_ITEM_DISPOSITION_H
