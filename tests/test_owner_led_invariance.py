@@ -78,6 +78,7 @@ INVENTORY = {
                                       "isCoopGroup=false: never the coop-only `healer_unavailable` for a roster with no healer slot (ready stays true when otherwise ready); legacy owner_* checks stay active", "P:634-830 (coop-only branch ~:793-797)"),
     f"{P}::EvaluateHealerTether": ("excluded", "TetherInput.ownerOverrideActive", "n/a: owner-led pull-command override input of the pre-existing tether", "P:879"),
     f"{P}::EvaluateGatherDetourPull": ("excluded", "GatherDetourInput.ownerLed", "n/a: ownerLed=true is the legacy path of the pre-existing detour rule", "P:992"),
+    f"{P}::SelectRestoDruidHeal": ("excluded", "RestoDruidHealInput.ownerHealerCovers", "n/a: #334 heal-threshold input that is true only when the human owner's healer covers the target (owner-led feature, intended); not a coop gate", "P:571-573"),
     f"{P}::IsMemberAheadTowardTarget": ("excluded", "isOwner = roster member data", "n/a: pre-existing rule; isOwner describes a party member", "P:1056"),
     # ---- other coop headers
     f"{G}::AllowDungeonGather": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
