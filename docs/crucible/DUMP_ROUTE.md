@@ -182,7 +182,7 @@ Example (SYNTHETIC dump, not a real run; a run with 3 wipes and no human counter
 
 ```
 python3 -m hearthcore.crucible wipe-forensics <dump_dir> [--log Playerbots.log --log-utc-offset-minutes N] [--participants GUIDS|auto] \
-  [--tank GUID] [--tank-name NAME] [--all-actors] [--window-seconds 90] [--near-wipe-window 60] [--healer GUID] [--format md|json]
+  [--tank GUID] [--tank-name NAME] [--all-actors] [--window-seconds 90] [--near-wipe-window 60] [--healer GUID] [--healer-oom-mana N] [--healer-name NAME] [--format md|json]
 python3 -m hearthcore.crucible wipe-forensics --set <dump_dir> <dump_dir> ...      # adds a count of labels over all runs
 ```
 
@@ -190,7 +190,13 @@ python3 -m hearthcore.crucible wipe-forensics --set <dump_dir> <dump_dir> ...   
 - Exit 0: a report was printed (also with no wipes: "no wipes"). Exit 2: unusable input (refused dump, bad `--participants`, missing `--log` file, no tank, `--window-seconds` not positive, several dumps without `--set`).
 - **The tank.** `--tank GUID` wins. Otherwise only rows that state the tank are used: `tank_pull` (emitted by the tank pull action) and `nav_failure` (the tank cannot reach a target). One distinct guid is the tank. None, or several, exit 2 and ask for `--tank`. Class and name are never used. With no wipe and no near-wipe no tank is needed.
 - **Log time.** The log has local time without a zone. `--log-utc-offset-minutes N` says log local time = UTC + N (same meaning as in `summarize-run`; a log on UTC-6 is `-360`). Without it the log is read but its lines are not placed on the dump clock, and every log field prints `needs --log-utc-offset-minutes`. Without `--log` they print `needs --log`. Nothing is guessed.
-- **Labels are heuristics**, printed with the rule that fired: `pre_tank_engage` (a non-tank participant's combat episode began >= 5 s and <= 60 s before the tank's entry), `chained_fight` (a non-tank participant's overlapping episode began MORE than 60 s before the tank's entry: a continuous fight, not a pre-pull; it replaces `pre_tank_engage` for that member; the 60 s is the constant `CHAINED_FIGHT_S`, so exactly 60.0 s is `pre_tank_engage` and 60.1 s is `chained_fight`), `healer_far_pull` (a `branch=coop_engage` log line in the window with `healerDist` > 40), `boss_fight` (a `boss_engaged` row, or a `tank_pull` on a known route boss, in the window, and no label above fired), `unknown` (no rule fired or data is missing; the reason is printed). More than one label may apply, in that order (two different members can give both `pre_tank_engage` and `chained_fight`). For every wipe with `pre_tank_engage` or `chained_fight` the report prints the time of the earliest member's previous `combat_ended` and of the tank's previous `combat_ended` (or "none in dump"), so a reader sees whether the tank left a fight the member was still in.
+- **Labels are heuristics**, printed with the rule that fired: `pre_tank_engage` (a non-tank participant's combat episode began >= 5 s and <= 60 s before the tank's entry), `chained_fight` (a non-tank participant's overlapping episode began MORE than 60 s before the tank's entry: a continuous fight, not a pre-pull; it replaces `pre_tank_engage` for that member; the 60 s is the constant `CHAINED_FIGHT_S`, so exactly 60.0 s is `pre_tank_engage` and 60.1 s is `chained_fight`), `healer_far_pull` (a `branch=coop_engage` log line in the window with `healerDist` > 40), `boss_fight` (a `boss_engaged` row, or a `tank_pull` on a known route boss, in the window, and no label above fired), `unknown` (no rule fired or data is missing; the reason is printed), and three newer labels described below (`tank_first_death`, `healer_oom`, `tank_wrong_form`). More than one label may apply, in that order (two different members can give both `pre_tank_engage` and `chained_fight`). For every wipe with `pre_tank_engage` or `chained_fight` the report prints the time of the earliest member's previous `combat_ended` and of the tank's previous `combat_ended` (or "none in dump"), so a reader sees whether the tank left a fight the member was still in.
+- **New labels (all heuristics, each prints `HEURISTIC` in the rules list and `(heuristic)` next to the label).** They are added to the labels above; they do not hide `boss_fight`, and `unknown` appears only when no rule fired at all. Order: `pre_tank_engage`, `chained_fight`, `healer_far_pull`, `boss_fight`, `tank_first_death`, `healer_oom`, `tank_wrong_form`, `unknown`. `--set` counts and the JSON carry them.
+  - **Output change:** a wipe in which the tank died first, >= 10 s before the wipe, and no older rule fired, used to be labelled `unknown`. It now shows `tank_first_death`. The same wipe can also show `tank_first_death` next to an older label.
+  - `tank_first_death`: the first `bot_death` of a participant in the window is the tank's AND it is at least 10 s before the `party_wipe` (`TANK_FIRST_DEATH_MIN_S`; exactly 10 s fires). Wipes only: a near-wipe is anchored on its first death, so there is no wipe time to measure from. Dump only, no log needed.
+  - `max_attackers_on_tank`: every `attackers=N` line is a count on ONE bot (`bot->getAttackers().size()` or a count in that bot's own state), so the field measures the tank's bot, not the party, and never takes a max across bots. Only lines of the tank's bot name are used: `--tank-name`, else the single bot that writes `lead decision` / `branch=` lines in the window; zero or several such names print `needs --tank-name` (with the names). Line types: `braked stale pull path on combat entry`, `combat stuck unstuck`, `lease paused-tick`, `trip combat avoid start`, `trip combat avoid skip`. Also printed: `max_attackers_on_tank_bot`, `max_attackers_line_types`, `max_attackers_lines`, `max_attackers_at`. `none seen` means a tank name is known, a log was read and none of that bot's lines is in the window. Without `--log` it prints `needs --log`. (This field was `max_attackers` before; the summary column is now `max attackers on tank`.)
+  - `healer_mana_at_first_death`, `healer_mana_min_in_window`, `healer_oom`: from the `healer hold` log line (every 5 s per healer). Only ONE healer's lines count: `--healer-name`, else the single bot that writes hold lines in the window. With several bots the mana fields and the rule are `not_evaluable` and list the names (so another group's healer never sets the label). `mana=` is the ABSOLUTE `GetPower(POWER_MANA)`; the line has no max mana and the dump has no mana column, so there is no true percent. `healer_oom` fires when the lowest `mana=` in the window is below `max(100, 0.10 x M)`, where M is the highest `mana=` seen in that healer's hold lines during the whole run (the whole log between the first and last dump row is scanned, one integer kept per bot). M is only a lower bound of the true max mana, so the threshold can be too low and the label can be missed; `pct_of_max_seen` is relative to M and overstates the true percent. `--healer-oom-mana N` replaces the threshold by an absolute N. Output: `healer_oom_threshold_mana`, `healer_max_mana_seen`, `healer_bot`. `healer_mana_at_first_death` is the last hold line at most 15 s before the first death. The `healer hold` line exists only in a build with `native-patches/healer-combat-hold.patch` (not on master): with no such line the rule is `not_evaluable`. `healer hold` lines are kept even with `--tank-name` (the healer is another bot).
+  - `tank_form_at_engage`, `tank_wrong_form`: the `form=` value of the last `lead decision` line with `lead=true` at or before the tank's combat entry (not older than 60 s; the log is read that far back even when it is before the window). Form ids from AzerothCore `UnitDefines.h` (`ShapeshiftForm`): `FORM_NONE` 0, `FORM_BEAR` 5, `FORM_DIREBEAR` 8 (`FORM_CAT` is 1). `tank_wrong_form` fires only when the tank is a druid AND the form is not 5 or 8. The class is read from the optional `classes` map of `dump.json` (`{"<guid>": "druid"}` or the class id `11`; not covered by the sidecar hashes). NOTHING writes this map yet: the native producer records no class and the lab dump sidecar does not add it (planned: issue #336 N5). Until then `tank_wrong_form` is `not_evaluable` on every real dump unless the operator edits `dump.json` by hand. With no class the form value is shown and the rule is `not_evaluable`: the class is never guessed from a name. The entry time has about 2 s resolution.
 - **Combat episodes.** Entry times come from `combat_engaged` / `combat_ended` edges of the WHOLE dump, not only the window. The fight that counts is the tank's episode open at the wipe (or the last one that began before it); finished earlier episodes are ignored, for the tank and for the members. A member's entry is the start of its earliest episode that overlaps the tank's fight, even if that began long before the window. The output prints the episode used per participant.
 - `pre_tank_engage_seconds` = tank entry minus the earliest non-tank entry (positive = someone fought before the tank).
 - **`not_evaluable`.** A rule prints `not_evaluable` when its data is missing. For `pre_tank_engage` this includes a member whose fight began before the dump (a `combat_ended` with no `combat_engaged` before it): only `>= N s (lower bound)` is known, and a lower bound never sets the label. A measured lead of another member can still fire it.
@@ -209,15 +215,18 @@ Where each output field comes from:
 | boss in the window | dump `boss_engaged` (val_a = boss entry), `tank_pull` entry | `OnBossEngaged` `CompanionTelemetry.cpp:570` |
 | deaths, first death, position | dump `bot_death` (guid = victim, x,y,z) | `OnBotDeath` `CompanionTelemetry.cpp:357` |
 | wipe time and place | dump `party_wipe` (x,y,z = last to die) | `OnPartyWipe` `CompanionTelemetry.cpp:364` |
-| holds by reason, healer distance | log `branch=coop_hold_far dist= healerDist= los= reason=` | `CompanionLeadStrategy.cpp:2546` |
-| engage decisions (distance, healer distance, reason), `healer_far_pull` | log `branch=coop_engage ...` | `CompanionLeadStrategy.cpp:2543` |
-| max attackers | log `braked stale pull path on combat entry (attackers=N)` | `CompanionBotMgr.cpp:2094` |
-| lead target name and distance (lead=true lines) | log `lead decision: target= targetDist= ... branch=<kind>@<N>s` | `CompanionLeadStrategy.cpp:2786` |
-| "last death" name cross-check | log `wipe in instance N (last death: name)` | `CompanionLeadStrategy.cpp:1291` |
+| holds by reason, healer distance | log `branch=coop_hold_far dist= healerDist= los= reason=` | `CompanionLeadStrategy.cpp:2691` |
+| engage decisions (distance, healer distance, reason), `healer_far_pull` | log `branch=coop_engage ...` | `CompanionLeadStrategy.cpp:2688` |
+| max attackers | log `braked stale pull path on combat entry (attackers=N)` | `CompanionBotMgr.cpp:2095` |
+| max attackers (more lines) | log `combat stuck unstuck ... attackers=N maxAttLevel=`; `lease paused-tick ... attackers=N`; `trip combat avoid start attackers=N`; `trip combat avoid skip ... attackers=N` | `CompanionBotMgr.cpp:2463-2464`; `CompanionLease.cpp:774-775`; `CompanionTrip.cpp:577`; `CompanionTrip.cpp:590` |
+| healer mana, `healer_oom` | log `[Companion] {} healer hold: hold= lost= dist= los= casting= tankHp= mana=` (absolute mana) | `native-patches/healer-combat-hold.patch:71` (not on master) |
+| lead target name and distance (lead=true lines), `tank_form_at_engage` (`form=`) | log `lead decision: target= targetDist= lead= ... combat= engine= form= branch=<kind>@<N>s` | `CompanionLeadStrategy.cpp:2931-2933` |
+| tank class (`tank_wrong_form`) | optional `classes` map of `dump.json` | not recorded by the native code |
+| "last death" name cross-check | log `wipe in instance N (last death: name)` | `CompanionLeadStrategy.cpp:1375` |
 
 Not recorded anywhere, so never printed as a value: a pet's combat entry, an attackers count in the dump (`combat_engaged` `a` is the group size), member names in the dump (guids are printed), a distance or reason on a `tank_pull` row, and a link between one `tank_pull` row and one log line (so pulls and engage decisions are listed side by side, not joined). `healerDist` is 0 when the group has no healer, so 0 cannot fire the rule. `combat_engaged` has about 2 s resolution and can be dropped by the producer's rate limit; log lines have whole seconds and are rate-limited (coop lines once per 5 s per tank).
 
-Sample: the exact output of the command below on a SYNTHETIC dump and log (built from the real row and line formats, tank guid 101; NOT a real run):
+Sample: the exact output of the command below on a SYNTHETIC dump and log (built from the real row and line formats; tank guid 101, `dump.json` has `"classes": {"101": "druid"}`; NOT a real run). The tank dies first at -30 s, the healer's mana falls to 70, the druid tank entered combat with `form=0`:
 
 ```
 python3 -m hearthcore.crucible wipe-forensics <dump_dir> --participants 101,102,103,104,105 --log <Playerbots.log> --log-utc-offset-minutes -360
@@ -231,6 +240,9 @@ Rules:
 - `chained_fight`: a non-tank participant's overlapping combat episode began MORE than 60 s before the tank's entry (a continuous fight, not a pre-pull; replaces pre_tank_engage for that member)
 - `healer_far_pull`: a `branch=coop_engage` log line in the window has healerDist > 40 yd (needs --log and --log-utc-offset-minutes)
 - `boss_fight`: a boss_engaged row, or a tank_pull whose target entry is a known route boss, is in the window, and no rule above fired
+- `tank_first_death`: HEURISTIC: the first bot_death of a participant in the window is the tank's and it is >= 10 s before the party_wipe (wipes only; a near-wipe has no wipe time). Added to the labels above; it does not hide boss_fight
+- `healer_oom`: HEURISTIC: the lowest `mana=` of ONE healer's `healer hold` log lines in the window is below max(100, 0.1 x the highest mana= seen in that healer's hold lines during the run). The max seen is only a lower bound of the true max mana (the log has absolute mana= and no max), so the threshold can be too low. The healer is --healer-name, else the single bot that writes hold lines in the window (several: not evaluable). --healer-oom-mana N replaces the threshold by an absolute N. Needs --log and a build with the healer-hold patch
+- `tank_wrong_form`: HEURISTIC: the tank is a druid (class from dump.json 'classes', never from the name) and `form=` of its last lead decision line (lead=true) before its combat entry is not 5 (FORM_BEAR) or 8 (FORM_DIREBEAR). With no class in the data only the form value is reported and the rule is not evaluable
 - `unknown`: no rule above fired, or the data a rule needs is missing (the output says which)
 
 Limits: combat_engaged comes from a 2 s poll of companion Players (PollSeconds, default 2): entry times have about 2 s resolution; pets are not polled, so a pet's combat entry is not recorded anywhere. combat_engaged is not a milestone event: the producer's dedup and rate limit can drop rows. Log lines carry whole seconds and are rate-limited (coop lines once per 5 s per tank, lead decision once per 15 s per bot).
@@ -243,47 +255,55 @@ Limits: combat_engaged comes from a 2 s poll of companion Players (PollSeconds, 
 
 ### wipe at 2026-05-28T20:43:20Z, place -20.5,-375,52, window 90 s before
 
-- Labels: pre_tank_engage  (heuristic)
-  - rule `pre_tank_engage`: fired: member(s) [104, 105, 102, 103] entered 5..60 s before the tank
-  - rule `chained_fight`: not_fired: pre_tank_engage_seconds=16 (pre_tank_engage 5..60 s, chained_fight > 60 s)
+- Labels: tank_first_death, healer_oom, tank_wrong_form  (heuristic)
+  - rule `pre_tank_engage`: not_fired: pre_tank_engage_seconds=-2 (pre_tank_engage 5..60 s, chained_fight > 60 s)
+  - rule `chained_fight`: not_fired: pre_tank_engage_seconds=-2 (pre_tank_engage 5..60 s, chained_fight > 60 s)
   - rule `healer_far_pull`: not_fired: no coop_engage line in the window with healerDist > 40 (0 engage line(s) seen; lines are rate-limited)
   - rule `boss_fight`: not_fired: no boss in the window
-- pre_tank_engage_seconds: 16 (non-tank before the tank by 5 s or more: 104, 105, 102, 103; earliest 104)
-- Previous combat_ended before the episodes used: earliest member 104: none in dump; tank: none in dump
+  - rule `tank_first_death`: fired: the tank (guid 101) was the first death, 30 s before the wipe (>= 10 s)
+  - rule `healer_oom`: fired: lowest healer mana in the window 70 (Proofhealer at t=-25) < 100 = max(100, 0.1 x 500 (highest mana= seen for Proofhealer; a lower bound of its true max mana))
+  - rule `tank_wrong_form`: fired: druid tank entered combat with form=0 (FORM_NONE), not 5 (FORM_BEAR) or 8 (FORM_DIREBEAR)
+- pre_tank_engage_seconds: -2 (earliest non-tank: 102)
 - Combat episode used per participant (the tank's fight at the anchor; entry = episode start, t relative to the anchor; delta to the tank's entry):
-  - 104: entry -89.0s, still in combat, -16.0 s
-  - 105: entry -89.0s, still in combat, -16.0 s
-  - 102: entry -87.0s, still in combat, -14.0 s
-  - 103: entry -81.0s, still in combat, -8.0 s
-  - 101 (tank): entry -73.0s, still in combat, +0.0 s
+  - 101 (tank): entry -80.0s, still in combat, +0.0 s
+  - 102: entry -78.0s, still in combat, +2.0 s
+  - 103: entry -75.0s, still in combat, +5.0 s
+  - 104: entry -74.0s, still in combat, +6.0 s
+  - 105: entry -70.0s, still in combat, +10.0 s
 - Pulls (dump `tank_pull`): 1
   - -65.0s normal target 4416, gate ready, tank at -30,-340,50; distance and reason are not in the dump
 - Engage decisions (log, `branch=coop_engage`): none in the window
-- Holds (`coop_hold_far`): 1 line(s)
-  - reason pack_on_path: 1 line(s), max healerDist 28.8
-- Max attackers: 15 (from `braked stale pull path` lines only; the dump has no attackers count)
-- First death: guid 101 at -48.0s (48 s before the anchor), -29.8,-370,52
-- Deaths in order: 101@-48.0s, 102@-30.0s, 103@-20.0s, 104@-12.0s, 105@-3.0s
+- Lead decisions (log, lead=true): -85.0s target=Defias Pillager dist=31.9 branch=coop_engage
+- Holds (`coop_hold_far`): 0 line(s) (none in the window)
+- Max attackers on the tank: 11 (bot Proofwarden; max over 2 log line(s) with attackers=, types: braked, trip_avoid_start; the dump has no attackers count)
+- Healer mana at first death (absolute, last `healer hold` line): 420 (Proofhealer)
+- Healer mana, minimum in the window (absolute): 70 (Proofhealer); percent: true percent not available: the healer hold line has mana=<absolute GetPower> and no max mana, and the dump has no mana column; `pct_of_max_seen` is relative to the highest mana= seen (a lower bound of the max, so it overstates the percent)
+- Tank form at engage (`form=` of the last lead decision before the tank's combat entry): 0 (FORM_NONE), line 5 s before the entry; tank class: druid
+- First death: guid 101 at -30.0s (30 s before the anchor), -28,-370,52
+- Deaths in order: 101@-30.0s, 102@-20.0s, 103@-12.0s, 104@-8.0s, 105@-3.0s
 - Timeline (t relative to the anchor):
-  - -89.0s [dump] combat_engaged guid=104
-  - -89.0s [dump] combat_engaged guid=105
-  - -87.0s [dump] combat_engaged guid=102
-  - -81.0s [dump] combat_engaged guid=103
-  - -73.0s [dump] combat_engaged guid=101 (tank)
+  - -85.0s [log] lead decision target=Defias Pillager targetDist=31.9 combat=false form=0 branch=coop_engage
+  - -80.0s [dump] combat_engaged guid=101 (tank)
+  - -78.0s [dump] combat_engaged guid=102
+  - -75.0s [dump] combat_engaged guid=103
+  - -74.0s [dump] combat_engaged guid=104
+  - -70.0s [dump] combat_engaged guid=105
+  - -70.0s [log] braked stale pull path on combat entry (attackers=8)
+  - -70.0s [log] healer hold: hold=true lost=false dist=12.3 los=true casting=true tankHp=55 mana=500
   - -65.0s [dump] tank_pull target=4416 normal guid=101 (tank)
-  - -65.0s [log] coop_hold_far dist=40.1 healerDist=28.8 los=1 reason=pack_on_path
-  - -52.0s [log] braked stale pull path on combat entry (attackers=15)
-  - -48.0s [dump] bot_death at (-29.8, -370, 52) guid=101 (tank)
-  - -30.0s [dump] bot_death at (-28, -370, 52) guid=102
-  - -20.0s [dump] bot_death at (-27, -370, 52) guid=103
-  - -12.0s [dump] bot_death at (-26.2, -370, 52) guid=104
+  - -60.0s [log] trip combat avoid start (attackers=11)
+  - -40.0s [log] healer hold: hold=true lost=false dist=12.3 los=true casting=true tankHp=55 mana=420
+  - -30.0s [dump] bot_death at (-28, -370, 52) guid=101 (tank)
+  - -25.0s [log] healer hold: hold=true lost=false dist=12.3 los=true casting=true tankHp=55 mana=70
+  - -20.0s [dump] bot_death at (-27, -370, 52) guid=102
+  - -12.0s [dump] bot_death at (-26.2, -370, 52) guid=103
+  - -8.0s [dump] bot_death at (-25.8, -370, 52) guid=104
   - -3.0s [dump] bot_death at (-25.3, -370, 52) guid=105
-  - -1.0s [log] wipe in instance 9 (last death: Proofblade)
   - 0.0s [dump] party_wipe at (-20.5, -375, 52) guid=105
 
 ## Summary table
 
-| run | kind | time (UTC) | place x,y,z | labels | pre_tank_engage_seconds | max attackers | first death |
+| run | kind | time (UTC) | place x,y,z | labels | pre_tank_engage_seconds | max attackers on tank | first death |
 |---|---|---|---|---|---|---|---|
-| 1 | wipe | 2026-05-28T20:43:20Z | -20.5,-375,52 | pre_tank_engage | 16.0 | 15 | guid 101 at -48.0s |
+| 1 | wipe | 2026-05-28T20:43:20Z | -20.5,-375,52 | tank_first_death, healer_oom, tank_wrong_form | -2.0 | 11 | guid 101 at -30.0s |
 ```
