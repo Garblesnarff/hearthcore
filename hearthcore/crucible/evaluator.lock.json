@@ -13,6 +13,6 @@
   "hearthcore/crucible/evidence.py",
   "experiments/deadmines/stages.json"
  ],
- "reason": "Add x, y, z columns to fetch_telemetry (#277 item 9)",
- "sha256": "681051228df5cd4a2dc15577502c89f52c538edc6ad4c6d385a59951367e9676"
+ "reason": "write_sidecar: optional participants / lifecycle_state / classes (N5 D8); old calls give identical output",
+ "sha256": "085cb14d840701fd16e067439e495eeee64f0db9189453b4b3d69fd3d183bc41"
 }
