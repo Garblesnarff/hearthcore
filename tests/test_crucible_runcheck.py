@@ -20,6 +20,12 @@ from test_crucible_runsummary import Builder, IDENT, LAB, LAB_ARG, TANK  # noqa:
 FULL = sum(1 << i for i, n in enumerate(EVENT_TYPES) if n in IMPLEMENTED_EVENTS)
 BOSSES = (644, 643, 1763, 646, 647, 639)
 
+def _signed(side):
+    """A hand-edited sidecar that carries run keys must carry a valid sidecar_sha256 (read_sidecar refuses it otherwise)."""
+    import hashlib as _h
+    body = {k: v for k, v in side.items() if k != "sidecar_sha256"}
+    return dict(body, sidecar_sha256=_h.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest())
+
 
 def mask_without(*names):
     return sum(1 << i for i, n in enumerate(EVENT_TYPES) if n in IMPLEMENTED_EVENTS and n not in names)
@@ -331,7 +337,7 @@ class Participants(Base):
         self.assertIn("does not record the party members", err)
         side = json.loads((d / "dump.json").read_text())
         side["participants"] = list(LAB)
-        (d / "dump.json").write_text(json.dumps(side))
+        (d / "dump.json").write_text(json.dumps(_signed(side)))
         rc, out, _ = self.cli(d, "--participants", "auto")
         self.assertEqual(rc, 0)
         self.assertIn("Participant filter: auto 1670", out)

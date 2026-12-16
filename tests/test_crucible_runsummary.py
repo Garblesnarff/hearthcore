@@ -21,6 +21,12 @@ T0 = 1_780_000_000_000
 IDENT = "schema1|rev=abc123|core=d01b06014c12|realm=1|boot=1779999000"
 TANK, HEAL, D1, D2, D3 = 101, 102, 103, 104, 105
 
+def _signed(side):
+    """A hand-edited sidecar that carries run keys must carry a valid sidecar_sha256 (read_sidecar refuses it otherwise)."""
+    import hashlib as _h
+    body = {k: v for k, v in side.items() if k != "sidecar_sha256"}
+    return dict(body, sidecar_sha256=_h.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest())
+
 
 class Builder:
     def __init__(self, attempt=1, scenario="deadmines-autonomous", mask=0):
@@ -440,7 +446,7 @@ class ParticipantFilter(Base):
         d = write_dump(self.tmp / "a", *mixed().finish(3000))
         side = json.loads((d / "dump.json").read_text())
         side["participants"] = list(LAB)
-        (d / "dump.json").write_text(json.dumps(side))
+        (d / "dump.json").write_text(json.dumps(_signed(side)))
         s = RS.summarize_run(d, participants="auto")
         self.assertEqual((s["participants"]["mode"], s["participants"]["guids"], s["deaths"]["total"]), ("auto", list(LAB), 1))
 
@@ -455,7 +461,7 @@ class ParticipantFilter(Base):
             d = write_dump(self.tmp / f"x{len(list(self.tmp.iterdir()))}", *mixed().finish(3000))
             side = json.loads((d / "dump.json").read_text())
             side["participants"] = bad
-            (d / "dump.json").write_text(json.dumps(side))
+            (d / "dump.json").write_text(json.dumps(_signed(side)))
             with self.assertRaises(RS.ParticipantsError, msg=repr(bad)):
                 RS.summarize_run(d, participants="auto")
 

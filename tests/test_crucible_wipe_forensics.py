@@ -26,6 +26,12 @@ WIPE_AT = 1000          # seconds after T0
 TZ = -360               # the log clock is UTC-6 (T0 = 2026-05-28 20:26:40 UTC = 14:26:40 on the log clock)
 WIPE_POS = (-20.5, -375.0, 52.0)
 
+def _signed(side):
+    """A hand-edited sidecar that carries run keys must carry a valid sidecar_sha256 (read_sidecar refuses it otherwise)."""
+    import hashlib as _h
+    body = {k: v for k, v in side.items() if k != "sidecar_sha256"}
+    return dict(body, sidecar_sha256=_h.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest())
+
 
 def logline(t_sec, text, offset=TZ):
     """A Playerbots.log line ``t_sec`` seconds after the wipe: whole seconds, local clock = UTC + offset."""
@@ -564,7 +570,7 @@ def set_classes(dump_dir, classes):
     p = Path(dump_dir) / "dump.json"
     side = json.loads(p.read_text())
     side["classes"] = classes
-    p.write_text(json.dumps(side))
+    p.write_text(json.dumps(_signed(side)))
 
 
 class NewLabels(Base):

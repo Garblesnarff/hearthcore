@@ -118,6 +118,8 @@ def read_sidecar(directory: str | Path) -> dict[str, Any]:
     for k in ("events_file", "counters_file"):
         if side[k] != Path(str(side[k])).name or not side[k]:
             raise DumpError(f"dump.json {k} must be a plain file name in the dump directory")
+    if "sidecar_sha256" not in side and any(k in side for k in ("participants", "lifecycle_state", "classes")):
+        raise DumpError("dump.json has run keys but no sidecar_sha256: possible tampering")
     if "sidecar_sha256" in side:
         got_h = side["sidecar_sha256"]
         if not (isinstance(got_h, str) and _HEX.match(got_h)):
