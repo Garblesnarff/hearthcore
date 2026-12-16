@@ -1425,6 +1425,185 @@ public:
     }
 };
 
+// --- #336 N10: Bot-only coop Resto Shaman heal priority + Tremor Totem + coop_heal telemetry ---
+
+class CoopShamanHealTrigger : public ClassTrigger
+{
+public:
+    CoopShamanHealTrigger(PlayerbotAI* botAI, std::string const& name, bool criticalOnly)
+        : ClassTrigger(botAI, name), _criticalOnly(criticalOnly) {}
+
+protected:
+    bool Check(Player* player) override
+    {
+        if (!player || !player->IsAlive() || player->getClass() != CLASS_SHAMAN || !PlayerbotAI::IsHeal(player))
+            return false;
+        bool const isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(player);
+        bool const inAuthorizedCoop = sCompanionBotMgr.IsInAuthorizedCoopGroup(player);
+        if (isGroupedWithOwner || !inAuthorizedCoop)
+            return false;
+        Unit* target = botAI->GetAiObjectContext()->GetValue<Unit*>("party member to heal")->Get();
+        if (!target || !target->IsAlive())
+            return false;
+        float const hp = target->GetHealthPct();
+        bool const partyCrit = (hp <= sPlayerbotAIConfig.criticalHealth);
+        bool const partyLow = (hp <= sPlayerbotAIConfig.lowHealth);
+        if (_criticalOnly && !partyCrit)
+            return false;
+        if (!_criticalOnly && !partyLow)
+            return false;
+        return CompanionPullReadinessLogic::EvaluateCoopShamanHealPriority(
+                   isGroupedWithOwner, inAuthorizedCoop, true, partyCrit, partyLow)
+            .overrideActive;
+    }
+
+private:
+    bool _criticalOnly;
+};
+
+class CoopShamanHealAction : public Action
+{
+public:
+    CoopShamanHealAction(PlayerbotAI* botAI, std::string const& name) : Action(botAI, name) {}
+
+    bool Execute(Event /*event*/) override
+    {
+        if (!bot || !bot->IsAlive() || bot->getClass() != CLASS_SHAMAN || !PlayerbotAI::IsHeal(bot))
+            return false;
+        if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+            return false;
+
+        Unit* target = botAI->GetAiObjectContext()->GetValue<Unit*>("party member to heal")->Get();
+        if (!target || !target->IsAlive())
+            return false;
+
+        auto logCoopHeal = [&](char const* spellName, char const* result, char const* reason) {
+            uint32 const nowMs = getMSTime();
+            uint32 const low = bot->GetGUID().GetCounter();
+            bool shouldLog = false;
+            {
+                std::lock_guard<std::mutex> lk(gCoopHealLogMutex);
+                uint32& last = gCoopHealLogAt[low];
+                if (last == 0 || getMSTimeDiff(last, nowMs) >= 3000u)
+                {
+                    last = nowMs;
+                    shouldLog = true;
+                }
+            }
+            if (shouldLog)
+                LOG_INFO("playerbots",
+                         "[Companion] {} coop_heal spell={} target={} targetHp={:.0f} mana={} result={} reason={}",
+                         bot->GetName(), spellName, target->GetName(), target->GetHealthPct(),
+                         bot->GetPower(POWER_MANA), result, reason);
+        };
+
+        if (bot->IsNonMeleeSpellCast(false))
+        {
+            logCoopHeal("none", "fail", "casting");
+            return false;
+        }
+        if (bot->GetDistance(target) > 40.0f)
+        {
+            logCoopHeal("none", "fail", "range");
+            return false;
+        }
+        if (!bot->IsWithinLOSInMap(target))
+        {
+            logCoopHeal("none", "fail", "los");
+            return false;
+        }
+
+        // Match stock RestoShamanStrategy spell order: riptide -> healing wave -> lesser healing wave.
+        static constexpr char const* kHealSpells[] = { "riptide", "healing wave", "lesser healing wave" };
+        char const* firstKnown = "none";
+        char const* failReason = "no_spell";
+        for (char const* spell : kHealSpells)
+        {
+            if (!botAI->HasSpell(spell))
+                continue;
+            if (std::string(firstKnown) == "none")
+                firstKnown = spell;
+            bool const isInstant = (std::string(spell) == "riptide");
+            if (!isInstant && bot->isMoving())
+            {
+                bot->StopMoving();
+                if (bot->isMoving())
+                {
+                    failReason = "moving";
+                    continue;
+                }
+            }
+            if (!botAI->CanCastSpell(spell, target))
+            {
+                failReason = "gcd";
+                continue;
+            }
+            if (botAI->CastSpell(spell, target))
+            {
+                logCoopHeal(spell, "cast", "none");
+                return true;
+            }
+            failReason = "cast_failed";
+        }
+        logCoopHeal(firstKnown, "fail", failReason);
+        return false;
+    }
+};
+
+class CoopTremorTotemTrigger : public ClassTrigger
+{
+public:
+    CoopTremorTotemTrigger(PlayerbotAI* botAI) : ClassTrigger(botAI, "companion coop tremor totem") {}
+
+protected:
+    bool Check(Player* player) override
+    {
+        if (!player || !player->IsAlive() || player->getClass() != CLASS_SHAMAN)
+            return false;
+        bool const isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(player);
+        bool const inAuthorizedCoop = sCompanionBotMgr.IsInAuthorizedCoopGroup(player);
+        if (isGroupedWithOwner || !inAuthorizedCoop)
+            return false;
+        Group* group = player->GetGroup();
+        if (!group)
+            return false;
+        bool anyFeared = false;
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        {
+            Player* m = ref->GetSource();
+            if (m && m->IsInWorld() && m->IsAlive() && m->GetMapId() == player->GetMapId() &&
+                m->HasAuraType(SPELL_AURA_MOD_FEAR))
+            {
+                anyFeared = true;
+                break;
+            }
+        }
+        bool const knowsTremor = botAI->HasSpell("tremor totem");
+        bool const hasTremorUp = AI_VALUE2(bool, "has totem", "tremor totem");
+        bool const spellReady = knowsTremor && botAI->CanCastSpell("tremor totem", player);
+        return CompanionPullReadinessLogic::ShouldCastCoopTremorTotem(
+            isGroupedWithOwner, inAuthorizedCoop, player->IsInCombat(), knowsTremor, hasTremorUp, spellReady,
+            anyFeared);
+    }
+};
+
+class CoopTremorTotemAction : public Action
+{
+public:
+    CoopTremorTotemAction(PlayerbotAI* botAI) : Action(botAI, "companion coop tremor totem") {}
+
+    bool Execute(Event /*event*/) override
+    {
+        if (!bot || !bot->IsAlive() || bot->getClass() != CLASS_SHAMAN)
+            return false;
+        if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
+            return false;
+        bool const ok = botAI->CastSpell("tremor totem", bot);
+        LOG_INFO("playerbots", "[Companion] {} coop_tremor_totem result={}", bot->GetName(), ok ? "cast" : "fail");
+        return ok;
+    }
+};
+
 class RogueStealthUpAction : public Action
 {
 public:
@@ -1486,6 +1665,8 @@ public:
 };
 std::mutex gPaladinBlessingOverlayMutex;
 std::unordered_map<uint32, CompanionPullReadinessLogic::PaladinBlessingOverlayState> gPaladinBlessingOverlay;
+std::mutex gCoopHealLogMutex;
+std::unordered_map<uint32, uint32> gCoopHealLogAt;
 
 void ApplyPaladinBlessingOverlay(PlayerbotAI* botAI, Player* bot, bool wantActive, bool manageCompanionNc)
 {
@@ -1743,6 +1924,20 @@ void CompanionClassCombatStrategy::InitTriggers(std::vector<TriggerNode*>& trigg
             triggers.push_back(new TriggerNode(
                 "companion gift of the naaru", { NextAction("companion gift of the naaru", ACTION_CRITICAL_HEAL - 1.0f) }));
             break;
+        case CLASS_SHAMAN:
+            // #336 N10: Bot-only coop Resto Shaman heal priority above flee (39) & stoneclaw totem (40),
+            // keeping stock thresholds and leaving cleanse spirit (52) untouched; plus bot-only Tremor Totem on fear.
+            triggers.push_back(new TriggerNode(
+                "companion coop tremor totem", { NextAction("companion coop tremor totem", ACTION_DISPEL + 5.0f) }));
+            triggers.push_back(new TriggerNode(
+                "companion coop shaman critical heal",
+                { NextAction("companion coop shaman critical heal",
+                             CompanionPullReadinessLogic::SHAMAN_COOP_CRITICAL_HEAL_PRIO) }));
+            triggers.push_back(new TriggerNode(
+                "companion coop shaman low heal",
+                { NextAction("companion coop shaman low heal",
+                             CompanionPullReadinessLogic::SHAMAN_COOP_LOW_HEAL_PRIO) }));
+            break;
         case CLASS_HUNTER:
             triggers.push_back(new TriggerNode(
                 "companion pet control", { NextAction("companion pet control", ACTION_HIGH + 6.0f) }));
@@ -1791,6 +1986,12 @@ Trigger* CreateCompanionClassTrigger(PlayerbotAI* botAI, std::string const& name
         return new RogueBurstTrigger(botAI, name, "blade flurry");
     if (name == "companion adrenaline rush")
         return new RogueBurstTrigger(botAI, name, "adrenaline rush");
+    if (name == "companion coop shaman critical heal")
+        return new CoopShamanHealTrigger(botAI, name, true);
+    if (name == "companion coop shaman low heal")
+        return new CoopShamanHealTrigger(botAI, name, false);
+    if (name == "companion coop tremor totem")
+        return new CoopTremorTotemTrigger(botAI);
     return nullptr;
 }
 
@@ -1812,6 +2013,10 @@ Action* CreateCompanionClassAction(PlayerbotAI* botAI, std::string const& name)
         return new RogueStealthUpAction(botAI);
     if (name == "companion rogue opener")
         return new RogueOpenerAction(botAI);
+    if (name == "companion coop shaman critical heal" || name == "companion coop shaman low heal")
+        return new CoopShamanHealAction(botAI, name);
+    if (name == "companion coop tremor totem")
+        return new CoopTremorTotemAction(botAI);
     return nullptr;
 }
 
@@ -1876,6 +2081,10 @@ void OnLogout(Player* player)
     {
         std::lock_guard<std::mutex> lk(gPaladinBlessingOverlayMutex);
         gPaladinBlessingOverlay.erase(lowGuid);
+    }
+    {
+        std::lock_guard<std::mutex> lk(gCoopHealLogMutex);
+        gCoopHealLogAt.erase(lowGuid);
     }
     if (wasCoopTracked)
     {

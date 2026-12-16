@@ -1386,6 +1386,56 @@ inline PaladinBlessingOverlayDiff StepPaladinBlessingOverlay(PaladinBlessingOver
 
     return diff;
 }
+
+// #336 N10: Bot-only coop Resto Shaman heal priority & Tremor Totem decisions.
+// Stock RestoShamanStrategy places critical heal at 24.0f and low heal at 18.0f, below flee (ACTION_MOVE+9 = 39.0f)
+// and stoneclaw totem (40.0f). In bot-only coop groups, raise critical/low heal above flee & non-emergency totems
+// (keeping stock trigger thresholds and leaving cleanse spirit at 52.0f). Owner-led groups keep exact stock order.
+inline constexpr float SHAMAN_STOCK_CRITICAL_HEAL_PRIO = 24.0f;
+inline constexpr float SHAMAN_STOCK_LOW_HEAL_PRIO = 18.0f;
+inline constexpr float SHAMAN_COOP_CRITICAL_HEAL_PRIO = 42.0f;
+inline constexpr float SHAMAN_COOP_LOW_HEAL_PRIO = 41.0f;
+inline constexpr float SHAMAN_STOCK_FLEE_PRIO = 39.0f;
+inline constexpr float SHAMAN_STOCK_STONECLAW_PRIO = 40.0f;
+
+struct CoopShamanHealPriorityDecision
+{
+    bool overrideActive = false;
+    float criticalHealPrio = SHAMAN_STOCK_CRITICAL_HEAL_PRIO;
+    float lowHealPrio = SHAMAN_STOCK_LOW_HEAL_PRIO;
+};
+
+inline CoopShamanHealPriorityDecision EvaluateCoopShamanHealPriority(
+    bool isGroupedWithOwner,
+    bool inAuthorizedCoopGroup,
+    bool isRestoShaman,
+    bool partyCritical,
+    bool partyLow)
+{
+    CoopShamanHealPriorityDecision out;
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !isRestoShaman)
+        return out;
+    if (!partyCritical && !partyLow)
+        return out;
+    out.overrideActive = true;
+    out.criticalHealPrio = SHAMAN_COOP_CRITICAL_HEAL_PRIO;
+    out.lowHealPrio = SHAMAN_COOP_LOW_HEAL_PRIO;
+    return out;
+}
+
+inline bool ShouldCastCoopTremorTotem(
+    bool isGroupedWithOwner,
+    bool inAuthorizedCoopGroup,
+    bool inCombat,
+    bool knowsTremor,
+    bool hasTremorUp,
+    bool spellReady,
+    bool anyPartyMemberFeared)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup)
+        return false;
+    return inCombat && knowsTremor && !hasTremorUp && spellReady && anyPartyMemberFeared;
+}
 }  // namespace CompanionPullReadinessLogic
 
 #endif
