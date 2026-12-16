@@ -261,7 +261,7 @@ inline CoopEngageDecision EvaluateCoopEngage(CoopEngageInput const& in)
     {
         if (in.heldForMs >= COOP_ENGAGE_UNREACHABLE_MS)
             return {false, "coop_engage_unreachable", "no_los_no_path_timeout", true, true};
-        return {false, "coop_engage_no_los_path", "no_los_no_path", true, false};
+        return {false, "coop_engage_no_los_path", "no_los_no_path", false, false};
     }
     // Never charge through an unengaged pack on the path — even on hold timeout or emergency.
     if (in.hasPackOnPath)
@@ -286,9 +286,21 @@ inline CoopEngageDecision EvaluateCoopEngage(CoopEngageInput const& in)
     return {false, "coop_hold_far", "too_far", false, false};
 }
 
+// #336 N2 (D9b): An attacker that is within melee range of any member, has LOS + a walkable path
+// to any member, or is a member's active combat target is NEVER unreachable (and clears any block).
+inline constexpr float COOP_ENGAGE_MEMBER_MELEE_YARDS = 8.0f;
+
+inline bool IsAttackerReachableForAnyMember(bool withinMeleeOfAnyMember,
+                                            bool hasLosAndPathToAnyMember,
+                                            bool isAnyMemberCurrentTarget)
+{
+    return withinMeleeOfAnyMember || hasLosAndPathToAnyMember || isAnyMemberCurrentTarget;
+}
+
 // #336 N2 (D9b): When a bot-only coop dungeon group is in combat ONLY with unreachable/blocked attackers
-// (no LOS and no complete path, or suppressed in the 120 s block), retreat back to the previous safe
-// waypoint so distance makes the mob evade and reset by normal game rules. Bound at 45 s -> named abort.
+// (no LOS and no complete path for >=20 s, or suppressed in the 120 s block, and NOT hitting any member),
+// retreat back to the previous safe waypoint so distance makes the mob evade and reset by normal game rules.
+// Bound at 45 s -> named abort.
 inline constexpr std::uint32_t COOP_UNREACHABLE_COMBAT_ABORT_MS = 45000;
 
 struct CoopUnreachableCombatDecision

@@ -34,24 +34,34 @@ static CoopEngageInput Base() {
 }
 
 int main() {
-    // 1. Deadmines Run 3 exact bug: 6.3 yd through deck (los=0, no complete path) -> DO NOT ENGAGE, move to waypoint!
+    // 1. Deadmines Run 3 exact bug: 6.3 yd through deck (los=0, no complete path) at 0 s -> DO NOT ENGAGE, wait before retreating!
     {
         auto d = EvaluateCoopEngage(Base());
-        assert(!d.allowEngage && d.shouldMoveToWaypoint && !d.markUnreachable);
+        assert(!d.allowEngage && !d.shouldMoveToWaypoint && !d.markUnreachable);
         assert(std::strcmp(d.reason, "no_los_no_path") == 0);
     }
-    // 2. Even if victim is healer or low HP or held 19.9 s: still never attack through a floor!
+    // 2. Even if victim is healer or low HP or held 19.9 s: still never attack through a floor, and do not retreat before 20.0 s!
     {
-        auto in = Base(); in.victimIsHealer = true; in.victimHealthPct = 20.0f; in.heldForMs = 19999;
-        auto d = EvaluateCoopEngage(in);
-        assert(!d.allowEngage && d.shouldMoveToWaypoint && !d.markUnreachable);
+        auto in = Base(); in.victimIsHealer = true; in.victimHealthPct = 20.0f; in.heldForMs = 19900;
+        auto d1 = EvaluateCoopEngage(in);
+        assert(!d1.allowEngage && !d1.shouldMoveToWaypoint && !d1.markUnreachable);
+        in.heldForMs = 19999;
+        auto d2 = EvaluateCoopEngage(in);
+        assert(!d2.allowEngage && !d2.shouldMoveToWaypoint && !d2.markUnreachable);
     }
-    // 3. At 20.0 s unreachable: markUnreachable=true (120 s block) + move to waypoint
+    // 3. At 20.0 s unreachable: markUnreachable=true (120 s block) + start safe-waypoint retreat
     {
         auto in = Base(); in.heldForMs = 20000;
         auto d = EvaluateCoopEngage(in);
         assert(!d.allowEngage && d.shouldMoveToWaypoint && d.markUnreachable);
         assert(std::strcmp(d.reason, "no_los_no_path_timeout") == 0);
+    }
+    // 3b. Member being hit (melee <= 8 yd, LOS+path to any member, or active member target) -> NEVER unreachable / no retreat
+    {
+        assert(IsAttackerReachableForAnyMember(true, false, false));
+        assert(IsAttackerReachableForAnyMember(false, true, false));
+        assert(IsAttackerReachableForAnyMember(false, false, true));
+        assert(!IsAttackerReachableForAnyMember(false, false, false));
     }
     // 4. Blocked attacker during 120 s window -> never engage
     {
