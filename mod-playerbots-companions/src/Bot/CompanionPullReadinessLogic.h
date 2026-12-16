@@ -575,6 +575,108 @@ inline CoopHealerGateStepResult StepCoopHealerPullGate(CoopHealerGateState& st, 
     return res;
 }
 
+// #324: Companion Resto Druid healing rotation (Rejuv <= 90%, Regrowth <= 65%, Healing Touch <= 45% or
+// when Regrowth HoT is already active and target stays <= 65%, Swiftmend/NS when available).
+// Mana gates: below 40% mana skip > 65% HP; out of combat below 60% mana skip HoT top-offs so healer drinks.
+// Owner-led: when owner healer covers the group, tighten to emergency-only (<= emergencyBelowPct).
+// Zero effect on non-Resto druids (Feral tank / Balance / Cat).
+inline constexpr float RESTO_DRUID_REJUV_BELOW_PCT = 90.0f;
+inline constexpr float RESTO_DRUID_REGROWTH_BELOW_PCT = 65.0f;
+inline constexpr float RESTO_DRUID_EMERGENCY_BELOW_PCT = 45.0f;
+inline constexpr float RESTO_DRUID_LOW_MANA_COMBAT_PCT = 40.0f;
+inline constexpr float RESTO_DRUID_LOW_MANA_OOC_PCT = 60.0f;
+
+enum class RestoDruidHealSpell : std::uint8_t
+{
+    None = 0,
+    Rejuvenation = 1,
+    Regrowth = 2,
+    HealingTouch = 3,
+    Swiftmend = 4,
+};
+
+struct RestoDruidHealInput
+{
+    float healthPct = 100.0f;
+    float healerManaPct = 100.0f;
+    bool inCombat = true;
+    bool ownerHealerCovers = false;
+    bool hasRejuv = false;
+    bool hasRegrowth = false;
+    bool canRejuv = false;
+    bool canRegrowth = false;
+    bool canHealingTouch = false;
+    bool canSwiftmend = false;
+    bool hasNaturesSwiftnessAura = false;
+    bool isTank = false;
+    float rejuvBelowPct = RESTO_DRUID_REJUV_BELOW_PCT;
+    float regrowthBelowPct = RESTO_DRUID_REGROWTH_BELOW_PCT;
+    float emergencyBelowPct = RESTO_DRUID_EMERGENCY_BELOW_PCT;
+};
+
+inline RestoDruidHealSpell SelectRestoDruidHeal(RestoDruidHealInput const& in)
+{
+    float const maxHp = in.ownerHealerCovers ? in.emergencyBelowPct : in.rejuvBelowPct;
+    if (in.healthPct > maxHp)
+        return RestoDruidHealSpell::None;
+    if (in.hasNaturesSwiftnessAura && in.healthPct <= in.regrowthBelowPct && in.canHealingTouch)
+        return RestoDruidHealSpell::HealingTouch;
+    if (in.healthPct <= in.emergencyBelowPct)
+    {
+        if (in.canSwiftmend && (in.hasRejuv || in.hasRegrowth))
+            return RestoDruidHealSpell::Swiftmend;
+        if (in.canHealingTouch)
+            return RestoDruidHealSpell::HealingTouch;
+        if (in.canRegrowth)
+            return RestoDruidHealSpell::Regrowth;
+        if (!in.hasRejuv && in.canRejuv)
+            return RestoDruidHealSpell::Rejuvenation;
+        return RestoDruidHealSpell::None;
+    }
+    if (in.healthPct <= in.regrowthBelowPct)
+    {
+        if (!in.hasRegrowth && in.canRegrowth)
+            return RestoDruidHealSpell::Regrowth;
+        if (in.canHealingTouch)
+            return RestoDruidHealSpell::HealingTouch;
+        if (!in.hasRejuv && in.canRejuv)
+            return RestoDruidHealSpell::Rejuvenation;
+        return RestoDruidHealSpell::None;
+    }
+    // Above regrowthBelowPct (65..90%): HoT top-off gated on healer mana so we don't OOM or block drinking.
+    if (in.healerManaPct < RESTO_DRUID_LOW_MANA_COMBAT_PCT)
+        return RestoDruidHealSpell::None;
+    if (!in.inCombat && in.healerManaPct < RESTO_DRUID_LOW_MANA_OOC_PCT)
+        return RestoDruidHealSpell::None;
+    if (!in.hasRejuv && in.canRejuv)
+        return RestoDruidHealSpell::Rejuvenation;
+    return RestoDruidHealSpell::None;
+}
+
+inline char const* RestoDruidHealSpellName(RestoDruidHealSpell s)
+{
+    switch (s)
+    {
+        case RestoDruidHealSpell::Rejuvenation:
+            return "rejuvenation";
+        case RestoDruidHealSpell::Regrowth:
+            return "regrowth";
+        case RestoDruidHealSpell::HealingTouch:
+            return "healing touch";
+        case RestoDruidHealSpell::Swiftmend:
+            return "swiftmend";
+        case RestoDruidHealSpell::None:
+        default:
+            return "";
+    }
+}
+
+// Lower score = higher healing priority. Tank gets a 10-point urgency bonus so tank HoTs/heals land first.
+inline float RestoDruidTargetUrgencyScore(float healthPct, bool isTank)
+{
+    return healthPct - (isTank ? 10.0f : 0.0f);
+}
+
 // #284 / #308 N7: Bot-only coop pre-pull member hold — non-tank, non-healer members must not engage targets
 // before the lead tank has entered combat / established aggro (unless a mob is already attacking this member
 // or any group member is already in combat). Zero effect on owner-led groups.
