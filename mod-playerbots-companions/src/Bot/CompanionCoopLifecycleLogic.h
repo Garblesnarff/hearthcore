@@ -1157,6 +1157,25 @@ public:
         return removed;
     }
 
+    // #324 D9: Fast named abort for an active coop run (e.g. coop_tank_stuck_water).
+    bool RequestAbort(std::uint32_t groupId, std::string const& reason, std::uint32_t nowSec)
+    {
+        auto git = _oppByGroup.find(groupId);
+        if (git == _oppByGroup.end())
+            return false;
+        auto it = _runs.find(git->second);
+        if (it == _runs.end())
+            return false;
+        RunProgressRecord& rec = it->second;
+        if (rec.phase == RunPhase::CompletedLootGrace || rec.phase == RunPhase::CompletedExitPending ||
+            rec.phase == RunPhase::AbortedExitPending)
+            return false;
+        rec.phase = RunPhase::AbortedExitPending;
+        rec.abortReason = reason.empty() ? "coop_run_aborted" : reason;
+        rec.terminalEnteredAt = nowSec;
+        return true;
+    }
+
     RunProgressRecord const* GetRun(std::uint64_t opportunityId) const
     {
         auto it = _runs.find(opportunityId);
