@@ -204,7 +204,7 @@ uint32 gLastLeadPruneMs = 0;
 
 std::unordered_map<uint32, uint32> gPreTankLogAt;  // member low guid -> uptime sec of last coop_pre_tank_block log
 std::unordered_map<uint32, uint32> gDzNoPathLogAt;  // tank low guid -> uptime sec of last coop_dz_nopath_drop log
-std::unordered_map<uint32, uint32> gWaterDropLogAt; // tank low guid -> uptime sec of last coop_water_pull_drop log
+std::unordered_map<std::string, uint32> gWaterDropLogAt;  // "<low>:<where>" -> uptime sec of last coop_water_pull_drop
 std::unordered_map<uint32, CompanionPullReadinessLogic::CoopWaterRecoveryState>
     gCoopWaterRecovery;  // tank low guid -> D9 bounded water recovery
 
@@ -212,21 +212,21 @@ void LogCoopWaterPullDrop(Player* bot, Unit* target, float absDz, char const* wh
 {
     if (!bot || !target)
         return;
-    uint32 const low = bot->GetGUID().GetCounter();
+    std::string const key = std::to_string(bot->GetGUID().GetCounter()) + ":" + (where ? where : "?");
     uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
     bool shouldLog = false;
     {
         std::lock_guard<std::mutex> lk(gStateMutex);
-        auto it = gWaterDropLogAt.find(low);
+        auto it = gWaterDropLogAt.find(key);
         if (it == gWaterDropLogAt.end() || nowSec - it->second >= 10)
         {
-            gWaterDropLogAt[low] = nowSec;
+            gWaterDropLogAt[key] = nowSec;
             shouldLog = true;
         }
     }
     if (shouldLog)
         LOG_INFO("playerbots", "[Companion] {} branch=coop_water_pull_drop where={} target={} entry={} dz={:.1f}",
-                 bot->GetName(), where, target->GetName(), target->GetEntry(), absDz);
+                 bot->GetName(), where ? where : "?", target->GetName(), target->GetEntry(), absDz);
 }
 
 bool GroupInCombat(Group* group, Player const* reference = nullptr)
@@ -3003,6 +3003,24 @@ public:
     bool Execute(Event /*event*/) override
     {
         Player* bot = botAI->GetBot();
+        // #332 small: tick water-recovery state on every lead tick when in combat or out of water
+        // so short (<10 s) fights or dry ticks immediately reset the water timers.
+        if (bot && (bot->IsInCombat() || !bot->IsInWater()))
+        {
+            CompanionPullReadinessLogic::CoopWaterRecoveryInput win;
+            win.isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
+            win.inAuthorizedCoopGroup = !win.isGroupedWithOwner && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+            win.inDungeon = (bot->GetMap() && bot->GetMap()->IsDungeon());
+            win.inCombat = bot->IsInCombat();
+            win.inHold = false;
+            win.botInWater = bot->IsInWater();
+            win.instanceId = bot->GetInstanceId();
+            win.nowMs = getMSTime();
+            std::lock_guard<std::mutex> lk(gStateMutex);
+            auto it = gCoopWaterRecovery.find(bot->GetGUID().GetCounter());
+            if (it != gCoopWaterRecovery.end())
+                CompanionPullReadinessLogic::UpdateCoopWaterRecovery(it->second, win);
+        }
         // Issue #284: If a bot-only coop group member is already under attack while the tank is still in
         // non-combat (e.g. ReadyToPull blocked on member_in_combat), engage immediately to enter combat.
         if (Unit* attacker = CoopGroupAttacker(botAI))
@@ -3112,14 +3130,19 @@ public:
                     if (!bypassHoldForWater)
                     {
                         {
+                            CompanionPullReadinessLogic::CoopWaterRecoveryInput win;
+                            win.isGroupedWithOwner = d9OwnerGrouped;
+                            win.inAuthorizedCoopGroup = d9AuthCoop;
+                            win.inDungeon = (bot->GetMap() && bot->GetMap()->IsDungeon());
+                            win.inCombat = bot->IsInCombat();
+                            win.inHold = true;
+                            win.botInWater = bot->IsInWater();
+                            win.instanceId = bot->GetInstanceId();
+                            win.nowMs = getMSTime();
                             std::lock_guard<std::mutex> lk(gStateMutex);
                             auto it = gCoopWaterRecovery.find(bot->GetGUID().GetCounter());
                             if (it != gCoopWaterRecovery.end())
-                            {
-                                it->second.inWaterSinceMs = 0;
-                                it->second.wpNoProgressSinceMs = 0;
-                                it->second.lastSeenMs = 0;
-                            }
+                                CompanionPullReadinessLogic::UpdateCoopWaterRecovery(it->second, win);
                         }
                         if (behindHold)
                         {
@@ -3789,7 +3812,14 @@ void OnLogout(uint32 lowGuid)
     std::lock_guard<std::mutex> lock(gStateMutex);
     gPreTankLogAt.erase(lowGuid);
     gDzNoPathLogAt.erase(lowGuid);
-    gWaterDropLogAt.erase(lowGuid);
+    std::string const prefix = std::to_string(lowGuid) + ":";
+    for (auto it = gWaterDropLogAt.begin(); it != gWaterDropLogAt.end();)
+    {
+        if (it->first.compare(0, prefix.size(), prefix) == 0)
+            it = gWaterDropLogAt.erase(it);
+        else
+            ++it;
+    }
     gCoopWaterRecovery.erase(lowGuid);
 }
 }  // namespace CompanionLead

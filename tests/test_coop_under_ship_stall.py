@@ -58,7 +58,19 @@ int main() {
     assert(!ShouldBypassHoldForWater(false, false, true));
 
     // --- UpdateCoopWaterRecovery state machine ---
-    // 1. Continuous in water: 29.9s false, 30.0s true (fires once only)
+    // 1. 31 s in water WITH steady progress (>=3 yd every 5 s) -> NO abort!
+    {
+        CoopWaterRecoveryState st;
+        float d = 80.0f;
+        for (uint32_t t = 1000; t <= 32000; t += 5000) {
+            auto in = BaseWaterIn(t);
+            in.wpDist = d;
+            d -= 4.0f;
+            auto r = UpdateCoopWaterRecovery(st, in);
+            assert(!r.shouldAbort);
+        }
+    }
+    // 2. 31 s in water WITH no progress for >= 15 s -> ABORT (fires once only)
     {
         CoopWaterRecoveryState st;
         for (uint32_t t = 1000; t <= 30000; t += 5000) {
@@ -66,12 +78,27 @@ int main() {
             assert(!r.shouldAbort);
         }
         auto r = UpdateCoopWaterRecovery(st, BaseWaterIn(31000));
-        assert(r.shouldAbort && r.inWaterMs == 30000);
+        assert(r.shouldAbort && r.inWaterMs == 30000 && r.noWpProgressMs == 30000);
         // Second call does not fire again
         auto r2 = UpdateCoopWaterRecovery(st, BaseWaterIn(36000));
         assert(!r2.shouldAbort);
     }
-    // 2. Paused/reset in combat: 20s in water -> combat -> 20s more in water -> NO abort
+    // 3. 90 s hard cap in water even with slow steady progress -> ABORT at 90.0 s
+    {
+        CoopWaterRecoveryState st;
+        float d = 300.0f;
+        for (uint32_t t = 1000; t <= 86000; t += 5000) {
+            auto in = BaseWaterIn(t);
+            in.wpDist = d;
+            d -= 4.0f;
+            assert(!UpdateCoopWaterRecovery(st, in).shouldAbort);
+        }
+        auto fin = BaseWaterIn(91000);
+        fin.wpDist = d - 4.0f;
+        auto r = UpdateCoopWaterRecovery(st, fin);
+        assert(r.shouldAbort && r.inWaterMs == 90000);
+    }
+    // 4. Paused/reset in combat (even a short 3 s fight): 20s in water -> combat -> 20s more -> NO abort
     {
         CoopWaterRecoveryState st;
         assert(!UpdateCoopWaterRecovery(st, BaseWaterIn(1000)).shouldAbort);
@@ -83,7 +110,7 @@ int main() {
         assert(!UpdateCoopWaterRecovery(st, BaseWaterIn(35000)).shouldAbort);
         assert(!UpdateCoopWaterRecovery(st, BaseWaterIn(45000)).shouldAbort);
     }
-    // 3. Reset after >10s gap (e.g. pull/fight skipped waypoint branch): 10s swim, 60s gap, back in water -> NO instant abort
+    // 5. Reset after >10s gap (e.g. pull/fight skipped waypoint branch): 10s swim, 60s gap -> NO instant abort
     {
         CoopWaterRecoveryState st;
         assert(!UpdateCoopWaterRecovery(st, BaseWaterIn(1000)).shouldAbort);
@@ -91,7 +118,7 @@ int main() {
         auto r = UpdateCoopWaterRecovery(st, BaseWaterIn(66000)); // 60s gap!
         assert(!r.shouldAbort && r.inWaterMs == 0);
     }
-    // 4. Dry ramp (Ship Ramp Lower -> Upper dz=9.2) with a 60s fight: botInWater=false -> NEVER arms or aborts!
+    // 6. Dry ramp (Ship Ramp Lower -> Upper dz=9.2) with a 60s fight: botInWater=false -> NEVER arms or aborts!
     {
         CoopWaterRecoveryState st;
         for (uint32_t t = 1000; t <= 70000; t += 5000) {
@@ -101,16 +128,16 @@ int main() {
             assert(!r.shouldAbort && r.inWaterMs == 0 && r.noWpProgressMs == 0);
         }
     }
-    // 5. Owner-led group -> never aborts
+    // 7. Owner-led group -> never aborts
     {
         CoopWaterRecoveryState st;
-        for (uint32_t t = 1000; t <= 50000; t += 5000) {
+        for (uint32_t t = 1000; t <= 100000; t += 5000) {
             auto own = BaseWaterIn(t);
             own.isGroupedWithOwner = true;
             assert(!UpdateCoopWaterRecovery(st, own).shouldAbort);
         }
     }
-    // 6. LifecycleController::RequestAbort
+    // 8. LifecycleController::RequestAbort
     {
         LifecycleController ctrl;
         ctrl.RegisterOrRefreshRun(83, 1, 36, 1000, true);

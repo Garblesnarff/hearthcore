@@ -101,10 +101,13 @@ inline bool ShouldBypassHoldForWater(bool isGroupedWithOwner, bool inAuthorizedC
 
 // #324 D9: Pure timer/progress state machine for bounded water-stuck recovery.
 // Armed ONLY while the tank is in water. Resets both timers on combat, hold, leaving water,
-// instance change, or any >10 s gap between waypoint-branch ticks so fights/holds never cause
-// a false abort.
-inline constexpr std::uint32_t COOP_WATER_STUCK_ABORT_MS = 30000;
-inline constexpr std::uint32_t COOP_WP_NOPROGRESS_ABORT_MS = 45000;
+// instance change, or any >10 s gap between ticks so fights/holds never cause a false abort.
+// Aborts when:
+//   (a) in water >= 30 s AND no >= 3 yd gain toward waypoint for >= 15 s, OR
+//   (b) hard cap: in water >= 90 s regardless of progress.
+inline constexpr std::uint32_t COOP_WATER_STUCK_MIN_MS = 30000;
+inline constexpr std::uint32_t COOP_WATER_NOPROGRESS_MS = 15000;
+inline constexpr std::uint32_t COOP_WATER_HARD_CAP_MS = 90000;
 inline constexpr std::uint32_t COOP_WATER_TICK_GAP_RESET_MS = 10000;
 inline constexpr float COOP_WATER_PROGRESS_YARDS = 3.0f;
 
@@ -159,7 +162,8 @@ inline CoopWaterRecoveryResult UpdateCoopWaterRecovery(CoopWaterRecoveryState& s
         st.lastSeenMs = 0;
         return res;
     }
-    bool const tickGap = (st.lastSeenMs != 0 && static_cast<std::uint32_t>(in.nowMs - st.lastSeenMs) > COOP_WATER_TICK_GAP_RESET_MS);
+    bool const tickGap =
+        (st.lastSeenMs != 0 && static_cast<std::uint32_t>(in.nowMs - st.lastSeenMs) > COOP_WATER_TICK_GAP_RESET_MS);
     if (in.inCombat || in.inHold || !in.botInWater || tickGap)
     {
         st.inWaterSinceMs = 0;
@@ -186,8 +190,10 @@ inline CoopWaterRecoveryResult UpdateCoopWaterRecovery(CoopWaterRecoveryState& s
     }
     res.noWpProgressMs = static_cast<std::uint32_t>(in.nowMs - st.wpNoProgressSinceMs);
 
-    if (!st.aborted &&
-        (res.inWaterMs >= COOP_WATER_STUCK_ABORT_MS || res.noWpProgressMs >= COOP_WP_NOPROGRESS_ABORT_MS))
+    bool const stuckNoProgress =
+        (res.inWaterMs >= COOP_WATER_STUCK_MIN_MS && res.noWpProgressMs >= COOP_WATER_NOPROGRESS_MS);
+    bool const hitHardCap = (res.inWaterMs >= COOP_WATER_HARD_CAP_MS);
+    if (!st.aborted && (stuckNoProgress || hitHardCap))
     {
         st.aborted = true;
         res.shouldAbort = true;
