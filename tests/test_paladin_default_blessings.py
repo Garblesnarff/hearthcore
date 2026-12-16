@@ -167,7 +167,6 @@ int main() {
 
     def test_blessing_wiring(self) -> None:
         cls = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionClassStrategy.cpp").read_text(encoding="utf-8")
-        pb = (MIRROR / "src" / "Script" / "Playerbots.cpp").read_text(encoding="utf-8")
         self.assertIn("SelectDefaultPaladinBlessing(", cls)
         self.assertIn("FindDefaultGroupBlessingWork(", cls)
         self.assertIn("HasFreshBlessingFromAnyone(", cls)
@@ -176,15 +175,12 @@ int main() {
         self.assertIn("botAI->CanCastSpell(spell, member)", cls)
         self.assertIn("ApplyPaladinBlessingOverlay(", cls)
         self.assertIn("gPaladinBlessingOverlay.erase(lowGuid)", cls)
+        self.assertIn("class BlessingTrigger : public ClassTrigger", cls)
+        self.assertNotIn("SyncRandomPaladinDungeonBlessing", cls)
         # Aldric explicit list runs before default group fallback.
         idx_explicit = cls.index('PerCompanionOption(bot, "Blessings", DEFAULT_ALDRIC_BLESSINGS)')
         idx_fallback = cls.index("return FindDefaultGroupBlessingWork(botAI, bot, recastMs, seen);")
         self.assertLess(idx_explicit, idx_fallback)
-        self.assertIn("SyncRandomPaladinDungeonBlessing(PlayerbotAI* botAI)", cls)
-        self.assertIn("SuspendPaladinBlessingOverlay(PlayerbotAI* botAI)", cls)
-        self.assertIn("ResumePaladinBlessingOverlay(PlayerbotAI* botAI)", cls)
-        self.assertIn("CompanionClass::SyncRandomPaladinDungeonBlessing(botAI)", pb)
-        self.assertIn("ScopedPaladinOverlaySuspend", pb)
 
 
 if __name__ == "__main__":

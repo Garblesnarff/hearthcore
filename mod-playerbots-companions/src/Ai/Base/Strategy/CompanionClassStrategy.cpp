@@ -990,22 +990,17 @@ protected:
     }
 };
 
-class BlessingTrigger : public Trigger
+class BlessingTrigger : public ClassTrigger
 {
 public:
-    BlessingTrigger(PlayerbotAI* botAI) : Trigger(botAI, "companion blessing needed", 2000) {}
+    BlessingTrigger(PlayerbotAI* botAI) : ClassTrigger(botAI, "companion blessing needed", 2000) {}
 
     bool IsActive() override
     {
-        Player* player = botAI->GetBot();
-        if (!player || !player->IsAlive() || player->getClass() != CLASS_PALADIN || !CompanionClass::MasterEnabled() ||
-            !CompanionClass::ItemEnabled("Blessings") || player->IsInCombat() || player->IsMounted())
+        if (!Ready(CLASS_PALADIN, "Blessings"))
             return false;
-        bool const isComp = IsCompanionBot(player);
-        bool const randomDungeonPaladin =
-            !isComp && player->GetGroup() && player->GetMap() &&
-            (player->GetMap()->IsDungeon() || player->GetMap()->IsRaid());
-        if (!isComp && !randomDungeonPaladin)
+        Player* player = botAI->GetBot();
+        if (player->IsInCombat() || player->IsMounted())
             return false;
         return FindBlessingWork(botAI, player).target != nullptr;
     }
@@ -1592,45 +1587,6 @@ void SyncStrategies(PlayerbotAI* botAI)
         on && ItemEnabled("Blessings") &&
         (bot->GetGroup() != nullptr || !PerCompanionOption(bot, "Blessings", DEFAULT_ALDRIC_BLESSINGS).empty());
     ApplyPaladinBlessingOverlay(botAI, bot, wantOverlay, false);
-}
-
-void SyncRandomPaladinDungeonBlessing(PlayerbotAI* botAI)
-{
-    Player* bot = botAI ? botAI->GetBot() : nullptr;
-    if (!bot || bot->getClass() != CLASS_PALADIN || IsCompanionBot(bot))
-        return;
-    bool const want = MasterEnabled() && ItemEnabled("Blessings") && bot->GetGroup() != nullptr && bot->GetMap() &&
-                      (bot->GetMap()->IsDungeon() || bot->GetMap()->IsRaid());
-    ApplyPaladinBlessingOverlay(botAI, bot, want, true);
-}
-
-bool SuspendPaladinBlessingOverlay(PlayerbotAI* botAI)
-{
-    Player* bot = botAI ? botAI->GetBot() : nullptr;
-    if (!bot || bot->getClass() != CLASS_PALADIN)
-        return false;
-    uint32 const lowGuid = bot->GetGUID().GetCounter();
-    bool wasActive = false;
-    {
-        std::lock_guard<std::mutex> lk(gPaladinBlessingOverlayMutex);
-        auto it = gPaladinBlessingOverlay.find(lowGuid);
-        wasActive = (it != gPaladinBlessingOverlay.end() && it->second.active);
-    }
-    if (!wasActive)
-        return false;
-    ApplyPaladinBlessingOverlay(botAI, bot, false, !IsCompanionBot(bot));
-    return true;
-}
-
-void ResumePaladinBlessingOverlay(PlayerbotAI* botAI)
-{
-    Player* bot = botAI ? botAI->GetBot() : nullptr;
-    if (!bot || bot->getClass() != CLASS_PALADIN)
-        return;
-    if (IsCompanionBot(bot))
-        SyncStrategies(botAI);
-    else
-        SyncRandomPaladinDungeonBlessing(botAI);
 }
 
 bool IsKeepItem(Player* bot, uint32 itemId)

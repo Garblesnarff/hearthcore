@@ -376,8 +376,6 @@ public:
 
         if (botAI != nullptr)
         {
-            if (player && player->getClass() == CLASS_PALADIN && !sCompanionBotMgr.IsCompanion(player))
-                CompanionClass::SyncRandomPaladinDungeonBlessing(botAI);
             botAI->UpdateAI(diff);
         }
 
@@ -388,22 +386,6 @@ public:
     }
 
     using PlayerScript::OnPlayerCanUseChat;  // keep the base overloads visible
-
-    struct ScopedPaladinOverlaySuspend
-    {
-        PlayerbotAI* ai = nullptr;
-        bool suspended = false;
-        explicit ScopedPaladinOverlaySuspend(PlayerbotAI* botAI) : ai(botAI)
-        {
-            if (ai)
-                suspended = CompanionClass::SuspendPaladinBlessingOverlay(ai);
-        }
-        ~ScopedPaladinOverlaySuspend()
-        {
-            if (ai && suspended)
-                CompanionClass::ResumePaladinBlessingOverlay(ai);
-        }
-    };
 
     bool OnPlayerCanUseChat(Player* player, uint32 type, uint32 /*lang*/, std::string& msg, Player* receiver) override
     {
@@ -419,10 +401,7 @@ public:
             return true;
         }
 
-        {
-            ScopedPaladinOverlaySuspend guard(botAI);
-            botAI->HandleCommand(type, msg, player);
-        }
+        botAI->HandleCommand(type, msg, player);
 
         // hotfix; otherwise the server will crash when whispering logout
         // https://github.com/mod-playerbots/mod-playerbots/pull/1838
@@ -447,7 +426,6 @@ public:
             if (botAI == nullptr)
                 continue;
 
-            ScopedPaladinOverlaySuspend guard(botAI);
             botAI->HandleCommand(type, msg, player);
         }
 
@@ -474,11 +452,7 @@ public:
             if (bot->GetGuildId() != player->GetGuildId())
                 continue;
 
-            if (PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot))
-            {
-                ScopedPaladinOverlaySuspend guard(botAI);
-                botAI->HandleCommand(type, msg, player);
-            }
+            PlayerbotsMgr::instance().GetPlayerbotAI(bot)->HandleCommand(type, msg, player);
         }
 
         return true;
