@@ -1427,7 +1427,8 @@ public:
 
 // --- #336 N10: Bot-only coop Resto Shaman heal priority + Tremor Totem + coop_heal telemetry ---
 std::mutex gCoopHealLogMutex;
-std::unordered_map<uint32, uint32> gCoopHealLogAt;
+std::unordered_map<uint32, uint32> gCoopHealCastLogAt;
+std::unordered_map<uint32, uint32> gCoopHealFailLogAt;
 
 class CoopShamanHealTrigger : public ClassTrigger
 {
@@ -1479,13 +1480,14 @@ public:
         if (!target || !target->IsAlive())
             return false;
 
-        auto logCoopHeal = [&](char const* spellName, char const* result, char const* reason) {
+        auto logCoopHeal = [&](char const* spellName, bool isCast, char const* reason) {
             uint32 const nowMs = getMSTime();
             uint32 const low = bot->GetGUID().GetCounter();
             bool shouldLog = false;
             {
                 std::lock_guard<std::mutex> lk(gCoopHealLogMutex);
-                uint32& last = gCoopHealLogAt[low];
+                auto& logMap = isCast ? gCoopHealCastLogAt : gCoopHealFailLogAt;
+                uint32& last = logMap[low];
                 if (last == 0 || getMSTimeDiff(last, nowMs) >= 3000u)
                 {
                     last = nowMs;
@@ -1496,35 +1498,47 @@ public:
                 LOG_INFO("playerbots",
                          "[Companion] {} coop_heal spell={} target={} targetHp={:.0f} mana={} result={} reason={}",
                          bot->GetName(), spellName, target->GetName(), target->GetHealthPct(),
-                         bot->GetPower(POWER_MANA), result, reason);
+                         bot->GetPower(POWER_MANA), isCast ? "cast" : "fail", reason);
         };
-
-        if (bot->IsNonMeleeSpellCast(false))
-        {
-            logCoopHeal("none", "fail", "casting");
-            return false;
-        }
-        if (bot->GetDistance(target) > 40.0f)
-        {
-            logCoopHeal("none", "fail", "range");
-            return false;
-        }
-        if (!bot->IsWithinLOSInMap(target))
-        {
-            logCoopHeal("none", "fail", "los");
-            return false;
-        }
 
         // Match stock RestoShamanStrategy spell order: riptide -> healing wave -> lesser healing wave.
         static constexpr char const* kHealSpells[] = { "riptide", "healing wave", "lesser healing wave" };
         char const* firstKnown = "none";
-        char const* failReason = "no_spell";
         for (char const* spell : kHealSpells)
         {
-            if (!botAI->HasSpell(spell))
-                continue;
-            if (std::string(firstKnown) == "none")
+            if (botAI->HasSpell(spell))
+            {
                 firstKnown = spell;
+                break;
+            }
+        }
+        if (std::string(firstKnown) == "none")
+        {
+            logCoopHeal("none", false, "no_spell");
+            return false;
+        }
+        if (bot->IsNonMeleeSpellCast(false))
+        {
+            logCoopHeal(firstKnown, false, "casting");
+            return false;
+        }
+        if (bot->GetDistance(target) > 40.0f)
+        {
+            logCoopHeal(firstKnown, false, "range");
+            return false;
+        }
+        if (!bot->IsWithinLOSInMap(target))
+        {
+            logCoopHeal(firstKnown, false, "los");
+            return false;
+        }
+
+        char const* failReason = "can_cast_false";
+        for (char const* spell : kHealSpells)
+        {
+            uint32 const spellId = AI_VALUE2(uint32, "spell id", spell);
+            if (!spellId)
+                continue;
             bool const isInstant = (std::string(spell) == "riptide");
             if (!isInstant && bot->isMoving())
             {
@@ -1535,19 +1549,38 @@ public:
                     continue;
                 }
             }
+            if (bot->HasSpellCooldown(spellId))
+            {
+                failReason = "cooldown";
+                continue;
+            }
+            if (SpellInfo const* sInfo = sSpellMgr->GetSpellInfo(spellId))
+            {
+                if (sInfo->PowerType == POWER_MANA &&
+                    static_cast<uint32>(sInfo->CalcPowerCost(bot, sInfo->GetSchoolMask())) > bot->GetPower(POWER_MANA))
+                {
+                    failReason = "mana";
+                    continue;
+                }
+                if (bot->GetGlobalCooldownMgr().HasGlobalCooldown(sInfo))
+                {
+                    failReason = "gcd";
+                    continue;
+                }
+            }
             if (!botAI->CanCastSpell(spell, target))
             {
-                failReason = "gcd";
+                failReason = "can_cast_false";
                 continue;
             }
             if (botAI->CastSpell(spell, target))
             {
-                logCoopHeal(spell, "cast", "none");
+                logCoopHeal(spell, true, "none");
                 return true;
             }
             failReason = "cast_failed";
         }
-        logCoopHeal(firstKnown, "fail", failReason);
+        logCoopHeal(firstKnown, false, failReason);
         return false;
     }
 };
@@ -1560,7 +1593,9 @@ public:
 protected:
     bool Check(Player* player) override
     {
-        if (!player || !player->IsAlive() || player->getClass() != CLASS_SHAMAN)
+        if (!player || !player->IsAlive() || player->getClass() != CLASS_SHAMAN || !player->IsInCombat())
+            return false;
+        if (!botAI->HasSpell("tremor totem"))
             return false;
         bool const isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(player);
         bool const inAuthorizedCoop = sCompanionBotMgr.IsInAuthorizedCoopGroup(player);
@@ -1580,12 +1615,10 @@ protected:
                 break;
             }
         }
-        bool const knowsTremor = botAI->HasSpell("tremor totem");
         bool const hasTremorUp = AI_VALUE2(bool, "has totem", "tremor totem");
-        bool const spellReady = knowsTremor && botAI->CanCastSpell("tremor totem", player);
+        bool const spellReady = botAI->CanCastSpell("tremor totem", player);
         return CompanionPullReadinessLogic::ShouldCastCoopTremorTotem(
-            isGroupedWithOwner, inAuthorizedCoop, player->IsInCombat(), knowsTremor, hasTremorUp, spellReady,
-            anyFeared);
+            isGroupedWithOwner, inAuthorizedCoop, true, true, hasTremorUp, spellReady, anyFeared);
     }
 };
 
@@ -2084,7 +2117,8 @@ void OnLogout(Player* player)
     }
     {
         std::lock_guard<std::mutex> lk(gCoopHealLogMutex);
-        gCoopHealLogAt.erase(lowGuid);
+        gCoopHealCastLogAt.erase(lowGuid);
+        gCoopHealFailLogAt.erase(lowGuid);
     }
     if (wasCoopTracked)
     {

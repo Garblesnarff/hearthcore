@@ -1,6 +1,7 @@
 """Compiled C++17 unit tests & wiring checks for #336 N10 (bot-only coop Resto Shaman heal priority + Tremor Totem)."""
 from __future__ import annotations
 
+import re
 import subprocess
 import tempfile
 import unittest
@@ -97,11 +98,47 @@ int main() {
         self.assertIn("SPELL_AURA_MOD_FEAR", cls)
         self.assertIn("coop_heal spell=", cls)
         self.assertIn("coop_tremor_totem result=", cls)
-        self.assertIn("gCoopHealLogAt.erase(lowGuid)", cls)
+        self.assertIn("gCoopHealCastLogAt.erase(lowGuid)", cls)
+        self.assertIn("gCoopHealFailLogAt.erase(lowGuid)", cls)
         self.assertIn("case CLASS_SHAMAN:", cls)
         self.assertIn("companion coop shaman critical heal", cls)
         self.assertIn("companion coop shaman low heal", cls)
         self.assertIn("companion coop tremor totem", cls)
+
+    def test_every_companion_trigger_and_action_has_native_patch_creator(self) -> None:
+        """Guard against dead strategy nodes: every `companion ...` TriggerNode and NextAction in
+        Companion*.cpp must have a matching `creators["..."]` entry in the native patch."""
+        patch_path = ROOT / "native-patches" / "mod-playerbots" / "committed-net-7bae1b5c..13634514.diff"
+        patch = patch_path.read_text(encoding="utf-8", errors="replace")
+
+        # Split out ActionContext.h and TriggerContext.h sections from the unified diff
+        def _section(filename: str) -> str:
+            marker = f"diff --git a/src/Ai/Base/{filename} "
+            start = patch.index(marker)
+            nxt = patch.find("\ndiff --git ", start + len(marker))
+            return patch[start:] if nxt == -1 else patch[start:nxt]
+
+        action_sec = _section("ActionContext.h")
+        trigger_sec = _section("TriggerContext.h")
+        action_creators = set(re.findall(r'creators\["(companion [^"]+)"\]', action_sec))
+        trigger_creators = set(re.findall(r'creators\["(companion [^"]+)"\]', trigger_sec))
+
+        missing_triggers: list[str] = []
+        missing_actions: list[str] = []
+        strat_dir = MIRROR / "src" / "Ai" / "Base" / "Strategy"
+        for cpp_file in sorted(strat_dir.glob("Companion*.cpp")):
+            txt = cpp_file.read_text(encoding="utf-8")
+            for m in re.finditer(r'TriggerNode\(\s*"(companion [^"]+)"', txt):
+                name = m.group(1)
+                if name not in trigger_creators:
+                    missing_triggers.append(f"{cpp_file.name}: {name}")
+            for m in re.finditer(r'NextAction\(\s*"(companion [^"]+)"', txt):
+                name = m.group(1)
+                if name not in action_creators:
+                    missing_actions.append(f"{cpp_file.name}: {name}")
+
+        self.assertEqual(missing_triggers, [], f"Companion triggers missing TriggerContext creators: {missing_triggers}")
+        self.assertEqual(missing_actions, [], f"Companion actions missing ActionContext creators: {missing_actions}")
 
 
 if __name__ == "__main__":
