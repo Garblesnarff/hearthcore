@@ -49,8 +49,15 @@ log() {
 
 q() { docker exec ac-database sh -c "mysql -uroot -p\"\$MYSQL_ROOT_PASSWORD\" -N -e \"$1\" 2>/dev/null"; }
 con() {
-  local out
-  out=$("$CONSOLE_SH" "$1") || { log "ERROR: console command failed: $1"; return 1; }
+  local out rc=0
+  out=$("$CONSOLE_SH" "$1") || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # console.sh detaches docker attach via ctrl-p ctrl-q, which exits 1 while printing "after: running".
+    if [ "$rc" -ne 1 ] || ! echo "$out" | grep -q "after: running"; then
+      log "ERROR: console command failed (rc=$rc): $1 ($out)"
+      return 1
+    fi
+  fi
   if echo "$out" | grep -qiE "player not found|syntax|does not exist|error:"; then
     log "ERROR: console command rejected ($1): $out"
     return 1
@@ -75,7 +82,7 @@ if [ "$DRY_RUN" = 1 ]; then
 fi
 
 # 0. Refuse if any human is online (NOT EXISTS avoids NULL-set traps).
-humans=$(q "SELECT COUNT(*) FROM acore_characters.characters c JOIN acore_auth.account a ON a.id=c.account WHERE c.online=1 AND a.username NOT LIKE 'RNDBOT%' AND a.username != '$LAB_ACCOUNT' AND NOT EXISTS (SELECT 1 FROM acore_characters.companion_schedule cs WHERE cs.character_guid = c.guid) AND c.guid NOT BETWEEN 1670 AND 1674")
+humans=$(q "SELECT COUNT(*) FROM acore_characters.characters c JOIN acore_auth.account a ON a.id=c.account WHERE c.online=1 AND a.username NOT LIKE 'RNDBOT%' AND a.username != '$LAB_ACCOUNT' AND NOT EXISTS (SELECT 1 FROM acore_characters.companion_schedule cs WHERE cs.name = c.name) AND c.guid NOT BETWEEN 1670 AND 1674")
 if [[ ! "$humans" =~ ^[0-9]+$ ]] || [ "$humans" != "0" ]; then
   log "ERROR: humans online ('$humans') — refusing to modify lab fixture"
   exit 1
