@@ -7,7 +7,7 @@
 #   WORLDSERVER_PID          use this PID instead of searching by name
 #   WORLDSERVER_NAME         process name to search (default: worldserver)
 #   HEARTHCORE_ATLAS_CSV     output CSV path (default: ./runtime/atlas_samples.csv)
-#   HEARTHCORE_SERVER_LOG    path to Server.log (default: auto-detected or /home/wonky/AzerothCore/azerothcore-wotlk/env/dist/logs/Server.log)
+#   HEARTHCORE_SERVER_LOG    path to Server.log (default: auto-detected or $HOME/AzerothCore/azerothcore-wotlk/env/dist/logs/Server.log)
 #   HEARTHCORE_PLAYERBOTS_LOG path to Playerbots.log (default: sibling of Server.log)
 #   PROC_ROOT                alternative /proc tree (used by tests)
 set -uo pipefail
@@ -16,7 +16,7 @@ PROC_ROOT="${PROC_ROOT:-/proc}"
 NAME="${WORLDSERVER_NAME:-worldserver}"
 CSV="${HEARTHCORE_ATLAS_CSV:-./runtime/atlas_samples.csv}"
 STATE="${HEARTHCORE_ATLAS_STATE:-${CSV}.state}"
-SERVER_LOG="${HEARTHCORE_SERVER_LOG:-/home/wonky/AzerothCore/azerothcore-wotlk/env/dist/logs/Server.log}"
+SERVER_LOG="${HEARTHCORE_SERVER_LOG:-$HOME/AzerothCore/azerothcore-wotlk/env/dist/logs/Server.log}"
 PLOG="${HEARTHCORE_PLAYERBOTS_LOG:-$(dirname "$SERVER_LOG")/Playerbots.log}"
 HEADER="ts_utc,status,pid,uptime_s,cpu_pct,rss_kb,swap_kb,total_kb,bots,humans,diff_samples,diff_mean_ms,diff_p95_ms,diff_p99_ms,diff_max_ms"
 
