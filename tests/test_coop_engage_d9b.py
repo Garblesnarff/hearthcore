@@ -1,0 +1,106 @@
+"""Compiled C++17 unit tests & wiring checks for #336 N2 (D9b — no coop_engage attack through floor/wall)."""
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MIRROR = ROOT / "mod-playerbots-companions"
+
+
+class TestCoopEngageD9b(unittest.TestCase):
+    def test_compiled_d9b_logic(self) -> None:
+        header_dir = MIRROR / "src" / "Bot"
+        cpp = r"""
+#include <cassert>
+#include <cstring>
+#include "CompanionPullReadinessLogic.h"
+using namespace CompanionPullReadinessLogic;
+
+static CoopEngageInput Base() {
+    CoopEngageInput in;
+    in.isGroupedWithOwner = false;
+    in.inAuthorizedCoopGroup = true;
+    in.attackerDist = 6.3f;
+    in.attackerInLos = false;
+    in.hasCompletePath = false;
+    in.attackerBlocked = false;
+    in.hasHealer = true;
+    in.healerDist = 0.0f;
+    in.heldForMs = 0;
+    return in;
+}
+
+int main() {
+    // 1. Deadmines Run 3 exact bug: 6.3 yd through deck (los=0, no complete path) -> DO NOT ENGAGE, move to waypoint!
+    {
+        auto d = EvaluateCoopEngage(Base());
+        assert(!d.allowEngage && d.shouldMoveToWaypoint && !d.markUnreachable);
+        assert(std::strcmp(d.reason, "no_los_no_path") == 0);
+    }
+    // 2. Even if victim is healer or low HP or held 19.9 s: still never attack through a floor!
+    {
+        auto in = Base(); in.victimIsHealer = true; in.victimHealthPct = 20.0f; in.heldForMs = 19999;
+        auto d = EvaluateCoopEngage(in);
+        assert(!d.allowEngage && d.shouldMoveToWaypoint && !d.markUnreachable);
+    }
+    // 3. At 20.0 s unreachable: markUnreachable=true (120 s block) + move to waypoint
+    {
+        auto in = Base(); in.heldForMs = 20000;
+        auto d = EvaluateCoopEngage(in);
+        assert(!d.allowEngage && d.shouldMoveToWaypoint && d.markUnreachable);
+        assert(std::strcmp(d.reason, "no_los_no_path_timeout") == 0);
+    }
+    // 4. Blocked attacker during 120 s window -> never engage
+    {
+        auto in = Base(); in.attackerInLos = true; in.hasCompletePath = true; in.attackerBlocked = true;
+        auto d = EvaluateCoopEngage(in);
+        assert(!d.allowEngage && !d.shouldMoveToWaypoint && !d.markUnreachable);
+        assert(std::strcmp(d.reason, "attacker_unreachable_blocked") == 0);
+    }
+    // 5. Out of LOS but HAS a complete walkable path at 6.3 yd -> allow engage (around a corner)
+    {
+        auto in = Base(); in.attackerInLos = false; in.hasCompletePath = true;
+        auto d = EvaluateCoopEngage(in);
+        assert(d.allowEngage && !d.shouldMoveToWaypoint && !d.markUnreachable);
+    }
+    // 6. In LOS at 6.3 yd -> allow engage
+    {
+        auto in = Base(); in.attackerInLos = true; in.hasCompletePath = false;
+        auto d = EvaluateCoopEngage(in);
+        assert(d.allowEngage && !d.shouldMoveToWaypoint && !d.markUnreachable);
+    }
+    // 7. Owner-led group -> ZERO effect
+    {
+        auto in = Base(); in.isGroupedWithOwner = true;
+        auto d = EvaluateCoopEngage(in);
+        assert(!d.allowEngage && !d.shouldMoveToWaypoint && !d.markUnreachable);
+        assert(std::strcmp(d.reason, "not_coop") == 0);
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "t_d9b.cpp"
+            exe = Path(tmp) / "t_d9b"
+            src.write_text(cpp, encoding="utf-8")
+            subprocess.run(
+                ["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", f"-I{header_dir}", str(src), "-o", str(exe)],
+                check=True,
+            )
+            subprocess.run([str(exe)], check=True)
+
+    def test_d9b_wiring(self) -> None:
+        lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
+        self.assertIn("in.hasCompletePath = pathComplete;", lead)
+        self.assertIn("coop_engage_unreachable_drop", lead)
+        self.assertIn("coop_engage_no_los_path", lead)
+        self.assertIn("coop_engage_wp_reposition", lead)
+        self.assertIn("gCoopEngageBlockedUntil.erase(lowGuid)", lead)
+        self.assertIn("gCoopEngageNoLosLogAt.erase(lowGuid)", lead)
+
+
+if __name__ == "__main__":
+    unittest.main()

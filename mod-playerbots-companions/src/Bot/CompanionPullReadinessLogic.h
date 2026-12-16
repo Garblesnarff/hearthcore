@@ -221,6 +221,8 @@ inline constexpr float COOP_MEMBER_STOP_YARDS = 12.0f;
 inline constexpr std::uint32_t COOP_HOLD_TIMEOUT_MS = 6000u;
 inline constexpr std::uint32_t COOP_HOLD_FRESH_MS = 500u;
 inline constexpr float COOP_HOLD_EMERGENCY_HP_PCT = 40.0f;
+inline constexpr std::uint32_t COOP_ENGAGE_UNREACHABLE_MS = 20000u;        // #336 N2 (D9b): 20 s no-LOS/no-path -> unreachable
+inline constexpr std::uint32_t COOP_ENGAGE_UNREACHABLE_BLOCK_MS = 120000u; // #336 N2 (D9b): 120 s block on unreachable attacker
 
 struct CoopEngageInput
 {
@@ -228,6 +230,8 @@ struct CoopEngageInput
     bool inAuthorizedCoopGroup = false;
     float attackerDist = 0.0f;
     bool attackerInLos = false;
+    bool hasCompletePath = true;  // #336 N2 (D9b): default true for callers that don't run PathGenerator
+    bool attackerBlocked = false; // #336 N2 (D9b): true while in 120 s unreachable block
     bool hasHealer = false;
     float healerDist = 0.0f;
     bool hasPackOnPath = false;
@@ -241,33 +245,45 @@ struct CoopEngageDecision
     bool allowEngage = false;
     char const* branch = "coop_hold_far";
     char const* reason = "out_of_range";
+    bool shouldMoveToWaypoint = false;
+    bool markUnreachable = false;
 };
 
 inline CoopEngageDecision EvaluateCoopEngage(CoopEngageInput const& in)
 {
     if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup)
-        return {false, "none", "not_coop"};
+        return {false, "none", "not_coop", false, false};
+    if (in.attackerBlocked)
+        return {false, "coop_hold_far", "attacker_unreachable_blocked", false, false};
+    // #336 N2 (D9b): never engage an attacker through a floor/wall (no LOS AND no complete path).
+    // Move to the route waypoint and let the attacker come; after 20 s mark unreachable for 120 s.
+    if (!in.attackerInLos && !in.hasCompletePath)
+    {
+        if (in.heldForMs >= COOP_ENGAGE_UNREACHABLE_MS)
+            return {false, "coop_engage_unreachable", "no_los_no_path_timeout", true, true};
+        return {false, "coop_engage_no_los_path", "no_los_no_path", true, false};
+    }
     // Never charge through an unengaged pack on the path — even on hold timeout or emergency.
     if (in.hasPackOnPath)
-        return {false, "coop_hold_far", "pack_on_path"};
+        return {false, "coop_hold_far", "pack_on_path", false, false};
     if (in.attackerDist <= COOP_ENGAGE_CLOSE_YARDS)
-        return {true, "coop_engage", "within_20yd"};
+        return {true, "coop_engage", "within_20yd", false, false};
     if (in.attackerDist > COOP_ENGAGE_OVERRIDE_MAX_YARDS)
-        return {false, "coop_hold_far", "too_far"};
+        return {false, "coop_hold_far", "too_far", false, false};
     if (in.victimIsHealer)
-        return {true, "coop_engage", "victim_healer"};
+        return {true, "coop_engage", "victim_healer", false, false};
     if (in.victimHealthPct < COOP_HOLD_EMERGENCY_HP_PCT)
-        return {true, "coop_engage", "victim_low_hp"};
+        return {true, "coop_engage", "victim_low_hp", false, false};
     if (in.heldForMs >= COOP_HOLD_TIMEOUT_MS)
-        return {true, "coop_engage", "hold_timeout"};
+        return {true, "coop_engage", "hold_timeout", false, false};
     bool const healerNear = !in.hasHealer || in.healerDist <= COOP_ENGAGE_HEALER_MAX_YARDS;
     if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && in.attackerInLos && healerNear)
-        return {true, "coop_engage", "within_30yd_los_healer"};
+        return {true, "coop_engage", "within_30yd_los_healer", false, false};
     if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && !in.attackerInLos)
-        return {false, "coop_hold_far", "no_los"};
+        return {false, "coop_hold_far", "no_los", false, false};
     if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && !healerNear)
-        return {false, "coop_hold_far", "healer_too_far"};
-    return {false, "coop_hold_far", "too_far"};
+        return {false, "coop_hold_far", "healer_too_far", false, false};
+    return {false, "coop_hold_far", "too_far", false, false};
 }
 
 // #284: Bounded reversed tether — non-healer coop DPS moves to the holding tank (stopping at 12 yd)
