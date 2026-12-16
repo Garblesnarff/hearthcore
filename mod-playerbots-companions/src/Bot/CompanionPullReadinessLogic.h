@@ -637,6 +637,28 @@ inline CoopHealerGateStepResult StepCoopHealerPullGate(CoopHealerGateState& st, 
     return res;
 }
 
+// Default Paladin blessing rule (Rob's rule for random Paladin bots & companions without an explicit entry):
+// if the target has a mana bar, give Blessing of Wisdom (fallback Kings -> Might); otherwise give Blessing of Kings
+// (fallback Might if Kings is not trained yet).
+inline char const* SelectDefaultPaladinBlessing(bool targetHasMana, bool knowsWisdom, bool knowsKings, bool knowsMight)
+{
+    if (targetHasMana)
+    {
+        if (knowsWisdom)
+            return "blessing of wisdom";
+        if (knowsKings)
+            return "blessing of kings";
+        if (knowsMight)
+            return "blessing of might";
+        return "";
+    }
+    if (knowsKings)
+        return "blessing of kings";
+    if (knowsMight)
+        return "blessing of might";
+    return "";
+}
+
 // #324: Companion Resto Druid healing rotation (Rejuv <= 90%, Regrowth <= 65%, Healing Touch <= 45% or
 // when Regrowth HoT is already active and target stays <= 65%, Swiftmend/NS when available).
 // Mana gates: below 40% mana skip > 65% HP; out of combat below 60% mana skip HoT top-offs so healer drinks.
@@ -1283,6 +1305,86 @@ inline float FarPullSortScore(float dist3d, float absDz)
         return 1e9f;
     float const dz = (absDz >= 0.0f) ? absDz : 0.0f;
     return dist3d + 4.0f * dz;
+}
+
+// #335: Tracks strategy mutations made while default Paladin group blessings are active so that:
+//  - random Paladin bots only remove "companion class nc" on exit if we added it, and
+//  - both random and companion Paladin bots disable stock blessing strategies while active
+//    and restore *exactly* the stock strategies that were turned off when leaving.
+struct PaladinBlessingOverlayState
+{
+    bool active = false;
+    bool addedCompanionNc = false;
+    std::vector<std::string> disabledStock;
+};
+
+struct PaladinBlessingOverlayDiff
+{
+    std::vector<std::string> add;
+    std::vector<std::string> remove;
+};
+
+template <typename HasStrategyFn>
+inline PaladinBlessingOverlayDiff StepPaladinBlessingOverlay(PaladinBlessingOverlayState& state,
+                                                             bool wantActive,
+                                                             bool manageCompanionNc,
+                                                             HasStrategyFn&& hasStrategy)
+{
+    static constexpr char const* kStockBlessingStrategies[] = {
+        "bmight", "bwisdom", "bkings", "bsanc", "bdps", "bstats", "bhealth", "bmana",
+    };
+
+    PaladinBlessingOverlayDiff diff;
+    if (wantActive)
+    {
+        if (!state.active)
+        {
+            state.active = true;
+            state.addedCompanionNc = false;
+            state.disabledStock.clear();
+            if (manageCompanionNc && !hasStrategy("companion class nc"))
+            {
+                diff.add.emplace_back("companion class nc");
+                state.addedCompanionNc = true;
+            }
+        }
+        for (char const* stock : kStockBlessingStrategies)
+        {
+            if (hasStrategy(stock))
+            {
+                diff.remove.emplace_back(stock);
+                bool alreadySaved = false;
+                for (std::string const& saved : state.disabledStock)
+                {
+                    if (saved == stock)
+                    {
+                        alreadySaved = true;
+                        break;
+                    }
+                }
+                if (!alreadySaved)
+                    state.disabledStock.emplace_back(stock);
+            }
+        }
+        return diff;
+    }
+
+    if (state.active)
+    {
+        if (state.addedCompanionNc && hasStrategy("companion class nc"))
+            diff.remove.emplace_back("companion class nc");
+        for (std::string const& saved : state.disabledStock)
+        {
+            if (!hasStrategy(saved.c_str()))
+                diff.add.push_back(saved);
+        }
+        state.active = false;
+        state.addedCompanionNc = false;
+        state.disabledStock.clear();
+        return diff;
+    }
+
+    return diff;
 }
 }  // namespace CompanionPullReadinessLogic
 
