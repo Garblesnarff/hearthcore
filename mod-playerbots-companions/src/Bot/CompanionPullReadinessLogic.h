@@ -346,6 +346,21 @@ inline bool ShouldRestoreCoopPetOnLoginCrash(bool isCompanion, bool petIsPassive
     return isCompanion && petIsPassive && loginMapIsDungeon && !isGroupedWithOwner;
 }
 
+// #324 D11: In bot-only coop dungeons, a Druid lead tank must shift into Bear / Dire Bear Form
+// before any pull, coop_engage, far_walk, or waypoint advance so it never body-pulls or enters
+// combat in caster form (form=0 was 34.4% of Build C lead decisions, incl. Wipe 3).
+// Zero effect on owner-led groups.
+inline bool ShouldCoopDruidShiftBearBeforeLead(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool inDungeon,
+                                               bool isDruid, bool inBearForm, bool isAlive, bool isMounted,
+                                               bool isDrinking, bool isEating, bool isCasting)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !inDungeon)
+        return false;
+    if (!isDruid || inBearForm || !isAlive || isMounted || isDrinking || isEating || isCasting)
+        return false;
+    return true;
+}
+
 // #324 D2: Bot-only coop dungeon healer-distance pull gate.
 // Before initiating near_pull / far_pull in a bot-only coop dungeon, require the living healer
 // to be within 30 yd and in LOS. Holds in place (no tank walk-back) for up to 15 s (or 60 s if
