@@ -303,17 +303,19 @@ def _iso_to_naive(text: str) -> dt.datetime:
     return dt.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
 
 
-def read_summary(path: str, participants: Any) -> tuple[dict[str, Any] | None, str | None]:
-    """``(summary, None)`` or ``(None, refusal text)``. Raises CompareSetsError for a path that is no dump directory and ParticipantsError."""
+def read_summary(path: str, participants: Any, map_id: int | None = None) -> tuple[dict[str, Any] | None, str | None, int | None]:
+    """``(summary, None, dungeon)`` or ``(None, refusal text, None)``. ``dungeon`` is the map of the run found as check-run finds it (rows'
+    ``map_id`` + boss entries, honouring ``participants``; ``map_id`` = ``--map``) or None; conflicting evidence is a refusal. Raises CompareSetsError for a path that is no dump directory and ParticipantsError."""
     d = Path(path)
     if not d.is_dir() or not (d / "dump.json").is_file():
         raise CompareSetsError(f"{path}: not a dump directory (no dump.json)")
     try:
-        return RS.summarize_run(d, participants=participants), None
+        sm, dungeon = RS.summarize_run_map(d, participants=participants, map_id=map_id)
+        return sm, None, dungeon
     except RS.ParticipantsError:
         raise
     except (DumpError, RS.SummaryError) as exc:
-        return None, str(exc)
+        return None, str(exc), None
 
 
 def run_window(s: dict[str, Any], offset: int) -> tuple[dt.datetime, dt.datetime]:
@@ -344,7 +346,7 @@ def collect_log(log_path: str, windows: Sequence[tuple[dt.datetime, dt.datetime]
     return kept
 
 
-def load_run(path: str, summary: dict[str, Any] | None, refusal: str | None, *, participants: Any, log_path: str | None,
+def load_run(path: str, summary: dict[str, Any] | None, refusal: str | None, dungeon: int | None = None, *, participants: Any, log_path: str | None,
              log_lines: Sequence[tuple[dt.datetime, str]] | None, offset: int | None, patterns: dict[str, re.Pattern[str]]) -> dict[str, Any]:
     """Build the per-run record from one summary (``read_summary``) and the in-memory log slice (``collect_log``). Reads no log file itself."""
     rec: dict[str, Any] = {"path": path, "counted": False, "exclusion_reasons": [], "cleared": False, "cleared_via_lifecycle": False, "notes": [],
@@ -366,7 +368,7 @@ def load_run(path: str, summary: dict[str, Any] | None, refusal: str | None, *, 
     rec["finalize_line"] = final
     lifecycle_text = lifecycle_from_finalize(final)
     lifecycle = RC.parse_lifecycle_state(lifecycle_text) if lifecycle_text else None
-    chk = RC.check_summary(s, lifecycle=lifecycle)
+    chk = RC.check_summary(s, lifecycle=lifecycle, map_id=dungeon)
     stall_no_end = bool(final and final["reason"] in STALL_REASONS and s["end"] is None)
     counted, reasons = decide_inclusion(s, chk, stall_without_end=stall_no_end, log_given=log_applied)
     st5 = next(c for c in chk["criteria"] if c["id"] == 5)
@@ -385,7 +387,7 @@ def load_run(path: str, summary: dict[str, Any] | None, refusal: str | None, *, 
     if log_path is not None:
         from . import wipe_forensics as WF
         try:
-            rec["wipe_labels"] = wipe_label_counts(WF.analyse_dump(Path(path), log_lines=iter(own), log_utc_offset_minutes=offset, participants=participants))
+            rec["wipe_labels"] = wipe_label_counts(WF.analyse_dump(Path(path), log_lines=iter(own), log_utc_offset_minutes=offset, participants=participants, map_id=dungeon))
         except (WF.TankError, WF.InputError, RS.SummaryError, DumpError) as exc:
             rec["wipe_labels"] = f"unavailable: {exc}"
     if patterns:
@@ -497,10 +499,10 @@ def run_cli(a: Any, out=None, err=None) -> int:
             part = None if a.participants is None else ("auto" if a.participants == "auto" else RS.parse_participants(a.participants))
         except RS.ParticipantsError as exc:
             return bad(str(exc))
-        summaries = {p: read_summary(p, part) for p in [*a.a, *a.b]}   # participants errors are raised here
+        summaries = {p: read_summary(p, part, getattr(a, "map", None)) for p in [*a.a, *a.b]}   # participants errors are raised here
         log_slice = None
         if a.log:
-            wins = [run_window(sm, a.log_utc_offset_minutes) for sm, _ in summaries.values() if sm is not None]
+            wins = [run_window(sm, a.log_utc_offset_minutes) for sm, _, _ in summaries.values() if sm is not None]
             log_slice = collect_log(a.log, wins)
         sets = [[load_run(p, *summaries[p], participants=part, log_path=a.log, log_lines=log_slice, offset=a.log_utc_offset_minutes,
                           patterns=patterns) for p in paths] for paths in (a.a, a.b)]

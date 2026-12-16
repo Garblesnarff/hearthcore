@@ -24,20 +24,23 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .compare import wilson_interval
-from .runsummary import FINAL_BOSS_ENTRY, SummaryError, boss_names, describe_filter, summarize_run
+from . import routes
+from .dumpfile import read_sidecar
+from .runsummary import SummaryError, boss_names, describe_filter, summarize_run, summarize_run_map  # noqa: F401
 from .telemetry import decode_mask
 
 PASS, FAIL, UNKNOWN = "PASS", "FAIL", "UNKNOWN"
 DEFAULT_MAX_WIPES = 2          # the dump does not record the run's own limit; same default as continuation.DEFAULT_MAX_WIPE_RETRIES
 DEFAULT_MAX_MINUTES = 120.0
-ROUTES = ("deadmines",)
+ROUTES = tuple(routes.ROUTE_NAMES)  # "stockade", "deadmines": the maps of routes.py
 MIN_SET_RUNS = 10
 Z95 = 1.96
 SET_WARNING = "n runs: this interval is wide; do not compare sets on fewer than 10 runs each"
 EXIT = {PASS: 0, FAIL: 1, UNKNOWN: 2}
 IDENT_KEYS = ("rev", "core", "realm", "boot")
 
-# id, name, rule, event types relied on
+# id, name, rule, event types relied on. Rule 5's text is kept word for word (outputs must not change); the boss list is the run's
+# map in routes.py, which for Deadmines equals experiments/deadmines/stages.json.
 CONTRACT = (
     (1, "run_start", "run_start present, detail parses as schema1|rev=|core=|realm=|boot= (rev is reported)", ("run_start",)),
     (2, "run_end", "run_end present and no event row follows the last run_end", ("run_end",)),
@@ -95,8 +98,24 @@ def _missing_events(mask: Any, needed: Sequence[str]) -> list[str]:
 
 
 def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
-                  allow_humans_online: bool = False, lifecycle: dict[str, int] | None = None) -> dict[str, Any]:
-    """Judge one ``summarize_run`` result. Pure. ``lifecycle`` is a parsed ``--lifecycle-state`` (second evidence for criterion 5)."""
+                  allow_humans_online: bool = False, lifecycle: dict[str, int] | None = None, map_id: int | None = None,
+                  lifecycle_source: str = "operator (--lifecycle-state); not in the dump",
+                  malformed_dump_lifecycle: str | None = None) -> dict[str, Any]:
+    """Judge one ``summarize_run`` result. Pure. ``lifecycle`` is a parsed ``--lifecycle-state`` (second evidence for criterion 5).
+    ``map_id``: the dungeon the run was in (``routes.py``); it picks the boss list and the final boss. None: inferred from the boss entries
+    in the summary (same rule as the CLI, ``routes.resolve_map``); when that tells nothing, or two dungeons, criterion 5 is UNKNOWN
+    ("cannot tell the dungeon; give --map") and no exception is raised."""
+    map_note = ""
+    if map_id is None:
+        ents = [{"event_type": "boss_killed", "val_a": e, "map_id": 0} for e in
+                list(s["integrity"].get("boss_entries_before_end") or ()) + [b["entry"] for b in s["bosses_killed"]["list"]]]
+        try:
+            map_id = routes.resolve_map(ents)[0]
+        except routes.MapError as exc:
+            map_note = str(exc)
+        if map_id is None and not map_note:
+            map_note = "cannot tell the dungeon; give --map " + "|".join(str(k) for k in sorted(routes.ROUTES))
+    final_boss = None if map_id is None else routes.final_boss(map_id)
     mask, integ = s["capability_mask"], s["integrity"]
     dropped, seq_max, events = integ["dropped_total"], integ["seq_max"], integ["events"]
     lost = bool(dropped)  # None (unknown) is handled by criterion 3, not here
@@ -156,10 +175,12 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
         rows.append(_row(4, "no human", PASS, "_humans_online_max=0", CONTRACT[3][2],
                          "no real player was seen in any poll; a login between two polls would not be seen. " + HUMAN_NOTE))
     # 5
-    need = boss_names()
+    need = boss_names(map_id) if map_id is not None else {}
     killed = set(integ["boss_entries_before_end"]) if s["bosses_killed"]["count"] is not None else None  # kills after run_end do not count
-    thr5 = CONTRACT[4][2]
-    if not need:
+    thr5 = CONTRACT[4][2] if map_id in (None, 36) else f"every boss of the route (routes.py, map {map_id} {routes.route(map_id)['name']}) has a boss_killed event"
+    if map_id is None:
+        rows.append(_row(5, "all bosses", UNKNOWN, map_note, thr5, map_note))
+    elif not need:
         rows.append(_row(5, "all bosses", UNKNOWN, "route spec unreadable", thr5))
     elif killed is None:
         rows.append(_row(5, "all bosses", UNKNOWN, "boss_killed not recorded", thr5, unproven("boss_killed")))
@@ -168,10 +189,10 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
         ev5 = f"killed {len(need) - len(miss)} of {len(need)}" + (f"; missing: {', '.join(miss)}" if miss else "")
         credit = None  # lifecycle state as second evidence: never for a missing FINAL boss, never when rows may have been lost
         if miss and lifecycle is not None:
-            if FINAL_BOSS_ENTRY not in killed:
-                credit = f"not credited: the final boss ({FINAL_BOSS_ENTRY}) has no boss_killed row"
-            elif lifecycle["entry"] != FINAL_BOSS_ENTRY:
-                credit = f"not credited: lifecycle final boss is e{lifecycle['entry']}, the route's final boss is {FINAL_BOSS_ENTRY}"
+            if final_boss not in killed:
+                credit = f"not credited: the final boss ({final_boss}) has no boss_killed row"
+            elif lifecycle["entry"] != final_boss:
+                credit = f"not credited: lifecycle final boss is e{lifecycle['entry']}, the route's final boss is {final_boss}"
             elif lifecycle["bosses"] < len(need):
                 credit = f"not credited: lifecycle reports b{lifecycle['bosses']}, the route needs {len(need)} bosses"
             elif lost or unproven("boss_killed"):
@@ -180,11 +201,17 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
                 credit = ""
         if not miss:  # the kill rows are present, so they prove themselves
             rows.append(_row(5, "all bosses", PASS, ev5, thr5))
+        elif malformed_dump_lifecycle is not None:
+            rows.append(_row(5, "all bosses", UNKNOWN, ev5, thr5,
+                             f"malformed dump.json lifecycle_state {malformed_dump_lifecycle!r}; expected 'completed (boss_killed:e<entry>:b<count>:l<n>)'"))
         elif credit == "":
             ev5c = (f"killed {len(need) - len(miss)} of {len(need)} in telemetry; missing: {', '.join(miss)}; {PET_DEFECT}; "
                     f"lifecycle e{lifecycle['entry']} b{lifecycle['bosses']} l{lifecycle['loot']}")
             credited = True
-            rows.append(_row(5, "all bosses", PASS, ev5c, thr5, "second evidence is the operator-supplied --lifecycle-state; the dump does not contain it"))
+            cred_note = ("second evidence is from dump.json (driver, SQL outcome)"
+                         if "dump.json" in lifecycle_source
+                         else "second evidence is the operator-supplied --lifecycle-state; the dump does not contain it")
+            rows.append(_row(5, "all bosses", PASS, ev5c, thr5, cred_note))
         elif lost or unproven("boss_killed"):
             rows.append(_row(5, "all bosses", UNKNOWN, ev5, thr5, ("events were dropped: a missing kill may be a lost row" if lost else unproven("boss_killed")) + (f"; {credit}" if credit else "")))
         else:
@@ -246,32 +273,60 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
     if part and part.get("none_listed_present"):
         reason = part["problem"]
         status = UNKNOWN  # a wrong list leaves nothing to judge: never PASS, never FAIL
-    return {"verdict_reason": reason, "lifecycle_credited": credited, "scenario": s["scenario"], "run_id": s["run_id"], "build_rev": s["build_rev"], "route": "deadmines", "overall": status,
+    return {"verdict_reason": reason, "lifecycle_credited": credited, "scenario": s["scenario"], "run_id": s["run_id"], "build_rev": s["build_rev"], "route": "unknown" if map_id is None else routes.route(map_id)["name"], "overall": status,
             "exit_code": EXIT[status], "criteria": rows, "max_wipes": wipe_limit, "max_wipes_source": "given" if max_wipes is not None else "default",
             "max_minutes": max_minutes, "participants": s.get("participants"),
             "lifecycle_state": None if lifecycle is None else {"entry": lifecycle["entry"], "bosses": lifecycle["bosses"], "loot": lifecycle["loot"],
-                                                               "source": "operator (--lifecycle-state); not in the dump"}}
+                                                               "source": lifecycle_source}}
 
 
-def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
+def check_run(dump_dir: str | Path, *, route: str | None = None, max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
               allow_humans_online: bool = False, log_lines: Sequence[str] | None = None,
-              participants: Any = None, lifecycle_state: str | None = None) -> dict[str, Any]:
+              participants: Any = None, lifecycle_state: str | None = None, map_id: int | None = None) -> dict[str, Any]:
     """Read one dump (through ``summarize_run``) and judge it. Raises ``DumpError`` when the dump is refused, ``ParticipantsError`` for a
-    bad or unrecorded ``participants`` and ``LifecycleError`` for a malformed ``lifecycle_state``."""
-    lifecycle = None if lifecycle_state is None else parse_lifecycle_state(lifecycle_state)
-    if route not in ROUTES:
+    bad or unrecorded ``participants``, ``LifecycleError`` for a malformed ``lifecycle_state`` and ``routes.MapError`` when the dungeon
+    cannot be told (``map_id`` / ``route`` not given and the dump shows none) or the evidence conflicts. The dungeon comes from the dump
+    itself (the ``map_id`` column of its boss / pull / wipe rows, or the boss entries); ``map_id`` (``--map``) or ``route`` fills in."""
+    if route is not None and route not in ROUTES:
         raise ValueError(f"unknown route {route!r}: known routes are {', '.join(ROUTES)}")
+    if route is not None:
+        rmap = routes.ROUTE_NAMES[route]
+        if map_id is not None and map_id != rmap:
+            raise routes.MapError(f"--route {route} (map {rmap}) and --map {map_id} disagree")
+        map_id = rmap
+    lifecycle_source = "operator (--lifecycle-state); not in the dump"
+    malformed_dump_lifecycle: str | None = None
+    side = read_sidecar(dump_dir)
+    side_lc = side.get("lifecycle_state")
+    if lifecycle_state is not None:
+        lifecycle = parse_lifecycle_state(lifecycle_state)
+        if isinstance(side_lc, str) and side_lc.strip() and side_lc.strip() != lifecycle_state.strip():
+            raise LifecycleError(f"--lifecycle-state ({lifecycle_state!r}) conflicts with dump.json lifecycle_state ({side_lc!r})")
+    else:
+        lifecycle = None
+        if isinstance(side_lc, str) and side_lc.strip():
+            s_lc = side_lc.strip()
+            if LIFECYCLE_RE.fullmatch(s_lc):
+                lifecycle = parse_lifecycle_state(s_lc)
+                lifecycle_source = "from dump.json (driver, SQL outcome)"
+            elif s_lc.startswith("completed"):
+                malformed_dump_lifecycle = s_lc
+    found = None
     try:
-        s = summarize_run(dump_dir, log_lines=log_lines, participants=participants)
+        s, found = summarize_run_map(dump_dir, log_lines=log_lines, participants=participants, map_id=map_id)
+    except routes.MapError:
+        raise  # conflicting evidence: no verdict
     except SummaryError as exc:
         no_start = "no run_start" in str(exc)
         rows = [_row(c[0], c[1], FAIL if (c[0] == 1 and no_start) else UNKNOWN, str(exc), c[2]) for c in CONTRACT]
         st = overall([r["status"] for r in rows])
-        return {"scenario": None, "run_id": None, "build_rev": None, "route": route, "overall": st, "exit_code": EXIT[st], "criteria": rows,
+        return {"scenario": None, "run_id": None, "build_rev": None, "route": "unknown" if map_id is None else routes.route(map_id)["name"], "overall": st, "exit_code": EXIT[st], "criteria": rows,
                 "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes, "participants": None, "lifecycle_state": None, "verdict_reason": None, "lifecycle_credited": False}
-    out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online, lifecycle=lifecycle)
-    out["route"] = route
-    return out
+    if found is None:
+        raise routes.MapError("cannot tell the dungeon; give --map " + "|".join(str(k) for k in sorted(routes.ROUTES)))
+    return check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online,
+                         lifecycle=lifecycle, map_id=found, lifecycle_source=lifecycle_source,
+                         malformed_dump_lifecycle=malformed_dump_lifecycle)
 
 
 def set_summary(results: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -296,7 +351,12 @@ def format_json(results: Sequence[dict[str, Any]], summary: dict[str, Any] | Non
 
 
 def format_markdown(r: dict[str, Any]) -> str:
-    cred = " (boss row credited by operator-supplied lifecycle state)" if r.get("lifecycle_credited") else ""
+    cred = ""
+    if r.get("lifecycle_credited"):
+        lc_src = (r.get("lifecycle_state") or {}).get("source", "")
+        cred = (" (boss row credited by lifecycle state from dump.json)"
+                if "dump.json" in lc_src
+                else " (boss row credited by operator-supplied lifecycle state)")
     lines = [f"## check-run: {r['overall']}{cred} (exit {r['exit_code']})", "",
              f"Run: {r['scenario']} #{r['run_id']} rev {r['build_rev'] or '-'}; route {r['route']}"]
     p = r.get("participants")

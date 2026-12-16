@@ -122,6 +122,20 @@ class Runs(Base):
         self.assertIn("cannot tell the sets apart", rep["verdict"][0])
         self.assertTrue(any("p=" in r or "p <" in r for r in rep["rules"]))
 
+    def test_run_without_dungeon_evidence_is_excluded_with_a_stated_reason(self):
+        self.n += 1
+        rows, counters = build(self.n, bosses=(), minutes=30)
+        for r in rows:
+            r["map_id"] = 0  # no map column value and no boss row: nothing tells the dungeon
+        blind = str(write_dump(self.tmp / "blind", rows, counters))
+        good = self.dump()
+        rep = self.js("--a", good, "--b", blind)
+        run = rep["sets"]["B"]["runs"][0]
+        self.assertFalse(run["counted"])
+        self.assertTrue(any("cannot tell the dungeon; give --map" in x for x in run["exclusion_reasons"]), run["exclusion_reasons"])
+        rep = self.js("--a", good, "--b", blind, "--map", 36)  # --map decides when the rows show nothing
+        self.assertTrue(rep["sets"]["B"]["runs"][0]["counted"])
+
     def test_markdown_prints_rules_and_exclusion(self):
         a, b = self.sets()
         rc, out, err = self.cli("--a", *a, "--b", *b)

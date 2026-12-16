@@ -218,6 +218,108 @@ inline bool CanExecuteDisenchant(ItemContext const& ctx, uint32_t expectedEntry)
     return EvaluateProtection(ctx).allowDisenchant;
 }
 
+// #300: Off-spec / alternate-role gear classification (behind AiPlayerbot.Companion.ProtectOffSpecGear, default off).
+enum class BotRole : uint8_t
+{
+    TANK = 0,
+    HEALER = 1,
+    MELEE_DPS = 2,
+    CASTER_DPS = 3,
+};
+
+struct AlternateRoleItemInfo
+{
+    uint8_t playerClass = 0;           // 1=War,2=Pal,3=Hun,4=Rog,5=Pri,6=DK,7=Sha,8=Mag,9=Loc,11=Dru
+    BotRole activeRole = BotRole::MELEE_DPS;
+    uint32_t botLevel = 1;
+    uint32_t requiredLevel = 0;
+    uint32_t quality = 1;
+    uint32_t itemLevel = 0;
+    uint32_t equippedItemLevel = 0;    // itemLevel of currently equipped item in this slot (0 if empty)
+    bool isEquipment = false;
+    bool isUsableByBotClass = false;
+    bool isSoulbound = false;
+    bool isShield = false;
+    bool isTwoHandWeapon = false;
+    bool hasTankStats = false;         // Defense / Dodge / Parry / Block rating
+    bool hasHealerCasterStats = false; // Intellect+Spirit or Spell Power / MP5
+    bool hasMeleeStats = false;        // Strength / Agility / Attack Power / Crit
+    bool hasFeralTankStats = false;    // Stamina + Agility (Druid leather)
+};
+
+inline bool IsHybridClass(uint8_t cls)
+{
+    // Warrior(1), Paladin(2), DeathKnight(6), Shaman(7), Druid(11).
+    // Priest(5) is excluded: healer and shadow share caster stats so an off-spec stat rule would protect main-role trash.
+    return cls == 1 || cls == 2 || cls == 6 || cls == 7 || cls == 11;
+}
+
+inline bool IsAlternateRoleGearCandidate(AlternateRoleItemInfo const& in)
+{
+    if (!in.isEquipment || in.quality < QUALITY_UNCOMMON || !in.isUsableByBotClass)
+        return false;
+    if (!in.isSoulbound && in.requiredLevel > in.botLevel + FUTURE_GEAR_BAG_LOOKAHEAD)
+        return false;
+    // Never protect an off-spec item strictly worse in itemLevel than what is already equipped in that slot,
+    // and drop stale low-level soulbound pieces (> 10 itemLevels below botLevel when slot is empty).
+    if (in.equippedItemLevel > 0 && in.itemLevel < in.equippedItemLevel)
+        return false;
+    if (in.equippedItemLevel == 0 && in.itemLevel + 10 < in.botLevel)
+        return false;
+    if (!IsHybridClass(in.playerClass))
+        return false;
+
+    // 1. Tank alt-role (Warrior, Paladin, DK, Druid when not currently Tank)
+    if (in.activeRole != BotRole::TANK)
+    {
+        if (in.playerClass == 1 || in.playerClass == 2 || in.playerClass == 6)
+        {
+            if (in.isShield || in.hasTankStats)
+                return true;
+        }
+        else if (in.playerClass == 11)
+        {
+            // For Healer/Caster Druids, feral leather (Stamina+Agility) serves both Bear and Cat off-spec.
+            if (in.hasTankStats || (in.hasFeralTankStats && !in.hasHealerCasterStats))
+                return true;
+        }
+    }
+
+    // 2. Healer / Caster alt-role (Paladin, Druid, Shaman when currently Tank or Melee DPS)
+    if (in.hasHealerCasterStats && !in.hasTankStats)
+    {
+        if ((in.playerClass == 2 || in.playerClass == 7 || in.playerClass == 11) &&
+            in.activeRole != BotRole::HEALER && in.activeRole != BotRole::CASTER_DPS)
+            return true;
+    }
+
+    // 3. Melee / Physical DPS alt-role:
+    //    - Active Tanks (War/Pal/DK/Druid): ONLY 2H weapons (never 1H/armor with plain Str/AP, which is tank main-stat).
+    //    - Active Healers (Pal/Shaman/Druid): 2H weapons OR pure melee-stat gear lacking healer/caster stats.
+    if (in.activeRole == BotRole::TANK)
+    {
+        if ((in.playerClass == 1 || in.playerClass == 2 || in.playerClass == 6 || in.playerClass == 11) &&
+            in.isTwoHandWeapon)
+            return true;
+    }
+    else if (in.activeRole == BotRole::HEALER)
+    {
+        if ((in.playerClass == 2 || in.playerClass == 7 || in.playerClass == 11) &&
+            (in.isTwoHandWeapon || (in.hasMeleeStats && !in.hasHealerCasterStats)))
+            return true;
+    }
+
+    return false;
+}
+
+// Per-slot 1-item cap: returns true only for the exact winning verified alternate-role candidate
+// stored in bestAltRoleByInvType (so a higher-iLvl non-candidate trash item in the same slot is NEVER protected).
+inline bool IsSelectedAltRoleItem(uint32_t itemEntry, uint32_t itemLevel,
+                                  uint32_t bestItemEntry, uint32_t bestItemLevel)
+{
+    return bestItemEntry != 0 && itemEntry == bestItemEntry && itemLevel == bestItemLevel;
+}
+
 }  // namespace CompanionItemDisposition
 
 #endif  // HEARTHCORE_COMPANION_ITEM_DISPOSITION_H

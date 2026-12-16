@@ -14,6 +14,7 @@
 #include <functional>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // Pure C++17 immutable per-evaluation inventory and indexed guild-bank context (Issue #45).
@@ -37,6 +38,10 @@ struct InventoryEvalContext
     bool tankKeepsShield = false;
     std::uint32_t equippedGeneralBagCount = 0;
     std::uint32_t smallestEquippedGeneralBag = 999;
+    bool protectOffSpecGear = false;
+    // #300: Precomputed once per inventory scan (O(N), no O(N^2) rescan in ClassifyItem):
+    // InventoryType -> (bestItemLevel, bestItemEntry) among eligible alternate-role bag candidates.
+    std::unordered_map<std::uint8_t, std::pair<std::uint32_t, std::uint32_t>> bestAltRoleByInvType;
     bool valid = false;
 
     bool BagsTight() const { return generalFreeSlots <= 2; }

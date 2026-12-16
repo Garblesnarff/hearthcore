@@ -118,6 +118,16 @@ def read_sidecar(directory: str | Path) -> dict[str, Any]:
     for k in ("events_file", "counters_file"):
         if side[k] != Path(str(side[k])).name or not side[k]:
             raise DumpError(f"dump.json {k} must be a plain file name in the dump directory")
+    if "sidecar_sha256" not in side and any(k in side for k in ("participants", "lifecycle_state", "classes")):
+        raise DumpError("dump.json has run keys but no sidecar_sha256: possible tampering")
+    if "sidecar_sha256" in side:
+        got_h = side["sidecar_sha256"]
+        if not (isinstance(got_h, str) and _HEX.match(got_h)):
+            raise DumpError("dump.json sidecar_sha256 must be a lowercase sha256 hex digest")
+        payload = {k: v for k, v in side.items() if k != "sidecar_sha256"}
+        want_h = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        if got_h != want_h:
+            raise DumpError(f"dump.json sidecar_sha256 mismatch ({got_h} != {want_h}): sidecar metadata changed after dump")
     return side
 
 
@@ -211,8 +221,15 @@ def analyze_dump(dump_dir: str | Path, out_dir: str | Path, *, identity: dict[st
     return res
 
 
-def write_sidecar(directory: str | Path, scenario_id: str, attempt_id: int, dumped_at: str) -> Path:
+def write_sidecar(directory: str | Path, scenario_id: str, attempt_id: int, dumped_at: str, *,
+                  participants: Any = None, lifecycle_state: str | None = None,
+                  classes: dict[str, int] | None = None) -> Path:
     """Write ``dump.json`` for the two files in ``directory`` (counts the lines, hashes the bytes). Reads files only.
+
+    Optional ``participants`` (non-empty distinct positive GUIDs), ``lifecycle_state`` (final opportunity
+    lifecycle string, e.g. ``completed (boss_killed:e639:b7:l4)`` or ``aborted (stalled)``), and ``classes``
+    (mapping of ``"<guid>"`` -> WoW class id 1..11) are recorded in ``dump.json`` so ``summarize-run --participants auto``,
+    ``check-run``, and ``wipe-forensics`` need no operator flags.
 
     Run it on the dump directory right after the SELECTs finish. It trusts the files as they are: it cannot tell
     that a SELECT was cut off, the integrity checks do that."""
@@ -223,10 +240,35 @@ def write_sidecar(directory: str | Path, scenario_id: str, attempt_id: int, dump
         if not p.is_file():
             raise DumpError(f"{name} is missing in {d}")
         counts[name] = p.read_bytes().count(b"\n") - 1
-    side = {"schema": DUMP_SCHEMA, "scenario_id": scenario_id, "attempt_id": int(attempt_id), "source": SOURCE, "dumped_at": dumped_at,
-            "events_file": "events.tsv", "counters_file": "counters.tsv", "events_rows": counts["events.tsv"],
-            "counters_rows": counts["counters.tsv"], "events_sha256": sha256_file(d / "events.tsv"),
-            "counters_sha256": sha256_file(d / "counters.tsv")}
+    side: dict[str, Any] = {
+        "schema": DUMP_SCHEMA, "scenario_id": scenario_id, "attempt_id": int(attempt_id), "source": SOURCE,
+        "dumped_at": dumped_at, "events_file": "events.tsv", "counters_file": "counters.tsv",
+        "events_rows": counts["events.tsv"], "counters_rows": counts["counters.tsv"],
+        "events_sha256": sha256_file(d / "events.tsv"), "counters_sha256": sha256_file(d / "counters.tsv"),
+    }
+    if participants is not None:
+        plist = list(participants)
+        if not plist or any(not isinstance(g, int) or isinstance(g, bool) or g <= 0 for g in plist) or len(set(plist)) != len(plist):
+            raise DumpError("participants must be a non-empty list of distinct positive integers")
+        side["participants"] = sorted(plist)
+    if lifecycle_state is not None:
+        if not isinstance(lifecycle_state, str) or not lifecycle_state.strip():
+            raise DumpError("lifecycle_state must be a non-empty string")
+        side["lifecycle_state"] = lifecycle_state.strip()
+    if classes is not None:
+        if not isinstance(classes, dict) or not classes:
+            raise DumpError("classes must be a non-empty dict of guid -> class_id")
+        clean_cls: dict[str, int] = {}
+        for k, v in classes.items():
+            ks = str(k).strip()
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", ks) or not isinstance(v, int) or isinstance(v, bool) or not (1 <= v <= 11):
+                raise DumpError(f"invalid classes entry {k!r}: {v!r}")
+            clean_cls[ks] = v
+        side["classes"] = dict(sorted(clean_cls.items(), key=lambda kv: int(kv[0])))
+    if any(k in side for k in ("participants", "lifecycle_state", "classes")):
+        side["sidecar_sha256"] = hashlib.sha256(
+            json.dumps(side, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
     out = d / "dump.json"
     out.write_text(json.dumps(side, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return out

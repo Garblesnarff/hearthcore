@@ -63,6 +63,10 @@ INVENTORY = {
                                       "shouldAbort=false, timers 0, state never armed/aborted at any tick", "P:150-202; LeadStrategy.cpp:3025,3210,3254"),
     f"{P}::EvaluateCoopEngage": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
                                  "{allowEngage=false, branch \"none\", reason \"not_coop\"} (no coop_hold_far branch)", "P:246-271; LeadStrategy.cpp:2622,2646 (call site hard-codes owner=false/auth=true after its own guard)"),
+    f"{P}::EvaluateCoopUnreachableCombat": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup / inDungeon",
+                                            "{retreatToSafeWaypoint=false, abortRun=false} (no retreat, no abort)", "P:299-309; LeadStrategy.cpp:3310,3983"),
+    f"{P}::SelectRestoDruidHeal": ("excluded", "RestoDruidHealInput.ownerHealerCovers",
+                                   "Resto Druid heal policy (not a bot-only coop gate): ownerHealerCovers intentionally restricts heals to emergencies <=45% when the owner is healing; tested in test_companion_resto_druid_heal.py", "ClassStrategy.cpp"),
     f"{P}::ShouldAttackedMemberMoveToTank": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup", "false (no reversed tether)", "P:293-306; LeadStrategy.cpp:2749"),
     f"{P}::ShouldCoopPetHoldPassive": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup / inDungeon", "false (pet stays as owner left it)", "P:322-329; ClassStrategy.cpp:659"),
     f"{P}::ShouldRestoreTrackedCoopPetDefensive": ("gate", "coopTracked (owner-led pets are never tracked)", "false (no pet stance change)", "P:335-338"),
@@ -295,6 +299,16 @@ int main()
     }
     {   CoopEngageInput in; in.inAuthorizedCoopGroup = true; in.attackerDist = 10.f;
         CHECK(EvaluateCoopEngage(in).allowEngage, "control: coop_engage active"); }
+    // ---- 7b: EvaluateCoopUnreachableCombat: neutral = {retreat=false, abort=false} ----
+    for (Mode const& m : NeutralModes(true)) for (bool only : {false, true}) for (std::uint32_t el : MS) {
+        auto d = EvaluateCoopUnreachableCombat(m.owner, m.auth, m.dungeon, only, el);
+        CTX("owner=%d auth=%d dungeon=%d only=%d el=%u", m.owner, m.auth, m.dungeon, only, el);
+        CHECK(!d.retreatToSafeWaypoint && !d.abortRun, "EvaluateCoopUnreachableCombat neutral");
+    }
+    {   auto r = EvaluateCoopUnreachableCombat(false, true, true, true, 1000u);
+        auto a = EvaluateCoopUnreachableCombat(false, true, true, true, COOP_UNREACHABLE_COMBAT_ABORT_MS);
+        CHECK(r.retreatToSafeWaypoint && !r.abortRun && !a.retreatToSafeWaypoint && a.abortRun,
+              "control: unreachable combat retreat/abort active"); }
     // ---- 8: ShouldAttackedMemberMoveToTank ----
     for (Mode const& m : NeutralModes(false)) for (int b = 0; b < 256; ++b) for (float d : DIST) {
         CoopMemberMoveInput in; in.isGroupedWithOwner = m.owner; in.inAuthorizedCoopGroup = m.auth;
