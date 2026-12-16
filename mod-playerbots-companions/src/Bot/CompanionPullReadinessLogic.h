@@ -209,6 +209,21 @@ inline bool ShouldRestoreCoopPetOnLoginCrash(bool isCompanion, bool petIsPassive
     return isCompanion && petIsPassive && loginMapIsDungeon && !isGroupedWithOwner;
 }
 
+// #324 D11: In bot-only coop dungeons, a Druid lead tank must shift into Bear / Dire Bear Form
+// before any pull, coop_engage, far_walk, or waypoint advance so it never body-pulls or enters
+// combat in caster form (form=0 was 34.4% of Build C lead decisions, incl. Wipe 3).
+// Zero effect on owner-led groups.
+inline bool ShouldCoopDruidShiftBearBeforeLead(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool inDungeon,
+                                               bool isDruid, bool inBearForm, bool isAlive, bool isMounted,
+                                               bool isDrinking)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !inDungeon)
+        return false;
+    if (!isDruid || inBearForm || !isAlive || isMounted || isDrinking)
+        return false;
+    return true;
+}
+
 // #284 / #308 N7: Bot-only coop pre-pull member hold — non-tank, non-healer members must not engage targets
 // before the lead tank has entered combat / established aggro (unless a mob is already attacking this member
 // or any group member is already in combat). Zero effect on owner-led groups.

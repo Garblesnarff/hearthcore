@@ -187,6 +187,7 @@ std::unordered_map<uint32, std::unordered_set<uint32>> gKnownGroupHealers;  // g
 uint32 gLastLeadPruneMs = 0;
 
 std::unordered_map<uint32, uint32> gPreTankLogAt;  // member low guid -> uptime sec of last coop_pre_tank_block log
+std::unordered_map<uint32, uint32> gBearShiftLogAt;  // tank low guid -> uptime sec of last coop_bear_form_shift log
 
 bool GroupInCombat(Group* group, Player const* reference = nullptr)
 {
@@ -2917,6 +2918,43 @@ public:
     bool Execute(Event /*event*/) override
     {
         Player* bot = botAI->GetBot();
+        // #324 D11: Bot-only coop Druid lead tank shifts into Bear / Dire Bear Form before ANY
+        // coop_engage, pull, far_walk, or waypoint advance so it never body-pulls in caster form.
+        // Zero effect on owner-led groups; falls through if cast fails (OOM/GCD) so it never stalls.
+        if (bot && bot->getClass() == CLASS_DRUID && bot->GetMap() && bot->GetMap()->IsDungeon())
+        {
+            bool const ownerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+            bool const authCoop = !ownerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+            bool const inBear =
+                (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+            bool const isDrinking = botAI->HasAura("drink", bot);
+            if (CompanionPullReadinessLogic::ShouldCoopDruidShiftBearBeforeLead(
+                    ownerGrouped, authCoop, true, true, inBear, bot->IsAlive(), bot->IsMounted(), isDrinking))
+            {
+                bool const shifted =
+                    (botAI->CanCastSpell("dire bear form", bot) && botAI->CastSpell("dire bear form", bot)) ||
+                    (botAI->CanCastSpell("bear form", bot) && botAI->CastSpell("bear form", bot));
+                if (shifted)
+                {
+                    uint32 const low = bot->GetGUID().GetCounter();
+                    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+                    bool shouldLog = false;
+                    {
+                        std::lock_guard<std::mutex> lk(gStateMutex);
+                        auto it = gBearShiftLogAt.find(low);
+                        if (it == gBearShiftLogAt.end() || nowSec - it->second >= 10)
+                        {
+                            gBearShiftLogAt[low] = nowSec;
+                            shouldLog = true;
+                        }
+                    }
+                    if (shouldLog)
+                        LOG_INFO("playerbots", "[Companion] {} coop_bear_form_shift before_lead combat={}",
+                                 bot->GetName(), bot->IsInCombat() ? 1 : 0);
+                    return true;
+                }
+            }
+        }
         // Issue #284: If a bot-only coop group member is already under attack while the tank is still in
         // non-combat (e.g. ReadyToPull blocked on member_in_combat), engage immediately to enter combat.
         if (Unit* attacker = CoopGroupAttacker(botAI))
@@ -3645,5 +3683,6 @@ void OnLogout(uint32 lowGuid)
 {
     std::lock_guard<std::mutex> lock(gStateMutex);
     gPreTankLogAt.erase(lowGuid);
+    gBearShiftLogAt.erase(lowGuid);
 }
 }  // namespace CompanionLead
