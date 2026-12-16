@@ -79,6 +79,31 @@ int main() {
         assert(!d.allowEngage && !d.shouldMoveToWaypoint && !d.markUnreachable);
         assert(std::strcmp(d.reason, "not_coop") == 0);
     }
+    // 8. 120 s block window boundaries: 119.9 s still blocked, 120.0 s expired
+    {
+        uint32_t const start = 1000000u;
+        uint32_t const until = start + COOP_ENGAGE_UNREACHABLE_BLOCK_MS;
+        assert(IsCoopEngageBlockActive(start + 119900u, until));
+        assert(IsCoopEngageBlockActive(start + 119999u, until));
+        assert(!IsCoopEngageBlockActive(start + 120000u, until));
+        assert(!IsCoopEngageBlockActive(start + 120001u, until));
+    }
+    // 9. "Only unreachable attackers in combat": retreat to previous safe waypoint for <45 s, abort at >=45 s
+    {
+        auto r0 = EvaluateCoopUnreachableCombat(false, true, true, true, 0u);
+        assert(r0.retreatToSafeWaypoint && !r0.abortRun);
+        auto r44 = EvaluateCoopUnreachableCombat(false, true, true, true, 44999u);
+        assert(r44.retreatToSafeWaypoint && !r44.abortRun);
+        auto r45 = EvaluateCoopUnreachableCombat(false, true, true, true, 45000u);
+        assert(!r45.retreatToSafeWaypoint && r45.abortRun);
+        // Owner-led, non-coop, non-dungeon, or not-only-unreachable -> neutral {false, false}
+        auto own = EvaluateCoopUnreachableCombat(true, true, true, true, 60000u);
+        assert(!own.retreatToSafeWaypoint && !own.abortRun);
+        auto out = EvaluateCoopUnreachableCombat(false, true, false, true, 60000u);
+        assert(!out.retreatToSafeWaypoint && !out.abortRun);
+        auto ok = EvaluateCoopUnreachableCombat(false, true, true, false, 60000u);
+        assert(!ok.retreatToSafeWaypoint && !ok.abortRun);
+    }
     return 0;
 }
 """
@@ -95,11 +120,19 @@ int main() {
     def test_d9b_wiring(self) -> None:
         lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
         self.assertIn("in.hasCompletePath = pathComplete;", lead)
+        self.assertIn("in.attackerBlocked = inDungeon && isEngageBlocked(best);", lead)
         self.assertIn("coop_engage_unreachable_drop", lead)
         self.assertIn("coop_engage_no_los_path", lead)
-        self.assertIn("coop_engage_wp_reposition", lead)
+        self.assertIn("coop_unreachable_retreat", lead)
+        self.assertIn('CompanionBrain::AbortCoopRun(bot, "coop_unreachable_combat")', lead)
+        self.assertIn("CompanionBrain::SelectCoopPreviousSafeWaypoint(bot, wpX, wpY, wpZ)", lead)
+        self.assertIn("CoopHasOnlyUnreachableCombat(botAI)", lead)
+        self.assertIn("st.noLosStartMs", lead)
         self.assertIn("gCoopEngageBlockedUntil.erase(lowGuid)", lead)
         self.assertIn("gCoopEngageNoLosLogAt.erase(lowGuid)", lead)
+        # Ensure gUnreachable.Note is NOT called in the D9b drop block
+        drop_idx = lead.index("coop_engage_unreachable_drop")
+        self.assertNotIn("gUnreachable.Note(", lead[drop_idx - 400 : drop_idx + 200])
 
 
 if __name__ == "__main__":

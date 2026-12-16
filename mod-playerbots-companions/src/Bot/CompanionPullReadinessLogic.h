@@ -286,6 +286,36 @@ inline CoopEngageDecision EvaluateCoopEngage(CoopEngageInput const& in)
     return {false, "coop_hold_far", "too_far", false, false};
 }
 
+// #336 N2 (D9b): When a bot-only coop dungeon group is in combat ONLY with unreachable/blocked attackers
+// (no LOS and no complete path, or suppressed in the 120 s block), retreat back to the previous safe
+// waypoint so distance makes the mob evade and reset by normal game rules. Bound at 45 s -> named abort.
+inline constexpr std::uint32_t COOP_UNREACHABLE_COMBAT_ABORT_MS = 45000;
+
+struct CoopUnreachableCombatDecision
+{
+    bool retreatToSafeWaypoint = false;
+    bool abortRun = false;
+};
+
+inline CoopUnreachableCombatDecision EvaluateCoopUnreachableCombat(bool isGroupedWithOwner,
+                                                                   bool inAuthorizedCoopGroup,
+                                                                   bool inDungeon,
+                                                                   bool onlyUnreachableCombat,
+                                                                   std::uint32_t elapsedMs,
+                                                                   std::uint32_t abortMs = COOP_UNREACHABLE_COMBAT_ABORT_MS)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !inDungeon || !onlyUnreachableCombat)
+        return {false, false};
+    if (elapsedMs >= abortMs)
+        return {false, true};
+    return {true, false};
+}
+
+inline bool IsCoopEngageBlockActive(std::uint32_t nowMs, std::uint32_t blockedUntilMs)
+{
+    return static_cast<std::int32_t>(blockedUntilMs - nowMs) > 0;
+}
+
 // #284: Bounded reversed tether — non-healer coop DPS moves to the holding tank (stopping at 12 yd)
 // ONLY when the tank is actively holding in coop_hold_far for an attacker whose victim is this member,
 // the tank has no threat on that mob, the member is not CC'd/casting, and distance is 20..45 yd.
