@@ -529,6 +529,28 @@ inline CoopHealerGateStepResult StepCoopHealerPullGate(CoopHealerGateState& st, 
     return res;
 }
 
+// Default Paladin blessing rule (Rob's rule for random Paladin bots & companions without an explicit entry):
+// if the target has a mana bar, give Blessing of Wisdom (fallback Kings -> Might); otherwise give Blessing of Kings
+// (fallback Might if Kings is not trained yet).
+inline char const* SelectDefaultPaladinBlessing(bool targetHasMana, bool knowsWisdom, bool knowsKings, bool knowsMight)
+{
+    if (targetHasMana)
+    {
+        if (knowsWisdom)
+            return "blessing of wisdom";
+        if (knowsKings)
+            return "blessing of kings";
+        if (knowsMight)
+            return "blessing of might";
+        return "";
+    }
+    if (knowsKings)
+        return "blessing of kings";
+    if (knowsMight)
+        return "blessing of might";
+    return "";
+}
+
 // #284 / #308 N7: Bot-only coop pre-pull member hold — non-tank, non-healer members must not engage targets
 // before the lead tank has entered combat / established aggro (unless a mob is already attacking this member
 // or any group member is already in combat). Zero effect on owner-led groups.

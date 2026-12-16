@@ -376,6 +376,8 @@ public:
 
         if (botAI != nullptr)
         {
+            if (player && player->getClass() == CLASS_PALADIN && !sCompanionBotMgr.IsCompanion(player))
+                CompanionClass::SyncRandomPaladinDungeonBlessing(botAI);
             botAI->UpdateAI(diff);
         }
 

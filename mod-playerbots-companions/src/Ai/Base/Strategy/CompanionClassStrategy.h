@@ -39,6 +39,9 @@ float MendPetBelowPct();
 // Called from CompanionBotMgr::ApplyLeadStrategies (every sync): adds or removes the "companion class nc" and
 // "companion class cb" strategies, and turns the stock paladin blessing strategies off when the blessing list is on.
 void SyncStrategies(PlayerbotAI* botAI);
+// Enables default Paladin blessings (Wisdom for mana users, Kings for non-mana users) for random Paladin bots
+// grouped inside a dungeon/raid, and removes the strategy again once they leave.
+void SyncRandomPaladinDungeonBlessing(PlayerbotAI* botAI);
 
 // Item rule for CompanionBrain::ClassifyItem: true when the item is on this companion's consumables list
 // (AiPlayerbot.Companion.<Name>.Consumables), so it must stay in the bags and is never sold or banked.

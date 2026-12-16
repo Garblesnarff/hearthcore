@@ -322,14 +322,50 @@ struct BlessingWork
     std::string spell;
 };
 
+// Default group blessing fallback (Rob's rule): target with mana -> Blessing of Wisdom, else Blessing of Kings
+// (falling back to Might if Kings is not known). Used for random Paladin bots in dungeons and for any companion
+// group member not explicitly listed in a per-companion Blessings config.
+BlessingWork FindDefaultGroupBlessingWork(PlayerbotAI* botAI, Player* bot, int32 recastMs, std::set<Unit*>& seen)
+{
+    BlessingWork work;
+    Group* group = bot->GetGroup();
+    if (!group)
+        return work;
+    bool const knowsWisdom = botAI->HasSpell("blessing of wisdom");
+    bool const knowsKings = botAI->HasSpell("blessing of kings");
+    bool const knowsMight = botAI->HasSpell("blessing of might");
+    if (!knowsWisdom && !knowsKings && !knowsMight)
+        return work;
+
+    for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
+    {
+        Player* member = itr->GetSource();
+        if (!member || !member->IsAlive() || !member->IsInWorld() || !seen.insert(member).second)
+            continue;
+        if (member->GetMapId() != bot->GetMapId() || member->GetInstanceId() != bot->GetInstanceId() ||
+            bot->GetDistance(member) > BLESSING_RANGE || !bot->IsWithinLOSInMap(member))
+            continue;
+        bool const hasMana = (member->GetMaxPower(POWER_MANA) > 0);
+        char const* const spell =
+            CompanionPullReadinessLogic::SelectDefaultPaladinBlessing(hasMana, knowsWisdom, knowsKings, knowsMight);
+        if (!spell || !*spell)
+            continue;
+        Aura* aura = botAI->GetAura(spell, member, true);
+        if (aura && (aura->GetDuration() < 0 || aura->GetDuration() > recastMs))
+            continue;
+        work.target = member;
+        work.spell = spell;
+        return work;
+    }
+    return work;
+}
+
 // First entry of the list whose target lacks the blessing (ours) or has under BlessingRecastMs left. One blessing
-// per target: the first list entry for a target wins.
+// per target: the first list entry for a target wins. Unlisted group members (and random Paladin bots in dungeons)
+// fall back to the default rule: Wisdom for mana users, Kings (or Might) for non-mana users.
 BlessingWork FindBlessingWork(PlayerbotAI* botAI, Player* bot)
 {
     BlessingWork work;
-    std::string list = PerCompanionOption(bot, "Blessings", DEFAULT_ALDRIC_BLESSINGS);
-    if (list.empty())
-        return work;
     uint32 maxMana = bot->GetMaxPower(POWER_MANA);
     if (maxMana && bot->GetPower(POWER_MANA) * 100 / maxMana < MIN_MANA_PCT_FOR_BUFFS)
         return work;
@@ -337,32 +373,36 @@ BlessingWork FindBlessingWork(PlayerbotAI* botAI, Player* bot)
     int32 recastMs = static_cast<int32>(FloatOption("AiPlayerbot.Companion.Class.Blessings.RecastBelowMs",
                                                     static_cast<float>(DEFAULT_BLESSING_RECAST_MS)));
     std::set<Unit*> seen;
-    for (std::string const& entry : SplitList(list, ','))
+    if (IsCompanionBot(bot))
     {
-        size_t colon = entry.find(':');
-        if (colon == std::string::npos)
-            continue;
-        std::string targetToken = Lower(Trim(entry.substr(0, colon)));
-        std::string blessing = Lower(Trim(entry.substr(colon + 1)));
-        if (targetToken.empty() || blessing.empty())
-            continue;
-        Unit* unit = ResolveBlessingTarget(bot, targetToken);
-        if (!unit || !unit->IsAlive() || !seen.insert(unit).second)
-            continue;
-        std::string spell = "blessing of " + blessing;
-        if (!botAI->HasSpell(spell))
-            continue;   // only blessings he knows
-        if (unit->GetMapId() != bot->GetMapId() || bot->GetDistance(unit) > BLESSING_RANGE ||
-            !bot->IsWithinLOSInMap(unit))
-            continue;
-        Aura* aura = botAI->GetAura(spell, unit, true);
-        if (aura && (aura->GetDuration() < 0 || aura->GetDuration() > recastMs))
-            continue;
-        work.target = unit;
-        work.spell = spell;
-        return work;
+        std::string list = PerCompanionOption(bot, "Blessings", DEFAULT_ALDRIC_BLESSINGS);
+        for (std::string const& entry : SplitList(list, ','))
+        {
+            size_t colon = entry.find(':');
+            if (colon == std::string::npos)
+                continue;
+            std::string targetToken = Lower(Trim(entry.substr(0, colon)));
+            std::string blessing = Lower(Trim(entry.substr(colon + 1)));
+            if (targetToken.empty() || blessing.empty())
+                continue;
+            Unit* unit = ResolveBlessingTarget(bot, targetToken);
+            if (!unit || !unit->IsAlive() || !seen.insert(unit).second)
+                continue;
+            std::string spell = "blessing of " + blessing;
+            if (!botAI->HasSpell(spell))
+                continue;   // only blessings he knows
+            if (unit->GetMapId() != bot->GetMapId() || bot->GetDistance(unit) > BLESSING_RANGE ||
+                !bot->IsWithinLOSInMap(unit))
+                continue;
+            Aura* aura = botAI->GetAura(spell, unit, true);
+            if (aura && (aura->GetDuration() < 0 || aura->GetDuration() > recastMs))
+                continue;
+            work.target = unit;
+            work.spell = spell;
+            return work;
+        }
     }
-    return work;
+    return FindDefaultGroupBlessingWork(botAI, bot, recastMs, seen);
 }
 
 // --- Consumables -----------------------------------------------------------------------------------------------
@@ -845,16 +885,22 @@ protected:
     }
 };
 
-class BlessingTrigger : public ClassTrigger
+class BlessingTrigger : public Trigger
 {
 public:
-    BlessingTrigger(PlayerbotAI* botAI) : ClassTrigger(botAI, "companion blessing needed", 2000) {}
+    BlessingTrigger(PlayerbotAI* botAI) : Trigger(botAI, "companion blessing needed", 2000) {}
 
-protected:
-    bool Check(Player* player) override
+    bool IsActive() override
     {
-        if (player->getClass() != CLASS_PALADIN || !CompanionClass::ItemEnabled("Blessings") ||
-            player->IsInCombat() || player->IsMounted())
+        Player* player = botAI->GetBot();
+        if (!player || !player->IsAlive() || player->getClass() != CLASS_PALADIN || !CompanionClass::MasterEnabled() ||
+            !CompanionClass::ItemEnabled("Blessings") || player->IsInCombat() || player->IsMounted())
+            return false;
+        bool const isComp = IsCompanionBot(player);
+        bool const randomDungeonPaladin =
+            !isComp && player->GetGroup() && player->GetMap() &&
+            (player->GetMap()->IsDungeon() || player->GetMap()->IsRaid());
+        if (!isComp && !randomDungeonPaladin)
             return false;
         return FindBlessingWork(botAI, player).target != nullptr;
     }
@@ -1394,6 +1440,20 @@ void SyncStrategies(PlayerbotAI* botAI)
     if (ItemEnabled("Blessings") && !PerCompanionOption(bot, "Blessings", DEFAULT_ALDRIC_BLESSINGS).empty())
         for (char const* stock : {"bmight", "bwisdom", "bkings", "bsanc"})
             sync(stock, false, BOT_STATE_NON_COMBAT);
+}
+
+void SyncRandomPaladinDungeonBlessing(PlayerbotAI* botAI)
+{
+    Player* bot = botAI ? botAI->GetBot() : nullptr;
+    if (!bot || bot->getClass() != CLASS_PALADIN || IsCompanionBot(bot))
+        return;
+    bool const want = MasterEnabled() && ItemEnabled("Blessings") && bot->GetGroup() != nullptr && bot->GetMap() &&
+                      (bot->GetMap()->IsDungeon() || bot->GetMap()->IsRaid());
+    bool const has = botAI->HasStrategy("companion class nc", BOT_STATE_NON_COMBAT);
+    if (want && !has)
+        botAI->ChangeStrategy("+companion class nc", BOT_STATE_NON_COMBAT);
+    else if (!want && has)
+        botAI->ChangeStrategy("-companion class nc", BOT_STATE_NON_COMBAT);
 }
 
 bool IsKeepItem(Player* bot, uint32 itemId)
