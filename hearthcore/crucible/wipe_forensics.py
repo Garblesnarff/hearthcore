@@ -62,7 +62,7 @@ RULES_TEXT = {
     "healer_oom": (f"HEURISTIC: the lowest `mana=` of ONE healer's `healer hold` log lines in the window is below max({HEALER_OOM_ABS_MANA}, {HEALER_OOM_FRACTION:g} x the highest mana= seen in that healer's hold lines during the run). "
                    "The max seen is only a lower bound of the true max mana (the log has absolute mana= and no max), so the threshold can be too low. "
                    f"The healer is --healer-name, else the single bot that writes hold lines in the window (several: not evaluable). --healer-oom-mana N replaces the threshold by an absolute N. Needs --log and a build with the healer-hold patch"),
-    "tank_wrong_form": "HEURISTIC: the tank is a druid (class from dump.json 'classes', never from the name) and `form=` of its last lead decision line (lead=true) before its combat entry is not 5 (FORM_BEAR) or 8 (FORM_DIREBEAR). With no class in the data only the form value is reported and the rule is not evaluable",
+    "tank_wrong_form": "HEURISTIC: the tank is a druid (class from dump.json 'classes', never from the name) and the latest form evidence (`form=` of a `lead decision` line with lead=true, or a `coop_bear_form_shift` line = FORM_BEAR) before its combat entry is not 5 (FORM_BEAR) or 8 (FORM_DIREBEAR). With no class in the data only the form value is reported and the rule is not evaluable",
     "unknown": "no rule above fired, or the data a rule needs is missing (the output says which)",
 }
 LIMITS = ("combat_engaged comes from a 2 s poll of companion Players (PollSeconds, default 2): entry times have about 2 s resolution; "
@@ -79,6 +79,7 @@ _BRAKED = re.compile(r"\[Companion\] (\S+) braked stale pull path on combat entr
 _LEAD = re.compile(r"\[Companion\] (\S+) lead decision: target=(.*?) targetDist=(-?\d+(?:\.\d+)?) lead=(\S+) .*?combat=(\S+) .*?"
                    r"branch=(\S*?)@(\d+)s")
 _FORM = re.compile(r" form=(\d+) branch=")
+_BEAR_SHIFT = re.compile(r"\[Companion\] (\S+) coop_bear_form_shift\b(.*)")
 _HOLD = re.compile(r"\[Companion\] (\S+) healer hold: hold=(\S+) lost=(\S+) dist=(-?\d+(?:\.\d+)?) los=(\S+) casting=(\S+) "
                    r"tankHp=(-?\d+) mana=(\d+)")
 _ATT_STUCK = re.compile(r"Companion (\S+): combat stuck unstuck .*?\battackers=(\d+) maxAttLevel=")
@@ -121,6 +122,8 @@ def parse_forensics_log(lines: Iterable[str]) -> list[dict[str, Any]]:
             out.append({"naive": naive, "kind": "lead_decision", "bot": ld[1], "target": ld[2], "target_dist": float(ld[3]),
                         "lead": ld[4], "combat": ld[5], "branch": ld[6] or "(none)", "branch_age_s": int(ld[7]),
                         "form": int(f[1]) if (f := _FORM.search(rest)) else None})
+        elif (bs := _BEAR_SHIFT.search(rest)):
+            out.append({"naive": naive, "kind": "bear_form_shift", "bot": bs[1], "form": 5, "detail": bs[2].strip()})
         elif (h := _HOLD.search(rest)):
             out.append({"naive": naive, "kind": "healer_hold", "bot": h[1], "hold": h[2], "lost": h[3], "dist": float(h[4]), "los": h[5],
                         "casting": h[6], "tank_hp": int(h[7]), "mana": int(h[8])})
@@ -505,14 +508,19 @@ def _new_rules(rows: Sequence[dict[str, Any]], win: Sequence[dict[str, Any]], de
         form = {"value": None, "status": "the tank has no combat entry in the dump: no point to read the form at"}
     else:
         entry = tank_ep["start_ms"]
-        cand = [e for e in (log_events or []) if e["kind"] == "lead_decision" and e["lead"] == "true" and e.get("form") is not None
-                and entry - FORM_LOOKBACK_S * 1000 <= e["utc_ms"] <= entry]
+        lead_cands = [e for e in (log_events or []) if e["kind"] == "lead_decision" and e["lead"] == "true" and e.get("form") is not None
+                      and entry - FORM_LOOKBACK_S * 1000 <= e["utc_ms"] <= entry]
+        lead_bots = {e["bot"] for e in lead_cands}
+        shift_cands = [e for e in (log_events or []) if e["kind"] == "bear_form_shift"
+                       and entry - FORM_LOOKBACK_S * 1000 <= e["utc_ms"] <= entry
+                       and (not lead_bots or e["bot"] in lead_bots)]
+        cand = lead_cands + shift_cands
         if cand:
-            last = max(cand, key=lambda e: e["utc_ms"])
+            last = max(cand, key=lambda e: (e["utc_ms"], 1 if e["kind"] == "bear_form_shift" else 0))
             form = {"value": last["form"], "name": FORM_NAMES.get(last["form"]), "status": "ok", "bot": last["bot"],
-                    "line_age_s": round((entry - last["utc_ms"]) / 1000.0, 1)}
+                    "source": last["kind"], "line_age_s": round((entry - last["utc_ms"]) / 1000.0, 1)}
         else:
-            form = {"value": None, "status": f"no `lead decision` line (lead=true, with form=) in the {FORM_LOOKBACK_S:g} s before the tank's combat entry"}
+            form = {"value": None, "status": f"no `lead decision` (lead=true, with form=) or `coop_bear_form_shift` line in the {FORM_LOOKBACK_S:g} s before the tank's combat entry"}
     if form["value"] is None:
         out["tank_wrong_form"] = {"status": "not_evaluable", "reason": f"form: {form['status']}"}
     elif tank_class is None:
@@ -550,6 +558,8 @@ def _log_text(e: dict[str, Any]) -> str:
     if k == "lead_decision":
         return (f"lead decision target={e['target']} targetDist={e['target_dist']:g} combat={e['combat']}"
                 + ("" if e.get("form") is None else f" form={e['form']}") + f" branch={e['branch']}")
+    if k == "bear_form_shift":
+        return f"coop_bear_form_shift {e['detail']}".strip()
     if k == "healer_hold":
         return (f"healer hold: hold={e['hold']} lost={e['lost']} dist={e['dist']:g} los={e['los']} casting={e['casting']} "
                 f"tankHp={e['tank_hp']} mana={e['mana']}")
