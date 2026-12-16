@@ -112,12 +112,19 @@ def boss_names(map_id: int | None = 36) -> dict[int, str]:
     return {} if map_id is None else _routes.required_bosses(map_id)
 
 
-def map_for_rows(rows: Sequence[dict[str, Any]], explicit: int | None = None) -> int | None:
-    """The dungeon of a dump (``routes.resolve_map``) or None when nothing tells it. A conflict is a ``SummaryError``."""
+class SummaryMapError(SummaryError, _routes.MapError):
+    """The dungeon evidence conflicts. Is a SummaryError (summarize-run, wipe-forensics) and a MapError (check-run exits 2)."""
+
+
+def map_for_rows(rows: Sequence[dict[str, Any]], explicit: int | None = None, pset: frozenset[int] | None = None) -> int | None:
+    """The dungeon of a dump (``routes.resolve_map``) or None when nothing tells it. A conflict is a ``SummaryError``.
+    With a participant set, rows of other actors do not count (boss_killed and boss_engaged count whatever the actor)."""
+    if pset is not None:
+        rows = [r for r in rows if r["guid"] == 0 or r["guid"] in pset or r["event_type"] in ("boss_killed", "boss_engaged")]
     try:
         return _routes.resolve_map(rows, explicit)[0]
     except _routes.MapError as exc:
-        raise SummaryError(str(exc)) from None
+        raise SummaryMapError(str(exc)) from None
 
 
 def _pos(r: dict[str, Any]) -> tuple[float, float, float] | None:
@@ -248,6 +255,14 @@ _COUNT_EVENTS = {"bosses_killed": "boss_killed", "wipes": "party_wipe", "deaths"
 def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = None, window_s: float = NEAR_WIPE_WINDOW_S,
                   healer_guids: Iterable[int] = (), log_utc_offset_minutes: int | None = None, apply_log: bool = True,
                   participants: Iterable[int] | str | None = None, map_id: int | None = None) -> dict[str, Any]:
+    """See ``summarize_run_map`` (same arguments); returns the summary only."""
+    return summarize_run_map(dump_dir, log_lines=log_lines, window_s=window_s, healer_guids=healer_guids,
+                             log_utc_offset_minutes=log_utc_offset_minutes, apply_log=apply_log, participants=participants, map_id=map_id)[0]
+
+
+def summarize_run_map(dump_dir: str | Path, *, log_lines: Sequence[str] | None = None, window_s: float = NEAR_WIPE_WINDOW_S,
+                  healer_guids: Iterable[int] = (), log_utc_offset_minutes: int | None = None, apply_log: bool = True,
+                  participants: Iterable[int] | str | None = None, map_id: int | None = None) -> tuple[dict[str, Any], int | None]:
     """One dump directory (and optional log lines) -> the summary dict. Raises ``DumpError`` (a ``ValueError``) when the
     dump is refused and ``SummaryError`` when it holds no events or no ``run_start``. Reads files only.
 
@@ -273,7 +288,7 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
     rows = filter_participant_rows(all_rows, pset)
     end = next((r for r in reversed(all_rows) if r["event_type"] == "run_end"), None)
     ident = parse_identity(start["detail"]) or {}
-    dungeon = map_for_rows(all_rows, map_id)  # None: nothing in the dump tells it, so no names and no final boss
+    dungeon = map_for_rows(all_rows, map_id, pset)  # None: nothing in the dump tells it, so no names and no final boss
     final_entry = None if dungeon is None else _routes.final_boss(dungeon)
     names = boss_names(dungeon)
     meta = cap["meta"]
@@ -381,7 +396,7 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
             out["deaths"].update(total=None, by_member={}, null_position=None, clusters=[])
             out["near_wipes"].update(count=None, list=[])
             out["not_recorded"].append("near_wipes")
-    return out
+    return out, dungeon
 
 
 def _participant_info(all_rows: Sequence[dict[str, Any]], counters: Sequence[dict[str, Any]], pset: frozenset[int] | None,

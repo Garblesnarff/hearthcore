@@ -141,6 +141,8 @@ def main(argv: list[str] | None = None) -> int:
     wf.add_argument("--window-seconds", type=float, default=90.0, help="seconds before each wipe to report (default 90)")
     wf.add_argument("--near-wipe-window", type=float, default=60.0, help="near-wipe rule of summarize-run: seconds between deaths of one fight (default 60)")
     wf.add_argument("--healer", action="append", type=int, default=[], metavar="GUID", help="healer guid (repeatable): a healer death counts as a near-wipe, as in summarize-run")
+    wf.add_argument("--healer-oom-mana", type=int, default=None, metavar="N", help="rule healer_oom: absolute threshold N, replaces the default max(100, 10%% of the highest mana= seen for that healer in the run)")
+    wf.add_argument("--healer-name", help="bot name of the healer whose `healer hold` lines count (default: the single bot that writes them in the window)")
     wf.add_argument("--format", choices=("md", "json"), default="md")
     wf.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
     ck = sub.add_parser("check-run", help="automatic PASS/FAIL/UNKNOWN for one bot-only dungeon run (#17); exit 0/1/2; reads files only")

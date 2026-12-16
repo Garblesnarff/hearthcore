@@ -235,3 +235,65 @@ class DeadminesStillDeadmines(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckSummaryWithoutMap(Base):
+    """``RC.check_summary(s)`` (as compare-sets calls it) needs no map argument."""
+
+    def summ(self, d):
+        return RS.summarize_run(d)
+
+    def test_deadmines_summary_same_as_with_map(self):
+        s = self.summ(self.dump(DM_BOSSES, 0))
+        self.assertEqual(RC.check_summary(s), RC.check_summary(s, map_id=36))
+        self.assertEqual(RC.check_summary(s)["overall"], "PASS")
+        s = self.summ(self.dump(DM_BOSSES[:-1], 0))
+        self.assertEqual(self.crit5(RC.check_summary(s))["status"], "FAIL")
+
+    def test_stockade_summary_inferred(self):
+        r = RC.check_summary(self.summ(self.dump(STOCKADE, 0)))
+        self.assertEqual((r["route"], self.crit5(r)["status"]), ("stockade", "PASS"))
+
+    def test_no_evidence_is_unknown_without_exception(self):
+        r = RC.check_summary(self.summ(self.dump((), 0)))
+        self.assertEqual(self.crit5(r)["status"], "UNKNOWN")
+        self.assertIn("cannot tell the dungeon; give --map", self.crit5(r)["evidence"])
+        self.assertEqual(r["route"], "unknown")
+        self.assertNotEqual(r["overall"], "PASS")
+
+    def test_conflicting_bosses_unknown_without_exception(self):
+        s = self.summ(self.dump((644, 643), 0))
+        s["bosses_killed"]["list"].append({"entry": 1696, "name": "x", "t": ""})
+        r = RC.check_summary(s)
+        self.assertEqual(self.crit5(r)["status"], "UNKNOWN")
+        self.assertIn("more than one dungeon", self.crit5(r)["evidence"])
+
+
+class ParticipantsNarrowMapEvidence(Base):
+    def rows_with_foreign_map(self):
+        rows, counters = build(self.n, bosses=DM_BOSSES)
+        base = len(rows)
+        for i in range(5):  # non-participant actors seen on map 34 (another group's rows)
+            rows.insert(-1, {**rows[1], "seq": 0, "guid": 900 + i, "event_type": "combat_engaged", "map_id": 34, "val_a": 5, "val_b": 0, "detail": ""})
+        for i, r in enumerate(rows, 1):
+            r["seq"] = i
+        for c in counters:
+            if c["counter_key"] in ("_emitted", "_seq_max"):
+                c["value"] = len(rows)
+        return rows, counters
+
+    def test_without_filter_it_is_a_conflict_with_filter_deadmines(self):
+        self.n += 1
+        d = write_dump(self.tmp / "p", *self.rows_with_foreign_map())
+        rc, out, err = self.cli("check-run", d)
+        self.assertEqual(rc, 2)
+        self.assertIn("more than one dungeon", err)
+        rc, out, err = self.cli("check-run", d, "--participants", "101")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(self.cli("summarize-run", d, "--participants", "101")[0], 0)
+        self.assertEqual(self.cli("wipe-forensics", d, "--participants", "101")[0], 0)
+
+    def test_boss_rows_count_whatever_the_actor(self):
+        d = self.dump(STOCKADE, 34)
+        r = RC.check_run(d, participants=[999])  # a list that names nobody: map still from the boss rows
+        self.assertEqual(r["route"], "stockade")
