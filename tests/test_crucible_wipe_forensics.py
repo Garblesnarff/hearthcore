@@ -164,11 +164,11 @@ class Reports(Base):
         d = self.dump("a", build_wipe(PRE_TANK))
         rep = self.js(d)
         e = rep["runs"][0]["events"][0]
-        self.assertEqual(e["max_attackers"], {"value": None, "status": "needs --log"})
+        self.assertEqual(e["max_attackers_on_tank"], {"value": None, "status": "needs --log"})
         self.assertEqual(e["holds"]["status"], "needs --log")
         self.assertEqual(e["rules"]["healer_far_pull"]["status"], "not_evaluable")
         self.assertEqual(e["engage_decisions"], "needs --log")
-        self.assertEqual(rep["summary_table"][0]["max_attackers"], "needs --log")
+        self.assertEqual(rep["summary_table"][0]["max_attackers_on_tank"], "needs --log")
         rc, out, _ = self.cli(d)
         self.assertEqual(rc, 0)
         self.assertIn("needs --log", out)
@@ -183,14 +183,14 @@ class Reports(Base):
             logline(-200, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=99)"),   # outside the window
             logline(0, "[Companion] wipe in instance 9 (last death: Proofblade)"),
         ])
-        e = self.js(d, "--log", lg, "--log-utc-offset-minutes", TZ)["runs"][0]["events"][0]
-        self.assertEqual(e["max_attackers"], {"value": 15, "status": "ok"})
+        e = self.js(d, "--log", lg, "--log-utc-offset-minutes", TZ, "--tank-name", "Proofwarden")["runs"][0]["events"][0]
+        self.assertEqual(e["max_attackers_on_tank"], {"value": 15, "status": "ok"})
         self.assertEqual(e["holds"]["by_reason"], {"pack_on_path": {"lines": 1, "max_healer_dist": 28.8}})
         texts = [(x["t"], x["src"]) for x in e["timeline"]]
         self.assertEqual(texts, sorted(texts, key=lambda p: p[0]))
         self.assertIn((-52.0, "log"), texts)
         self.assertIn((-89.0, "dump"), texts)
-        self.assertNotIn(99, [e["max_attackers"]["value"]])
+        self.assertNotIn(99, [e["max_attackers_on_tank"]["value"]])
         self.assertEqual(e["rules"]["healer_far_pull"]["status"], "not_fired")
 
     def test_healer_far_pull_wipe(self):
@@ -296,21 +296,21 @@ class Reports(Base):
         d = self.dump("a", build_wipe(PRE_TANK))
         lines = ["2026-05-28 14:42:28 [Companion] Proofwarden braked stale pull path on combat entry (attackers=15)"]     # = -52 s
         lg = self.log("pb.log", lines)
-        e = self.js(d, "--log", lg, "--log-utc-offset-minutes", -360)["runs"][0]["events"][0]
-        self.assertEqual(e["max_attackers"]["value"], 15)
+        e = self.js(d, "--log", lg, "--log-utc-offset-minutes", -360, "--tank-name", "Proofwarden")["runs"][0]["events"][0]
+        self.assertEqual(e["max_attackers_on_tank"]["value"], 15)
         self.assertEqual([x["t"] for x in e["timeline"] if x["src"] == "log"], [-52.0])
         # the wrong offset (UTC) puts the same line 6 h away from the wipe: outside the window
-        e0 = self.js(d, "--log", lg, "--log-utc-offset-minutes", 0)["runs"][0]["events"][0]
-        self.assertIsNone(e0["max_attackers"]["value"])
-        self.assertIn("none seen", e0["max_attackers"]["status"])
+        e0 = self.js(d, "--log", lg, "--log-utc-offset-minutes", 0, "--tank-name", "Proofwarden")["runs"][0]["events"][0]
+        self.assertIsNone(e0["max_attackers_on_tank"]["value"])
+        self.assertIn("none seen", e0["max_attackers_on_tank"]["status"])
         # an offset of +60 (UTC+1) moves it 7 h away
-        self.assertIsNone(self.js(d, "--log", lg, "--log-utc-offset-minutes", 60)["runs"][0]["events"][0]["max_attackers"]["value"])
+        self.assertIsNone(self.js(d, "--log", lg, "--log-utc-offset-minutes", 60, "--tank-name", "Proofwarden")["runs"][0]["events"][0]["max_attackers_on_tank"]["value"])
 
     def test_log_without_offset_is_not_guessed(self):
         d = self.dump("a", build_wipe(PRE_TANK))
         lg = self.log("pb.log", ["2026-05-28 14:42:28 [Companion] Proofwarden braked stale pull path on combat entry (attackers=15)"])
         e = self.js(d, "--log", lg)["runs"][0]["events"][0]
-        self.assertEqual(e["max_attackers"]["status"], "needs --log-utc-offset-minutes")
+        self.assertEqual(e["max_attackers_on_tank"]["status"], "needs --log-utc-offset-minutes")
         self.assertEqual(e["labels"], ["pre_tank_engage"])      # the dump-only rule still works
 
     def test_near_wipe_is_reported(self):
@@ -440,8 +440,8 @@ class Reports(Base):
                 return orig(self_, *a, **k)
             return f
         with mock.patch.object(Path, "read_text", guard(real_text)), mock.patch.object(Path, "read_bytes", guard(real_bytes)):
-            e = self.js(d, "--log", lg, "--log-utc-offset-minutes", TZ)["runs"][0]["events"][0]
-        self.assertEqual(e["max_attackers"]["value"], 15)
+            e = self.js(d, "--log", lg, "--log-utc-offset-minutes", TZ, "--tank-name", "Proofwarden")["runs"][0]["events"][0]
+        self.assertEqual(e["max_attackers_on_tank"]["value"], 15)
 
     def test_log_iterator_is_consumed_lazily_and_only_window_lines_kept(self):
         d = self.dump("a", build_wipe(PRE_TANK))
@@ -453,8 +453,8 @@ class Reports(Base):
                     pulled.append(i)
                     yield logline(-5000 - i, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=99)")
                 yield logline(-52, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=15)")
-        rep = WF.analyse_dump(d, log_lines=Lazy(), log_utc_offset_minutes=TZ)
-        self.assertEqual(rep["events"][0]["max_attackers"]["value"], 15)
+        rep = WF.analyse_dump(d, log_lines=Lazy(), log_utc_offset_minutes=TZ, tank_name="Proofwarden")
+        self.assertEqual(rep["events"][0]["max_attackers_on_tank"]["value"], 15)
         self.assertEqual(len(pulled), 5000)
         kept = WF.stream_log_windows(Lazy(), [(T0 + WIPE_AT * 1000 - 91_000, T0 + WIPE_AT * 1000)], TZ)
         self.assertEqual([x["attackers"] for x in kept], [15])
@@ -546,9 +546,6 @@ class Reports(Base):
         self.assertIn(rep["runs"][0]["events"][0]["anchor_utc"], md)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 # ----------------------------------------------------------------------------- new labels: tank_first_death, healer_oom, tank_wrong_form, max attackers
 # Log lines below copy the REAL format strings (file:line in the PR body): healer hold (native-patches/healer-combat-hold.patch:71),
@@ -632,27 +629,27 @@ class NewLabels(Base):
                          "to=4.0,5.0,6.0 zone=1581 attackers=13 maxAttLevel=19 action=clear"),
             logline(-300, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=99)"),     # outside the window
         ])
-        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ)
-        self.assertEqual(e["max_attackers"], {"value": 13, "status": "ok"})
+        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ, "--tank-name", "Proofwarden")
+        self.assertEqual(e["max_attackers_on_tank"], {"value": 13, "status": "ok"})
         self.assertEqual(e["max_attackers_lines"], 5)
         self.assertEqual(e["max_attackers_line_types"], ["braked", "lease_paused_tick", "stuck_unstuck", "trip_avoid_skip", "trip_avoid_start"])
         self.assertEqual(e["max_attackers_at"]["line"], "stuck_unstuck")
-        rc, out, _ = self.cli(d, "--participants", PARTY, "--log", lg, "--log-utc-offset-minutes", TZ)
-        self.assertIn("- Max attackers: 13 (max over 5 log line(s) with attackers=, types: braked, lease_paused_tick", out)
+        rc, out, _ = self.cli(d, "--participants", PARTY, "--log", lg, "--log-utc-offset-minutes", TZ, "--tank-name", "Proofwarden")
+        self.assertIn("- Max attackers on the tank: 13 (bot Proofwarden; max over 5 log line(s) with attackers=, types: braked, lease_paused_tick", out)
 
     def test_max_attackers_trip_line_alone_counts(self):
         d = self.dump("a", build_wipe(TANK_FIRST))
         lg = self.log("pb.log", [logline(-60, "Companion Proofwarden: trip combat avoid start attackers=6 hp=100 target=634 lease=Rob")])
-        self.assertEqual(self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ)["max_attackers"]["value"], 6)
+        self.assertEqual(self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ, "--tank-name", "Proofwarden")["max_attackers_on_tank"]["value"], 6)
 
     def test_max_attackers_none_seen_vs_needs_log(self):
         d = self.dump("a", build_wipe(TANK_FIRST))
         lg = self.log("pb.log", [logline(-60, "[Companion] Proofwarden branch=coop_hold_far dist=40.1 healerDist=28.8 los=1 reason=pack_on_path")])
-        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ)
-        self.assertIsNone(e["max_attackers"]["value"])
-        self.assertIn("none seen", e["max_attackers"]["status"])
+        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ, "--tank-name", "Proofwarden")
+        self.assertIsNone(e["max_attackers_on_tank"]["value"])
+        self.assertIn("none seen", e["max_attackers_on_tank"]["status"])
         e = self.ev(d)
-        self.assertEqual(e["max_attackers"], {"value": None, "status": "needs --log"})
+        self.assertEqual(e["max_attackers_on_tank"], {"value": None, "status": "needs --log"})
         rc, out, _ = self.cli(d, "--participants", PARTY)
         self.assertIn("| needs --log |", out)
 
@@ -745,14 +742,14 @@ class NewLabels(Base):
         d = self.dump("a", build_wipe(TANK_FIRST, deaths=((TANK, -30), (HEAL, -20))))
         set_classes(d, {str(TANK): "druid"})
         e = self.ev(d)
-        self.assertEqual(e["max_attackers"]["status"], "needs --log")
+        self.assertEqual(e["max_attackers_on_tank"]["status"], "needs --log")
         self.assertEqual(e["tank_form_at_engage"], {"value": None, "status": "needs --log"})
         self.assertEqual(e["healer_mana_min_in_window"]["status"], "needs --log")
         self.assertEqual(e["labels"], ["tank_first_death"])          # the dump-only rule still works
         self.assertEqual(e["rules"]["healer_oom"]["status"], "not_evaluable")
         self.assertEqual(e["rules"]["tank_wrong_form"]["status"], "not_evaluable")
         rc, out, _ = self.cli(d, "--participants", PARTY)
-        self.assertIn("- Max attackers: needs --log", out)
+        self.assertIn("- Max attackers on the tank: needs --log", out)
         self.assertIn("HEURISTIC", out)
         self.assertIn("`tank_first_death`", out)
 
@@ -762,3 +759,65 @@ class NewLabels(Base):
         rep = self.js("--set", a, b, "--participants", PARTY)
         cnt = rep["label_counts"]["labels_wipes_only"]
         self.assertEqual((cnt["tank_first_death"], cnt["healer_oom"], cnt["tank_wrong_form"]), (1, 0, 0))
+
+    # --- review fixes: one tank bot, one healer bot, relative healer_oom threshold
+    def test_attackers_use_only_the_tanks_bot_found_from_lead_lines(self):
+        d = self.dump("a", build_wipe(TANK_FIRST))
+        lg = self.log("pb.log", [
+            lead(-85, 5),                                                                       # the only bot that writes lead lines: the tank
+            logline(-70, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=8)"),
+            logline(-60, "Companion Worldbot: trip combat avoid start attackers=20 hp=100 target=634 lease=Rob"),   # an open-world companion
+        ])
+        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ)          # no --tank-name: taken from the lead line
+        self.assertEqual(e["max_attackers_on_tank"], {"value": 8, "status": "ok"})
+        self.assertEqual(e["max_attackers_on_tank_bot"], "Proofwarden")
+        self.assertEqual(e["max_attackers_lines"], 1)
+
+    def test_attackers_need_tank_name_when_it_is_not_in_the_data(self):
+        d = self.dump("a", build_wipe(TANK_FIRST))
+        att = logline(-70, "[Companion] Proofwarden braked stale pull path on combat entry (attackers=8)")
+        e = self.ev(d, "--log", self.log("none.log", [att]), "--log-utc-offset-minutes", TZ)
+        self.assertEqual((e["max_attackers_on_tank"]["value"], e["max_attackers_on_tank"]["status"][:18]), (None, "needs --tank-name "))
+        two = self.log("two.log", [att, lead(-85, 5), lead(-84, 5, bot="Otherbot")])
+        e = self.ev(d, "--log", two, "--log-utc-offset-minutes", TZ)
+        self.assertIsNone(e["max_attackers_on_tank"]["value"])
+        self.assertIn("Otherbot, Proofwarden", e["max_attackers_on_tank"]["status"])
+        e = self.ev(d, "--log", two, "--log-utc-offset-minutes", TZ, "--tank-name", "Proofwarden")
+        self.assertEqual(e["max_attackers_on_tank"]["value"], 8)
+        rc, out, _ = self.cli(d, "--participants", PARTY, "--log", self.log("none.log", [att]), "--log-utc-offset-minutes", TZ)
+        self.assertIn("| needs --tank-name (", out)
+
+    def test_two_healers_are_not_evaluable_and_healer_name_picks_one(self):
+        d = self.dump("a", build_wipe(TANK_FIRST))
+        lg = self.log("pb.log", [hold(-70, 500, "Proofhealer"), hold(-40, 50, "Otherhealer")])      # Otherhealer is in another group
+        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ)
+        self.assertNotIn("healer_oom", e["labels"])
+        self.assertEqual(e["rules"]["healer_oom"]["status"], "not_evaluable")
+        self.assertIn("Otherhealer, Proofhealer", e["rules"]["healer_oom"]["reason"])
+        self.assertIsNone(e["healer_mana_min_in_window"]["value"])
+        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ, "--healer-name", "Proofhealer")
+        self.assertNotIn("healer_oom", e["labels"])
+        self.assertEqual(e["healer_mana_min_in_window"]["value"], 500)
+        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ, "--healer-name", "Otherhealer")
+        self.assertIn("healer_oom", e["labels"])
+
+    def test_healer_oom_threshold_is_ten_percent_of_the_max_seen_in_the_run(self):
+        d = self.dump("a", build_wipe(TANK_FIRST))
+        # the 2000 line is 300 s before the wipe: outside the 90 s window, inside the run
+        lg = self.log("pb.log", [hold(-300, 2000), hold(-70, 900), hold(-40, 150)])
+        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ)
+        self.assertEqual((e["healer_max_mana_seen"], e["healer_oom_threshold_mana"]), (2000, 200.0))
+        self.assertIn("healer_oom", e["labels"])                    # 150 < 0.10 x 2000
+        self.assertIn("lower bound", e["rules"]["healer_oom"]["reason"])
+        self.assertEqual(e["healer_mana_min_in_window"]["pct_of_max_seen"], 7.5)
+        lg2 = self.log("pb2.log", [hold(-70, 900), hold(-40, 150)])
+        e = self.ev(d, "--log", lg2, "--log-utc-offset-minutes", TZ)
+        self.assertEqual(e["healer_oom_threshold_mana"], 100.0)       # max(100, 0.10 x 900)
+        self.assertNotIn("healer_oom", e["labels"])
+        e = self.ev(d, "--log", lg, "--log-utc-offset-minutes", TZ, "--healer-oom-mana", 100)    # absolute override
+        self.assertEqual(e["healer_oom_threshold_mana"], 100)
+        self.assertNotIn("healer_oom", e["labels"])
+
+
+if __name__ == "__main__":
+    unittest.main()

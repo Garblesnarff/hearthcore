@@ -40,7 +40,8 @@ PRE_TANK_THRESHOLD_S = 5.0     # rule pre_tank_engage: a non-tank entered combat
 HEALER_FAR_YD = 40.0           # rule healer_far_pull: a coop_engage line with healerDist above this
 NEEDS_LOG = "needs --log"
 NEEDS_OFFSET = "needs --log-utc-offset-minutes"
-HEALER_OOM_ABS_MANA = 100      # rule healer_oom: absolute mana below this. The log has mana=<absolute GetPower> only, no max mana, so no percent
+HEALER_OOM_ABS_MANA = 100      # rule healer_oom: floor of the threshold (absolute mana). The log has mana=<absolute GetPower> only, no max mana
+HEALER_OOM_FRACTION = 0.10     # rule healer_oom: threshold = max(floor, this x the highest mana= seen for that healer in the run (a LOWER bound of its true max))
 FORM_LOOKBACK_S = 60.0         # tank_form_at_engage: the last lead decision line this long before the tank's combat entry or less
 HEALER_LINE_MAX_AGE_S = 15.0   # healer_mana_at_first_death: the last healer hold line at most this long before the first death (lines are ~5 s apart)
 TANK_FIRST_DEATH_MIN_S = 10.0  # rule tank_first_death: the tank died at least this long before the wipe
@@ -58,7 +59,9 @@ RULES_TEXT = {
     "healer_far_pull": f"a `branch=coop_engage` log line in the window has healerDist > {HEALER_FAR_YD:g} yd (needs --log and --log-utc-offset-minutes)",
     "boss_fight": "a boss_engaged row, or a tank_pull whose target entry is a known route boss, is in the window, and no rule above fired",
     "tank_first_death": f"HEURISTIC: the first bot_death of a participant in the window is the tank's and it is >= {TANK_FIRST_DEATH_MIN_S:g} s before the party_wipe (wipes only; a near-wipe has no wipe time). Added to the labels above; it does not hide boss_fight",
-    "healer_oom": f"HEURISTIC: the lowest `mana=` of the `healer hold` log lines in the window is below {HEALER_OOM_ABS_MANA} (absolute mana: the log has no max mana, so no percent; {HEALER_OOM_ABS_MANA} is a fixed floor of about one or two low-level heals, not derived from data; set with --healer-oom-mana). Needs --log and a build with the healer-hold patch",
+    "healer_oom": (f"HEURISTIC: the lowest `mana=` of ONE healer's `healer hold` log lines in the window is below max({HEALER_OOM_ABS_MANA}, {HEALER_OOM_FRACTION:g} x the highest mana= seen in that healer's hold lines during the run). "
+                   "The max seen is only a lower bound of the true max mana (the log has absolute mana= and no max), so the threshold can be too low. "
+                   f"The healer is --healer-name, else the single bot that writes hold lines in the window (several: not evaluable). --healer-oom-mana N replaces the threshold by an absolute N. Needs --log and a build with the healer-hold patch"),
     "tank_wrong_form": "HEURISTIC: the tank is a druid (class from dump.json 'classes', never from the name) and `form=` of its last lead decision line (lead=true) before its combat entry is not 5 (FORM_BEAR) or 8 (FORM_DIREBEAR). With no class in the data only the form value is reported and the rule is not evaluable",
     "unknown": "no rule above fired, or the data a rule needs is missing (the output says which)",
 }
@@ -285,13 +288,15 @@ def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, 
                   log_state: str | None = None, boss_by_entry: dict[int, str] | None = None,
                   episodes: dict[int, list[dict[str, Any]]] | None = None, first_ts_ms: int | None = None,
                   clip_ms: int | None = None, tank_class: str | None = None,
-                  healer_oom_mana: int = HEALER_OOM_ABS_MANA) -> dict[str, Any]:
+                  healer_oom_mana: int | None = None, tank_name: str | None = None, healer_name: str | None = None,
+                  healer_max_mana: dict[str, int] | None = None) -> dict[str, Any]:
     """The report of one wipe or near-wipe. ``rows``: participant-filtered dump rows sorted by (ts_ms, seq). ``anchor_ms``: the
     party_wipe time, or for a near-wipe the first death. ``end_ms``: last death of a near-wipe fight (deaths up to it are listed).
     ``episodes``: ``build_episodes`` of the WHOLE dump (combat entry is not limited to the window). ``first_ts_ms``: time of the first
     dump row (lower bound for a fight that began before the dump). ``clip_ms``: the previous wipe's last time: this window starts after
     it, so a second wipe does not list the first one's rows. ``log_events``: parsed log lines with ``utc_ms``; ``log_state``: None
-    when usable, else the NEEDS_* text. ``tank_class``: "druid" / "other" from the data, None when the data has no class."""
+    when usable, else the NEEDS_* text. ``tank_name``: the tank's bot name (``--tank-name``), else taken from the lead decision / branch
+    lines of the window when exactly one bot writes them. ``healer_name`` / ``healer_max_mana``: see ``_new_rules``. ``tank_class``: "druid" / "other" from the data, None when the data has no class."""
     boss_by_entry = boss_by_entry or {}
     start_ms = anchor_ms - int(window_s * 1000)
     eff_start = start_ms if clip_ms is None else max(start_ms, clip_ms + 1)
@@ -352,12 +357,22 @@ def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, 
              {"status": "ok", "lines": len(hold_lines), "by_reason": dict(sorted(by_reason.items())),
               "list": [{"t": _rel(e["utc_ms"], anchor_ms), "reason": e["reason"], "healer_dist": e["healer_dist"], "dist": e["dist"]}
                        for e in hold_lines]})
-    att_lines = [e for e in lw if e.get("attackers") is not None]
+    # attackers= is a count on ONE bot (bot->getAttackers().size()): only the tank's lines are used, never a max across bots
+    tank_names = sorted({e["bot"] for e in lw if e["kind"] in ("lead_decision", "coop_engage", "coop_hold_far")})
+    tname = tank_name if tank_name else (tank_names[0] if len(tank_names) == 1 else None)
+    att_lines = [e for e in lw if e.get("attackers") is not None and e["bot"] == tname]
     top = max(att_lines, key=lambda e: (e["attackers"], -e["utc_ms"]), default=None)
     att_kinds = sorted({e.get("source", "braked") for e in att_lines})
-    max_att = ({"value": None, "status": log_state} if log_state else
-               {"value": top["attackers"] if top else None, "status": "ok" if top else "none seen: no log line with attackers= in the window"})
-    att_info = {"max_attackers_line_types": [] if log_state else att_kinds, "max_attackers_lines": None if log_state else len(att_lines),
+    if log_state:
+        max_att = {"value": None, "status": log_state}
+    elif tname is None:
+        max_att = {"value": None, "status": "needs --tank-name" + (f" (several bots write lead lines in the window: {', '.join(tank_names)})" if tank_names
+                                                                   else " (no lead decision or branch= line in the window names the tank)")}
+    else:
+        max_att = {"value": top["attackers"] if top else None,
+                   "status": "ok" if top else f"none seen: no log line with attackers= of bot {tname} in the window"}
+    att_info = {"max_attackers_on_tank_bot": None if log_state else tname,
+                "max_attackers_line_types": [] if log_state else att_kinds, "max_attackers_lines": None if log_state else len(att_lines),
                 "max_attackers_at": None if top is None else {"t": _rel(top["utc_ms"], anchor_ms), "bot": top["bot"], "line": top.get("source", "braked")}}
     leads = [{"t": _rel(e["utc_ms"], anchor_ms), "bot": e["bot"], "target": e["target"], "target_dist": e["target_dist"],
               "combat": e["combat"], "branch": e["branch"]} for e in lw if e["kind"] == "lead_decision" and e["lead"] == "true"]
@@ -370,7 +385,7 @@ def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, 
         healer = {"status": "not_fired", "reason": "no coop_engage line in the window with healerDist > %g (%d engage line(s) seen; lines are rate-limited)"
                   % (HEALER_FAR_YD, len(engage))}
     extra, derived = _new_rules(rows, win, deaths, kind, tank, tank_ep, anchor_ms, eff_start, lw, log_events, log_state,
-                                tank_class, healer_oom_mana)
+                                tank_class, healer_oom_mana, healer_name, healer_max_mana)
     cls = classify(pre, healer, boss, extra)
     # timeline: dump rows and log lines, one clock
     tl: list[dict[str, Any]] = []
@@ -402,12 +417,12 @@ def analyse_event(rows: Sequence[dict[str, Any]], anchor_ms: int, kind: str, *, 
             "pre_tank_engage_earliest": pre.get("earliest"), "pre_tank_engage_lower_bounds": pre["lower_bounds"],
             "chained_fight_notes": chained_notes, "earliest_member_context": ctx, "chained_who": pre["chained_who"],
             "combat_entry_order": combat_order, "pulls": pulls, "engage_decisions": engage if not log_state else log_state,
-            "lead_decisions": leads if not log_state else log_state, "holds": holds, "max_attackers": max_att,
+            "lead_decisions": leads if not log_state else log_state, "holds": holds, "max_attackers_on_tank": max_att,
             "boss": boss, "first_death": first_death, "deaths": deaths, "timeline": tl, "missing": missing, **att_info, **derived}
 
 
-HEALER_MANA_NO_PERCENT = ("not available: the healer hold line has mana=<absolute GetPower> and no max mana, and the dump has no mana column "
-                          "(see docs/crucible/DUMP_ROUTE.md)")
+HEALER_MANA_NO_PERCENT = ("true percent not available: the healer hold line has mana=<absolute GetPower> and no max mana, and the dump has no mana "
+                          "column; `pct_of_max_seen` is relative to the highest mana= seen (a lower bound of the max, so it overstates the percent)")
 
 
 def form_label(v: int) -> str:
@@ -417,7 +432,8 @@ def form_label(v: int) -> str:
 def _new_rules(rows: Sequence[dict[str, Any]], win: Sequence[dict[str, Any]], deaths: Sequence[dict[str, Any]], kind: str, tank: int,
                tank_ep: dict[str, Any] | None, anchor_ms: int, eff_start: int, lw: Sequence[dict[str, Any]],
                log_events: Sequence[dict[str, Any]] | None, log_state: str | None, tank_class: str | None,
-               healer_oom_mana: int) -> tuple[dict[str, dict[str, str]], dict[str, Any]]:
+               healer_oom_mana: int | None, healer_name: str | None = None,
+               healer_max_mana: dict[str, int] | None = None) -> tuple[dict[str, dict[str, str]], dict[str, Any]]:
     """Rules tank_first_death, healer_oom, tank_wrong_form and the fields they use. Returns ``(rule statuses, extra event fields)``."""
     out: dict[str, dict[str, str]] = {}
     # 1. tank_first_death (dump only)
@@ -435,14 +451,22 @@ def _new_rules(rows: Sequence[dict[str, Any]], win: Sequence[dict[str, Any]], de
         else:
             out["tank_first_death"] = {"status": "not_fired", "reason": f"the tank was the first death but only {sec:g} s before the wipe (< {TANK_FIRST_DEATH_MIN_S:g} s)"}
     # 2. healer mana (log only: `healer hold` lines)
-    holds = [e for e in lw if e["kind"] == "healer_hold"]
+    all_holds = [e for e in lw if e["kind"] == "healer_hold"]
+    hnames = sorted({e["bot"] for e in all_holds})
+    hname = healer_name if healer_name else (hnames[0] if len(hnames) == 1 else None)
+    holds = [e for e in all_holds if e["bot"] == hname]
     mana_first: Any
     mana_min: Any
+    hthr: dict[str, Any] = {"healer_oom_threshold_mana": None, "healer_max_mana_seen": None, "healer_bot": hname}
     if log_state:
         mana_first = mana_min = {"value": None, "status": log_state}
         out["healer_oom"] = {"status": "not_evaluable", "reason": f"mana exists only in the log: {log_state}"}
+    elif len(hnames) > 1 and not healer_name:
+        why = f"needs --healer-name: several bots write `healer hold` lines in the window: {', '.join(hnames)}"
+        mana_first = mana_min = {"value": None, "status": why}
+        out["healer_oom"] = {"status": "not_evaluable", "reason": why}
     elif not holds:
-        why = ("no `healer hold` line in the window (the line exists only in a build with native-patches/healer-combat-hold.patch; "
+        why = ("no `healer hold` line" + (f" of bot {healer_name}" if healer_name else "") + " in the window (the line exists only in a build with native-patches/healer-combat-hold.patch; "
                "it is logged every 5 s while the healer holds the combat engine)")
         mana_first = mana_min = {"value": None, "status": why}
         out["healer_oom"] = {"status": "not_evaluable", "reason": why}
@@ -459,10 +483,20 @@ def _new_rules(rows: Sequence[dict[str, Any]], win: Sequence[dict[str, Any]], de
                 mana_first = {"value": last["mana"], "status": "ok", "bot": last["bot"], "line_age_s": round((d_ms - last["utc_ms"]) / 1000.0, 1)}
             else:
                 mana_first = {"value": None, "status": f"no `healer hold` line within {HEALER_LINE_MAX_AGE_S:g} s before the first death"}
-        if low["mana"] < healer_oom_mana:
-            out["healer_oom"] = {"status": "fired", "reason": f"lowest healer mana in the window {low['mana']} ({low['bot']} at t={_rel(low['utc_ms'], anchor_ms):g}) < {healer_oom_mana}"}
+        seen = max([e["mana"] for e in holds] + [(healer_max_mana or {}).get(hname, 0)])
+        if healer_oom_mana is not None:
+            thr: float = healer_oom_mana
+            basis = f"absolute override --healer-oom-mana {healer_oom_mana}"
         else:
-            out["healer_oom"] = {"status": "not_fired", "reason": f"lowest healer mana in the window {low['mana']} >= {healer_oom_mana}"}
+            thr = max(HEALER_OOM_ABS_MANA, HEALER_OOM_FRACTION * seen)
+            basis = (f"max({HEALER_OOM_ABS_MANA}, {HEALER_OOM_FRACTION:g} x {seen} (highest mana= seen for {hname}; a lower bound of its true max mana))")
+        mana_min["pct_of_max_seen"] = round(100.0 * low["mana"] / seen, 1) if seen else None
+        hthr = {"healer_oom_threshold_mana": thr, "healer_max_mana_seen": seen, "healer_bot": hname}
+        what = f"lowest healer mana in the window {low['mana']} ({low['bot']} at t={_rel(low['utc_ms'], anchor_ms):g})"
+        if low["mana"] < thr:
+            out["healer_oom"] = {"status": "fired", "reason": f"{what} < {thr:g} = {basis}"}
+        else:
+            out["healer_oom"] = {"status": "not_fired", "reason": f"{what} >= {thr:g} = {basis}"}
     # 3. tank form at engage (log) + class (dump.json)
     form: dict[str, Any]
     if log_state:
@@ -490,7 +524,7 @@ def _new_rules(rows: Sequence[dict[str, Any]], win: Sequence[dict[str, Any]], de
     else:
         out["tank_wrong_form"] = {"status": "fired", "reason": f"druid tank entered combat with form={form_label(form['value'])}, not 5 (FORM_BEAR) or 8 (FORM_DIREBEAR)"}
     return out, {"healer_mana_at_first_death": mana_first, "healer_mana_min_in_window": mana_min, "healer_mana_percent": HEALER_MANA_NO_PERCENT,
-                 "healer_oom_threshold_mana": healer_oom_mana, "tank_form_at_engage": form, "tank_class": tank_class}
+                 **hthr, "tank_form_at_engage": form, "tank_class": tank_class}
 
 
 def _row_text(r: dict[str, Any], boss_by_entry: dict[int, str]) -> str:
@@ -540,10 +574,12 @@ def iter_file_lines(path: str | Path) -> Iterable[str]:
 
 
 def stream_log_windows(lines: Iterable[str], windows: Sequence[tuple[int, int]], utc_offset_minutes: int,
-                       tank_name: str | None = None) -> list[dict[str, Any]]:
+                       tank_name: str | None = None, hold_max: dict[str, int] | None = None,
+                       hold_range: tuple[int, int] | None = None) -> list[dict[str, Any]]:
     """Read ``lines`` once, one at a time, and keep only the recognised lines whose UTC time lies in one of ``windows``
     (``(lo_ms, hi_ms)`` inclusive). Memory is bounded by the windows, not by the log. ``tank_name`` keeps the lines of that bot
-    only, except ``healer_hold`` (the healer is another bot) and ``wipe_line``."""
+    only, except ``healer_hold`` (the healer is another bot) and ``wipe_line``. ``hold_max`` (filled in place): per bot the highest ``mana=`` of every ``healer hold`` line whose time lies in
+    ``hold_range`` (the whole run), so a healer's max mana seen is known beyond the windows; only one integer per bot is kept."""
     out: list[dict[str, Any]] = []
     for line in lines:
         m = _TS.match(line.rstrip("\n"))
@@ -553,6 +589,10 @@ def stream_log_windows(lines: Iterable[str], windows: Sequence[tuple[int, int]],
             ms = log_to_utc_ms(dt.datetime.fromisoformat(m[1]), utc_offset_minutes)
         except ValueError:
             continue
+        if hold_max is not None and hold_range is not None and hold_range[0] <= ms <= hold_range[1] and "healer hold:" in line:
+            for h in parse_forensics_log([line]):
+                if h["kind"] == "healer_hold":
+                    hold_max[h["bot"]] = max(hold_max.get(h["bot"], 0), h["mana"])
         if not any(lo <= ms <= hi for lo, hi in windows):
             continue
         for e in parse_forensics_log([line]):
@@ -568,7 +608,7 @@ def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: flo
                  log_lines: Iterable[str] | None = None, log_utc_offset_minutes: int | None = None,
                  participants: Iterable[int] | str | None = None, near_wipe_window_s: float = RS.NEAR_WIPE_WINDOW_S,
                  healer_guids: Iterable[int] = (), tank_name: str | None = None, all_actors: bool = False,
-                 healer_oom_mana: int = HEALER_OOM_ABS_MANA) -> dict[str, Any]:
+                 healer_oom_mana: int | None = None, healer_name: str | None = None) -> dict[str, Any]:
     """One dump (+ optional log) -> the run report. ``log_lines`` is consumed ONCE, line by line (a generator is fine): only lines
     inside the windows of the wipes are kept. Raises DumpError / SummaryError / ParticipantsError / TankError / InputError (all
     ValueError)."""
@@ -617,6 +657,7 @@ def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: flo
         pending.append((n["start_ms"], "near_wipe", n["end_ms"], RS._round(RS._pos(first)) if first else None))
     pending.sort(key=lambda p: (p[0], p[1]))
     parsed: list[dict[str, Any]] = []
+    hold_max: dict[str, int] = {}
     episodes = build_episodes(rows)
     tank_class = _tank_class(dump_dir, tank_guid)
     if log_lines is not None and st is None:
@@ -627,12 +668,14 @@ def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: flo
             if t_ep is not None:      # the lead decision lines before the tank's entry (tank_form_at_engage) may precede the window
                 lo = min(lo, t_ep["start_ms"] - int(FORM_LOOKBACK_S * 1000) - 1000)
             windows.append((lo, ts))
-        parsed = stream_log_windows(log_lines, windows, log_utc_offset_minutes, tank_name)  # type: ignore[arg-type]
+        parsed = stream_log_windows(log_lines, windows, log_utc_offset_minutes, tank_name, hold_max=hold_max,  # type: ignore[arg-type]
+                                    hold_range=(all_rows[0]["ts_ms"], all_rows[-1]["ts_ms"]))
     prev_end: int | None = None
     for ts, kind, end_ms, place in pending:
         ev = analyse_event(rows, ts, kind, tank=tank_guid, window_s=window_s, end_ms=end_ms, place=place, log_events=parsed,
                            log_state=st, boss_by_entry=bosses, episodes=episodes, first_ts_ms=start["ts_ms"], clip_ms=prev_end,
-                           tank_class=tank_class, healer_oom_mana=healer_oom_mana)
+                           tank_class=tank_class, healer_oom_mana=healer_oom_mana, tank_name=tank_name, healer_name=healer_name,
+                           healer_max_mana=hold_max)
         prev_end = max(ts, end_ms or ts) if prev_end is None else max(prev_end, ts, end_ms or ts)
         if st is None:
             names = sorted({e["bot"] for e in parsed if e["kind"] in ("coop_engage", "coop_hold_far", "braked", "attackers")
@@ -668,10 +711,10 @@ def summary_rows(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     rows = []
     for r in runs:
         for e in r["events"]:
-            ma = e["max_attackers"]
+            ma = e["max_attackers_on_tank"]
             rows.append({"run": r["run_id"], "kind": e["kind"], "time": e["anchor_utc"], "place": e["place"], "labels": e["labels"],
                          "pre_tank_engage_seconds": e["pre_tank_engage_seconds"],
-                         "max_attackers": ma["value"] if ma["status"] != NEEDS_LOG and ma["status"] != NEEDS_OFFSET else ma["status"],
+                         "max_attackers_on_tank": ma["value"] if ma["value"] is not None or not ma["status"].startswith("needs") else ma["status"],
                          "first_death": e["first_death"]})
     return rows
 
@@ -739,12 +782,12 @@ def format_markdown(report: dict[str, Any]) -> str:
     if not report["summary_table"]:
         L.append("no wipes (and no near-wipes) in the given run(s)")
     else:
-        L += ["| run | kind | time (UTC) | place x,y,z | labels | pre_tank_engage_seconds | max attackers | first death |", "|---|---|---|---|---|---|---|---|"]
+        L += ["| run | kind | time (UTC) | place x,y,z | labels | pre_tank_engage_seconds | max attackers on tank | first death |", "|---|---|---|---|---|---|---|---|"]
         for s in report["summary_table"]:
             fd = s["first_death"]
             L.append(f"| {s['run']} | {s['kind']} | {s['time']} | {_xyz(s['place'])} | {', '.join(s['labels'])} | "
                      f"{'n/a' if s['pre_tank_engage_seconds'] is None else s['pre_tank_engage_seconds']} | "
-                     f"{'none seen' if s['max_attackers'] is None else s['max_attackers']} | "
+                     f"{'none seen' if s['max_attackers_on_tank'] is None else s['max_attackers_on_tank']} | "
                      f"{'none' if fd is None else 'guid %s at %s' % (fd['guid'], _t(fd['t']))} |")
     if "label_counts" in report:
         c = report["label_counts"]
@@ -798,9 +841,9 @@ def _event_md(e: dict[str, Any]) -> list[str]:
     else:
         L.append(f"- Holds (`coop_hold_far`): {h['lines']} line(s)" + ("" if h["lines"] else " (none in the window)"))
         L += [f"  - reason {k}: {v['lines']} line(s), max healerDist {v['max_healer_dist']:g}" for k, v in h["by_reason"].items()]
-    m = e["max_attackers"]
-    L.append("- Max attackers: " + (m["status"] if m["value"] is None else str(m["value"]))
-             + (f" (max over {e['max_attackers_lines']} log line(s) with attackers=, types: {', '.join(e['max_attackers_line_types'])}; the dump has no attackers count)"
+    m = e["max_attackers_on_tank"]
+    L.append("- Max attackers on the tank: " + (m["status"] if m["value"] is None else str(m["value"]))
+             + (f" (bot {e['max_attackers_on_tank_bot']}; max over {e['max_attackers_lines']} log line(s) with attackers=, types: {', '.join(e['max_attackers_line_types'])}; the dump has no attackers count)"
                 if m["value"] is not None else ""))
     f_ = e["healer_mana_at_first_death"]
     n_ = e["healer_mana_min_in_window"]
@@ -834,7 +877,7 @@ def run_cli(a: Any, out=None, err=None) -> int:
     try:
         if a.window_seconds <= 0 or not math.isfinite(a.window_seconds):
             return bad("--window-seconds must be a positive number")
-        if getattr(a, "healer_oom_mana", HEALER_OOM_ABS_MANA) < 0:
+        if getattr(a, "healer_oom_mana", None) is not None and a.healer_oom_mana < 0:
             return bad("--healer-oom-mana must be >= 0")
         if not a.as_set and len(a.dump_dirs) != 1:
             return bad("wipe-forensics reports ONE run: pass one dump_dir, or --set for several")
@@ -859,7 +902,8 @@ def run_cli(a: Any, out=None, err=None) -> int:
                 runs.append(analyse_dump(d, tank=a.tank, window_s=a.window_seconds, log_lines=iter_file_lines(a.log) if a.log else None,
                                          log_utc_offset_minutes=a.log_utc_offset_minutes, participants=part,
                                          near_wipe_window_s=a.near_wipe_window, healer_guids=a.healer, tank_name=a.tank_name, all_actors=a.all_actors,
-                                         healer_oom_mana=getattr(a, "healer_oom_mana", HEALER_OOM_ABS_MANA)))
+                                         healer_oom_mana=getattr(a, "healer_oom_mana", None),
+                                         healer_name=getattr(a, "healer_name", None)))
             except TankError as exc:
                 return bad(f"{d}: {exc}")
             except (DumpError, RS.SummaryError, RS.ParticipantsError, InputError) as exc:
