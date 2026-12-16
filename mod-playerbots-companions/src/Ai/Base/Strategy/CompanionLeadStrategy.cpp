@@ -2921,15 +2921,20 @@ public:
         // #324 D11: Bot-only coop Druid lead tank shifts into Bear / Dire Bear Form before ANY
         // coop_engage, pull, far_walk, or waypoint advance so it never body-pulls in caster form.
         // Zero effect on owner-led groups; falls through if cast fails (OOM/GCD) so it never stalls.
-        if (bot && bot->getClass() == CLASS_DRUID && bot->GetMap() && bot->GetMap()->IsDungeon())
+        if (bot)
         {
             bool const ownerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
             bool const authCoop = !ownerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+            bool const inDungeon = (bot->GetMap() && bot->GetMap()->IsDungeon());
+            bool const isDruid = (bot->getClass() == CLASS_DRUID);
             bool const inBear =
-                (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
+                isDruid && (bot->GetShapeshiftForm() == FORM_BEAR || bot->GetShapeshiftForm() == FORM_DIREBEAR);
             bool const isDrinking = botAI->HasAura("drink", bot);
+            bool const isEating = botAI->HasAura("food", bot);
+            bool const isCasting = bot->IsNonMeleeSpellCast(false);
             if (CompanionPullReadinessLogic::ShouldCoopDruidShiftBearBeforeLead(
-                    ownerGrouped, authCoop, true, true, inBear, bot->IsAlive(), bot->IsMounted(), isDrinking))
+                    ownerGrouped, authCoop, inDungeon, isDruid, inBear, bot->IsAlive(), bot->IsMounted(), isDrinking,
+                    isEating, isCasting))
             {
                 bool const shifted =
                     (botAI->CanCastSpell("dire bear form", bot) && botAI->CastSpell("dire bear form", bot)) ||
@@ -3185,12 +3190,25 @@ public:
                 if (inBearForm && !botAI->CanCastSpell(slot.castSpell, bot))
                 {
                     // Druid self-buffs (Thorns, Mark of the Wild) require caster form out of combat.
+                    // #333 Fix 1: skip strip while GCD is active, record 10s attempt cooldown BEFORE
+                    // stripping (so a failed cast never flip-flops Bear <-> Caster), and shift back to Bear after.
+                    SpellInfo const* buffInfo = sSpellMgr->GetSpellInfo(spellId);
+                    if (buffInfo && bot->GetGlobalCooldownMgr().HasGlobalCooldown(buffInfo))
+                        continue;
                     if (bot->GetPower(POWER_MANA) >= bot->GetMaxPower(POWER_MANA) / 4)
                     {
+                        {
+                            std::lock_guard<std::mutex> lock(pullOpenerMutex);
+                            lastBuffAttemptMs[buffKey] = nowMs;
+                        }
                         bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);
                         if (botAI->CanCastSpell(slot.castSpell, bot) && botAI->CastSpell(slot.castSpell, bot))
                         {
                             recordBuff(slot.castSpell);
+                            if (botAI->CanCastSpell("dire bear form", bot))
+                                botAI->CastSpell("dire bear form", bot);
+                            else if (botAI->CanCastSpell("bear form", bot))
+                                botAI->CastSpell("bear form", bot);
                             return true;
                         }
                     }

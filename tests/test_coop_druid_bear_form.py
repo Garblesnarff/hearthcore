@@ -16,27 +16,36 @@ class TestCoopDruidBearForm(unittest.TestCase):
         cpp = r"""
 #include <cassert>
 #include "CompanionPullReadinessLogic.h"
+#include "CompanionTankPullLogic.h"
 using namespace CompanionPullReadinessLogic;
 
 int main() {
-    // 1. Bot-only coop druid in dungeon, caster form, alive, not mounted, not drinking -> SHIFT!
-    assert(ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, true, false, false));
+    // 1. Bot-only coop druid in dungeon, caster form, alive, not mounted/drinking/eating/casting -> SHIFT!
+    assert(ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, true, false, false, false, false));
 
     // 2. Already in Bear/Dire Bear Form -> no-op
-    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, true, true, false, false));
+    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, true, true, false, false, false, false));
 
-    // 3. Drinking or mounted or dead -> do not interrupt
-    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, true, false, true));
-    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, true, true, false));
-    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, false, false, false));
+    // 3. Drinking, eating, casting (e.g. rez), mounted, or dead -> do not interrupt
+    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, true, false, true, false, false));
+    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, true, false, false, true, false));
+    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, true, false, false, false, true));
+    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, true, true, false, false, false));
+    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, true, false, false, false, false, false, false));
 
     // 4. Non-druid -> no-op
-    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, false, false, true, false, false));
+    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, true, false, false, true, false, false, false, false));
 
     // 5. Owner-led group / non-authorized coop / outside dungeon -> ZERO effect
-    assert(!ShouldCoopDruidShiftBearBeforeLead(true, false, true, true, false, true, false, false));
-    assert(!ShouldCoopDruidShiftBearBeforeLead(false, false, true, true, false, true, false, false));
-    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, false, true, false, true, false, false));
+    assert(!ShouldCoopDruidShiftBearBeforeLead(true, false, true, true, false, true, false, false, false, false));
+    assert(!ShouldCoopDruidShiftBearBeforeLead(false, false, true, true, false, true, false, false, false, false));
+    assert(!ShouldCoopDruidShiftBearBeforeLead(false, true, false, true, false, true, false, false, false, false));
+
+    // 6. #333 Fix 1: strip recorded cooldown before strip -> cast fails -> no second strip for 10 s
+    assert(CompanionTankPullLogic::CanAttemptPrePullBuff(0, false, 1000));
+    assert(!CompanionTankPullLogic::CanAttemptPrePullBuff(1000, true, 1000));
+    assert(!CompanionTankPullLogic::CanAttemptPrePullBuff(1000, true, 10999));
+    assert(CompanionTankPullLogic::CanAttemptPrePullBuff(1000, true, 11000));
     return 0;
 }
 """
@@ -53,10 +62,17 @@ int main() {
     def test_d11_wiring(self) -> None:
         lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
         self.assertIn("ShouldCoopDruidShiftBearBeforeLead(", lead)
+        self.assertIn("ownerGrouped, authCoop, inDungeon, isDruid, inBear", lead)
+        self.assertIn("isEating, isCasting", lead)
+        self.assertIn("HasGlobalCooldown(buffInfo)", lead)
         self.assertIn("coop_bear_form_shift before_lead", lead)
         self.assertIn("gBearShiftLogAt.erase(lowGuid)", lead)
-        # Must run BEFORE CoopGroupAttacker so coop_engage never enters combat in caster form
         self.assertLess(lead.index("ShouldCoopDruidShiftBearBeforeLead("), lead.index("Unit* attacker = CoopGroupAttacker(botAI)"))
+        # Cooldown must be recorded BEFORE RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT)
+        self.assertLess(
+            lead.index("lastBuffAttemptMs[buffKey] = nowMs;"),
+            lead.index("bot->RemoveAurasByType(SPELL_AURA_MOD_SHAPESHIFT);"),
+        )
 
 
 if __name__ == "__main__":

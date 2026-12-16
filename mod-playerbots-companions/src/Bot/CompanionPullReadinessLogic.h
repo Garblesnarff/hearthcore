@@ -215,11 +215,11 @@ inline bool ShouldRestoreCoopPetOnLoginCrash(bool isCompanion, bool petIsPassive
 // Zero effect on owner-led groups.
 inline bool ShouldCoopDruidShiftBearBeforeLead(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool inDungeon,
                                                bool isDruid, bool inBearForm, bool isAlive, bool isMounted,
-                                               bool isDrinking)
+                                               bool isDrinking, bool isEating, bool isCasting)
 {
     if (isGroupedWithOwner || !inAuthorizedCoopGroup || !inDungeon)
         return false;
-    if (!isDruid || inBearForm || !isAlive || isMounted || isDrinking)
+    if (!isDruid || inBearForm || !isAlive || isMounted || isDrinking || isEating || isCasting)
         return false;
     return true;
 }
