@@ -188,6 +188,8 @@ uint32 gLastLeadPruneMs = 0;
 
 std::unordered_map<uint32, uint32> gPreTankLogAt;  // member low guid -> uptime sec of last coop_pre_tank_block log
 std::unordered_map<uint32, uint32> gBearShiftLogAt;  // tank low guid -> uptime sec of last coop_bear_form_shift log
+std::unordered_map<uint32, CompanionPullReadinessLogic::CoopHealerGateState>
+    gCoopHealerGate;  // tank low guid -> D2 pull gate state
 
 bool GroupInCombat(Group* group, Player const* reference = nullptr)
 {
@@ -2961,6 +2963,25 @@ public:
                 }
             }
         }
+        // #330 small: erase D2 healer-gate state on combat start even when there is no pull target.
+        if (bot && bot->IsInCombat())
+        {
+            bool wasHolding = false;
+            {
+                std::lock_guard<std::mutex> lk(gStateMutex);
+                auto it = gCoopHealerGate.find(bot->GetGUID().GetCounter());
+                if (it != gCoopHealerGate.end())
+                {
+                    wasHolding = it->second.wasHolding;
+                    gCoopHealerGate.erase(it);
+                }
+            }
+            if (wasHolding)
+                LOG_INFO("playerbots",
+                         "[Companion] {} coop_pull_healer_gate phase=release reason=combat_start healerDist=-1.0 "
+                         "los=0 waitedMs=0",
+                         bot->GetName());
+        }
         // Issue #284: If a bot-only coop group member is already under attack while the tank is still in
         // non-combat (e.g. ReadyToPull blocked on member_in_combat), engage immediately to enter combat.
         if (Unit* attacker = CoopGroupAttacker(botAI))
@@ -3099,6 +3120,78 @@ public:
             return true;   // hold position while the group catches up
         }
 
+        // #324 D2: Bot-only coop healer-distance pull gate — evaluated BEFORE far_walk / dz_walk / near_pull
+        // (and before gUnreachable so waiting for the healer never marks the target unreachable).
+        // Pure state machine in CompanionPullReadinessLogic::StepCoopHealerPullGate keeps holdStartMs across
+        // target changes so alternating targets never stall indefinitely. Zero effect on owner-led groups.
+        bool const authCoop = !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+        if (authCoop && bot->GetMap() && bot->GetMap()->IsDungeon())
+        {
+            uint32 const tankLow = bot->GetGUID().GetCounter();
+            uint32 const nowMs = getMSTime();
+            uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+            Group* group = bot->GetGroup();
+            bool hasHealer = false;
+            Player* healer = group ? FindGroupHealer(bot, group, &hasHealer) : nullptr;
+            bool const healerAliveSame = (healer && healer->IsAlive() && SameExactInstance(bot, healer));
+
+            CompanionPullReadinessLogic::CoopHealerGateStepInput sin;
+            sin.isGroupedWithOwner = false;
+            sin.inAuthorizedCoopGroup = authCoop;
+            sin.inDungeon = true;
+            sin.inCombat = bot->IsInCombat();
+            sin.hasHealer = hasHealer;
+            sin.healerAliveSameInstance = healerAliveSame;
+            sin.healerDist = healerAliveSame ? bot->GetDistance(healer) : 999.0f;
+            sin.healerInLos = healerAliveSame && bot->IsWithinLOSInMap(healer);
+            sin.instanceId = bot->GetInstanceId();
+            sin.targetGuid = target->GetGUID().GetRawValue();
+            sin.nowMs = nowMs;
+
+            CompanionPullReadinessLogic::CoopHealerGateStepResult sres;
+            bool shouldLog = false;
+            {
+                std::lock_guard<std::mutex> lk(gStateMutex);
+                auto& st = gCoopHealerGate[tankLow];
+                sres = CompanionPullReadinessLogic::StepCoopHealerPullGate(st, sin);
+                if (!sres.allowPull)
+                {
+                    if (st.lastHoldLogSec == 0 || nowSec - st.lastHoldLogSec >= 10)
+                    {
+                        st.lastHoldLogSec = nowSec;
+                        shouldLog = true;
+                    }
+                }
+                else if (sres.recordedTargetRelease)
+                {
+                    if (st.lastTimeoutLogSec == 0 || nowSec - st.lastTimeoutLogSec >= 10)
+                    {
+                        st.lastTimeoutLogSec = nowSec;
+                        shouldLog = true;
+                    }
+                }
+                else if (sres.transitionToRelease)
+                {
+                    shouldLog = true;
+                }
+            }
+            if (!sres.allowPull)
+            {
+                if (shouldLog)
+                    LOG_INFO("playerbots",
+                             "[Companion] {} coop_pull_healer_gate phase=hold reason={} healerDist={:.1f} los={} "
+                             "waitedMs={}",
+                             bot->GetName(), sres.reason, sin.healerDist, sin.healerInLos ? 1 : 0, sres.waitedMs);
+                NoteLeadBranch(bot, "coop_healer_hold", waivedAhead);
+                return true;
+            }
+            if (shouldLog)
+                LOG_INFO("playerbots",
+                         "[Companion] {} coop_pull_healer_gate phase=release reason={} healerDist={:.1f} los={} "
+                         "waitedMs={}",
+                         bot->GetName(), sres.reason, sin.healerDist, sin.healerInLos ? 1 : 0, sres.waitedMs);
+        }
+
         // No ground gained for too long: set this target aside, so the next tick picks another (issue #78).
         bool stalled = false;
         {
@@ -3130,6 +3223,7 @@ public:
             NoteLeadBranch(bot, "dz_walk", waivedAhead);
             return MoveTo(bot->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
         }
+
         NoteLeadBranch(bot, far ? "far_pull" : "near_pull", waivedAhead);
 
         if (Group* group = bot->GetGroup())
@@ -3713,5 +3807,6 @@ void OnLogout(uint32 lowGuid)
     std::lock_guard<std::mutex> lock(gStateMutex);
     gPreTankLogAt.erase(lowGuid);
     gBearShiftLogAt.erase(lowGuid);
+    gCoopHealerGate.erase(lowGuid);
 }
 }  // namespace CompanionLead
