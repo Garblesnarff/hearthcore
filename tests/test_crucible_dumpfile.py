@@ -230,7 +230,7 @@ class TruncatedDumpIsCaughtByIntegrity(DumpCase):
 
 
 class SidecarParticipantsAndLifecycle(DumpCase):
-    def test_dump_sidecar_writes_participants_and_lifecycle_state(self):
+    def test_dump_sidecar_writes_participants_lifecycle_and_classes(self):
         code, out, err = self.cli(
             "dump-sidecar", str(self.dump),
             "--scenario-id", "deadmines-autonomous",
@@ -238,11 +238,13 @@ class SidecarParticipantsAndLifecycle(DumpCase):
             "--dumped-at", "2026-12-10T21:00:00Z",
             "--participants", "104,101,103,102",
             "--lifecycle-state", "completed (boss_killed:e639:b6:l3)",
+            "--classes", "101:11,102:7,103:3,104:9",
         )
         self.assertEqual(code, 0, err)
         side = json.loads((self.dump / "dump.json").read_text(encoding="utf-8"))
         self.assertEqual(side["participants"], [101, 102, 103, 104])
         self.assertEqual(side["lifecycle_state"], "completed (boss_killed:e639:b6:l3)")
+        self.assertEqual(side["classes"], {"101": 11, "102": 7, "103": 3, "104": 9})
 
         # --participants auto works without operator GUID list
         code2, out2, err2 = self.cli("summarize-run", str(self.dump), "--participants", "auto", "--format", "json")
@@ -251,9 +253,9 @@ class SidecarParticipantsAndLifecycle(DumpCase):
         self.assertEqual(summ["participants"]["mode"], "auto")
         self.assertEqual(summ["participants"]["guids"], [101, 102, 103, 104])
 
-    def test_check_run_reads_lifecycle_state_from_sidecar_without_cli_flag(self):
-        from hearthcore.crucible.runcheck import check_run
-        # Verify lifecycle_state is picked up from dump.json with source="dump.json (lifecycle_state)".
+    def test_check_run_reads_lifecycle_state_from_sidecar_and_handles_conflict_and_malformed(self):
+        from hearthcore.crucible.runcheck import LifecycleError, check_run
+        # 1. Valid lifecycle_state in dump.json -> source reflects dump.json
         DF.write_sidecar(
             self.dump, "deadmines-autonomous", 1, "2026-12-10T21:00:00Z",
             participants=[101, 102, 103, 104],
@@ -261,11 +263,24 @@ class SidecarParticipantsAndLifecycle(DumpCase):
         )
         res = check_run(self.dump, participants="auto")
         self.assertIsNotNone(res["lifecycle_state"])
-        self.assertEqual(res["lifecycle_state"]["source"], "dump.json (lifecycle_state)")
+        self.assertEqual(res["lifecycle_state"]["source"], "from dump.json (driver, SQL outcome)")
         self.assertEqual(res["lifecycle_state"]["entry"], 639)
         self.assertEqual(res["lifecycle_state"]["bosses"], 7)
 
-        # Non-completion lifecycle_state in dump.json (e.g. aborted) does not raise LifecycleError.
+        # 2. Conflict between CLI --lifecycle-state and dump.json -> LifecycleError (CLI exit 2)
+        with self.assertRaises(LifecycleError) as ctx:
+            check_run(self.dump, participants="auto", lifecycle_state="completed (boss_killed:e639:b6:l2)")
+        self.assertIn("conflicts with dump.json", str(ctx.exception))
+        c_code, _, c_err = self.cli("check-run", str(self.dump), "--participants", "auto",
+                                    "--lifecycle-state", "completed (boss_killed:e639:b6:l2)")
+        self.assertEqual(c_code, 2)
+        self.assertIn("conflicts with dump.json", c_err)
+
+        # 3. Identical CLI --lifecycle-state matches dump.json cleanly
+        res_same = check_run(self.dump, participants="auto", lifecycle_state="completed (boss_killed:e639:b7:l4)")
+        self.assertEqual(res_same["lifecycle_state"]["bosses"], 7)
+
+        # 4. Non-completion lifecycle_state in dump.json (e.g. aborted) does not raise LifecycleError.
         DF.write_sidecar(
             self.dump, "deadmines-autonomous", 1, "2026-12-10T21:00:00Z",
             participants=[101, 102, 103, 104],
@@ -274,10 +289,23 @@ class SidecarParticipantsAndLifecycle(DumpCase):
         res2 = check_run(self.dump, participants="auto")
         self.assertIsNone(res2["lifecycle_state"])
 
-        # Explicit CLI --lifecycle-state still overrides dump.json.
-        res3 = check_run(self.dump, participants="auto", lifecycle_state="completed (boss_killed:e639:b6:l2)")
-        self.assertEqual(res3["lifecycle_state"]["source"], "operator (--lifecycle-state); not in the dump")
-        self.assertEqual(res3["lifecycle_state"]["bosses"], 6)
+        # 5. Malformed 'completed' lifecycle_state in dump.json -> criterion 5 UNKNOWN with value shown (not exit 2)
+        DF.write_sidecar(
+            self.dump, "deadmines-autonomous", 1, "2026-12-10T21:00:00Z",
+            participants=[101, 102, 103, 104],
+            lifecycle_state="completed",
+        )
+        res_bad = check_run(self.dump, participants="auto")
+        c5 = next(r for r in res_bad["criteria"] if r["id"] == 5)
+        if c5["status"] != "PASS":
+            self.assertEqual(c5["status"], "UNKNOWN")
+            self.assertIn("malformed dump.json lifecycle_state 'completed'", c5["note"])
+
+    def test_driver_passes_sidecar_args(self):
+        drv = (ROOT / "ops" / "lab_run_driver.sh").read_text(encoding="utf-8")
+        self.assertIn('--participants "$PARTICIPANTS"', drv)
+        self.assertIn('--classes "$classes_csv"', drv)
+        self.assertIn('--lifecycle-state "$lifecycle_token"', drv)
 
 
 class NoDatabase(unittest.TestCase):

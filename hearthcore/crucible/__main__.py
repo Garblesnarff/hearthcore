@@ -121,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     ds.add_argument("--dumped-at", required=True, help="ISO-8601 UTC time the SELECTs ran, e.g. 2026-12-10T21:00:00Z")
     ds.add_argument("--participants", metavar="GUIDS", help="comma separated party member guids to record in dump.json (enables --participants auto)")
     ds.add_argument("--lifecycle-state", metavar="STATE", help="final opportunity lifecycle state to record in dump.json, e.g. 'completed (boss_killed:e639:b7:l4)'")
+    ds.add_argument("--classes", metavar="GUID:CLASS,...", help="comma separated guid:class_id pairs to record in dump.json (used by wipe-forensics)")
     sr = sub.add_parser("summarize-run", help="per-run report table from one or more dump folders (reads files only)")
     sr.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
     sr.add_argument("--log", help="Playerbots.log of the run(s): adds lead branch counts and the finalized state")
@@ -274,15 +275,24 @@ def main(argv: list[str] | None = None) -> int:
             _print({"exported": a.out, "rows": len(doc["rows"]), "contract": doc["contract"]})
             return 0
         if a.cmd == "dump-sidecar":
-            from .dumpfile import write_sidecar
+            from .dumpfile import DumpError, write_sidecar
             from .runsummary import ParticipantsError, parse_participants
             try:
                 part = None if a.participants is None else sorted(parse_participants(a.participants))
-            except ParticipantsError as exc:
+                cls_map = None
+                if a.classes is not None:
+                    cls_map = {}
+                    for item in a.classes.split(","):
+                        item = item.strip()
+                        if ":" not in item:
+                            raise DumpError(f"--classes entry {item!r} must be guid:class_id")
+                        g_s, c_s = item.split(":", 1)
+                        cls_map[g_s.strip()] = int(c_s.strip())
+            except (ParticipantsError, DumpError, ValueError) as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2
             _print({"written": str(write_sidecar(a.dump_dir, a.scenario_id, a.attempt, a.dumped_at,
-                                                 participants=part, lifecycle_state=a.lifecycle_state))})
+                                                 participants=part, lifecycle_state=a.lifecycle_state, classes=cls_map))})
             return 0
         if a.cmd == "analyze-dump":
             from .dumpfile import analyze_dump
@@ -312,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     runs.append(summarize_run(d, log_lines=log_lines, window_s=a.near_wipe_window, healer_guids=a.healer,
                                               log_utc_offset_minutes=a.log_utc_offset_minutes, apply_log=per_run, participants=part))
-                except ParticipantsError as exc:
+                except (ParticipantsError, RC.LifecycleError) as exc:
                     print(f"error: {d}: {exc}", file=sys.stderr)
                     return 2
                 except ValueError as exc:
@@ -351,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
                     results.append(RC.check_run(d, route=a.route, max_wipes=a.max_wipes, max_minutes=a.max_minutes,
                                               allow_humans_online=a.allow_humans_online, log_lines=log_lines,
                                               participants=part, lifecycle_state=a.lifecycle_state))
-                except ParticipantsError as exc:
+                except (ParticipantsError, RC.LifecycleError) as exc:
                     print(f"error: {d}: {exc}", file=sys.stderr)
                     return 2
                 except DumpError as exc:

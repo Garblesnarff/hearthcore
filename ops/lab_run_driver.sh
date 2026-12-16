@@ -398,6 +398,10 @@ PYEOF
   qb "SELECT scenario_id, attempt_id, guid, counter_key, value FROM acore_characters.companion_telemetry_counters WHERE scenario_id = '$SCENARIO' AND attempt_id = $n ORDER BY guid, counter_key" > "$DUMP_DIR/counters.tsv" || dump_ok=0
   if [ "$dump_ok" = 1 ]; then
     sidecar_args=(--scenario-id "$SCENARIO" --attempt "$n" --dumped-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --participants "$PARTICIPANTS")
+    classes_csv=$(q "SELECT GROUP_CONCAT(CONCAT(guid, ':', class) ORDER BY guid SEPARATOR ',') FROM acore_characters.characters WHERE guid IN ($PARTICIPANTS)")
+    if [[ "$classes_csv" =~ ^[0-9]+:[0-9]+(,[0-9]+:[0-9]+)*$ ]]; then
+      sidecar_args+=(--classes "$classes_csv")
+    fi
     if [ -n "$st" ]; then
       lifecycle_token="$st"
       [ -n "$reason" ] && lifecycle_token="$st ($reason)"

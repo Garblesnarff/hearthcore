@@ -97,7 +97,8 @@ def _missing_events(mask: Any, needed: Sequence[str]) -> list[str]:
 
 def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
                   allow_humans_online: bool = False, lifecycle: dict[str, int] | None = None,
-                  lifecycle_source: str = "operator (--lifecycle-state); not in the dump") -> dict[str, Any]:
+                  lifecycle_source: str = "operator (--lifecycle-state); not in the dump",
+                  malformed_dump_lifecycle: str | None = None) -> dict[str, Any]:
     """Judge one ``summarize_run`` result. Pure. ``lifecycle`` is a parsed ``--lifecycle-state`` (second evidence for criterion 5)."""
     mask, integ = s["capability_mask"], s["integrity"]
     dropped, seq_max, events = integ["dropped_total"], integ["seq_max"], integ["events"]
@@ -182,11 +183,17 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
                 credit = ""
         if not miss:  # the kill rows are present, so they prove themselves
             rows.append(_row(5, "all bosses", PASS, ev5, thr5))
+        elif malformed_dump_lifecycle is not None:
+            rows.append(_row(5, "all bosses", UNKNOWN, ev5, thr5,
+                             f"malformed dump.json lifecycle_state {malformed_dump_lifecycle!r}; expected 'completed (boss_killed:e<entry>:b<count>:l<n>)'"))
         elif credit == "":
             ev5c = (f"killed {len(need) - len(miss)} of {len(need)} in telemetry; missing: {', '.join(miss)}; {PET_DEFECT}; "
                     f"lifecycle e{lifecycle['entry']} b{lifecycle['bosses']} l{lifecycle['loot']}")
             credited = True
-            rows.append(_row(5, "all bosses", PASS, ev5c, thr5, "second evidence is the operator-supplied --lifecycle-state; the dump does not contain it"))
+            cred_note = ("second evidence is from dump.json (driver, SQL outcome)"
+                         if "dump.json" in lifecycle_source
+                         else "second evidence is the operator-supplied --lifecycle-state; the dump does not contain it")
+            rows.append(_row(5, "all bosses", PASS, ev5c, thr5, cred_note))
         elif lost or unproven("boss_killed"):
             rows.append(_row(5, "all bosses", UNKNOWN, ev5, thr5, ("events were dropped: a missing kill may be a lost row" if lost else unproven("boss_killed")) + (f"; {credit}" if credit else "")))
         else:
@@ -263,15 +270,22 @@ def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int 
     if route not in ROUTES:
         raise ValueError(f"unknown route {route!r}: known routes are {', '.join(ROUTES)}")
     lifecycle_source = "operator (--lifecycle-state); not in the dump"
+    malformed_dump_lifecycle: str | None = None
+    side = read_sidecar(dump_dir)
+    side_lc = side.get("lifecycle_state")
     if lifecycle_state is not None:
         lifecycle = parse_lifecycle_state(lifecycle_state)
+        if isinstance(side_lc, str) and side_lc.strip() and side_lc.strip() != lifecycle_state.strip():
+            raise LifecycleError(f"--lifecycle-state ({lifecycle_state!r}) conflicts with dump.json lifecycle_state ({side_lc!r})")
     else:
         lifecycle = None
-        side = read_sidecar(dump_dir)
-        side_lc = side.get("lifecycle_state")
-        if isinstance(side_lc, str) and LIFECYCLE_RE.fullmatch(side_lc):
-            lifecycle = parse_lifecycle_state(side_lc)
-            lifecycle_source = "dump.json (lifecycle_state)"
+        if isinstance(side_lc, str) and side_lc.strip():
+            s_lc = side_lc.strip()
+            if LIFECYCLE_RE.fullmatch(s_lc):
+                lifecycle = parse_lifecycle_state(s_lc)
+                lifecycle_source = "from dump.json (driver, SQL outcome)"
+            elif s_lc.startswith("completed"):
+                malformed_dump_lifecycle = s_lc
     try:
         s = summarize_run(dump_dir, log_lines=log_lines, participants=participants)
     except SummaryError as exc:
@@ -281,7 +295,7 @@ def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int 
         return {"scenario": None, "run_id": None, "build_rev": None, "route": route, "overall": st, "exit_code": EXIT[st], "criteria": rows,
                 "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes, "participants": None, "lifecycle_state": None, "verdict_reason": None, "lifecycle_credited": False}
     out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online,
-                        lifecycle=lifecycle, lifecycle_source=lifecycle_source)
+                        lifecycle=lifecycle, lifecycle_source=lifecycle_source, malformed_dump_lifecycle=malformed_dump_lifecycle)
     out["route"] = route
     return out
 
@@ -308,7 +322,12 @@ def format_json(results: Sequence[dict[str, Any]], summary: dict[str, Any] | Non
 
 
 def format_markdown(r: dict[str, Any]) -> str:
-    cred = " (boss row credited by operator-supplied lifecycle state)" if r.get("lifecycle_credited") else ""
+    cred = ""
+    if r.get("lifecycle_credited"):
+        lc_src = (r.get("lifecycle_state") or {}).get("source", "")
+        cred = (" (boss row credited by lifecycle state from dump.json)"
+                if "dump.json" in lc_src
+                else " (boss row credited by operator-supplied lifecycle state)")
     lines = [f"## check-run: {r['overall']}{cred} (exit {r['exit_code']})", "",
              f"Run: {r['scenario']} #{r['run_id']} rev {r['build_rev'] or '-'}; route {r['route']}"]
     p = r.get("participants")

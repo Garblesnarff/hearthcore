@@ -212,12 +212,14 @@ def analyze_dump(dump_dir: str | Path, out_dir: str | Path, *, identity: dict[st
 
 
 def write_sidecar(directory: str | Path, scenario_id: str, attempt_id: int, dumped_at: str, *,
-                  participants: Any = None, lifecycle_state: str | None = None) -> Path:
+                  participants: Any = None, lifecycle_state: str | None = None,
+                  classes: dict[str, int] | None = None) -> Path:
     """Write ``dump.json`` for the two files in ``directory`` (counts the lines, hashes the bytes). Reads files only.
 
-    Optional ``participants`` (non-empty distinct positive GUIDs) and ``lifecycle_state`` (final opportunity
-    lifecycle string, e.g. ``completed (boss_killed:e639:b7:l4)`` or ``aborted (stalled)``) are recorded in
-    ``dump.json`` so ``summarize-run --participants auto`` and ``check-run`` need no operator flags.
+    Optional ``participants`` (non-empty distinct positive GUIDs), ``lifecycle_state`` (final opportunity
+    lifecycle string, e.g. ``completed (boss_killed:e639:b7:l4)`` or ``aborted (stalled)``), and ``classes``
+    (mapping of ``"<guid>"`` -> WoW class id 1..11) are recorded in ``dump.json`` so ``summarize-run --participants auto``,
+    ``check-run``, and ``wipe-forensics`` need no operator flags.
 
     Run it on the dump directory right after the SELECTs finish. It trusts the files as they are: it cannot tell
     that a SELECT was cut off, the integrity checks do that."""
@@ -243,6 +245,16 @@ def write_sidecar(directory: str | Path, scenario_id: str, attempt_id: int, dump
         if not isinstance(lifecycle_state, str) or not lifecycle_state.strip():
             raise DumpError("lifecycle_state must be a non-empty string")
         side["lifecycle_state"] = lifecycle_state.strip()
+    if classes is not None:
+        if not isinstance(classes, dict) or not classes:
+            raise DumpError("classes must be a non-empty dict of guid -> class_id")
+        clean_cls: dict[str, int] = {}
+        for k, v in classes.items():
+            ks = str(k).strip()
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", ks) or not isinstance(v, int) or isinstance(v, bool) or not (1 <= v <= 11):
+                raise DumpError(f"invalid classes entry {k!r}: {v!r}")
+            clean_cls[ks] = v
+        side["classes"] = dict(sorted(clean_cls.items(), key=lambda kv: int(kv[0])))
     out = d / "dump.json"
     out.write_text(json.dumps(side, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return out
