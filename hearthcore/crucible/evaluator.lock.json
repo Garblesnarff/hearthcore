@@ -13,6 +13,6 @@
   "hearthcore/crucible/evidence.py",
   "experiments/deadmines/stages.json"
  ],
- "reason": "N5 (D8) review fixes: dump.json wording, conflict check, malformed completed -> UNKNOWN, classes",
+ "reason": "Merge dungeon-aware crucible (#340) into N5 (D8)",
  "sha256": "fd674429342108fe090eaddec93b4dfa072ab04607f7899a6a015d86b0782d4a"
 }
