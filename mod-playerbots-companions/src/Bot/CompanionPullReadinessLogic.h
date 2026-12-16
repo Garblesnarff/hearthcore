@@ -64,6 +64,143 @@ inline bool ShouldWalkDownToElevation(bool isGroupedWithOwner, bool far, bool in
     return !isGroupedWithOwner && far && inLos && std::fabs(deltaZ) > MAX_GATHER_LEVEL_DELTA_Z;
 }
 
+// #324 D9: Reject unreachable cross-level far-pull targets whose Detour path is incomplete
+// (e.g. tank in Deadmines cove water z=-15 targeting Goblin Shipbuilder on upper deck z=28,
+// where PathGenerator returns PATHFIND_INCOMPLETE stopping at the hull wall instead of NOPATH).
+// Zero effect on owner-led groups.
+inline constexpr float COOP_WATER_PULL_MAX_DELTA_Z = 6.0f;
+
+inline bool ShouldRejectFarPullPath(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool pathNoPath,
+                                    bool pathIncomplete, float deltaZ,
+                                    float maxIncompleteDeltaZ = MAX_GATHER_LEVEL_DELTA_Z)
+{
+    if (pathNoPath)
+        return true;
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup)
+        return false;
+    return pathIncomplete && std::fabs(deltaZ) > maxIncompleteDeltaZ;
+}
+
+// #324 D9: When a bot-only coop tank ends up in water (e.g. fell off Deadmines ship ramp),
+// drop pull targets on elevated decks/ledges (|dz| > 6 yd) so PickPullTarget returns nullptr
+// and the tank navigates back to the route waypoint instead of oscillating in water.
+inline bool ShouldAbortPullInWater(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool botInWater,
+                                   float targetDeltaZ, float maxWaterDeltaZ = COOP_WATER_PULL_MAX_DELTA_Z)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !botInWater)
+        return false;
+    return std::fabs(targetDeltaZ) > maxWaterDeltaZ;
+}
+
+// #324 D9: Skip hold_behind / hold_tether before NextCoopProgressionWaypoint ONLY when a bot-only
+// coop tank is actually in water (never bypass holds on dry ramps like Ship Ramp 9.2 or Foundry 16.7).
+inline bool ShouldBypassHoldForWater(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool botInWater)
+{
+    return !isGroupedWithOwner && inAuthorizedCoopGroup && botInWater;
+}
+
+// #324 D9: Pure timer/progress state machine for bounded water-stuck recovery.
+// Armed ONLY while the tank is in water. Resets both timers on combat, hold, leaving water,
+// instance change, or any >10 s gap between ticks so fights/holds never cause a false abort.
+// Aborts when:
+//   (a) in water >= 30 s AND no >= 3 yd gain toward waypoint for >= 15 s, OR
+//   (b) hard cap: in water >= 90 s regardless of progress.
+inline constexpr std::uint32_t COOP_WATER_STUCK_MIN_MS = 30000;
+inline constexpr std::uint32_t COOP_WATER_NOPROGRESS_MS = 15000;
+inline constexpr std::uint32_t COOP_WATER_HARD_CAP_MS = 90000;
+inline constexpr std::uint32_t COOP_WATER_TICK_GAP_RESET_MS = 10000;
+inline constexpr float COOP_WATER_PROGRESS_YARDS = 3.0f;
+
+struct CoopWaterRecoveryState
+{
+    std::uint32_t instanceId = 0;
+    std::uint32_t lastSeenMs = 0;
+    std::uint32_t inWaterSinceMs = 0;
+    std::uint32_t wpNoProgressSinceMs = 0;
+    float bestWpDist = 1e9f;
+    float lastWpX = 0.0f;
+    float lastWpY = 0.0f;
+    float lastWpZ = 0.0f;
+    bool aborted = false;
+};
+
+struct CoopWaterRecoveryInput
+{
+    bool isGroupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    bool inDungeon = false;
+    bool inCombat = false;
+    bool inHold = false;
+    bool botInWater = false;
+    std::uint32_t instanceId = 0;
+    std::uint32_t nowMs = 0;
+    float wpX = 0.0f;
+    float wpY = 0.0f;
+    float wpZ = 0.0f;
+    float wpDist = 0.0f;
+};
+
+struct CoopWaterRecoveryResult
+{
+    bool shouldAbort = false;
+    std::uint32_t inWaterMs = 0;
+    std::uint32_t noWpProgressMs = 0;
+};
+
+inline CoopWaterRecoveryResult UpdateCoopWaterRecovery(CoopWaterRecoveryState& st, CoopWaterRecoveryInput const& in)
+{
+    CoopWaterRecoveryResult res;
+    if (st.instanceId != in.instanceId)
+    {
+        st = CoopWaterRecoveryState{};
+        st.instanceId = in.instanceId;
+    }
+    if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup || !in.inDungeon)
+    {
+        st.inWaterSinceMs = 0;
+        st.wpNoProgressSinceMs = 0;
+        st.lastSeenMs = 0;
+        return res;
+    }
+    bool const tickGap =
+        (st.lastSeenMs != 0 && static_cast<std::uint32_t>(in.nowMs - st.lastSeenMs) > COOP_WATER_TICK_GAP_RESET_MS);
+    if (in.inCombat || in.inHold || !in.botInWater || tickGap)
+    {
+        st.inWaterSinceMs = 0;
+        st.wpNoProgressSinceMs = 0;
+        st.bestWpDist = 1e9f;
+        st.lastSeenMs = (in.inCombat || in.inHold) ? 0 : in.nowMs;
+        if (!in.botInWater || in.inCombat || in.inHold)
+            return res;
+    }
+    st.lastSeenMs = in.nowMs;
+    if (st.inWaterSinceMs == 0)
+        st.inWaterSinceMs = in.nowMs;
+    res.inWaterMs = static_cast<std::uint32_t>(in.nowMs - st.inWaterSinceMs);
+
+    bool const sameWp = (std::fabs(st.lastWpX - in.wpX) < 1.0f && std::fabs(st.lastWpY - in.wpY) < 1.0f &&
+                         std::fabs(st.lastWpZ - in.wpZ) < 1.0f);
+    if (!sameWp || st.wpNoProgressSinceMs == 0 || (in.wpDist + COOP_WATER_PROGRESS_YARDS) < st.bestWpDist)
+    {
+        st.lastWpX = in.wpX;
+        st.lastWpY = in.wpY;
+        st.lastWpZ = in.wpZ;
+        st.bestWpDist = in.wpDist;
+        st.wpNoProgressSinceMs = in.nowMs;
+    }
+    res.noWpProgressMs = static_cast<std::uint32_t>(in.nowMs - st.wpNoProgressSinceMs);
+
+    bool const stuckNoProgress =
+        (res.inWaterMs >= COOP_WATER_STUCK_MIN_MS && res.noWpProgressMs >= COOP_WATER_NOPROGRESS_MS);
+    bool const hitHardCap = (res.inWaterMs >= COOP_WATER_HARD_CAP_MS);
+    if (!st.aborted && (stuckNoProgress || hitHardCap))
+    {
+        st.aborted = true;
+        res.shouldAbort = true;
+    }
+    return res;
+}
+
 // #284: Solo-revived tank at dungeon entrance rejoins alive party ahead along cleared route
 // only when no pullable hostile is adjacent to the tank.
 inline bool ShouldRejoinPartyAhead(float tankDistToWp, float minMemberDistToWp, bool anyHostileNearTank)

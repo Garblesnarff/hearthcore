@@ -133,14 +133,30 @@ bool PullBlocked(Player* bot, Unit* unit)
     return gUnreachable.Blocked(bot->GetGUID().GetCounter(), unit->GetGUID().GetRawValue(), getMSTime());
 }
 
+// Forward-declared helper to rate-limit coop_water_pull_drop logs across SkullHasPath, PickPullTarget, and FindFarPull.
+void LogCoopWaterPullDrop(Player* bot, Unit* target, float absDz, char const* where);
+
 // The skull gets the path test the far pull uses: in sight, or reachable by a path.
+// #324 D9: In bot-only coop dungeons, also enforce water/elevation and incomplete cross-level path rejection.
 bool SkullHasPath(Player* bot, Unit* unit)
 {
-    if (bot->IsWithinLOSInMap(unit))
+    bool const ownerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+    bool const authCoop = !ownerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+    float const dz = unit->GetPositionZ() - bot->GetPositionZ();
+    if (CompanionPullReadinessLogic::ShouldAbortPullInWater(ownerGrouped, authCoop, bot->IsInWater(), dz))
+    {
+        LogCoopWaterPullDrop(bot, unit, std::fabs(dz), "skull");
+        return false;
+    }
+    bool const crossLevelCoop =
+        authCoop && std::fabs(dz) > CompanionPullReadinessLogic::MAX_GATHER_LEVEL_DELTA_Z;
+    if (!crossLevelCoop && bot->IsWithinLOSInMap(unit))
         return true;
     PathGenerator path(bot);
     path.CalculatePath(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
-    return !(path.GetPathType() & PATHFIND_NOPATH);
+    uint32 const pt = path.GetPathType();
+    return !CompanionPullReadinessLogic::ShouldRejectFarPullPath(ownerGrouped, authCoop, (pt & PATHFIND_NOPATH) != 0,
+                                                                 (pt & PATHFIND_INCOMPLETE) != 0, dz);
 }
 
 // Skull target within range. For assist, the unit must be engaged with the group (see EngagedWithGroup). For the
@@ -188,6 +204,31 @@ uint32 gLastLeadPruneMs = 0;
 
 std::unordered_map<uint32, uint32> gPreTankLogAt;  // member low guid -> uptime sec of last coop_pre_tank_block log
 std::unordered_map<uint32, uint32> gBearShiftLogAt;  // tank low guid -> uptime sec of last coop_bear_form_shift log
+std::unordered_map<uint32, uint32> gDzNoPathLogAt;  // tank low guid -> uptime sec of last coop_dz_nopath_drop log
+std::unordered_map<std::string, uint32> gWaterDropLogAt;  // "<low>:<where>" -> uptime sec of last coop_water_pull_drop
+std::unordered_map<uint32, CompanionPullReadinessLogic::CoopWaterRecoveryState>
+    gCoopWaterRecovery;  // tank low guid -> D9 bounded water recovery
+
+void LogCoopWaterPullDrop(Player* bot, Unit* target, float absDz, char const* where)
+{
+    if (!bot || !target)
+        return;
+    std::string const key = std::to_string(bot->GetGUID().GetCounter()) + ":" + (where ? where : "?");
+    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+    bool shouldLog = false;
+    {
+        std::lock_guard<std::mutex> lk(gStateMutex);
+        auto it = gWaterDropLogAt.find(key);
+        if (it == gWaterDropLogAt.end() || nowSec - it->second >= 10)
+        {
+            gWaterDropLogAt[key] = nowSec;
+            shouldLog = true;
+        }
+    }
+    if (shouldLog)
+        LOG_INFO("playerbots", "[Companion] {} branch=coop_water_pull_drop where={} target={} entry={} dz={:.1f}",
+                 bot->GetName(), where ? where : "?", target->GetName(), target->GetEntry(), absDz);
+}
 std::unordered_map<uint32, CompanionPullReadinessLogic::CoopHealerGateState>
     gCoopHealerGate;  // tank low guid -> D2 pull gate state
 
@@ -846,9 +887,11 @@ Unit* FindFarPull(PlayerbotAI* botAI)
         if (IsPullable(bot, unit) && !PullBlocked(bot, unit))
             pullables.push_back(unit);
     float const botZ = bot->GetPositionZ();
+    bool const ownerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+    bool const authCoop = !ownerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+    bool const botInWater = bot->IsInWater();
     float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
-    bool const hasWp = !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
-                       CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
+    bool const hasWp = authCoop && CompanionBrain::PeekCoopProgressionWaypoint(bot, wpX, wpY, wpZ);
     float const botToWp = hasWp ? bot->GetDistance(wpX, wpY, wpZ) : 0.0f;
     auto farScore = [bot, botZ, hasWp, wpX, wpY, wpZ, botToWp](Unit* u) -> float {
         float const d = bot->GetDistance(u);
@@ -872,10 +915,42 @@ Unit* FindFarPull(PlayerbotAI* botAI)
         Unit* candidate = pullables[i];
         if (bot->GetDistance(candidate) > limit)
             continue;
+        float const candDz = candidate->GetPositionZ() - botZ;
+        if (CompanionPullReadinessLogic::ShouldAbortPullInWater(ownerGrouped, authCoop, botInWater, candDz))
+        {
+            LogCoopWaterPullDrop(bot, candidate, std::fabs(candDz), "far");
+            continue;
+        }
         PathGenerator path(bot);
         path.CalculatePath(candidate->GetPositionX(), candidate->GetPositionY(), candidate->GetPositionZ());
-        if (path.GetPathType() & PATHFIND_NOPATH)
+        uint32 const pathType = path.GetPathType();
+        if (CompanionPullReadinessLogic::ShouldRejectFarPullPath(ownerGrouped, authCoop,
+                                                                 (pathType & PATHFIND_NOPATH) != 0,
+                                                                 (pathType & PATHFIND_INCOMPLETE) != 0, candDz))
+        {
+            if (authCoop && (pathType & PATHFIND_INCOMPLETE) != 0 && !(pathType & PATHFIND_NOPATH))
+            {
+                uint32 const low = bot->GetGUID().GetCounter();
+                uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+                bool shouldLog = false;
+                {
+                    std::lock_guard<std::mutex> lk(gStateMutex);
+                    auto it = gDzNoPathLogAt.find(low);
+                    if (it == gDzNoPathLogAt.end() || nowSec - it->second >= 10)
+                    {
+                        gDzNoPathLogAt[low] = nowSec;
+                        shouldLog = true;
+                    }
+                }
+                if (shouldLog)
+                    LOG_INFO("playerbots",
+                             "[Companion] {} branch=coop_dz_nopath_drop target={} entry={} pathType={} dz={:.1f} "
+                             "inWater={}",
+                             bot->GetName(), candidate->GetName(), candidate->GetEntry(), pathType, std::fabs(candDz),
+                             botInWater ? 1 : 0);
+            }
             continue;
+        }
         Movement::PointsArray const& points = path.GetPath();
         float len = PathLength(bot, points);
         if (len > limit)
@@ -1399,8 +1474,17 @@ Unit* PickPullTarget(PlayerbotAI* botAI, bool* far)
                 float const dist = bot->GetDistance(unit);
                 if (dist > sPlayerbotAIConfig.companionLeadPullRange)
                     continue;
+                bool const nearOwnerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+                bool const nearAuthCoop = !nearOwnerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+                if (CompanionPullReadinessLogic::ShouldAbortPullInWater(nearOwnerGrouped, nearAuthCoop,
+                                                                        bot->IsInWater(), unit->GetPositionZ() - botZ))
+                {
+                    LogCoopWaterPullDrop(bot, unit, std::fabs(unit->GetPositionZ() - botZ), "near");
+                    NoteLeadBranch(bot, "water_dz_skip");
+                    continue;
+                }
                 if (CompanionPullReadinessLogic::ShouldDeferNearPullForElevation(
-                        sCompanionBotMgr.IsGroupedWithOwner(bot), unit->GetPositionZ() - botZ))
+                        nearOwnerGrouped, unit->GetPositionZ() - botZ))
                 {
                     NoteLeadBranch(bot, "dz_skip");
                     static std::mutex dzLogMutex;
@@ -2909,7 +2993,9 @@ bool SkullNeedsReplacing(PlayerbotAI* botAI, Group* group)
     // A living target marked by somebody else (the owner) stays marked; only the lead's own skull is moved on.
     if (!LeadPlacedIcon(group, CompanionLead::SKULL_ICON, guid))
         return false;
-    return !IsPullable(bot, unit) || PullBlocked(bot, unit);
+    bool const coopDropSkull =
+        !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) && !SkullHasPath(bot, unit);
+    return !IsPullable(bot, unit) || PullBlocked(bot, unit) || coopDropSkull;
 }
 
 class CompanionLeadPullAction : public AttackAction
@@ -2920,6 +3006,24 @@ public:
     bool Execute(Event /*event*/) override
     {
         Player* bot = botAI->GetBot();
+        // #332 small: tick water-recovery state on every lead tick when in combat or out of water
+        // so short (<10 s) fights or dry ticks immediately reset the water timers.
+        if (bot && (bot->IsInCombat() || !bot->IsInWater()))
+        {
+            CompanionPullReadinessLogic::CoopWaterRecoveryInput win;
+            win.isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
+            win.inAuthorizedCoopGroup = !win.isGroupedWithOwner && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+            win.inDungeon = (bot->GetMap() && bot->GetMap()->IsDungeon());
+            win.inCombat = bot->IsInCombat();
+            win.inHold = false;
+            win.botInWater = bot->IsInWater();
+            win.instanceId = bot->GetInstanceId();
+            win.nowMs = getMSTime();
+            std::lock_guard<std::mutex> lk(gStateMutex);
+            auto it = gCoopWaterRecovery.find(bot->GetGUID().GetCounter());
+            if (it != gCoopWaterRecovery.end())
+                CompanionPullReadinessLogic::UpdateCoopWaterRecovery(it->second, win);
+        }
         // #324 D11: Bot-only coop Druid lead tank shifts into Bear / Dire Bear Form before ANY
         // coop_engage, pull, far_walk, or waypoint advance so it never body-pulls in caster form.
         // Zero effect on owner-led groups; falls through if cast fails (OOM/GCD) so it never stalls.
@@ -3082,26 +3186,85 @@ public:
                             return moved;
                         }
                     }
-                    if (behindHold)
+                    // #324 D9: Bypass hold_behind / hold_tether ONLY when a bot-only coop tank is actually in water
+                    // (never bypass holds on dry ramps like Ship Ramp 9.2 or Foundry Ramp 16.7).
+                    bool const d9OwnerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+                    bool const d9AuthCoop = !d9OwnerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+                    bool const bypassHoldForWater = CompanionPullReadinessLogic::ShouldBypassHoldForWater(
+                        d9OwnerGrouped, d9AuthCoop, bot->IsInWater());
+                    if (!bypassHoldForWater)
                     {
-                        NoteLeadBranch(bot, "hold_behind");
-                        LogWaitingOnce(bot);
+                        {
+                            CompanionPullReadinessLogic::CoopWaterRecoveryInput win;
+                            win.isGroupedWithOwner = d9OwnerGrouped;
+                            win.inAuthorizedCoopGroup = d9AuthCoop;
+                            win.inDungeon = (bot->GetMap() && bot->GetMap()->IsDungeon());
+                            win.inCombat = bot->IsInCombat();
+                            win.inHold = true;
+                            win.botInWater = bot->IsInWater();
+                            win.instanceId = bot->GetInstanceId();
+                            win.nowMs = getMSTime();
+                            std::lock_guard<std::mutex> lk(gStateMutex);
+                            auto it = gCoopWaterRecovery.find(bot->GetGUID().GetCounter());
+                            if (it != gCoopWaterRecovery.end())
+                                CompanionPullReadinessLogic::UpdateCoopWaterRecovery(it->second, win);
+                        }
+                        if (behindHold)
+                        {
+                            NoteLeadBranch(bot, "hold_behind");
+                            LogWaitingOnce(bot);
+                            return true;
+                        }
+                        float const tetherRange = sPlayerbotAIConfig.companionLeadHealerTetherRange;
+                        if (regroupHealer &&
+                            (!bot->IsWithinLOSInMap(regroupHealer) || bot->GetDistance(regroupHealer) > tetherRange))
+                        {
+                            NoteLeadBranch(bot, "healer_regroup");
+                            return MoveTo(bot->GetMapId(), regroupHealer->GetPositionX(), regroupHealer->GetPositionY(),
+                                          regroupHealer->GetPositionZ());
+                        }
+                        NoteLeadBranch(bot, "hold_tether");
                         return true;
                     }
-                    float const tetherRange = sPlayerbotAIConfig.companionLeadHealerTetherRange;
-                    if (regroupHealer &&
-                        (!bot->IsWithinLOSInMap(regroupHealer) || bot->GetDistance(regroupHealer) > tetherRange))
-                    {
-                        NoteLeadBranch(bot, "healer_regroup");
-                        return MoveTo(bot->GetMapId(), regroupHealer->GetPositionX(), regroupHealer->GetPositionY(),
-                                      regroupHealer->GetPositionZ());
-                    }
-                    NoteLeadBranch(bot, "hold_tether");
-                    return true;
                 }
                 float wpX = 0.0f, wpY = 0.0f, wpZ = 0.0f;
                 if (CompanionBrain::NextCoopProgressionWaypoint(bot, wpX, wpY, wpZ))
                 {
+                    bool const wpOwnerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
+                    bool const wpAuthCoop = !wpOwnerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+                    bool const wpInWater = bot->IsInWater();
+                    if (wpAuthCoop && bot->GetMap() && bot->GetMap()->IsDungeon())
+                    {
+                        CompanionPullReadinessLogic::CoopWaterRecoveryInput win;
+                        win.isGroupedWithOwner = wpOwnerGrouped;
+                        win.inAuthorizedCoopGroup = wpAuthCoop;
+                        win.inDungeon = true;
+                        win.inCombat = bot->IsInCombat();
+                        win.inHold = false;
+                        win.botInWater = wpInWater;
+                        win.instanceId = bot->GetInstanceId();
+                        win.nowMs = getMSTime();
+                        win.wpX = wpX;
+                        win.wpY = wpY;
+                        win.wpZ = wpZ;
+                        win.wpDist = bot->GetExactDist(wpX, wpY, wpZ);
+                        CompanionPullReadinessLogic::CoopWaterRecoveryResult wres;
+                        {
+                            std::lock_guard<std::mutex> lk(gStateMutex);
+                            wres = CompanionPullReadinessLogic::UpdateCoopWaterRecovery(
+                                gCoopWaterRecovery[bot->GetGUID().GetCounter()], win);
+                        }
+                        if (wres.shouldAbort)
+                        {
+                            LOG_INFO("playerbots",
+                                     "[Companion] {} coop_tank_stuck_water pos=({:.1f},{:.1f},{:.1f}) inWater={} "
+                                     "inWaterMs={} noWpProgressMs={}",
+                                     bot->GetName(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                                     wpInWater ? 1 : 0, wres.inWaterMs, wres.noWpProgressMs);
+                            CompanionBrain::AbortCoopRun(bot, "coop_tank_stuck_water");
+                            return false;
+                        }
+                    }
                     bool const moved = MoveTo(bot->GetMapId(), wpX, wpY, wpZ);
                     NoteLeadBranch(bot, "waypoint");
                     LogWaypoint(bot, wpX, wpY, wpZ, moved);
@@ -3472,8 +3635,11 @@ private:
         }
         PathGenerator path(bot);
         path.CalculatePath(x, y, z);
-        LOG_INFO("playerbots", "[Companion] {} waypoint ({:.0f},{:.0f},{:.0f}) dist={:.0f} moveStarted={} pathType={}",
-                 bot->GetName(), x, y, z, bot->GetDistance(x, y, z), moved, uint32(path.GetPathType()));
+        LOG_INFO("playerbots",
+                 "[Companion] {} waypoint ({:.0f},{:.0f},{:.0f}) dist={:.0f} moveStarted={} pathType={} z={:.1f} "
+                 "inWater={}",
+                 bot->GetName(), x, y, z, bot->GetDistance(x, y, z), moved, uint32(path.GetPathType()),
+                 bot->GetPositionZ(), bot->IsInWater() ? 1 : 0);
         if (CompanionTelemetry::Active())
         {
             // Reuses the path built for the log line above; no extra pathfinding for telemetry.
@@ -3807,6 +3973,16 @@ void OnLogout(uint32 lowGuid)
     std::lock_guard<std::mutex> lock(gStateMutex);
     gPreTankLogAt.erase(lowGuid);
     gBearShiftLogAt.erase(lowGuid);
+    gDzNoPathLogAt.erase(lowGuid);
+    std::string const prefix = std::to_string(lowGuid) + ":";
+    for (auto it = gWaterDropLogAt.begin(); it != gWaterDropLogAt.end();)
+    {
+        if (it->first.compare(0, prefix.size(), prefix) == 0)
+            it = gWaterDropLogAt.erase(it);
+        else
+            ++it;
+    }
+    gCoopWaterRecovery.erase(lowGuid);
     gCoopHealerGate.erase(lowGuid);
 }
 }  // namespace CompanionLead
