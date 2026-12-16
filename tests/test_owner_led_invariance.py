@@ -23,6 +23,7 @@ LIMITS. Only the PURE rules are covered. The .cpp call-site guards that decide w
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -73,7 +74,8 @@ INVENTORY = {
                                      "allowPull=true every tick, never holding, no release record, waitedMs 0", "P:458-530"),
     f"{P}::ShouldCoopMemberHoldPrePull": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup / inDungeon", "false (no pre-pull hold)", "P:549-556; LeadStrategy.cpp:1708"),
     f"{P}::IsGatherRangeWaived": ("excluded", "isOwner = roster member data", "n/a: pre-existing #38 rule; isOwner describes a party member, not a mode flag", "P:569-577"),
-    f"{P}::EvaluateRosterReadiness": ("excluded", "RosterReadinessPolicy.isCoopGroup", "n/a: isCoopGroup=false SELECTS the pre-existing owner-led readiness path (owner_absent/afk/drinking/low_mana); covered by tests/test_pull_readiness*", "P:634"),
+    f"{P}::EvaluateRosterReadiness": ("gate", "RosterReadinessPolicy.isCoopGroup",
+                                      "isCoopGroup=false: never the coop-only `healer_unavailable` for a roster with no healer slot (ready stays true when otherwise ready); legacy owner_* checks stay active", "P:634-830 (coop-only branch ~:793-797)"),
     f"{P}::EvaluateHealerTether": ("excluded", "TetherInput.ownerOverrideActive", "n/a: owner-led pull-command override input of the pre-existing tether", "P:879"),
     f"{P}::EvaluateGatherDetourPull": ("excluded", "GatherDetourInput.ownerLed", "n/a: ownerLed=true is the legacy path of the pre-existing detour rule", "P:992"),
     f"{P}::IsMemberAheadTowardTarget": ("excluded", "isOwner = roster member data", "n/a: pre-existing rule; isOwner describes a party member", "P:1056"),
@@ -93,6 +95,7 @@ INVENTORY = {
                                "owner or human => action Ignore, no tracking state created; coopEnabled=false => never Accept", "B:1085-1112; CompanionBrain.cpp:2777"),
     f"{A}::Authorize": ("gate", "coopEnabled / NativeGroupMember.isOwner",
                         "authorized=false (reason owner_group_precedence / coop_disabled), no opportunity, not assembling/bindable", "A:496-535"),
+    f"{D}::IsHoldingForDrain": ("gate", "hasHumanMember (owner or human)", "false (never holds a human/owner group for drain)", "D:261-268; CompanionBrain.cpp:1667"),
     f"{D}::EvaluateMember": ("gate", "MemberBoundaryInput.hasHumanMember (owner or human; ownerRecalled is a bot-only recall input)",
                              "DrainDecision default: action NotOwned, nothing queued; IsHoldingForDrain (same arg) => false", "D:409-418, 261-268; CompanionBrain.cpp:1726"),
     f"{M}::TryAdmitNewQueueOrProposal": ("gate", "AdmissionConfig.coopEnabled", "admitted=false, no token (for any new opportunity)", "M:452-490"),
@@ -109,12 +112,13 @@ EXEMPT_HEADERS = {
     "CompanionDangerLogic.h": "owner = transport-owner label string",
     "CompanionQuestCleanupLogic.h": "owner = quest trip owner labels",
     "CompanionLeaseLogic.h": "owner = lease key prefix",
+    "CompanionMemStatsLogic.h": "humans = online human COUNT printed in a diagnostic log line; no decision",
 }
 
 # Header -> compiled property-test source key.
 COVERED_BY = {P: "pull", G: "gather", C: "corpse", L: "lifecycle", B: "lfg", A: "auth", D: "drain", M: "admission"}
 
-_PAT = re.compile(r"owner|coop|authoriz", re.I)
+_PAT = re.compile(r"owner|coop|authoriz|human|botonly|bot_only", re.I)
 _KW = {"if", "for", "while", "switch", "return", "catch", "sizeof"}
 
 
@@ -135,7 +139,7 @@ def scan_header(path: Path) -> dict[str, list[str]]:
             i += 1
         structs[m.group(1)] = t[m.end():i]
     out: dict[str, list[str]] = {}
-    fn = re.compile(r"(?m)^[ \t]*(?:inline\s+|static\s+)?(?:constexpr\s+)?[\w:<>\*&,\s]*?[\w>\*&]\s+(\w+)\s*"
+    fn = re.compile(r"(?m)^[ \t]*(?:(?:inline|static|constexpr|virtual|explicit|\[\[\w+\]\])\s+)*[\w:<>\*&,\s]*?[\w>\*&]\s+(\w+)\s*"
                     r"\(((?:[^;{}()]|\{\})*?)\)\s*(?:const\s*)?\{")
     for m in fn.finditer(t):
         name, params = m.group(1), m.group(2)
@@ -371,6 +375,31 @@ int main()
     }
     {   CoopPrePullHoldInput in; in.inAuthorizedCoopGroup = true; in.inDungeon = true; in.tankAliveSameInstance = true;
         CHECK(ShouldCoopMemberHoldPrePull(in), "control: pre-pull hold active"); }
+    // ---- EvaluateRosterReadiness: isCoopGroup=false never yields the coop-only `healer_unavailable` ----
+    {
+        // member state bits: owner, connected, sameInstance, alive, transferring, afk, drinking ; never a healer
+        auto mk = [](int b, std::uint32_t guid) {
+            RosterMember m; m.lowGuid = guid; m.isOwner = b & 1; m.connected = b & 2; m.inSameInstance = b & 4; m.alive = b & 8;
+            m.transferring = b & 16; m.isAfk = b & 32; m.isDrinking = b & 64; m.healthPct = (b & 128) ? 100.f : 30.f;
+            m.manaPct = (b & 256) ? 100u : 10u; m.maxMana = (b & 512) ? 1000u : 0u; m.distance = 10.f; m.inLos = true; return m; };
+        long readyOwnerLed = 0;
+        for (int pol = 0; pol < 32; ++pol) for (int a = 0; a < 1024; a += 3) for (int c = -1; c < 1024; c += 7) for (int d = -1; d < 1024; d += 97) {
+            std::vector<RosterMember> r{mk(a, 1)}; if (c >= 0) r.push_back(mk(c, 2)); if (d >= 0) r.push_back(mk(d, 3));
+            RosterReadinessPolicy p; p.isCoopGroup = false; p.isChainPull = pol & 1; p.wipePausing = pol & 2; p.consumableBlock = pol & 4;
+            p.pauseElapsed = pol & 8; p.requireInRange = pol & 16;
+            RosterReadinessResult res = EvaluateRosterReadiness(r, p);
+            CTX("pol=%d a=%d c=%d d=%d", pol, a, c, d);
+            CHECK(res.reason != "healer_unavailable" && !res.hasAnyHealerSlot, "EvaluateRosterReadiness owner-led: no coop-only healer_unavailable");
+            if (res.ready) ++readyOwnerLed;
+        }
+        CHECK(readyOwnerLed > 0, "EvaluateRosterReadiness owner-led sweep reached ready (non-vacuous)");
+        std::vector<RosterMember> ok{mk(1 | 2 | 4 | 8 | 128 | 256, 1), mk(2 | 4 | 8 | 128 | 256, 2)};
+        RosterReadinessPolicy owner; owner.isCoopGroup = false;
+        CHECK(EvaluateRosterReadiness(ok, owner).ready, "control: owner-led roster without healer is ready");
+        RosterReadinessPolicy coop; coop.isCoopGroup = true;
+        CHECK(!EvaluateRosterReadiness(ok, coop).ready && EvaluateRosterReadiness(ok, coop).reason == "healer_unavailable",
+              "control: same roster in a coop group needs a healer");
+    }
     (void)Len(HP);
     FINISH();
 }
@@ -714,7 +743,6 @@ class TestInventory(unittest.TestCase):
             self.assertIn(fn, src, f"{key} is listed as a gate but its property source never calls {fn}")
 
 
-@unittest.skipUnless(shutil.which("g++"), "g++ not available")
 class TestOwnerLedInvariance(unittest.TestCase):
     exes: dict[str, Path] = {}
     errors: dict[str, str] = {}
@@ -722,6 +750,10 @@ class TestOwnerLedInvariance(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        if not shutil.which("g++"):
+            if os.environ.get("HEARTHCORE_REQUIRE_GPP") == "1":
+                raise AssertionError("HEARTHCORE_REQUIRE_GPP=1 but g++ is missing: the owner-led invariance safety net would not run")
+            raise unittest.SkipTest("g++ not available (set HEARTHCORE_REQUIRE_GPP=1 to make this a failure)")
         cls.tmp = tempfile.TemporaryDirectory()
         base = Path(cls.tmp.name)
         for key, (header, body) in SOURCES.items():
@@ -739,7 +771,8 @@ class TestOwnerLedInvariance(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
-        cls.tmp.cleanup()
+        if hasattr(cls, "tmp"):
+            cls.tmp.cleanup()
 
     def _run(self, key: str) -> str:
         self.assertIn(key, self.exes, f"compile of {key} failed:\n{self.errors.get(key, '')}")
