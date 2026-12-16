@@ -493,9 +493,96 @@ class TestLabRunDriver(unittest.TestCase):
         src = DRIVER.read_text(encoding="utf-8")
         # 1. Empty run_end count must NOT be treated as success (requires positive integer regex)
         self.assertIn('[[ "$run_end_cnt" =~ ^[1-9][0-9]*$ ]]', src)
-        # 2. Unreadable INSERT id recovers or cancels orphan by correlation_key
+        # 2. Unreadable INSERT id recovers or cancels orphan by correlation_key + creator_guid=1670
         self.assertIn("driver_unreadable_id", src)
-        self.assertIn("WHERE correlation_key='$corr_key'", src)
+        self.assertIn("WHERE correlation_key='$corr_key' AND creator_guid=1670", src)
+
+    def test_fixture_script_sql_write_guard_and_stubbed_safety(self) -> None:
+        fix = ROOT / "ops" / "lab_fixture_level.sh"
+        src = fix.read_text(encoding="utf-8")
+        # 1. SQL write scope guard on lab_fixture_level.sh: ONLY companion_schedule dungeon-lab toggles allowed.
+        allowed_fix = [
+            r"UPDATE acore_characters\.companion_schedule SET days_mask=(0|127) WHERE shift_group='dungeon-lab'",
+        ]
+        for lineno, line in enumerate(src.splitlines(), 1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if re.search(r"\b(UPDATE|INSERT\s+INTO|DELETE\s+FROM|ALTER\s+TABLE|DROP\s+TABLE)\b", stripped, re.I):
+                self.assertTrue(
+                    any(re.search(pat, stripped) for pat in allowed_fix),
+                    f"Unauthorized SQL write in lab_fixture_level.sh:{lineno}: {stripped}",
+                )
+
+        # 2. Stubbed test: refuses when a human is online
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            _make_executable(
+                bin_dir / "docker",
+                '#!/usr/bin/env bash\n'
+                'sql="$*"\n'
+                'if [[ "$sql" == *"NOT EXISTS"* ]]; then echo "1"; exit 0; fi\n'
+                'echo "0"\n',
+            )
+            con = tmp / "console.sh"
+            _make_executable(con, '#!/usr/bin/env bash\necho "ok"\n')
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "WORLDSERVER_CONSOLE_SH": str(con),
+                "LAB_FIXTURE_WAIT_POLLS": "2",
+                "LAB_FIXTURE_WAIT_SLEEP": "0",
+            }
+            r_hum = subprocess.run(["bash", str(fix), "--level", "24"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(r_hum.returncode, 0)
+            self.assertIn("humans online", r_hum.stdout + r_hum.stderr)
+
+        # 3. Stubbed test: refuses when lab bots do not log out (after passing human & name/account checks)
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            _make_executable(
+                bin_dir / "docker",
+                '#!/usr/bin/env bash\n'
+                'sql="$*"\n'
+                'if [[ "$sql" == *"NOT EXISTS"* ]]; then echo "0"; exit 0; fi\n'
+                'if [[ "$sql" == *"a.username="* ]]; then echo "1"; exit 0; fi\n'
+                'if [[ "$sql" == *"online=1"* ]]; then echo "5"; exit 0; fi\n'
+                'echo "0"\n',
+            )
+            con = tmp / "console.sh"
+            _make_executable(con, '#!/usr/bin/env bash\necho "ok"\n')
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "WORLDSERVER_CONSOLE_SH": str(con),
+                "LAB_FIXTURE_WAIT_POLLS": "2",
+                "LAB_FIXTURE_WAIT_SLEEP": "0",
+            }
+            r_out = subprocess.run(["bash", str(fix), "--level", "24"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(r_out.returncode, 0)
+            self.assertIn("did not log out", r_out.stdout + r_out.stderr)
+
+    def test_stockade_map_34_insert_uses_lfg_12(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            env, state_dir, out_dir = _setup_stub_env(tmp, mode="happy", check_rc=0)
+            # Patch stub docker to accept level=24 for map 34
+            dk = tmp / "bin" / "docker"
+            dk.write_text(dk.read_text(encoding="utf-8").replace("level=18", "level=24"), encoding="utf-8")
+            r = subprocess.run(
+                ["bash", str(DRIVER), "--scenario", "stk-test", "--map", "34", "--runs", "1", "--out-dir", str(out_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            docker_log = (state_dir / "docker.log").read_text(encoding="utf-8")
+            self.assertIn("VALUES (1,1,'dungeon_run',1670,'alliance',6,34,0,", docker_log)
+            self.assertIn(",0,12,'',0,'',", docker_log)
 
 
 if __name__ == "__main__":

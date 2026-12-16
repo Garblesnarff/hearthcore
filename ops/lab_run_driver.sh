@@ -7,10 +7,10 @@
 #
 # Authorized SQL writes (exact list — enforced by tests/test_lab_run_driver.py):
 #   1. UPDATE acore_characters.companion_schedule SET days_mask=$1 WHERE shift_group='dungeon-lab'
-#   2. INSERT INTO acore_characters.companion_opportunities (...) VALUES (...,1670,'alliance',6,36,...)
+#   2. INSERT INTO acore_characters.companion_opportunities (...) VALUES (...,1670,'alliance',6,$MAP_ID,...,$LFG_DUNGEON_ID,...,'$corr_key')
 #   3. UPDATE acore_characters.companion_opportunities SET correlation_key=... WHERE id=$opp
 #   4. INSERT INTO acore_characters.companion_opportunity_interests (...) VALUES (...1670..1674...)
-#   5. UPDATE acore_characters.companion_opportunities SET state='cancelled', outcome_reason='...' WHERE id=$opp AND state IN (...)
+#   5. UPDATE acore_characters.companion_opportunities SET state='cancelled', outcome_reason='...' WHERE (id=$opp | correlation_key='$corr_key' AND creator_guid=1670) AND state IN (...)
 set -u
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -354,7 +354,7 @@ PYEOF
     opp=$(q "SELECT id FROM acore_characters.companion_opportunities WHERE correlation_key='$corr_key' ORDER BY id DESC LIMIT 1")
   fi
   if [[ ! "$opp" =~ ^[1-9][0-9]*$ ]]; then
-    q "UPDATE acore_characters.companion_opportunities SET state='cancelled', outcome_reason='driver_unreadable_id' WHERE correlation_key='$corr_key' AND state IN ('assembling','proposed','queued','active')" >/dev/null || true
+    q "UPDATE acore_characters.companion_opportunities SET state='cancelled', outcome_reason='driver_unreadable_id' WHERE correlation_key='$corr_key' AND creator_guid=1670 AND state IN ('assembling','proposed','queued','active')" >/dev/null || true
     stop "run $n: INSERT opportunity returned invalid id ('$opp'); orphan cancelled by correlation_key=$corr_key"
   fi
   ACTIVE_OPP="$opp"
@@ -482,7 +482,7 @@ PYEOF
   wait_lab 0 15 0 || stop "run $n: the lab bots did not log out within 15 min"
   [ "$(q "SELECT COUNT(*) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674 AND level=$EXPECTED_LEVEL")" = 5 ] || \
     stop "run $n: a lab bot is no longer level $EXPECTED_LEVEL (XP lock failed)"
-  log "run $n: lab bots offline, still level 18 (xp: $(q "SELECT GROUP_CONCAT(xp) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674"))"
+  log "run $n: lab bots offline, still level $EXPECTED_LEVEL (xp: $(q "SELECT GROUP_CONCAT(xp) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674"))"
   if [ "$human_seen" = 1 ]; then
     HUMAN_ABORTED=1
     log "run $n: stopping driver because human logged in mid-run"
