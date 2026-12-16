@@ -312,14 +312,12 @@ inline bool IsAlternateRoleGearCandidate(AlternateRoleItemInfo const& in)
     return false;
 }
 
-// Per-slot 1-item cap: returns true only for the highest-itemLevel candidate in that equipment slot
-// (tie-broken deterministically by highest itemEntry).
-inline bool IsBestAltRoleForSlot(uint32_t itemLevel, uint32_t itemEntry,
-                                 uint32_t bestItemLevel, uint32_t bestItemEntry)
+// Per-slot 1-item cap: returns true only for the exact winning verified alternate-role candidate
+// stored in bestAltRoleByInvType (so a higher-iLvl non-candidate trash item in the same slot is NEVER protected).
+inline bool IsSelectedAltRoleItem(uint32_t itemEntry, uint32_t itemLevel,
+                                  uint32_t bestItemEntry, uint32_t bestItemLevel)
 {
-    if (itemLevel != bestItemLevel)
-        return itemLevel > bestItemLevel;
-    return itemEntry >= bestItemEntry;
+    return bestItemEntry != 0 && itemEntry == bestItemEntry && itemLevel == bestItemLevel;
 }
 
 }  // namespace CompanionItemDisposition

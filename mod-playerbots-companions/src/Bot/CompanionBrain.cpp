@@ -717,8 +717,8 @@ bool IsProtectedAlternateRoleGear(ItemTemplate const* proto, CompanionEvalContex
     auto it = evalCtx.bestAltRoleByInvType.find(static_cast<uint8>(proto->InventoryType));
     if (it == evalCtx.bestAltRoleByInvType.end())
         return false;
-    return CompanionItemDisposition::IsBestAltRoleForSlot(proto->ItemLevel, proto->ItemId, it->second.first,
-                                                          it->second.second);
+    return CompanionItemDisposition::IsSelectedAltRoleItem(proto->ItemId, proto->ItemLevel, it->second.second,
+                                                           it->second.first);
 }
 }  // namespace
 

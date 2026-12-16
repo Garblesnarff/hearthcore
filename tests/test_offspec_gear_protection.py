@@ -92,13 +92,19 @@ int main() {
         assert(!IsAlternateRoleGearCandidate(stale));
     }
 
-    // 7. Per-slot 1-item cap + InventoryEvalContext switch-off equivalence.
+    // 7. Per-slot 1-item exact match: higher-iLvl trash item in the same slot is NOT protected!
     {
         CompanionEvalContext::InventoryEvalContext ectx;
         assert(!ectx.protectOffSpecGear);
         assert(ectx.bestAltRoleByInvType.empty());
-        assert(IsBestAltRoleForSlot(45, 1000, 45, 1000));
-        assert(!IsBestAltRoleForSlot(40, 2000, 45, 1000));
+        // Slot 5 winning verified alt-role candidate is (entry=1000, iLvl=45).
+        assert(IsSelectedAltRoleItem(1000, 45, 1000, 45));
+        // Higher-iLvl trash item (entry=9999, iLvl=50) in the same slot MUST NOT be protected!
+        assert(!IsSelectedAltRoleItem(9999, 50, 1000, 45));
+        // Lower-iLvl second candidate (entry=1001, iLvl=40) MUST NOT be protected!
+        assert(!IsSelectedAltRoleItem(1001, 40, 1000, 45));
+        // Empty slot winner (entry=0) MUST NOT protect anything!
+        assert(!IsSelectedAltRoleItem(0, 0, 0, 0));
     }
 
     // 8. EvaluateProtection denies sell, disenchant, and guild bank when isAlternateRoleGear is true,
@@ -134,7 +140,7 @@ int main() {
         self.assertIn('GetOption<bool>("AiPlayerbot.Companion.ProtectOffSpecGear", false)', brain)
         self.assertIn("IsProtectedAlternateRoleGear(proto, *ctx)", brain)
         self.assertIn("evalCtx.bestAltRoleByInvType", brain)
-        self.assertIn("CompanionItemDisposition::IsBestAltRoleForSlot(", brain)
+        self.assertIn("CompanionItemDisposition::IsSelectedAltRoleItem(", brain)
 
 
 if __name__ == "__main__":
