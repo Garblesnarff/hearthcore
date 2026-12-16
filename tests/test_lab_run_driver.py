@@ -514,6 +514,10 @@ class TestLabRunDriver(unittest.TestCase):
                     f"Unauthorized SQL write in lab_fixture_level.sh:{lineno}: {stripped}",
                 )
 
+        # 1b. companion_schedule is keyed by `name` (not `character_guid`).
+        self.assertIn("cs.name = c.name", src)
+        self.assertNotIn("cs.character_guid", src)
+
         # 2. Stubbed test: refuses when a human is online
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -554,7 +558,8 @@ class TestLabRunDriver(unittest.TestCase):
                 'echo "0"\n',
             )
             con = tmp / "console.sh"
-            _make_executable(con, '#!/usr/bin/env bash\necho "ok"\n')
+            # Verify detach rc=1 with "after: running" is accepted by con().
+            _make_executable(con, '#!/usr/bin/env bash\necho "after: running restarts=0"\nexit 1\n')
             env = {
                 **os.environ,
                 "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -565,6 +570,12 @@ class TestLabRunDriver(unittest.TestCase):
             r_out = subprocess.run(["bash", str(fix), "--level", "24"], env=env, capture_output=True, text=True)
             self.assertNotEqual(r_out.returncode, 0)
             self.assertIn("did not log out", r_out.stdout + r_out.stderr)
+
+            # Verify rc=1 WITHOUT "after: running" fails immediately.
+            _make_executable(con, '#!/usr/bin/env bash\necho "after: exited restarts=1"\nexit 1\n')
+            r_dead = subprocess.run(["bash", str(fix), "--level", "24"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(r_dead.returncode, 0)
+            self.assertIn("console command failed", r_dead.stdout + r_dead.stderr)
 
     def test_stockade_map_34_insert_uses_lfg_12(self) -> None:
         with tempfile.TemporaryDirectory() as td:
