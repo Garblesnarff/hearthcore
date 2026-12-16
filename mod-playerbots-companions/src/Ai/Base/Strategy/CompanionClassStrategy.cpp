@@ -407,11 +407,6 @@ std::uint8_t ElixirRoles(Player* bot)
             return R(Role::Agility);
         case CLASS_WARRIOR:
         case CLASS_DEATH_KNIGHT:
-        case CLASS_DRUID:
-            if (PlayerbotAI::IsHeal(bot))
-                triggers.push_back(new TriggerNode(
-                    "companion paladin heal", { NextAction("companion paladin heal", ACTION_CRITICAL_HEAL) }));
-            break;
         case CLASS_PALADIN:
             return R(Role::Strength);
         case CLASS_MAGE:
