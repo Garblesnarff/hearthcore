@@ -11,6 +11,10 @@ from pathlib import Path
 from typing import Any
 
 MIN_MARGINAL_SAMPLES = 3
+MARGINAL_CAVEAT = (
+    "the higher bot-count level coincides with an active lab dungeon run, "
+    "so this marginal cost includes the lab run's own load and is an upper bound"
+)
 
 
 def _float(v: str | None) -> float | None:
@@ -79,23 +83,26 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "mean_cpu_pct": statistics.mean(c_vals) if c_vals else None,
         })
 
-    eligible = [lv for lv in levels if lv["n"] >= MIN_MARGINAL_SAMPLES and lv["mean_total_mib"] is not None]
-    marginal = None
-    if len(eligible) >= 2:
-        lo, hi = eligible[0], eligible[-1]
-        db = hi["bots"] - lo["bots"]
-        if db > 0:
-            d_mib = (hi["mean_total_mib"] - lo["mean_total_mib"]) / db
-            d_cpu = (
-                (hi["mean_cpu_pct"] - lo["mean_cpu_pct"]) / db
-                if (hi["mean_cpu_pct"] is not None and lo["mean_cpu_pct"] is not None)
-                else None
-            )
-            marginal = {
-                "lo_bots": lo["bots"], "lo_n": lo["n"], "lo_mib": lo["mean_total_mib"],
-                "hi_bots": hi["bots"], "hi_n": hi["n"], "hi_mib": hi["mean_total_mib"],
-                "mib_per_bot": d_mib, "cpu_pct_per_bot": d_cpu,
-            }
+    # Compare ADJACENT bot-count levels (consecutive in sorted order). A pair needs n >= MIN_MARGINAL_SAMPLES on both sides.
+    marginals: list[dict[str, Any]] = []
+    for lo, hi in zip(levels, levels[1:]):
+        pair: dict[str, Any] = {
+            "lo_bots": lo["bots"], "lo_n": lo["n"], "hi_bots": hi["bots"], "hi_n": hi["n"],
+            "refused": False, "lo_mib": lo["mean_total_mib"], "hi_mib": hi["mean_total_mib"],
+            "mib_per_bot": None, "cpu_pct_per_bot": None,
+        }
+        ok_pair = (
+            lo["n"] >= MIN_MARGINAL_SAMPLES and hi["n"] >= MIN_MARGINAL_SAMPLES
+            and lo["mean_total_mib"] is not None and hi["mean_total_mib"] is not None
+        )
+        if not ok_pair:
+            pair["refused"] = True
+        else:
+            db = hi["bots"] - lo["bots"]
+            pair["mib_per_bot"] = (hi["mean_total_mib"] - lo["mean_total_mib"]) / db
+            if hi["mean_cpu_pct"] is not None and lo["mean_cpu_pct"] is not None:
+                pair["cpu_pct_per_bot"] = (hi["mean_cpu_pct"] - lo["mean_cpu_pct"]) / db
+        marginals.append(pair)
 
     return {
         "samples": len(ok),
@@ -110,7 +117,7 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "avg_mib_per_bot_incl_fixed": (mean_total_mib / median_bots) if (mean_total_mib is not None and median_bots) else None,
         "avg_cpu_pct_per_bot_incl_fixed": (mean_cpu / median_bots) if (mean_cpu is not None and median_bots) else None,
         "levels": levels,
-        "marginal": marginal,
+        "marginals": marginals,
     }
 
 
@@ -152,18 +159,25 @@ def format_markdown(rows: list[dict[str, Any]], stats: dict[str, Any]) -> str:
         f"mean total `{stats['mean_total_mib']:.0f} MiB` (`{mib_pb}`), "
         f"update diff `{diff_s}`, mean interval CPU `{cpu_s}` (one-core %)."
     )
-    if stats["marginal"] is not None:
-        m = stats["marginal"]
+    valid = [m for m in stats["marginals"] if not m["refused"]]
+    for m in stats["marginals"]:
+        if m["refused"]:
+            lines.append(
+                f"**Marginal step (`{m['lo_bots']}` bots n={m['lo_n']} -> `{m['hi_bots']}` bots n={m['hi_n']}):** refused — "
+                f"each level needs n >= {MIN_MARGINAL_SAMPLES} samples."
+            )
+            continue
         cpu_m = f", `{m['cpu_pct_per_bot']:+.2f}%/bot`" if m["cpu_pct_per_bot"] is not None else ""
         lines.append(
             f"**Marginal step (`{m['lo_bots']}` bots n={m['lo_n']} -> `{m['hi_bots']}` bots n={m['hi_n']}):** "
-            f"`{m['mib_per_bot']:+.2f} MiB/bot`{cpu_m} "
-            f"(caveat: if the higher bot count includes an active lab dungeon run, the step also includes instance + combat load)."
+            f"`{m['mib_per_bot']:+.2f} MiB/bot`{cpu_m}"
         )
-    else:
+    if valid:
+        lines.append(f"Caveat: {MARGINAL_CAVEAT}.")
+    if not valid:
         lvl_desc = ", ".join(f"{lv['bots']} bots (n={lv['n']})" for lv in stats["levels"]) or "none"
         lines.append(
-            f"**Marginal step:** refused — requires at least two distinct bot-count levels with n >= {MIN_MARGINAL_SAMPLES} samples each "
+            f"**Marginal step:** refused — requires two adjacent bot-count levels with n >= {MIN_MARGINAL_SAMPLES} samples each "
             f"(observed: {lvl_desc})."
         )
     return "\n".join(lines) + "\n"

@@ -21,6 +21,8 @@ PROC_ROOT="${PROC_ROOT:-/proc}"
 NAME="${WORLDSERVER_NAME:-worldserver}"
 CSV="${HEARTHCORE_ATLAS_CSV:-./runtime/atlas_samples.csv}"
 STATE="${HEARTHCORE_ATLAS_STATE:-${CSV}.state}"
+PARTIAL="${STATE}.partial"        # lines of a diff block split across two sample windows (at most MAX_PARTIAL_LINES)
+MAX_PARTIAL_LINES=20
 SERVER_LOG="${HEARTHCORE_SERVER_LOG:-}"
 if [[ -n "${HEARTHCORE_PLAYERBOTS_LOG:-}" ]]; then
   PLOG="$HEARTHCORE_PLAYERBOTS_LOG"
@@ -101,17 +103,25 @@ if [[ -n "$SERVER_LOG" && -r "$SERVER_LOG" ]]; then
   cur_inode="$(stat -c%i "$SERVER_LOG" 2>/dev/null || echo "")"
   cur_size="$(stat -c%s "$SERVER_LOG" 2>/dev/null || echo 0)"
   read_from=0
+  use_partial=0
   if [[ -n "$prev_inode" && "$cur_inode" == "$prev_inode" && "$prev_offset" =~ ^[0-9]+$ && "$cur_size" -ge "$prev_offset" ]]; then
     read_from="$prev_offset"
     if (( cur_size - read_from > MAX_LOG_READ_BYTES )); then
       read_from=$((cur_size - MAX_LOG_READ_BYTES))
+    else
+      use_partial=1   # contiguous with the last sample: the saved partial block continues here
     fi
   elif (( cur_size > MAX_LOG_READ_BYTES )); then
     read_from=$((cur_size - MAX_LOG_READ_BYTES))
   fi
   if (( cur_size > read_from )); then
     # Only count complete blocks where both Mean and Percentiles lines appear together.
-    parsed="$(tail -c "+$((read_from + 1))" "$SERVER_LOG" 2>/dev/null | tr -d '\000' | awk '
+    rm -f "$PARTIAL.new"
+    parsed="$( { if (( use_partial == 1 )) && [[ -r "$PARTIAL" ]]; then head -n "$MAX_PARTIAL_LINES" "$PARTIAL"; fi
+                 tail -c "+$((read_from + 1))" "$SERVER_LOG" 2>/dev/null; } | tr -d '\000' | awk -v pf="$PARTIAL.new" -v maxp="$MAX_PARTIAL_LINES" '
+      /Last 500 diffs summary/ { in_blk = 1; np = 0; has_mean = 0 }
+      /\|- Mean: [0-9]+ms/ && !in_blk { in_blk = 1; np = 0 }
+      in_blk && np < maxp { buf[++np] = $0 }
       /\|- Mean: [0-9]+ms/ {
         m = $0; sub(/.*Mean: /, "", m); sub(/ms.*/, "", m);
         pending_mean = m + 0; has_mean = 1;
@@ -125,9 +135,11 @@ if [[ -n "$SERVER_LOG" && -r "$SERVER_LOG" ]]; then
         if (a[2]+0 > max_p99) max_p99 = a[2]+0;
         if (a[3]+0 > max_max) max_max = a[3]+0;
         n_blk++;
-        has_mean = 0;
+        has_mean = 0; in_blk = 0; np = 0;
       }
       END {
+        # A block that has started but not finished is kept for the next sample.
+        if (in_blk && np > 0) { for (i = 1; i <= np; i++) print buf[i] > pf; close(pf) }
         if (n_blk > 0) {
           printf "%d %.2f %d %d %d", n_blk, sum_mean / n_blk, max_p95, max_p99, max_max;
         } else {
@@ -140,6 +152,8 @@ if [[ -n "$SERVER_LOG" && -r "$SERVER_LOG" ]]; then
     diff_samples="0"
   fi
 fi
+partial_changed=0
+if [[ -n "$SERVER_LOG" && -r "$SERVER_LOG" ]] && (( cur_size > read_from )); then partial_changed=1; fi
 
 if [[ -z "$pid" ]]; then
   row="$ts,no_process,,,,,,,${bots},${humans},${diff_samples},${diff_mean},${diff_p95},${diff_p99},${diff_max}"
@@ -169,6 +183,7 @@ else
 fi
 
 if [[ "$print_only" -eq 1 ]]; then
+  rm -f "$PARTIAL.new"
   echo "$HEADER"
   echo "$row"
   exit 0
@@ -178,6 +193,9 @@ if mkdir -p "$(dirname "$CSV")" 2>/dev/null; then
   if [[ ! -s "$CSV" ]]; then echo "$HEADER" >> "$CSV" 2>/dev/null || echo "WARN: cannot write $CSV" >&2; fi
   echo "$row" >> "$CSV" 2>/dev/null || echo "WARN: cannot write $CSV" >&2
   echo "$next_state" > "$STATE" 2>/dev/null || true
+  if (( partial_changed == 1 )); then
+    if [[ -s "$PARTIAL.new" ]]; then mv -f "$PARTIAL.new" "$PARTIAL" 2>/dev/null || true; else rm -f "$PARTIAL" "$PARTIAL.new"; fi
+  fi
 else
   echo "WARN: cannot create directory for $CSV" >&2
 fi

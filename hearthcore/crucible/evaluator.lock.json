@@ -13,6 +13,6 @@
   "hearthcore/crucible/evidence.py",
   "experiments/deadmines/stages.json"
  ],
- "reason": "write_sidecar: optional participants / lifecycle_state / classes (N5 D8); old calls give identical output",
- "sha256": "085cb14d840701fd16e067439e495eeee64f0db9189453b4b3d69fd3d183bc41"
+ "reason": "read_sidecar: refuse run keys without sidecar_sha256 (tamper check); no scoring change",
+ "sha256": "f6cdb6b58f656ae526f873776253f03ae6dd40481065d9a9d3ed2baf8c497473"
 }

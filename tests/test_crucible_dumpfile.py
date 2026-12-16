@@ -256,12 +256,27 @@ class SidecarParticipantsAndLifecycle(DumpCase):
         self.assertIn("sidecar_sha256 mismatch", str(tctx.exception))
         (self.dump / "dump.json").write_text(json.dumps(side, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
+        # Deleting the hash is also tampering when run keys are present
+        no_hash = {k: v for k, v in side.items() if k != "sidecar_sha256"}
+        no_hash["lifecycle_state"] = "completed (boss_killed:e639:b7:l9)"
+        (self.dump / "dump.json").write_text(json.dumps(no_hash, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        with self.assertRaises(DF.DumpError) as nctx:
+            DF.read_sidecar(self.dump)
+        self.assertIn("run keys but no sidecar_sha256: possible tampering", str(nctx.exception))
+        (self.dump / "dump.json").write_text(json.dumps(side, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
         # --participants auto works without operator GUID list
         code2, out2, err2 = self.cli("summarize-run", str(self.dump), "--participants", "auto", "--format", "json")
         self.assertEqual(code2, 0, err2)
         summ = json.loads(out2)["runs"][0]
         self.assertEqual(summ["participants"]["mode"], "auto")
         self.assertEqual(summ["participants"]["guids"], [101, 102, 103, 104])
+
+    def test_old_sidecar_without_run_keys_and_without_hash_still_reads(self):
+        side = DF.read_sidecar(self.dump)
+        old = {k: v for k, v in side.items() if k not in ("sidecar_sha256", "participants", "lifecycle_state", "classes")}
+        (self.dump / "dump.json").write_text(json.dumps(old, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        self.assertEqual(DF.read_sidecar(self.dump), old)
 
     def test_check_run_reads_lifecycle_state_from_sidecar_and_handles_conflict_and_malformed(self):
         from hearthcore.crucible.runcheck import LifecycleError, check_run

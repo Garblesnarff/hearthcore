@@ -122,7 +122,64 @@ class TestAtlasBaseline(unittest.TestCase):
             r2 = subprocess.run(["python3", str(REPORT), str(p)], capture_output=True, text=True, check=True)
             self.assertIn("+20.00 MiB/bot", r2.stdout)
             self.assertIn("+0.40%/bot", r2.stdout)
-            self.assertIn("caveat:", r2.stdout)
+            self.assertIn("coincides with an active lab dungeon run", r2.stdout)
+            self.assertIn("is an upper bound", r2.stdout)
+
+            # 3) Three levels: ADJACENT pairs only (65->70 and 70->80), each printed; 65->80 is not compared.
+            rows = [hdr]
+            for i in range(3):
+                rows.append(f"2026-12-16T05:0{i}:00Z,ok,1,100,24.0,2048000,1024000,3072000,65,0,50,10.00,14,20,40\n")
+            for i in range(3):
+                rows.append(f"2026-12-16T05:1{i}:00Z,ok,1,700,26.0,2150400,1024000,3174400,70,0,50,10.00,14,20,40\n")
+            for i in range(3):
+                rows.append(f"2026-12-16T05:2{i}:00Z,ok,1,900,30.0,2252800,1024000,3276800,80,0,50,10.00,14,20,40\n")
+            p.write_text("".join(rows), encoding="utf-8")
+            r3 = subprocess.run(["python3", str(REPORT), str(p)], capture_output=True, text=True, check=True)
+            self.assertIn("`65` bots n=3 -> `70` bots n=3", r3.stdout)
+            self.assertIn("`70` bots n=3 -> `80` bots n=3", r3.stdout)
+            self.assertNotIn("`65` bots n=3 -> `80`", r3.stdout)
+            self.assertIn("+10.00 MiB/bot", r3.stdout)
+            self.assertIn("is an upper bound", r3.stdout)
+
+            # 4) A middle level with < 3 samples: its pairs are refused, not skipped over.
+            rows = [hdr]
+            for i in range(3):
+                rows.append(f"2026-12-16T05:0{i}:00Z,ok,1,100,24.0,2048000,1024000,3072000,65,0,50,10.00,14,20,40\n")
+            rows.append("2026-12-16T05:10:00Z,ok,1,700,26.0,2150400,1024000,3174400,70,0,50,10.00,14,20,40\n")
+            for i in range(3):
+                rows.append(f"2026-12-16T05:2{i}:00Z,ok,1,900,30.0,2252800,1024000,3276800,80,0,50,10.00,14,20,40\n")
+            p.write_text("".join(rows), encoding="utf-8")
+            r4 = subprocess.run(["python3", str(REPORT), str(p)], capture_output=True, text=True, check=True)
+            self.assertIn("refused", r4.stdout)
+            self.assertEqual(r4.stdout.count("refused"), 3)  # 65->70, 70->80 refused; no valid pair -> overall refusal
+            self.assertNotIn("is an upper bound", r4.stdout)
+
+    def test_split_diff_block_is_completed_in_the_next_sample(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            proc = t / "proc"
+            _make_fake_proc(proc, 4242, utime=2000, stime=500, rss_kb=2048000, swap_kb=0)
+            slog = t / "Server.log"
+            slog.write_text("Last 500 diffs summary:\n|- Mean: 10ms\n", encoding="utf-8")
+            out_csv = t / "atlas.csv"
+            env = {**os.environ, "PROC_ROOT": str(proc), "WORLDSERVER_PID": "4242",
+                   "HEARTHCORE_ATLAS_CSV": str(out_csv), "HEARTHCORE_SERVER_LOG": str(slog),
+                   "HEARTHCORE_PLAYERBOTS_LOG": str(t / "none.log")}
+            subprocess.run(["bash", str(SAMPLER)], env=env, capture_output=True, text=True, check=True)
+            with slog.open("a", encoding="utf-8") as f:
+                f.write("|- Percentiles (95, 99, max): 14ms, 20ms, 40ms\n")
+            subprocess.run(["bash", str(SAMPLER)], env=env, capture_output=True, text=True, check=True)
+            with out_csv.open("r", encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(rows[0]["diff_samples"], "0")
+            self.assertEqual(rows[1]["diff_samples"], "1")
+            self.assertEqual(rows[1]["diff_mean_ms"], "10.00")
+            self.assertEqual(rows[1]["diff_max_ms"], "40")
+            # The block is counted once: a third sample with no new data sees nothing.
+            subprocess.run(["bash", str(SAMPLER)], env=env, capture_output=True, text=True, check=True)
+            with out_csv.open("r", encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(rows[2]["diff_samples"], "0")
 
     def test_missing_process_writes_no_process_and_exits_zero(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
