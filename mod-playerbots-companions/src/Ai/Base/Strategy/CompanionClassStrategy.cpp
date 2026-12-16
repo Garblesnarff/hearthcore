@@ -831,11 +831,27 @@ RestoDruidHealWork FindRestoDruidHealWork(PlayerbotAI* botAI, Player* bot)
     if (!bot || !botAI || bot->getClass() != CLASS_DRUID || !PlayerbotAI::IsHeal(bot) || !bot->IsAlive() ||
         bot->IsMounted() || bot->IsNonMeleeSpellCast(false))
         return best;
+    // Do not break Travel/Aquatic/Bear/Cat form unexpectedly; heal only in caster or Tree of Life form.
+    ShapeshiftForm const form = bot->GetShapeshiftForm();
+    if (form != FORM_NONE && form != FORM_TREE)
+        return best;
     Group* group = bot->GetGroup();
     if (!group)
         return best;
 
+    float const rejuvBelow = FloatOption("AiPlayerbot.Companion.Class.DruidHeal.RejuvBelowPct",
+                                         CompanionPullReadinessLogic::RESTO_DRUID_REJUV_BELOW_PCT);
+    float const regrowthBelow = FloatOption("AiPlayerbot.Companion.Class.DruidHeal.RegrowthBelowPct",
+                                            CompanionPullReadinessLogic::RESTO_DRUID_REGROWTH_BELOW_PCT);
+    float const emergencyBelow = FloatOption("AiPlayerbot.Companion.Class.DruidHeal.EmergencyBelowPct",
+                                             CompanionPullReadinessLogic::RESTO_DRUID_EMERGENCY_BELOW_PCT);
+    bool const ownerCovers = sCompanionBotMgr.IsGroupedWithOwner(bot) && HealerCovers(bot);
+    float const maxHpFilter = ownerCovers ? emergencyBelow : rejuvBelow;
+    uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
+    float const manaPct = maxMana > 0 ? (static_cast<float>(bot->GetPower(POWER_MANA)) * 100.0f / maxMana) : 100.0f;
+    bool const inCombat = bot->IsInCombat();
     bool const hasNs = (botAI->GetAura("nature's swiftness", bot, true) != nullptr);
+
     float bestScore = 1e9f;
     for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
     {
@@ -843,14 +859,18 @@ RestoDruidHealWork FindRestoDruidHealWork(PlayerbotAI* botAI, Player* bot)
         if (!member || !member->IsAlive() || !member->IsInWorld() || member->GetMapId() != bot->GetMapId() ||
             member->GetInstanceId() != bot->GetInstanceId())
             continue;
-        if (bot->GetDistance(member) > 40.0f || !bot->IsWithinLOSInMap(member))
-            continue;
+        // Cheap HP filter FIRST before distance / LOS raycast.
         float const hpPct = member->GetHealthPct();
-        if (hpPct > CompanionPullReadinessLogic::RESTO_DRUID_REJUV_BELOW_PCT)
+        if (hpPct > maxHpFilter)
+            continue;
+        if (bot->GetDistance(member) > 40.0f || !bot->IsWithinLOSInMap(member))
             continue;
 
         CompanionPullReadinessLogic::RestoDruidHealInput in;
         in.healthPct = hpPct;
+        in.healerManaPct = manaPct;
+        in.inCombat = inCombat;
+        in.ownerHealerCovers = ownerCovers;
         in.hasRejuv = (botAI->GetAura("rejuvenation", member, true) != nullptr);
         in.hasRegrowth = (botAI->GetAura("regrowth", member, true) != nullptr);
         in.canRejuv = botAI->CanCastSpell("rejuvenation", member);
@@ -859,6 +879,9 @@ RestoDruidHealWork FindRestoDruidHealWork(PlayerbotAI* botAI, Player* bot)
         in.canSwiftmend = botAI->CanCastSpell("swiftmend", member);
         in.hasNaturesSwiftnessAura = hasNs;
         in.isTank = PlayerbotAI::IsTank(member);
+        in.rejuvBelowPct = rejuvBelow;
+        in.regrowthBelowPct = regrowthBelow;
+        in.emergencyBelowPct = emergencyBelow;
 
         CompanionPullReadinessLogic::RestoDruidHealSpell const chosen =
             CompanionPullReadinessLogic::SelectRestoDruidHeal(in);
@@ -1571,9 +1594,9 @@ void CompanionClassNonCombatStrategy::InitTriggers(std::vector<TriggerNode*>& tr
     switch (bot->getClass())
     {
         case CLASS_DRUID:
-            if (PlayerbotAI::IsHeal(bot))
-                triggers.push_back(new TriggerNode(
-                    "companion paladin heal", { NextAction("companion paladin heal", ACTION_CRITICAL_HEAL) }));
+            // Register unconditionally (Check/Execute re-test PlayerbotAI::IsHeal dynamically so respecs/init order work).
+            triggers.push_back(new TriggerNode(
+                "companion paladin heal", { NextAction("companion paladin heal", ACTION_CRITICAL_HEAL) }));
             break;
         case CLASS_PALADIN:
             triggers.push_back(new TriggerNode(
@@ -1612,9 +1635,9 @@ void CompanionClassCombatStrategy::InitTriggers(std::vector<TriggerNode*>& trigg
                 "companion free heroic strike", { NextAction("heroic strike", ACTION_HIGH + 10.0f) }));
             break;
         case CLASS_DRUID:
-            if (PlayerbotAI::IsHeal(bot))
-                triggers.push_back(new TriggerNode(
-                    "companion paladin heal", { NextAction("companion paladin heal", ACTION_CRITICAL_HEAL) }));
+            // Register unconditionally (Check/Execute re-test PlayerbotAI::IsHeal dynamically so respecs/init order work).
+            triggers.push_back(new TriggerNode(
+                "companion paladin heal", { NextAction("companion paladin heal", ACTION_CRITICAL_HEAL) }));
             break;
         case CLASS_PALADIN:
             triggers.push_back(new TriggerNode(

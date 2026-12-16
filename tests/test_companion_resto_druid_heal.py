@@ -22,6 +22,9 @@ using namespace CompanionPullReadinessLogic;
 static RestoDruidHealInput Base(float hp) {
     RestoDruidHealInput in;
     in.healthPct = hp;
+    in.healerManaPct = 100.0f;
+    in.inCombat = true;
+    in.ownerHealerCovers = false;
     in.canRejuv = true;
     in.canRegrowth = true;
     in.canHealingTouch = true;
@@ -34,41 +37,36 @@ int main() {
     assert(SelectRestoDruidHeal(Base(95.0f)) == RestoDruidHealSpell::None);
     assert(SelectRestoDruidHeal(Base(90.1f)) == RestoDruidHealSpell::None);
 
-    // 2. At <= 90% HP (90.0%, 75.0%) without Rejuv -> Rejuvenation; with Rejuv -> None
+    // 2. At <= 90% HP without Rejuv -> Rejuvenation; with Rejuv -> None
     assert(SelectRestoDruidHeal(Base(90.0f)) == RestoDruidHealSpell::Rejuvenation);
     assert(SelectRestoDruidHeal(Base(75.0f)) == RestoDruidHealSpell::Rejuvenation);
-    {
-        auto in = Base(85.0f); in.hasRejuv = true;
-        assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::None);
-    }
+    { auto in = Base(85.0f); in.hasRejuv = true; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::None); }
 
-    // 3. At <= 65% HP (65.0%, 50.0%): Regrowth if no Regrowth HoT; Healing Touch if Regrowth HoT already active
+    // 3. Mana gates (#334 must-fix 2):
+    // In combat < 40% mana: skip > 65% HP, still heal <= 65% HP
+    { auto in = Base(80.0f); in.healerManaPct = 39.0f; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::None); }
+    { auto in = Base(80.0f); in.healerManaPct = 40.0f; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::Rejuvenation); }
+    { auto in = Base(65.0f); in.healerManaPct = 20.0f; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::Regrowth); }
+    // Out of combat < 60% mana: skip HoT top-offs (> 65% HP) so healer drinks; >= 60% tops off
+    { auto in = Base(80.0f); in.inCombat = false; in.healerManaPct = 59.0f; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::None); }
+    { auto in = Base(80.0f); in.inCombat = false; in.healerManaPct = 60.0f; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::Rejuvenation); }
+
+    // 4. Owner-led HealerCovers (#334 should-fix 3): skip > 45% HP, still emergency-heal <= 45%
+    { auto in = Base(75.0f); in.ownerHealerCovers = true; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::None); }
+    { auto in = Base(50.0f); in.ownerHealerCovers = true; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::None); }
+    { auto in = Base(45.0f); in.ownerHealerCovers = true; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::HealingTouch); }
+
+    // 5. At <= 65% HP: Regrowth if no HoT; Healing Touch if Regrowth HoT active; Rejuv-only fallback
     assert(SelectRestoDruidHeal(Base(65.0f)) == RestoDruidHealSpell::Regrowth);
-    assert(SelectRestoDruidHeal(Base(50.0f)) == RestoDruidHealSpell::Regrowth);
-    {
-        auto in = Base(60.0f); in.hasRegrowth = true;
-        assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::HealingTouch);
-    }
-    // If Regrowth not known/usable at <= 65%, fall back to Healing Touch
-    {
-        auto in = Base(60.0f); in.canRegrowth = false;
-        assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::HealingTouch);
-    }
+    { auto in = Base(60.0f); in.hasRegrowth = true; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::HealingTouch); }
+    { auto in = Base(60.0f); in.canRegrowth = false; in.canHealingTouch = false; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::Rejuvenation); }
 
-    // 4. Emergency (<= 45% HP): Healing Touch (or Swiftmend when known + HoT active)
-    assert(SelectRestoDruidHeal(Base(45.0f)) == RestoDruidHealSpell::HealingTouch);
-    assert(SelectRestoDruidHeal(Base(30.0f)) == RestoDruidHealSpell::HealingTouch);
-    {
-        auto in = Base(35.0f); in.canSwiftmend = true; in.hasRejuv = true;
-        assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::Swiftmend);
-    }
-    // Nature's Swiftness active at <= 65% -> instant Healing Touch
-    {
-        auto in = Base(60.0f); in.hasNaturesSwiftnessAura = true;
-        assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::HealingTouch);
-    }
+    // 6. Emergency <= 45% HP: Swiftmend needs a HoT; without HoT falls through to Healing Touch
+    { auto in = Base(35.0f); in.canSwiftmend = true; in.hasRejuv = false; in.hasRegrowth = false; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::HealingTouch); }
+    { auto in = Base(35.0f); in.canSwiftmend = true; in.hasRejuv = true; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::Swiftmend); }
+    { auto in = Base(60.0f); in.hasNaturesSwiftnessAura = true; assert(SelectRestoDruidHeal(in) == RestoDruidHealSpell::HealingTouch); }
 
-    // 5. Spell name mapping & tank priority
+    // 7. Spell names & tank urgency
     assert(std::strcmp(RestoDruidHealSpellName(RestoDruidHealSpell::Rejuvenation), "rejuvenation") == 0);
     assert(std::strcmp(RestoDruidHealSpellName(RestoDruidHealSpell::Regrowth), "regrowth") == 0);
     assert(std::strcmp(RestoDruidHealSpellName(RestoDruidHealSpell::HealingTouch), "healing touch") == 0);
@@ -91,9 +89,15 @@ int main() {
         cls = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionClassStrategy.cpp").read_text(encoding="utf-8")
         self.assertIn("SelectRestoDruidHeal(in)", cls)
         self.assertIn("FindRestoDruidHealWork(botAI, bot)", cls)
+        self.assertIn("AiPlayerbot.Companion.Class.DruidHeal.RejuvBelowPct", cls)
+        self.assertIn("HealerCovers(bot)", cls)
+        self.assertIn("form != FORM_NONE && form != FORM_TREE", cls)
         self.assertIn("resto_druid_heal target=", cls)
-        self.assertIn("case CLASS_DRUID:", cls)
-        self.assertIn("PlayerbotAI::IsHeal(bot)", cls)
+        # HP filter must come BEFORE IsWithinLOSInMap
+        fn_body = cls[cls.index("FindRestoDruidHealWork("):cls.index("class PaladinHealTrigger")]
+        self.assertLess(fn_body.index("hpPct > maxHpFilter"), fn_body.index("IsWithinLOSInMap(member)"))
+        # Paladin path unchanged
+        self.assertIn('botAI->CastSpell("flash of light", target)', cls)
 
 
 if __name__ == "__main__":

@@ -531,10 +531,14 @@ inline CoopHealerGateStepResult StepCoopHealerPullGate(CoopHealerGateState& st, 
 
 // #324: Companion Resto Druid healing rotation (Rejuv <= 90%, Regrowth <= 65%, Healing Touch <= 45% or
 // when Regrowth HoT is already active and target stays <= 65%, Swiftmend/NS when available).
+// Mana gates: below 40% mana skip > 65% HP; out of combat below 60% mana skip HoT top-offs so healer drinks.
+// Owner-led: when owner healer covers the group, tighten to emergency-only (<= emergencyBelowPct).
 // Zero effect on non-Resto druids (Feral tank / Balance / Cat).
 inline constexpr float RESTO_DRUID_REJUV_BELOW_PCT = 90.0f;
 inline constexpr float RESTO_DRUID_REGROWTH_BELOW_PCT = 65.0f;
 inline constexpr float RESTO_DRUID_EMERGENCY_BELOW_PCT = 45.0f;
+inline constexpr float RESTO_DRUID_LOW_MANA_COMBAT_PCT = 40.0f;
+inline constexpr float RESTO_DRUID_LOW_MANA_OOC_PCT = 60.0f;
 
 enum class RestoDruidHealSpell : std::uint8_t
 {
@@ -548,6 +552,9 @@ enum class RestoDruidHealSpell : std::uint8_t
 struct RestoDruidHealInput
 {
     float healthPct = 100.0f;
+    float healerManaPct = 100.0f;
+    bool inCombat = true;
+    bool ownerHealerCovers = false;
     bool hasRejuv = false;
     bool hasRegrowth = false;
     bool canRejuv = false;
@@ -556,15 +563,19 @@ struct RestoDruidHealInput
     bool canSwiftmend = false;
     bool hasNaturesSwiftnessAura = false;
     bool isTank = false;
+    float rejuvBelowPct = RESTO_DRUID_REJUV_BELOW_PCT;
+    float regrowthBelowPct = RESTO_DRUID_REGROWTH_BELOW_PCT;
+    float emergencyBelowPct = RESTO_DRUID_EMERGENCY_BELOW_PCT;
 };
 
 inline RestoDruidHealSpell SelectRestoDruidHeal(RestoDruidHealInput const& in)
 {
-    if (in.healthPct > RESTO_DRUID_REJUV_BELOW_PCT)
+    float const maxHp = in.ownerHealerCovers ? in.emergencyBelowPct : in.rejuvBelowPct;
+    if (in.healthPct > maxHp)
         return RestoDruidHealSpell::None;
-    if (in.hasNaturesSwiftnessAura && in.healthPct <= RESTO_DRUID_REGROWTH_BELOW_PCT && in.canHealingTouch)
+    if (in.hasNaturesSwiftnessAura && in.healthPct <= in.regrowthBelowPct && in.canHealingTouch)
         return RestoDruidHealSpell::HealingTouch;
-    if (in.healthPct <= RESTO_DRUID_EMERGENCY_BELOW_PCT)
+    if (in.healthPct <= in.emergencyBelowPct)
     {
         if (in.canSwiftmend && (in.hasRejuv || in.hasRegrowth))
             return RestoDruidHealSpell::Swiftmend;
@@ -576,7 +587,7 @@ inline RestoDruidHealSpell SelectRestoDruidHeal(RestoDruidHealInput const& in)
             return RestoDruidHealSpell::Rejuvenation;
         return RestoDruidHealSpell::None;
     }
-    if (in.healthPct <= RESTO_DRUID_REGROWTH_BELOW_PCT)
+    if (in.healthPct <= in.regrowthBelowPct)
     {
         if (!in.hasRegrowth && in.canRegrowth)
             return RestoDruidHealSpell::Regrowth;
@@ -586,6 +597,11 @@ inline RestoDruidHealSpell SelectRestoDruidHeal(RestoDruidHealInput const& in)
             return RestoDruidHealSpell::Rejuvenation;
         return RestoDruidHealSpell::None;
     }
+    // Above regrowthBelowPct (65..90%): HoT top-off gated on healer mana so we don't OOM or block drinking.
+    if (in.healerManaPct < RESTO_DRUID_LOW_MANA_COMBAT_PCT)
+        return RestoDruidHealSpell::None;
+    if (!in.inCombat && in.healerManaPct < RESTO_DRUID_LOW_MANA_OOC_PCT)
+        return RestoDruidHealSpell::None;
     if (!in.hasRejuv && in.canRejuv)
         return RestoDruidHealSpell::Rejuvenation;
     return RestoDruidHealSpell::None;
