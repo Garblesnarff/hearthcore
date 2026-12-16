@@ -995,12 +995,11 @@ class BlessingTrigger : public ClassTrigger
 public:
     BlessingTrigger(PlayerbotAI* botAI) : ClassTrigger(botAI, "companion blessing needed", 2000) {}
 
-    bool IsActive() override
+protected:
+    bool Check(Player* player) override
     {
-        if (!Ready(CLASS_PALADIN, "Blessings"))
-            return false;
-        Player* player = botAI->GetBot();
-        if (player->IsInCombat() || player->IsMounted())
+        if (player->getClass() != CLASS_PALADIN || !CompanionClass::ItemEnabled("Blessings") ||
+            player->IsInCombat() || player->IsMounted())
             return false;
         return FindBlessingWork(botAI, player).target != nullptr;
     }
