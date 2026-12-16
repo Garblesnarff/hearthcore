@@ -302,6 +302,7 @@ inline bool IsAttackerReachableForAnyMember(bool withinMeleeOfAnyMember,
 // retreat back to the previous safe waypoint so distance makes the mob evade and reset by normal game rules.
 // Bound at 45 s -> named abort.
 inline constexpr std::uint32_t COOP_UNREACHABLE_COMBAT_ABORT_MS = 45000;
+inline constexpr std::uint32_t COOP_UNREACHABLE_MAX_BLOCKS_PER_GUID = 3;
 
 struct CoopUnreachableCombatDecision
 {
@@ -309,16 +310,19 @@ struct CoopUnreachableCombatDecision
     bool abortRun = false;
 };
 
-inline CoopUnreachableCombatDecision EvaluateCoopUnreachableCombat(bool isGroupedWithOwner,
-                                                                   bool inAuthorizedCoopGroup,
-                                                                   bool inDungeon,
-                                                                   bool onlyUnreachableCombat,
-                                                                   std::uint32_t elapsedMs,
-                                                                   std::uint32_t abortMs = COOP_UNREACHABLE_COMBAT_ABORT_MS)
+inline CoopUnreachableCombatDecision EvaluateCoopUnreachableCombat(
+    bool isGroupedWithOwner,
+    bool inAuthorizedCoopGroup,
+    bool inDungeon,
+    bool onlyUnreachableCombat,
+    std::uint32_t totalElapsedMs,
+    std::uint32_t abortMs = COOP_UNREACHABLE_COMBAT_ABORT_MS,
+    std::uint32_t sameAttackerBlocks = 0,
+    std::uint32_t maxBlocks = COOP_UNREACHABLE_MAX_BLOCKS_PER_GUID)
 {
     if (isGroupedWithOwner || !inAuthorizedCoopGroup || !inDungeon || !onlyUnreachableCombat)
         return {false, false};
-    if (elapsedMs >= abortMs)
+    if (totalElapsedMs >= abortMs || sameAttackerBlocks >= maxBlocks)
         return {false, true};
     return {true, false};
 }

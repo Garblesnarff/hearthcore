@@ -2502,12 +2502,16 @@ struct CoopHoldState
     ObjectGuid cachedEngageGuid;
     bool onlyUnreachableCombat = false;
     bool abortLogged = false;
-    uint32 unreachableCombatStartMs = 0;
+    uint32 unreachableInstanceId = 0;
+    uint32 totalUnreachableCombatMs = 0;
+    uint32 lastUnreachableTickMs = 0;
     uint32 unreachableEntry = 0;
+    uint64 unreachableGuidRaw = 0;
     float unreachableX = 0.0f;
     float unreachableY = 0.0f;
     float unreachableZ = 0.0f;
     std::unordered_map<uint64, uint32> noLosStartMs;
+    std::unordered_map<uint64, uint32> blockCountByGuid;
 };
 std::mutex gCoopStateMutex;
 std::unordered_map<uint32, CoopHoldState> gCoopHoldStates;
@@ -2618,7 +2622,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
                 continue;
             bool const inLos = member->IsWithinLOSInMap(candidate);
             bool const withinMelee = (member->GetDistance(candidate) <= CompanionPullReadinessLogic::COOP_ENGAGE_MEMBER_MELEE_YARDS) && inLos;
-            bool const isTarget = (member->GetVictim() == candidate);
+            bool const isTarget = (member->GetVictim() == candidate) || (candidate->GetVictim() == member && inLos);
             bool const hasLosPath = inLos && hasCompletePathFrom(member, candidate);
             if (CompanionPullReadinessLogic::IsAttackerReachableForAnyMember(withinMelee, hasLosPath, isTarget))
                 return true;
@@ -2663,6 +2667,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
     float bestUnreachableDist = 80.0f;
     bool sawBlockedAttacker = false;
     uint32 blockedEntry = 0;
+    uint64 blockedGuidRaw = 0;
     float blockedX = 0.0f, blockedY = 0.0f, blockedZ = 0.0f;
 
     for (Unit* candidate : allAttackers)
@@ -2674,7 +2679,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
         bool const tankInLos = bot->IsWithinLOSInMap(candidate);
         if (blocked)
         {
-            // Re-check: if the mob walked into melee / LOS+path of any member or is being fought, clear block immediately!
+            // Re-check: if the mob walked into melee / LOS+path of any member or is targeting/being fought, clear block!
             if (tankInLos || isActiveOnAnyMember(candidate))
             {
                 clearEngageBlock(candidate);
@@ -2686,6 +2691,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
                 {
                     sawBlockedAttacker = true;
                     blockedEntry = candidate->GetEntry();
+                    blockedGuidRaw = candidate->GetGUID().GetRawValue();
                     blockedX = candidate->GetPositionX();
                     blockedY = candidate->GetPositionY();
                     blockedZ = candidate->GetPositionZ();
@@ -2696,6 +2702,13 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
         bool const reachable = !inDungeon || tankInLos || hasCompletePathFrom(bot, candidate) || isActiveOnAnyMember(candidate);
         if (reachable)
         {
+            // Erase any stale per-attacker no-LOS timer so a later unreachable phase starts fresh at 0 s.
+            {
+                std::lock_guard<std::mutex> lk(gCoopStateMutex);
+                auto it = gCoopHoldStates.find(tankLow);
+                if (it != gCoopHoldStates.end())
+                    it->second.noLosStartMs.erase(candidate->GetGUID().GetRawValue());
+            }
             if (d < bestReachableDist)
             {
                 bestReachableDist = d;
@@ -2709,6 +2722,27 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
         }
     }
 
+    uint32 const curInstId = bot->GetInstanceId();
+    auto resetInstanceCycleIfChanged = [curInstId](CoopHoldState& st) {
+        if (st.unreachableInstanceId != curInstId)
+        {
+            st.unreachableInstanceId = curInstId;
+            st.totalUnreachableCombatMs = 0;
+            st.lastUnreachableTickMs = 0;
+            st.blockCountByGuid.clear();
+            st.abortLogged = false;
+        }
+    };
+    auto accumulateUnreachable = [nowMs](CoopHoldState& st) {
+        if (st.lastUnreachableTickMs != 0)
+        {
+            uint32 const delta = getMSTimeDiff(st.lastUnreachableTickMs, nowMs);
+            if (delta <= 5000u)
+                st.totalUnreachableCombatMs += delta;
+        }
+        st.lastUnreachableTickMs = nowMs;
+    };
+
     Unit* best = bestReachable ? bestReachable : bestUnreachable;
     float bestDist = bestReachable ? bestReachableDist : bestUnreachableDist;
     bool const hasAnyReachableAttacker = (bestReachable != nullptr);
@@ -2717,6 +2751,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
     {
         std::lock_guard<std::mutex> lk(gCoopStateMutex);
         auto& st = gCoopHoldStates[tankLow];
+        resetInstanceCycleIfChanged(st);
         st.holding = false;
         st.attackerGuid.Clear();
         st.victimGuid.Clear();
@@ -2725,10 +2760,10 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
         st.cachedEngageGuid.Clear();
         if (inDungeon && sawBlockedAttacker)
         {
-            if (!st.onlyUnreachableCombat || st.unreachableCombatStartMs == 0)
-                st.unreachableCombatStartMs = nowMs;
+            accumulateUnreachable(st);
             st.onlyUnreachableCombat = true;
             st.unreachableEntry = blockedEntry;
+            st.unreachableGuidRaw = blockedGuidRaw;
             st.unreachableX = blockedX;
             st.unreachableY = blockedY;
             st.unreachableZ = blockedZ;
@@ -2738,9 +2773,9 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
         else
         {
             st.onlyUnreachableCombat = false;
-            st.abortLogged = false;
-            st.unreachableCombatStartMs = 0;
+            st.lastUnreachableTickMs = 0;
             st.unreachableEntry = 0;
+            st.unreachableGuidRaw = 0;
             st.noLosStartMs.clear();
         }
         return nullptr;
@@ -2868,6 +2903,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
     {
         std::lock_guard<std::mutex> lk(gCoopStateMutex);
         auto& st = gCoopHoldStates[tankLow];
+        resetInstanceCycleIfChanged(st);
         st.evalAtMs = nowMs;
         if (dec.allowEngage)
         {
@@ -2877,8 +2913,9 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
             st.holdStartMs = 0;
             st.cachedEngageGuid = best->GetGUID();
             st.onlyUnreachableCombat = false;
-            st.unreachableCombatStartMs = 0;
+            st.lastUnreachableTickMs = 0;
             st.unreachableEntry = 0;
+            st.unreachableGuidRaw = 0;
             st.noLosStartMs.erase(bestRaw);
         }
         else
@@ -2889,12 +2926,14 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
             st.attackerGuid = best->GetGUID();
             st.victimGuid = victimPlayer ? victimPlayer->GetGUID() : ObjectGuid::Empty;
             st.cachedEngageGuid.Clear();
+            if (dec.markUnreachable)
+                ++st.blockCountByGuid[bestRaw];
             if (isUnreachableCase)
             {
-                if (!st.onlyUnreachableCombat || st.unreachableCombatStartMs == 0)
-                    st.unreachableCombatStartMs = nowMs;
+                accumulateUnreachable(st);
                 st.onlyUnreachableCombat = true;
                 st.unreachableEntry = best->GetEntry();
+                st.unreachableGuidRaw = bestRaw;
                 st.unreachableX = best->GetPositionX();
                 st.unreachableY = best->GetPositionY();
                 st.unreachableZ = best->GetPositionZ();
@@ -2904,8 +2943,9 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
             else
             {
                 st.onlyUnreachableCombat = false;
-                st.unreachableCombatStartMs = 0;
+                st.lastUnreachableTickMs = 0;
                 st.unreachableEntry = 0;
+                st.unreachableGuidRaw = 0;
             }
         }
     }
@@ -2944,9 +2984,10 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI)
 }
 
 // #336 N2 (D9b): True when a bot-only coop dungeon group is in combat ONLY with unreachable/blocked
-// attackers so the lead trigger fires and walks back to the previous safe waypoint (or aborts at 45 s).
+// attackers so the lead trigger fires and walks back to the previous safe waypoint (or aborts at 45 s total / 3rd block).
 bool CoopHasOnlyUnreachableCombat(PlayerbotAI* botAI, uint32* outElapsedMs = nullptr, uint32* outEntry = nullptr,
-                                  float* outX = nullptr, float* outY = nullptr, float* outZ = nullptr)
+                                  float* outX = nullptr, float* outY = nullptr, float* outZ = nullptr,
+                                  uint32* outBlockCount = nullptr)
 {
     if (!botAI)
         return false;
@@ -2959,13 +3000,12 @@ bool CoopHasOnlyUnreachableCombat(PlayerbotAI* botAI, uint32* outElapsedMs = nul
     if (CoopGroupAttacker(botAI, &onlyUnreachable) != nullptr || !onlyUnreachable)
         return false;
     uint32 const tankLow = bot->GetGUID().GetCounter();
-    uint32 const nowMs = getMSTime();
     std::lock_guard<std::mutex> lk(gCoopStateMutex);
     auto it = gCoopHoldStates.find(tankLow);
     if (it == gCoopHoldStates.end() || !it->second.onlyUnreachableCombat)
         return false;
     if (outElapsedMs)
-        *outElapsedMs = it->second.unreachableCombatStartMs ? getMSTimeDiff(it->second.unreachableCombatStartMs, nowMs) : 0u;
+        *outElapsedMs = it->second.totalUnreachableCombatMs;
     if (outEntry)
         *outEntry = it->second.unreachableEntry;
     if (outX)
@@ -2974,6 +3014,11 @@ bool CoopHasOnlyUnreachableCombat(PlayerbotAI* botAI, uint32* outElapsedMs = nul
         *outY = it->second.unreachableY;
     if (outZ)
         *outZ = it->second.unreachableZ;
+    if (outBlockCount)
+    {
+        auto bit = it->second.blockCountByGuid.find(it->second.unreachableGuidRaw);
+        *outBlockCount = (bit != it->second.blockCountByGuid.end()) ? bit->second : 0u;
+    }
     return true;
 }
 
@@ -3381,15 +3426,16 @@ public:
         }
         if (bot)
         {
-            uint32 elapsedMs = 0, uEntry = 0;
+            uint32 elapsedMs = 0, uEntry = 0, blockCnt = 0;
             float ux = 0.0f, uy = 0.0f, uz = 0.0f;
-            if (CoopHasOnlyUnreachableCombat(botAI, &elapsedMs, &uEntry, &ux, &uy, &uz))
+            if (CoopHasOnlyUnreachableCombat(botAI, &elapsedMs, &uEntry, &ux, &uy, &uz, &blockCnt))
             {
                 bool const ownerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
                 bool const authCoop = !ownerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
                 bool const inDungeon = (bot->GetMap() && bot->GetMap()->IsDungeon());
                 auto const udec = CompanionPullReadinessLogic::EvaluateCoopUnreachableCombat(
-                    ownerGrouped, authCoop, inDungeon, true, elapsedMs);
+                    ownerGrouped, authCoop, inDungeon, true, elapsedMs,
+                    CompanionPullReadinessLogic::COOP_UNREACHABLE_COMBAT_ABORT_MS, blockCnt);
                 if (udec.abortRun)
                 {
                     bool logOnce = false;
@@ -4067,20 +4113,32 @@ public:
             }
             if (onlyUnreachableCombat)
             {
-                uint32 elapsedMs = 0, uEntry = 0;
+                uint32 elapsedMs = 0, uEntry = 0, blockCnt = 0;
                 float ux = 0.0f, uy = 0.0f, uz = 0.0f;
-                if (CoopHasOnlyUnreachableCombat(botAI, &elapsedMs, &uEntry, &ux, &uy, &uz))
+                if (CoopHasOnlyUnreachableCombat(botAI, &elapsedMs, &uEntry, &ux, &uy, &uz, &blockCnt))
                 {
                     bool const ownerGrouped = sCompanionBotMgr.IsGroupedWithOwner(bot);
                     bool const authCoop = !ownerGrouped && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
                     bool const inDungeon = (bot->GetMap() && bot->GetMap()->IsDungeon());
                     auto const udec = CompanionPullReadinessLogic::EvaluateCoopUnreachableCombat(
-                        ownerGrouped, authCoop, inDungeon, true, elapsedMs);
+                        ownerGrouped, authCoop, inDungeon, true, elapsedMs,
+                        CompanionPullReadinessLogic::COOP_UNREACHABLE_COMBAT_ABORT_MS, blockCnt);
                     if (udec.abortRun)
                     {
-                        LOG_INFO("playerbots",
-                                 "[Companion] {} coop_unreachable_combat entry={} pos=({:.1f},{:.1f},{:.1f}) elapsedMs={}",
-                                 bot->GetName(), uEntry, ux, uy, uz, elapsedMs);
+                        bool logOnce = false;
+                        {
+                            std::lock_guard<std::mutex> lk(gCoopStateMutex);
+                            auto& st = gCoopHoldStates[bot->GetGUID().GetCounter()];
+                            if (!st.abortLogged)
+                            {
+                                st.abortLogged = true;
+                                logOnce = true;
+                            }
+                        }
+                        if (logOnce)
+                            LOG_INFO("playerbots",
+                                     "[Companion] {} coop_unreachable_combat entry={} pos=({:.1f},{:.1f},{:.1f}) elapsedMs={}",
+                                     bot->GetName(), uEntry, ux, uy, uz, elapsedMs);
                         CompanionBrain::AbortCoopRun(bot, "coop_unreachable_combat");
                         return false;
                     }

@@ -114,6 +114,23 @@ int main() {
         auto ok = EvaluateCoopUnreachableCombat(false, true, true, false, 60000u);
         assert(!ok.retreatToSafeWaypoint && !ok.abortRun);
     }
+    // 10. Endless-cycle defense: 15 s unreachable / 5 s reachable x 4 -> cumulative total hits 45 s and aborts;
+    //     or 3rd block of the same attacker GUID -> aborts immediately.
+    {
+        uint32_t totalUnreach = 0;
+        bool aborted = false;
+        for (int cycle = 0; cycle < 4; ++cycle) {
+            totalUnreach += 15000u;  // 15 s unreachable phase (never reset by 5 s reachable phase)
+            auto d = EvaluateCoopUnreachableCombat(false, true, true, true, totalUnreach);
+            if (d.abortRun) { aborted = true; break; }
+        }
+        assert(aborted && totalUnreach == 45000u);
+
+        auto b2 = EvaluateCoopUnreachableCombat(false, true, true, true, 5000u, COOP_UNREACHABLE_COMBAT_ABORT_MS, 2u);
+        assert(b2.retreatToSafeWaypoint && !b2.abortRun);
+        auto b3 = EvaluateCoopUnreachableCombat(false, true, true, true, 5000u, COOP_UNREACHABLE_COMBAT_ABORT_MS, 3u);
+        assert(!b3.retreatToSafeWaypoint && b3.abortRun);
+    }
     return 0;
 }
 """
