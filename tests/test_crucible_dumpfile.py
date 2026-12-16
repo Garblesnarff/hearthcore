@@ -245,6 +245,16 @@ class SidecarParticipantsAndLifecycle(DumpCase):
         self.assertEqual(side["participants"], [101, 102, 103, 104])
         self.assertEqual(side["lifecycle_state"], "completed (boss_killed:e639:b6:l3)")
         self.assertEqual(side["classes"], {"101": 11, "102": 7, "103": 3, "104": 9})
+        self.assertIn("sidecar_sha256", side)
+
+        # Tampering with participants / lifecycle_state / classes is caught by sidecar_sha256
+        tampered = dict(side)
+        tampered["lifecycle_state"] = "completed (boss_killed:e639:b7:l9)"
+        (self.dump / "dump.json").write_text(json.dumps(tampered, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        with self.assertRaises(DF.DumpError) as tctx:
+            DF.read_sidecar(self.dump)
+        self.assertIn("sidecar_sha256 mismatch", str(tctx.exception))
+        (self.dump / "dump.json").write_text(json.dumps(side, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
         # --participants auto works without operator GUID list
         code2, out2, err2 = self.cli("summarize-run", str(self.dump), "--participants", "auto", "--format", "json")

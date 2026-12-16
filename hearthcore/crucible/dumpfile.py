@@ -118,6 +118,14 @@ def read_sidecar(directory: str | Path) -> dict[str, Any]:
     for k in ("events_file", "counters_file"):
         if side[k] != Path(str(side[k])).name or not side[k]:
             raise DumpError(f"dump.json {k} must be a plain file name in the dump directory")
+    if "sidecar_sha256" in side:
+        got_h = side["sidecar_sha256"]
+        if not (isinstance(got_h, str) and _HEX.match(got_h)):
+            raise DumpError("dump.json sidecar_sha256 must be a lowercase sha256 hex digest")
+        payload = {k: v for k, v in side.items() if k != "sidecar_sha256"}
+        want_h = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        if got_h != want_h:
+            raise DumpError(f"dump.json sidecar_sha256 mismatch ({got_h} != {want_h}): sidecar metadata changed after dump")
     return side
 
 
@@ -255,6 +263,10 @@ def write_sidecar(directory: str | Path, scenario_id: str, attempt_id: int, dump
                 raise DumpError(f"invalid classes entry {k!r}: {v!r}")
             clean_cls[ks] = v
         side["classes"] = dict(sorted(clean_cls.items(), key=lambda kv: int(kv[0])))
+    if any(k in side for k in ("participants", "lifecycle_state", "classes")):
+        side["sidecar_sha256"] = hashlib.sha256(
+            json.dumps(side, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
     out = d / "dump.json"
     out.write_text(json.dumps(side, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return out
