@@ -119,6 +119,9 @@ def main(argv: list[str] | None = None) -> int:
     ds.add_argument("--scenario-id", required=True)
     ds.add_argument("--attempt", type=int, required=True)
     ds.add_argument("--dumped-at", required=True, help="ISO-8601 UTC time the SELECTs ran, e.g. 2026-12-10T21:00:00Z")
+    ds.add_argument("--participants", metavar="GUIDS", help="comma separated party member guids to record in dump.json (enables --participants auto)")
+    ds.add_argument("--lifecycle-state", metavar="STATE", help="final opportunity lifecycle state to record in dump.json, e.g. 'completed (boss_killed:e639:b7:l4)'")
+    ds.add_argument("--classes", metavar="GUID:CLASS,...", help="comma separated guid:class_id pairs to record in dump.json (used by wipe-forensics)")
     sr = sub.add_parser("summarize-run", help="per-run report table from one or more dump folders (reads files only)")
     sr.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
     sr.add_argument("--log", help="Playerbots.log of the run(s): adds lead branch counts and the finalized state")
@@ -128,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     sr.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC: keeps only log lines inside each run's window")
     sr.add_argument("--participants", metavar="GUIDS|auto", help="comma separated guids (e.g. 1670,1671,1672,1673,1674): per-actor events count only for them; "
                     "auto = the party the dump records (exit 2 when it records none)")
+    sr.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
     wf = sub.add_parser("wipe-forensics", help="the N seconds before each wipe and near-wipe: combat-entry order vs the tank, pulls, holds, first death (reads files only)")
     wf.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
     wf.add_argument("--set", action="store_true", dest="as_set", help="several runs: adds a count of labels over all runs")
@@ -140,10 +144,14 @@ def main(argv: list[str] | None = None) -> int:
     wf.add_argument("--window-seconds", type=float, default=90.0, help="seconds before each wipe to report (default 90)")
     wf.add_argument("--near-wipe-window", type=float, default=60.0, help="near-wipe rule of summarize-run: seconds between deaths of one fight (default 60)")
     wf.add_argument("--healer", action="append", type=int, default=[], metavar="GUID", help="healer guid (repeatable): a healer death counts as a near-wipe, as in summarize-run")
+    wf.add_argument("--healer-oom-mana", type=int, default=None, metavar="N", help="rule healer_oom: absolute threshold N, replaces the default max(100, 10%% of the highest mana= seen for that healer in the run)")
+    wf.add_argument("--healer-name", help="bot name of the healer whose `healer hold` lines count (default: the single bot that writes them in the window)")
     wf.add_argument("--format", choices=("md", "json"), default="md")
+    wf.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
     ck = sub.add_parser("check-run", help="automatic PASS/FAIL/UNKNOWN for one bot-only dungeon run (#17); exit 0/1/2; reads files only")
     ck.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
-    ck.add_argument("--route", choices=("deadmines",), default="deadmines")
+    ck.add_argument("--route", choices=("deadmines", "stockade"), help="same as --map 36 / --map 34 (default: found from the dump)")
+    ck.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
     ck.add_argument("--max-wipes", type=int, help="wipes allowed (default 2: the dump does not record the run's own limit)")
     ck.add_argument("--max-minutes", type=float, default=120.0, help="duration limit in minutes (default 120)")
     ck.add_argument("--log", help="Playerbots.log (read with the summary; no criterion depends on it)")
@@ -154,6 +162,17 @@ def main(argv: list[str] | None = None) -> int:
     ck.add_argument("--lifecycle-state", metavar="STATE", help="the run's final lifecycle state, exactly 'completed (boss_killed:e639:b7:l4)' (full form only; one dump): second evidence for "
                     "criterion 5 when boss_killed rows are missing (never for a missing final boss)")
     ck.add_argument("--set", action="store_true", dest="as_set", help="several runs: one row per run, counts, pass rate with 95%% interval; exit 0")
+    cs = sub.add_parser("compare-sets", help="two sets of lab runs: clear rate with Wilson interval, Fisher exact p, stalls, run length, wipe labels (reads files only)")
+    cs.add_argument("--a", nargs="*", default=[], metavar="DIR", help="dump folders of set A")
+    cs.add_argument("--b", nargs="*", default=[], metavar="DIR", help="dump folders of set B")
+    cs.add_argument("--a-name", default="A")
+    cs.add_argument("--b-name", default="B")
+    cs.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when a dump does not show it (34 Stockade, 36 Deadmines); same rule as check-run")
+    cs.add_argument("--participants", metavar="GUIDS|auto", help="same filter as summarize-run: comma separated guids, or auto")
+    cs.add_argument("--log", help="Playerbots.log: wipe labels, stall abort reasons and --count-log-pattern (needs --log-utc-offset-minutes)")
+    cs.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC (log local time = UTC + N)")
+    cs.add_argument("--count-log-pattern", action="append", default=[], metavar="NAME=REGEX", help="count matching log lines inside each run's window (repeatable)")
+    cs.add_argument("--format", choices=("md", "json"), default="md")
     vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
@@ -260,8 +279,24 @@ def main(argv: list[str] | None = None) -> int:
             _print({"exported": a.out, "rows": len(doc["rows"]), "contract": doc["contract"]})
             return 0
         if a.cmd == "dump-sidecar":
-            from .dumpfile import write_sidecar
-            _print({"written": str(write_sidecar(a.dump_dir, a.scenario_id, a.attempt, a.dumped_at))})
+            from .dumpfile import DumpError, write_sidecar
+            from .runsummary import ParticipantsError, parse_participants
+            try:
+                part = None if a.participants is None else sorted(parse_participants(a.participants))
+                cls_map = None
+                if a.classes is not None:
+                    cls_map = {}
+                    for item in a.classes.split(","):
+                        item = item.strip()
+                        if ":" not in item:
+                            raise DumpError(f"--classes entry {item!r} must be guid:class_id")
+                        g_s, c_s = item.split(":", 1)
+                        cls_map[g_s.strip()] = int(c_s.strip())
+            except (ParticipantsError, DumpError, ValueError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            _print({"written": str(write_sidecar(a.dump_dir, a.scenario_id, a.attempt, a.dumped_at,
+                                                 participants=part, lifecycle_state=a.lifecycle_state, classes=cls_map))})
             return 0
         if a.cmd == "analyze-dump":
             from .dumpfile import analyze_dump
@@ -290,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
             for d in a.dump_dirs:
                 try:
                     runs.append(summarize_run(d, log_lines=log_lines, window_s=a.near_wipe_window, healer_guids=a.healer,
-                                              log_utc_offset_minutes=a.log_utc_offset_minutes, apply_log=per_run, participants=part))
+                                              log_utc_offset_minutes=a.log_utc_offset_minutes, apply_log=per_run, participants=part, map_id=a.map))
                 except ParticipantsError as exc:
                     print(f"error: {d}: {exc}", file=sys.stderr)
                     return 2
@@ -302,10 +337,14 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "wipe-forensics":
             from .wipe_forensics import run_cli
             return run_cli(a)
+        if a.cmd == "compare-sets":
+            from .compare_sets import run_cli as compare_sets_cli
+            return compare_sets_cli(a)
         if a.cmd == "check-run":
             from . import runcheck as RC
             from .dumpfile import DumpError
             from .logchannel import read_lines
+            from .routes import MapError
             if a.log and not Path(a.log).is_file():
                 raise ValueError(f"--log file not found: {a.log}")
             if not a.as_set and len(a.dump_dirs) != 1:
@@ -326,8 +365,11 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     results.append(RC.check_run(d, route=a.route, max_wipes=a.max_wipes, max_minutes=a.max_minutes,
                                               allow_humans_online=a.allow_humans_online, log_lines=log_lines,
-                                              participants=part, lifecycle_state=a.lifecycle_state))
-                except ParticipantsError as exc:
+                                              participants=part, lifecycle_state=a.lifecycle_state, map_id=a.map))
+                except (ParticipantsError, RC.LifecycleError) as exc:
+                    print(f"error: {d}: {exc}", file=sys.stderr)
+                    return 2
+                except MapError as exc:  # cannot tell the dungeon, or the evidence conflicts: no verdict, also inside --set
                     print(f"error: {d}: {exc}", file=sys.stderr)
                     return 2
                 except DumpError as exc:
