@@ -1426,6 +1426,8 @@ public:
 };
 
 // --- #336 N10: Bot-only coop Resto Shaman heal priority + Tremor Totem + coop_heal telemetry ---
+std::mutex gCoopHealLogMutex;
+std::unordered_map<uint32, uint32> gCoopHealLogAt;
 
 class CoopShamanHealTrigger : public ClassTrigger
 {
@@ -1665,8 +1667,6 @@ public:
 };
 std::mutex gPaladinBlessingOverlayMutex;
 std::unordered_map<uint32, CompanionPullReadinessLogic::PaladinBlessingOverlayState> gPaladinBlessingOverlay;
-std::mutex gCoopHealLogMutex;
-std::unordered_map<uint32, uint32> gCoopHealLogAt;
 
 void ApplyPaladinBlessingOverlay(PlayerbotAI* botAI, Player* bot, bool wantActive, bool manageCompanionNc)
 {
