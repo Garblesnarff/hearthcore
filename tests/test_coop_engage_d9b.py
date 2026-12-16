@@ -114,21 +114,87 @@ int main() {
         auto ok = EvaluateCoopUnreachableCombat(false, true, true, false, 60000u);
         assert(!ok.retreatToSafeWaypoint && !ok.abortRun);
     }
-    // 10. Endless-cycle defense: 15 s unreachable / 5 s reachable x 4 -> cumulative total hits 45 s and aborts;
-    //     or 3rd block of the same attacker GUID -> aborts immediately.
+    // 10. Endless-cycle defense through the REAL UnreachableCycleState + ClearHold path:
+    //     block 20 s -> engage (erase hold map, PauseTick on cycle map) -> block 20 s -> engage -> block 5 s -> abort at 45 s;
+    //     and 3rd block of the same attacker GUID across engages -> abort immediately even when total < 45 s.
     {
-        uint32_t totalUnreach = 0;
-        bool aborted = false;
-        for (int cycle = 0; cycle < 4; ++cycle) {
-            totalUnreach += 15000u;  // 15 s unreachable phase (never reset by 5 s reachable phase)
-            auto d = EvaluateCoopUnreachableCombat(false, true, true, true, totalUnreach);
-            if (d.abortRun) { aborted = true; break; }
-        }
-        assert(aborted && totalUnreach == 45000u);
+        std::unordered_map<uint32_t, int> holdMap;
+        std::unordered_map<uint32_t, UnreachableCycleState> cycleMap;
+        uint32_t const tankLow = 1670u;
+        uint32_t const instId = 42u;
+        uint64_t const mobGuid = 0xF130000F6B000001ULL;
+        auto clearHoldOnEngage = [&]() {
+            holdMap.erase(tankLow);
+            auto cit = cycleMap.find(tankLow);
+            if (cit != cycleMap.end())
+                cit->second.PauseTick();
+        };
 
-        auto b2 = EvaluateCoopUnreachableCombat(false, true, true, true, 5000u, COOP_UNREACHABLE_COMBAT_ABORT_MS, 2u);
-        assert(b2.retreatToSafeWaypoint && !b2.abortRun);
-        auto b3 = EvaluateCoopUnreachableCombat(false, true, true, true, 5000u, COOP_UNREACHABLE_COMBAT_ABORT_MS, 3u);
+        uint32_t now = 10000u;
+        // Phase 1: 20 s unreachable + block 1, then engage (clears holdMap)
+        cycleMap[tankLow].ResetIfInstanceChanged(instId);
+        holdMap[tankLow] = 1;
+        for (int s = 0; s <= 20; ++s) {
+            cycleMap[tankLow].AccumulateTick(now);
+            now += 1000u;
+        }
+        cycleMap[tankLow].RecordBlock(mobGuid);
+        assert(cycleMap[tankLow].totalUnreachableCombatMs == 20000u);
+        assert(cycleMap[tankLow].BlockCount(mobGuid) == 1u);
+        assert(!EvaluateCoopUnreachableCombat(false, true, true, true,
+            cycleMap[tankLow].totalUnreachableCombatMs, COOP_UNREACHABLE_COMBAT_ABORT_MS,
+            cycleMap[tankLow].BlockCount(mobGuid)).abortRun);
+
+        // Engage clears holdMap; 10 s later mob goes unreachable again
+        clearHoldOnEngage();
+        assert(holdMap.find(tankLow) == holdMap.end());
+        now += 10000u;
+
+        // Phase 2: 20 s unreachable + block 2, then engage (clears holdMap)
+        cycleMap[tankLow].ResetIfInstanceChanged(instId);
+        holdMap[tankLow] = 1;
+        for (int s = 0; s <= 20; ++s) {
+            cycleMap[tankLow].AccumulateTick(now);
+            now += 1000u;
+        }
+        cycleMap[tankLow].RecordBlock(mobGuid);
+        assert(cycleMap[tankLow].totalUnreachableCombatMs == 40000u);
+        assert(cycleMap[tankLow].BlockCount(mobGuid) == 2u);
+        assert(!EvaluateCoopUnreachableCombat(false, true, true, true,
+            cycleMap[tankLow].totalUnreachableCombatMs, COOP_UNREACHABLE_COMBAT_ABORT_MS,
+            cycleMap[tankLow].BlockCount(mobGuid)).abortRun);
+
+        clearHoldOnEngage();
+        now += 10000u;
+
+        // Phase 3: 5 s unreachable -> cumulative total hits 45 s -> MUST abort
+        cycleMap[tankLow].ResetIfInstanceChanged(instId);
+        holdMap[tankLow] = 1;
+        for (int s = 0; s <= 5; ++s) {
+            cycleMap[tankLow].AccumulateTick(now);
+            now += 1000u;
+        }
+        assert(cycleMap[tankLow].totalUnreachableCombatMs == 45000u);
+        auto d45 = EvaluateCoopUnreachableCombat(false, true, true, true,
+            cycleMap[tankLow].totalUnreachableCombatMs, COOP_UNREACHABLE_COMBAT_ABORT_MS,
+            cycleMap[tankLow].BlockCount(mobGuid));
+        assert(!d45.retreatToSafeWaypoint && d45.abortRun);
+
+        // Instance change resets cumulative time, block count, and abortLogged
+        cycleMap[tankLow].abortLogged = true;
+        cycleMap[tankLow].ResetIfInstanceChanged(instId + 1u);
+        assert(cycleMap[tankLow].totalUnreachableCombatMs == 0u);
+        assert(cycleMap[tankLow].BlockCount(mobGuid) == 0u);
+        assert(!cycleMap[tankLow].abortLogged);
+
+        // 3rd block cap across engages even with < 45 s cumulative time
+        for (int b = 1; b <= 3; ++b) {
+            cycleMap[tankLow].RecordBlock(mobGuid);
+            clearHoldOnEngage();
+        }
+        assert(cycleMap[tankLow].BlockCount(mobGuid) == 3u);
+        auto b3 = EvaluateCoopUnreachableCombat(false, true, true, true, 5000u,
+            COOP_UNREACHABLE_COMBAT_ABORT_MS, cycleMap[tankLow].BlockCount(mobGuid));
         assert(!b3.retreatToSafeWaypoint && b3.abortRun);
     }
     return 0;
@@ -157,6 +223,16 @@ int main() {
         self.assertIn("st.noLosStartMs", lead)
         self.assertIn("gCoopEngageBlockedUntil.erase(lowGuid)", lead)
         self.assertIn("gCoopEngageNoLosLogAt.erase(lowGuid)", lead)
+        self.assertIn("gCoopUnreachableCycleStates", lead)
+        # ClearCoopHoldState must NOT erase gCoopUnreachableCycleStates (must survive engages)
+        clr_idx = lead.index("void ClearCoopHoldState(")
+        clr_body = lead[clr_idx : clr_idx + 260]
+        self.assertIn("gCoopHoldStates.erase(tankLow)", clr_body)
+        self.assertNotIn("gCoopUnreachableCycleStates.erase", clr_body)
+        # OnLogout must erase gCoopUnreachableCycleStates
+        logout_idx = lead.index("void OnLogout(")
+        logout_body = lead[logout_idx : logout_idx + 900]
+        self.assertIn("gCoopUnreachableCycleStates.erase(lowGuid)", logout_body)
         # Ensure gUnreachable.Note is NOT called in the D9b drop block
         drop_idx = lead.index("coop_engage_unreachable_drop")
         self.assertNotIn("gUnreachable.Note(", lead[drop_idx - 400 : drop_idx + 200])

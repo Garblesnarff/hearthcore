@@ -2501,25 +2501,25 @@ struct CoopHoldState
     uint32 evalAtMs = 0;
     ObjectGuid cachedEngageGuid;
     bool onlyUnreachableCombat = false;
-    bool abortLogged = false;
-    uint32 unreachableInstanceId = 0;
-    uint32 totalUnreachableCombatMs = 0;
-    uint32 lastUnreachableTickMs = 0;
     uint32 unreachableEntry = 0;
     uint64 unreachableGuidRaw = 0;
     float unreachableX = 0.0f;
     float unreachableY = 0.0f;
     float unreachableZ = 0.0f;
     std::unordered_map<uint64, uint32> noLosStartMs;
-    std::unordered_map<uint64, uint32> blockCountByGuid;
 };
 std::mutex gCoopStateMutex;
 std::unordered_map<uint32, CoopHoldState> gCoopHoldStates;
+// Separate per-instance cycle map (#336 N2 / D9b): survives ClearCoopHoldState (engages/deaths); reset only on instance change or logout.
+std::unordered_map<uint32, CompanionPullReadinessLogic::UnreachableCycleState> gCoopUnreachableCycleStates;
 
 void ClearCoopHoldState(uint32 tankLow)
 {
     std::lock_guard<std::mutex> lk(gCoopStateMutex);
     gCoopHoldStates.erase(tankLow);
+    auto cit = gCoopUnreachableCycleStates.find(tankLow);
+    if (cit != gCoopUnreachableCycleStates.end())
+        cit->second.PauseTick();
 }
 
 // Issue #284: Bot-only coop lead tank helper. When the tank has no living victim (including when stuck in the
@@ -2723,25 +2723,6 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
     }
 
     uint32 const curInstId = bot->GetInstanceId();
-    auto resetInstanceCycleIfChanged = [curInstId](CoopHoldState& st) {
-        if (st.unreachableInstanceId != curInstId)
-        {
-            st.unreachableInstanceId = curInstId;
-            st.totalUnreachableCombatMs = 0;
-            st.lastUnreachableTickMs = 0;
-            st.blockCountByGuid.clear();
-            st.abortLogged = false;
-        }
-    };
-    auto accumulateUnreachable = [nowMs](CoopHoldState& st) {
-        if (st.lastUnreachableTickMs != 0)
-        {
-            uint32 const delta = getMSTimeDiff(st.lastUnreachableTickMs, nowMs);
-            if (delta <= 5000u)
-                st.totalUnreachableCombatMs += delta;
-        }
-        st.lastUnreachableTickMs = nowMs;
-    };
 
     Unit* best = bestReachable ? bestReachable : bestUnreachable;
     float bestDist = bestReachable ? bestReachableDist : bestUnreachableDist;
@@ -2751,7 +2732,8 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
     {
         std::lock_guard<std::mutex> lk(gCoopStateMutex);
         auto& st = gCoopHoldStates[tankLow];
-        resetInstanceCycleIfChanged(st);
+        auto& cyc = gCoopUnreachableCycleStates[tankLow];
+        cyc.ResetIfInstanceChanged(curInstId);
         st.holding = false;
         st.attackerGuid.Clear();
         st.victimGuid.Clear();
@@ -2760,7 +2742,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
         st.cachedEngageGuid.Clear();
         if (inDungeon && sawBlockedAttacker)
         {
-            accumulateUnreachable(st);
+            cyc.AccumulateTick(nowMs);
             st.onlyUnreachableCombat = true;
             st.unreachableEntry = blockedEntry;
             st.unreachableGuidRaw = blockedGuidRaw;
@@ -2773,7 +2755,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
         else
         {
             st.onlyUnreachableCombat = false;
-            st.lastUnreachableTickMs = 0;
+            cyc.PauseTick();
             st.unreachableEntry = 0;
             st.unreachableGuidRaw = 0;
             st.noLosStartMs.clear();
@@ -2903,7 +2885,8 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
     {
         std::lock_guard<std::mutex> lk(gCoopStateMutex);
         auto& st = gCoopHoldStates[tankLow];
-        resetInstanceCycleIfChanged(st);
+        auto& cyc = gCoopUnreachableCycleStates[tankLow];
+        cyc.ResetIfInstanceChanged(curInstId);
         st.evalAtMs = nowMs;
         if (dec.allowEngage)
         {
@@ -2913,7 +2896,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
             st.holdStartMs = 0;
             st.cachedEngageGuid = best->GetGUID();
             st.onlyUnreachableCombat = false;
-            st.lastUnreachableTickMs = 0;
+            cyc.PauseTick();
             st.unreachableEntry = 0;
             st.unreachableGuidRaw = 0;
             st.noLosStartMs.erase(bestRaw);
@@ -2927,10 +2910,10 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
             st.victimGuid = victimPlayer ? victimPlayer->GetGUID() : ObjectGuid::Empty;
             st.cachedEngageGuid.Clear();
             if (dec.markUnreachable)
-                ++st.blockCountByGuid[bestRaw];
+                cyc.RecordBlock(bestRaw);
             if (isUnreachableCase)
             {
-                accumulateUnreachable(st);
+                cyc.AccumulateTick(nowMs);
                 st.onlyUnreachableCombat = true;
                 st.unreachableEntry = best->GetEntry();
                 st.unreachableGuidRaw = bestRaw;
@@ -2943,7 +2926,7 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
             else
             {
                 st.onlyUnreachableCombat = false;
-                st.lastUnreachableTickMs = 0;
+                cyc.PauseTick();
                 st.unreachableEntry = 0;
                 st.unreachableGuidRaw = 0;
             }
@@ -3004,8 +2987,9 @@ bool CoopHasOnlyUnreachableCombat(PlayerbotAI* botAI, uint32* outElapsedMs = nul
     auto it = gCoopHoldStates.find(tankLow);
     if (it == gCoopHoldStates.end() || !it->second.onlyUnreachableCombat)
         return false;
+    auto cit = gCoopUnreachableCycleStates.find(tankLow);
     if (outElapsedMs)
-        *outElapsedMs = it->second.totalUnreachableCombatMs;
+        *outElapsedMs = (cit != gCoopUnreachableCycleStates.end()) ? cit->second.totalUnreachableCombatMs : 0u;
     if (outEntry)
         *outEntry = it->second.unreachableEntry;
     if (outX)
@@ -3015,10 +2999,8 @@ bool CoopHasOnlyUnreachableCombat(PlayerbotAI* botAI, uint32* outElapsedMs = nul
     if (outZ)
         *outZ = it->second.unreachableZ;
     if (outBlockCount)
-    {
-        auto bit = it->second.blockCountByGuid.find(it->second.unreachableGuidRaw);
-        *outBlockCount = (bit != it->second.blockCountByGuid.end()) ? bit->second : 0u;
-    }
+        *outBlockCount =
+            (cit != gCoopUnreachableCycleStates.end()) ? cit->second.BlockCount(it->second.unreachableGuidRaw) : 0u;
     return true;
 }
 
@@ -3441,10 +3423,10 @@ public:
                     bool logOnce = false;
                     {
                         std::lock_guard<std::mutex> lk(gCoopStateMutex);
-                        auto& st = gCoopHoldStates[bot->GetGUID().GetCounter()];
-                        if (!st.abortLogged)
+                        auto& cyc = gCoopUnreachableCycleStates[bot->GetGUID().GetCounter()];
+                        if (!cyc.abortLogged)
                         {
-                            st.abortLogged = true;
+                            cyc.abortLogged = true;
                             logOnce = true;
                         }
                     }
@@ -4128,10 +4110,10 @@ public:
                         bool logOnce = false;
                         {
                             std::lock_guard<std::mutex> lk(gCoopStateMutex);
-                            auto& st = gCoopHoldStates[bot->GetGUID().GetCounter()];
-                            if (!st.abortLogged)
+                            auto& cyc = gCoopUnreachableCycleStates[bot->GetGUID().GetCounter()];
+                            if (!cyc.abortLogged)
                             {
-                                st.abortLogged = true;
+                                cyc.abortLogged = true;
                                 logOnce = true;
                             }
                         }
@@ -4404,5 +4386,10 @@ void OnLogout(uint32 lowGuid)
     gCoopHealerGate.erase(lowGuid);
     gCoopEngageBlockedUntil.erase(lowGuid);
     gCoopEngageNoLosLogAt.erase(lowGuid);
+    {
+        std::lock_guard<std::mutex> coopLock(gCoopStateMutex);
+        gCoopHoldStates.erase(lowGuid);
+        gCoopUnreachableCycleStates.erase(lowGuid);
+    }
 }
 }  // namespace CompanionLead

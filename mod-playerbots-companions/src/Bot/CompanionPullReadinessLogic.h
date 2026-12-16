@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // Pure C++17 complete party roster & exact-instance pull readiness contract (Issue #39, shared with #35).
@@ -331,6 +332,51 @@ inline bool IsCoopEngageBlockActive(std::uint32_t nowMs, std::uint32_t blockedUn
 {
     return static_cast<std::int32_t>(blockedUntilMs - nowMs) > 0;
 }
+
+// Per-instance unreachable-combat cycle tracker (#336 N2 / D9b). Lives outside transient hold state so
+// engaging a reachable mob (or clearing hold state) never resets the cumulative 45 s / 3-block abort cap.
+// Reset ONLY on instance change or bot logout.
+struct UnreachableCycleState
+{
+    std::uint32_t instanceId = 0;
+    std::uint32_t totalUnreachableCombatMs = 0;
+    std::uint32_t lastUnreachableTickMs = 0;
+    bool abortLogged = false;
+    std::unordered_map<std::uint64_t, std::uint32_t> blockCountByGuid;
+
+    void ResetIfInstanceChanged(std::uint32_t curInstId)
+    {
+        if (instanceId != curInstId)
+        {
+            instanceId = curInstId;
+            totalUnreachableCombatMs = 0;
+            lastUnreachableTickMs = 0;
+            abortLogged = false;
+            blockCountByGuid.clear();
+        }
+    }
+
+    void AccumulateTick(std::uint32_t nowMs, std::uint32_t maxDeltaMs = 5000u)
+    {
+        if (lastUnreachableTickMs != 0)
+        {
+            std::uint32_t const delta = nowMs - lastUnreachableTickMs;
+            if (delta <= maxDeltaMs)
+                totalUnreachableCombatMs += delta;
+        }
+        lastUnreachableTickMs = nowMs;
+    }
+
+    void PauseTick() { lastUnreachableTickMs = 0; }
+
+    void RecordBlock(std::uint64_t guidRaw) { ++blockCountByGuid[guidRaw]; }
+
+    std::uint32_t BlockCount(std::uint64_t guidRaw) const
+    {
+        auto it = blockCountByGuid.find(guidRaw);
+        return (it != blockCountByGuid.end()) ? it->second : 0u;
+    }
+};
 
 // #284: Bounded reversed tether — non-healer coop DPS moves to the holding tank (stopping at 12 yd)
 // ONLY when the tank is actively holding in coop_hold_far for an attacker whose victim is this member,
