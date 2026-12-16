@@ -457,6 +457,46 @@ class TestLabRunDriver(unittest.TestCase):
             self.assertIn("SET days_mask=0", docker_log)
             self.assertIn(".companion telemetry end", console_log)
 
+    def test_stockade_map_34_and_level_override_validation(self) -> None:
+        # Unsupported map is rejected with exit 2
+        r_bad = subprocess.run(
+            ["bash", str(DRIVER), "--scenario", "bad-map", "--map", "99", "--dry-run"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r_bad.returncode, 2)
+        self.assertIn("unsupported", r_bad.stderr)
+
+        # Map 34 dry-run succeeds
+        r_stk = subprocess.run(
+            ["bash", str(DRIVER), "--scenario", "stk-dry", "--map", "34", "--dry-run"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r_stk.returncode, 0, r_stk.stdout + r_stk.stderr)
+
+        # Map 36 with --level 21 dry-run succeeds
+        r_dm21 = subprocess.run(
+            ["bash", str(DRIVER), "--scenario", "dm-l21", "--map", "36", "--level", "21", "--dry-run"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r_dm21.returncode, 0, r_dm21.stdout + r_dm21.stderr)
+
+        # Fixture script dry-run & syntax check
+        fix = ROOT / "ops" / "lab_fixture_level.sh"
+        subprocess.run(["bash", "-n", str(fix)], check=True)
+        r_fix = subprocess.run(["bash", str(fix), "--level", "24", "--dry-run"], capture_output=True, text=True)
+        self.assertEqual(r_fix.returncode, 0, r_fix.stdout + r_fix.stderr)
+        self.assertIn("level 24", r_fix.stdout)
+        r_fix_bad = subprocess.run(["bash", str(fix), "--level", "60", "--dry-run"], capture_output=True, text=True)
+        self.assertEqual(r_fix_bad.returncode, 2)
+
+    def test_n10_driver_nits_wiring(self) -> None:
+        src = DRIVER.read_text(encoding="utf-8")
+        # 1. Empty run_end count must NOT be treated as success (requires positive integer regex)
+        self.assertIn('[[ "$run_end_cnt" =~ ^[1-9][0-9]*$ ]]', src)
+        # 2. Unreadable INSERT id recovers or cancels orphan by correlation_key
+        self.assertIn("driver_unreadable_id", src)
+        self.assertIn("WHERE correlation_key='$corr_key'", src)
+
 
 if __name__ == "__main__":
     unittest.main()
