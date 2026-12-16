@@ -27,6 +27,8 @@ int main() {
     w.humans = 0;
     w.maps = 3;
     w.gridsLoaded = 42;
+    w.gridsContinent = 30;
+    w.gridsInstance = 12;
     w.creatures = 1234;
     w.gameobjects = 567;
     CompanionMemStatsLogic::StatList s = {
@@ -35,7 +37,7 @@ int main() {
         {"telem_queue", 0},
     };
     std::string const line = CompanionMemStatsLogic::FormatMemStatsLine(w, s);
-    assert(line == "companion_mem: bots=74 humans=0 maps=3 grids_loaded=42 creatures=1234 gameobjects=567 lease_bots=25 lead_unreach_blk=4 telem_queue=0");
+    assert(line == "companion_mem: bots=74 humans=0 maps=3 grids_loaded=42 grids_continent=30 grids_instance=12 creatures=1234 gameobjects=567 lease_bots=25 lead_unreach_blk=4 telem_queue=0");
 
     // Verify Wipes::Size() and Unreachable::BlockedSize()/ApproachSize()
     CompanionPull::Wipes wipes;

@@ -38,7 +38,7 @@ finally:
     if sys.path and sys.path[0] == str(_HERE.parent):
         sys.path.pop(0)
 
-WORLD_KEYS = ("bots", "humans", "maps", "grids_loaded", "creatures", "gameobjects")
+WORLD_KEYS = ("bots", "humans", "maps", "grids_loaded", "grids_continent", "grids_instance", "creatures", "gameobjects")
 INTERVAL_S = 600.0
 GAP_S = INTERVAL_S * 2.5          # restart rule "gap": no line for more than 25 minutes
 MIN_SAMPLES = 4
@@ -260,7 +260,7 @@ def correlate_run(run: dict[str, Any], analysis: dict[str, Any], mem_rows: list[
                   utc_offset_minutes: int) -> dict[str, Any]:
     pairs = align_with_mem(run, mem_rows, utc_offset_minutes)
     res: dict[str, Any] = {"aligned": len(pairs), "keys": {}}
-    wanted = ["grids_loaded", "creatures", "gameobjects", "bots"] + [k for k, _ in growing_containers(analysis)[:5]]
+    wanted = ["grids_loaded", "grids_continent", "grids_instance", "creatures", "gameobjects", "bots"] + [k for k, _ in growing_containers(analysis)[:5]]
     for k in wanted:
         if len(pairs) < MIN_CORR_POINTS:
             res["keys"][k] = {"r": None, "note": "n too small"}
@@ -290,7 +290,7 @@ def conclusions(analyses: list[dict[str, Any]], correlations: list[dict[str, Any
             lines.append(f"{tag}: {len(grow)} container key(s) grow without a return: {names}.")
         else:
             lines.append(f"{tag}: no companion container grows.")
-        wc = [k for k in ("grids_loaded", "creatures", "gameobjects") if a["keys"].get(k, {}).get("class") == "GROWING"]
+        wc = [k for k in ("grids_loaded", "grids_continent", "grids_instance", "creatures", "gameobjects") if a["keys"].get(k, {}).get("class") == "GROWING"]
         lines.append(f"{tag}: world counters that grow: {', '.join(wc) if wc else 'none'}.")
         if c is None:
             lines.append(f"{tag}: memory correlation not assessed (no --mem-csv).")

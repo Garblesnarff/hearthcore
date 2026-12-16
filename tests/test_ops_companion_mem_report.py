@@ -159,7 +159,8 @@ class ParsingTests(unittest.TestCase):
         samples, bad = cmr.parse_companion_mem_lines(["2026-12-15 08:00:00 " + m[1]])
         self.assertEqual(bad, 0)
         self.assertEqual(samples[0]["values"], {
-            "bots": 74, "humans": 0, "maps": 3, "grids_loaded": 42, "creatures": 1234, "gameobjects": 567,
+            "bots": 74, "humans": 0, "maps": 3, "grids_loaded": 42, "grids_continent": 30, "grids_instance": 12,
+            "creatures": 1234, "gameobjects": 567,
             "lease_bots": 25, "lead_unreach_blk": 4, "telem_queue": 0})
 
     def test_level_prefix_after_timestamp_is_accepted(self):

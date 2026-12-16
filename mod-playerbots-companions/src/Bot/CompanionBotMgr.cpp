@@ -3131,7 +3131,12 @@ void CompanionBotMgr::LogMemoryStats()
         if (!map)
             return;
         ++w.maps;
-        w.gridsLoaded += map->GetLoadedGridsCount();
+        std::size_t const g = map->GetLoadedGridsCount();
+        w.gridsLoaded += g;
+        if (map->Instanceable())
+            w.gridsInstance += g;
+        else
+            w.gridsContinent += g;
         w.creatures += map->GetObjectsStore().Size<Creature>();
         w.gameobjects += map->GetObjectsStore().Size<GameObject>();
     });
