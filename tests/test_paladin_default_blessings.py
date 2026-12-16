@@ -152,6 +152,21 @@ int main() {
         apply_diff(strats, StepPaladinBlessingOverlay(st, false, true, has));
         assert(strats == dbSnapshot);
     }
+
+    // 6. Stateless repair after relog/restart: stock blessings persisted OFF, no overlay entry, not grouped ->
+    //    one sync re-asserts default stock blessing; subsequent sync is a no-op.
+    {
+        std::set<std::string> strats = {"companion class nc", "baoe"};
+        PaladinBlessingOverlayState st;  // inactive, no remembered state
+        auto has = [&](char const* s) { return strats.count(s) > 0; };
+
+        auto d1 = StepPaladinBlessingOverlay(st, false, false, has, "bkings");
+        apply_diff(strats, d1);
+        assert(strats.count("bkings") == 1);
+
+        auto d2 = StepPaladinBlessingOverlay(st, false, false, has, "bkings");
+        assert(d2.add.empty() && d2.remove.empty());
+    }
     return 0;
 }
 """

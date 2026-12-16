@@ -1220,10 +1220,14 @@ template <typename HasStrategyFn>
 inline PaladinBlessingOverlayDiff StepPaladinBlessingOverlay(PaladinBlessingOverlayState& state,
                                                              bool wantActive,
                                                              bool manageCompanionNc,
-                                                             HasStrategyFn&& hasStrategy)
+                                                             HasStrategyFn&& hasStrategy,
+                                                             char const* defaultStockBlessing = nullptr)
 {
     static constexpr char const* kStockBlessingStrategies[] = {
         "bmight", "bwisdom", "bkings", "bsanc", "bdps", "bstats", "bhealth", "bmana",
+    };
+    static constexpr char const* kPrimaryStockBlessings[] = {
+        "bmight", "bwisdom", "bkings", "bsanc",
     };
 
     PaladinBlessingOverlayDiff diff;
@@ -1261,19 +1265,37 @@ inline PaladinBlessingOverlayDiff StepPaladinBlessingOverlay(PaladinBlessingOver
         return diff;
     }
 
-    if (!state.active)
-        return diff;
-
-    if (state.addedCompanionNc && hasStrategy("companion class nc"))
-        diff.remove.emplace_back("companion class nc");
-    for (std::string const& saved : state.disabledStock)
+    if (state.active)
     {
-        if (!hasStrategy(saved.c_str()))
-            diff.add.push_back(saved);
+        if (state.addedCompanionNc && hasStrategy("companion class nc"))
+            diff.remove.emplace_back("companion class nc");
+        for (std::string const& saved : state.disabledStock)
+        {
+            if (!hasStrategy(saved.c_str()))
+                diff.add.push_back(saved);
+        }
+        state.active = false;
+        state.addedCompanionNc = false;
+        state.disabledStock.clear();
+        return diff;
     }
-    state.active = false;
-    state.addedCompanionNc = false;
-    state.disabledStock.clear();
+
+    // Stateless repair: if no overlay entry exists (e.g. after logout/restart where a queued `co`
+    // command persisted stock blessings OFF), re-assert a stock blessing when none is active.
+    if (defaultStockBlessing && *defaultStockBlessing)
+    {
+        bool hasAnyPrimary = false;
+        for (char const* primary : kPrimaryStockBlessings)
+        {
+            if (hasStrategy(primary))
+            {
+                hasAnyPrimary = true;
+                break;
+            }
+        }
+        if (!hasAnyPrimary)
+            diff.add.emplace_back(defaultStockBlessing);
+    }
     return diff;
 }
 }  // namespace CompanionPullReadinessLogic
