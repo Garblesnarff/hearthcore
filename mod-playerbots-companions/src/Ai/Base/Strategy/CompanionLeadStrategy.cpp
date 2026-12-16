@@ -187,19 +187,8 @@ std::unordered_map<uint32, std::unordered_set<uint32>> gKnownGroupHealers;  // g
 uint32 gLastLeadPruneMs = 0;
 
 std::unordered_map<uint32, uint32> gPreTankLogAt;  // member low guid -> uptime sec of last coop_pre_tank_block log
-
-struct CoopHealerGateState
-{
-    uint32 waitingSinceMs = 0;
-    uint64 targetGuid = 0;
-    uint32 instanceId = 0;
-    uint64 releasedTargetGuid = 0;
-    uint32 releasedAtMs = 0;
-    uint32 lastHoldLogSec = 0;
-    uint32 lastTimeoutLogSec = 0;
-    bool wasHolding = false;
-};
-std::unordered_map<uint32, CoopHealerGateState> gCoopHealerGate;  // tank low guid -> D2 pull gate state
+std::unordered_map<uint32, CompanionPullReadinessLogic::CoopHealerGateState>
+    gCoopHealerGate;  // tank low guid -> D2 pull gate state
 
 bool GroupInCombat(Group* group, Player const* reference = nullptr)
 {
@@ -2930,6 +2919,25 @@ public:
     bool Execute(Event /*event*/) override
     {
         Player* bot = botAI->GetBot();
+        // #330 small: erase D2 healer-gate state on combat start even when there is no pull target.
+        if (bot && bot->IsInCombat())
+        {
+            bool wasHolding = false;
+            {
+                std::lock_guard<std::mutex> lk(gStateMutex);
+                auto it = gCoopHealerGate.find(bot->GetGUID().GetCounter());
+                if (it != gCoopHealerGate.end())
+                {
+                    wasHolding = it->second.wasHolding;
+                    gCoopHealerGate.erase(it);
+                }
+            }
+            if (wasHolding)
+                LOG_INFO("playerbots",
+                         "[Companion] {} coop_pull_healer_gate phase=release reason=combat_start healerDist=-1.0 "
+                         "los=0 waitedMs=0",
+                         bot->GetName());
+        }
         // Issue #284: If a bot-only coop group member is already under attack while the tank is still in
         // non-combat (e.g. ReadyToPull blocked on member_in_combat), engage immediately to enter combat.
         if (Unit* attacker = CoopGroupAttacker(botAI))
@@ -3070,144 +3078,74 @@ public:
 
         // #324 D2: Bot-only coop healer-distance pull gate — evaluated BEFORE far_walk / dz_walk / near_pull
         // (and before gUnreachable so waiting for the healer never marks the target unreachable).
-        // Single mechanism (tether unchanged): holds in place up to 15 s (or 60 s if healer unavailable),
-        // then remembers per-target release until target changes / combat starts (120 s safety bound).
-        // Zero effect on owner-led groups.
+        // Pure state machine in CompanionPullReadinessLogic::StepCoopHealerPullGate keeps holdStartMs across
+        // target changes so alternating targets never stall indefinitely. Zero effect on owner-led groups.
         bool const authCoop = !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
         if (authCoop && bot->GetMap() && bot->GetMap()->IsDungeon())
         {
             uint32 const tankLow = bot->GetGUID().GetCounter();
             uint32 const nowMs = getMSTime();
             uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
-            uint64 const tgtGuid = target->GetGUID().GetRawValue();
-            uint32 const instId = bot->GetInstanceId();
-            if (bot->IsInCombat())
+            Group* group = bot->GetGroup();
+            bool hasHealer = false;
+            Player* healer = group ? FindGroupHealer(bot, group, &hasHealer) : nullptr;
+            bool const healerAliveSame = (healer && healer->IsAlive() && SameExactInstance(bot, healer));
+
+            CompanionPullReadinessLogic::CoopHealerGateStepInput sin;
+            sin.isGroupedWithOwner = false;
+            sin.inAuthorizedCoopGroup = authCoop;
+            sin.inDungeon = true;
+            sin.inCombat = bot->IsInCombat();
+            sin.hasHealer = hasHealer;
+            sin.healerAliveSameInstance = healerAliveSame;
+            sin.healerDist = healerAliveSame ? bot->GetDistance(healer) : 999.0f;
+            sin.healerInLos = healerAliveSame && bot->IsWithinLOSInMap(healer);
+            sin.instanceId = bot->GetInstanceId();
+            sin.targetGuid = target->GetGUID().GetRawValue();
+            sin.nowMs = nowMs;
+
+            CompanionPullReadinessLogic::CoopHealerGateStepResult sres;
+            bool shouldLog = false;
             {
-                bool wasHolding = false;
+                std::lock_guard<std::mutex> lk(gStateMutex);
+                auto& st = gCoopHealerGate[tankLow];
+                sres = CompanionPullReadinessLogic::StepCoopHealerPullGate(st, sin);
+                if (!sres.allowPull)
                 {
-                    std::lock_guard<std::mutex> lk(gStateMutex);
-                    auto it = gCoopHealerGate.find(tankLow);
-                    if (it != gCoopHealerGate.end())
+                    if (st.lastHoldLogSec == 0 || nowSec - st.lastHoldLogSec >= 10)
                     {
-                        wasHolding = it->second.wasHolding;
-                        gCoopHealerGate.erase(it);
+                        st.lastHoldLogSec = nowSec;
+                        shouldLog = true;
                     }
                 }
-                if (wasHolding)
-                    LOG_INFO("playerbots",
-                             "[Companion] {} coop_pull_healer_gate phase=release reason=combat_start healerDist=-1.0 "
-                             "los=0 waitedMs=0",
-                             bot->GetName());
+                else if (sres.recordedTargetRelease)
+                {
+                    if (st.lastTimeoutLogSec == 0 || nowSec - st.lastTimeoutLogSec >= 10)
+                    {
+                        st.lastTimeoutLogSec = nowSec;
+                        shouldLog = true;
+                    }
+                }
+                else if (sres.transitionToRelease)
+                {
+                    shouldLog = true;
+                }
             }
-            else
+            if (!sres.allowPull)
             {
-                Group* group = bot->GetGroup();
-                bool hasHealer = false;
-                Player* healer = group ? FindGroupHealer(bot, group, &hasHealer) : nullptr;
-                bool const healerAliveSame = (healer && healer->IsAlive() && SameExactInstance(bot, healer));
-                uint32 waitedMs = 0;
-                bool releasedSameTarget = false;
-                bool wasHolding = false;
-                bool resetHoldOnTargetChange = false;
-                {
-                    std::lock_guard<std::mutex> lk(gStateMutex);
-                    CoopHealerGateState& st = gCoopHealerGate[tankLow];
-                    if (st.instanceId != instId)
-                    {
-                        st = CoopHealerGateState{};
-                        st.instanceId = instId;
-                    }
-                    if (st.targetGuid != tgtGuid)
-                    {
-                        resetHoldOnTargetChange = st.wasHolding;
-                        st.targetGuid = tgtGuid;
-                        st.waitingSinceMs = 0;
-                        st.wasHolding = false;
-                    }
-                    if (st.releasedTargetGuid == tgtGuid && st.releasedAtMs != 0 &&
-                        getMSTimeDiff(st.releasedAtMs, nowMs) <
-                            CompanionPullReadinessLogic::COOP_PULL_HEALER_RELEASE_TTL_MS)
-                    {
-                        releasedSameTarget = true;
-                    }
-                    else if (st.releasedTargetGuid != 0 && st.releasedAtMs != 0 &&
-                             getMSTimeDiff(st.releasedAtMs, nowMs) >=
-                                 CompanionPullReadinessLogic::COOP_PULL_HEALER_RELEASE_TTL_MS)
-                    {
-                        st.releasedTargetGuid = 0;
-                        st.releasedAtMs = 0;
-                    }
-                    if (st.waitingSinceMs != 0)
-                        waitedMs = getMSTimeDiff(st.waitingSinceMs, nowMs);
-                    wasHolding = st.wasHolding;
-                }
-                CompanionPullReadinessLogic::CoopHealerPullGateInput gin;
-                gin.isGroupedWithOwner = false;
-                gin.inAuthorizedCoopGroup = authCoop;
-                gin.inDungeon = true;
-                gin.hasHealer = hasHealer;
-                gin.healerAliveSameInstance = healerAliveSame;
-                gin.healerDist = healerAliveSame ? bot->GetDistance(healer) : 999.0f;
-                gin.healerInLos = healerAliveSame && bot->IsWithinLOSInMap(healer);
-                gin.releasedSameTarget = releasedSameTarget;
-                gin.waitedMs = waitedMs;
-                if (resetHoldOnTargetChange)
+                if (shouldLog)
                     LOG_INFO("playerbots",
-                             "[Companion] {} coop_pull_healer_gate phase=release reason=target_changed "
-                             "healerDist={:.1f} los={} waitedMs=0",
-                             bot->GetName(), gin.healerDist, gin.healerInLos ? 1 : 0);
-                CompanionPullReadinessLogic::CoopHealerPullGateDecision gdec =
-                    CompanionPullReadinessLogic::EvaluateCoopHealerPullGate(gin);
-                if (!gdec.allowPull)
-                {
-                    bool shouldLog = false;
-                    {
-                        std::lock_guard<std::mutex> lk(gStateMutex);
-                        CoopHealerGateState& st = gCoopHealerGate[tankLow];
-                        if (st.waitingSinceMs == 0)
-                            st.waitingSinceMs = nowMs;
-                        st.wasHolding = true;
-                        if (st.lastHoldLogSec == 0 || nowSec - st.lastHoldLogSec >= 10)
-                        {
-                            st.lastHoldLogSec = nowSec;
-                            shouldLog = true;
-                        }
-                    }
-                    if (shouldLog)
-                        LOG_INFO("playerbots",
-                                 "[Companion] {} coop_pull_healer_gate phase=hold reason={} healerDist={:.1f} los={} "
-                                 "waitedMs={}",
-                                 bot->GetName(), gdec.reason, gin.healerDist, gin.healerInLos ? 1 : 0, waitedMs);
-                    NoteLeadBranch(bot, "coop_healer_hold", waivedAhead);
-                    return true;
-                }
-                bool logRelease = false;
-                {
-                    std::lock_guard<std::mutex> lk(gStateMutex);
-                    CoopHealerGateState& st = gCoopHealerGate[tankLow];
-                    st.waitingSinceMs = 0;
-                    st.wasHolding = false;
-                    if (gdec.recordTargetRelease)
-                    {
-                        st.releasedTargetGuid = tgtGuid;
-                        st.releasedAtMs = nowMs;
-                        if (st.lastTimeoutLogSec == 0 || nowSec - st.lastTimeoutLogSec >= 10)
-                        {
-                            st.lastTimeoutLogSec = nowSec;
-                            logRelease = true;
-                        }
-                    }
-                    else if (wasHolding)
-                    {
-                        logRelease = true;
-                    }
-                }
-                if (logRelease)
-                    LOG_INFO("playerbots",
-                             "[Companion] {} coop_pull_healer_gate phase=release reason={} healerDist={:.1f} los={} "
+                             "[Companion] {} coop_pull_healer_gate phase=hold reason={} healerDist={:.1f} los={} "
                              "waitedMs={}",
-                             bot->GetName(), gdec.reason, gin.healerDist, gin.healerInLos ? 1 : 0, waitedMs);
+                             bot->GetName(), sres.reason, sin.healerDist, sin.healerInLos ? 1 : 0, sres.waitedMs);
+                NoteLeadBranch(bot, "coop_healer_hold", waivedAhead);
+                return true;
             }
+            if (shouldLog)
+                LOG_INFO("playerbots",
+                         "[Companion] {} coop_pull_healer_gate phase=release reason={} healerDist={:.1f} los={} "
+                         "waitedMs={}",
+                         bot->GetName(), sres.reason, sin.healerDist, sin.healerInLos ? 1 : 0, sres.waitedMs);
         }
 
         // No ground gained for too long: set this target aside, so the next tick picks another (issue #78).

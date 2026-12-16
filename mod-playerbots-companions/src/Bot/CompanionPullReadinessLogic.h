@@ -264,6 +264,119 @@ inline CoopHealerPullGateDecision EvaluateCoopHealerPullGate(CoopHealerPullGateI
     return {false, false, reason};
 }
 
+// #330 3rd-review pure state machine: keeps holdStartMs across target changes so alternating
+// targets while the healer is far NEVER stall the tank indefinitely. Releases at 15 s (or 60 s
+// if healer unavailable) whatever the current target, recording the 120 s release for it.
+struct CoopHealerGateState
+{
+    std::uint32_t instanceId = 0;
+    std::uint32_t holdStartMs = 0;  // NOT reset on target change; reset only on allow/combat/instance change
+    std::uint64_t targetGuid = 0;
+    std::uint64_t releasedTargetGuid = 0;
+    std::uint32_t releasedAtMs = 0;
+    std::uint32_t lastHoldLogSec = 0;
+    std::uint32_t lastTimeoutLogSec = 0;
+    bool wasHolding = false;
+};
+
+struct CoopHealerGateStepInput
+{
+    bool isGroupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    bool inDungeon = false;
+    bool inCombat = false;
+    bool hasHealer = false;
+    bool healerAliveSameInstance = false;
+    float healerDist = 0.0f;
+    bool healerInLos = false;
+    std::uint32_t instanceId = 0;
+    std::uint64_t targetGuid = 0;
+    std::uint32_t nowMs = 0;
+};
+
+struct CoopHealerGateStepResult
+{
+    bool allowPull = true;
+    bool transitionToRelease = false;
+    bool recordedTargetRelease = false;
+    std::uint32_t waitedMs = 0;
+    char const* reason = "ready";
+};
+
+inline CoopHealerGateStepResult StepCoopHealerPullGate(CoopHealerGateState& st, CoopHealerGateStepInput const& in)
+{
+    CoopHealerGateStepResult res;
+    if (in.inCombat)
+    {
+        bool const wasHolding = st.wasHolding;
+        st = CoopHealerGateState{};
+        st.instanceId = in.instanceId;
+        res.allowPull = true;
+        res.transitionToRelease = wasHolding;
+        res.reason = "combat_start";
+        return res;
+    }
+    if (st.instanceId != in.instanceId)
+    {
+        st = CoopHealerGateState{};
+        st.instanceId = in.instanceId;
+    }
+    st.targetGuid = in.targetGuid;
+
+    bool releasedSameTarget = false;
+    if (st.releasedTargetGuid == in.targetGuid && st.releasedAtMs != 0 &&
+        static_cast<std::uint32_t>(in.nowMs - st.releasedAtMs) < COOP_PULL_HEALER_RELEASE_TTL_MS)
+    {
+        releasedSameTarget = true;
+    }
+    else if (st.releasedTargetGuid != 0 && st.releasedAtMs != 0 &&
+             static_cast<std::uint32_t>(in.nowMs - st.releasedAtMs) >= COOP_PULL_HEALER_RELEASE_TTL_MS)
+    {
+        st.releasedTargetGuid = 0;
+        st.releasedAtMs = 0;
+    }
+
+    std::uint32_t const waitedMs =
+        (st.holdStartMs != 0) ? static_cast<std::uint32_t>(in.nowMs - st.holdStartMs) : 0u;
+    CoopHealerPullGateInput gin;
+    gin.isGroupedWithOwner = in.isGroupedWithOwner;
+    gin.inAuthorizedCoopGroup = in.inAuthorizedCoopGroup;
+    gin.inDungeon = in.inDungeon;
+    gin.hasHealer = in.hasHealer;
+    gin.healerAliveSameInstance = in.healerAliveSameInstance;
+    gin.healerDist = in.healerDist;
+    gin.healerInLos = in.healerInLos;
+    gin.releasedSameTarget = releasedSameTarget;
+    gin.waitedMs = waitedMs;
+
+    CoopHealerPullGateDecision const gdec = EvaluateCoopHealerPullGate(gin);
+    res.allowPull = gdec.allowPull;
+    res.waitedMs = waitedMs;
+    res.reason = gdec.reason;
+    if (!gdec.allowPull)
+    {
+        if (st.holdStartMs == 0)
+            st.holdStartMs = in.nowMs;
+        st.wasHolding = true;
+        return res;
+    }
+    bool const wasHolding = st.wasHolding;
+    st.holdStartMs = 0;
+    st.wasHolding = false;
+    if (gdec.recordTargetRelease)
+    {
+        st.releasedTargetGuid = in.targetGuid;
+        st.releasedAtMs = in.nowMs;
+        res.recordedTargetRelease = true;
+        res.transitionToRelease = true;
+    }
+    else if (wasHolding)
+    {
+        res.transitionToRelease = true;
+    }
+    return res;
+}
+
 // #284 / #308 N7: Bot-only coop pre-pull member hold — non-tank, non-healer members must not engage targets
 // before the lead tank has entered combat / established aggro (unless a mob is already attacking this member
 // or any group member is already in combat). Zero effect on owner-led groups.

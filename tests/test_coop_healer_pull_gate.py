@@ -115,6 +115,39 @@ int main() {
         auto in = Base(); in.inAuthorizedCoopGroup = false; in.healerDist = 60.0f;
         assert(EvaluateCoopHealerPullGate(in).allowPull);
     }
+
+    // 10. #330 3rd review state machine: alternating targets A <-> B NEVER resets holdStartMs!
+    {
+        CoopHealerGateState st;
+        auto makeStep = [](uint64_t tgt, uint32_t t, float dist, bool combat = false) {
+            CoopHealerGateStepInput s;
+            s.isGroupedWithOwner = false;
+            s.inAuthorizedCoopGroup = true;
+            s.inDungeon = true;
+            s.inCombat = combat;
+            s.hasHealer = true;
+            s.healerAliveSameInstance = true;
+            s.healerDist = dist;
+            s.healerInLos = true;
+            s.instanceId = 1;
+            s.targetGuid = tgt;
+            s.nowMs = t;
+            return s;
+        };
+        // Alternate targets 100 and 200 every 4 s: still releases at 15.0 s!
+        assert(!StepCoopHealerPullGate(st, makeStep(100, 1000, 50.0f)).allowPull);
+        assert(!StepCoopHealerPullGate(st, makeStep(200, 5000, 50.0f)).allowPull);
+        assert(!StepCoopHealerPullGate(st, makeStep(100, 9000, 50.0f)).allowPull);
+        assert(!StepCoopHealerPullGate(st, makeStep(200, 15900, 50.0f)).allowPull);
+        auto rel = StepCoopHealerPullGate(st, makeStep(200, 16000, 50.0f));
+        assert(rel.allowPull && rel.recordedTargetRelease && std::strcmp(rel.reason, "wait_timeout") == 0);
+        // Released target 200 stays released on next tick even with healer still 50 yd away
+        auto stay = StepCoopHealerPullGate(st, makeStep(200, 17000, 50.0f));
+        assert(stay.allowPull && std::strcmp(stay.reason, "target_released") == 0);
+        // Combat resets state cleanly
+        auto cb = StepCoopHealerPullGate(st, makeStep(200, 18000, 50.0f, true));
+        assert(cb.allowPull && std::strcmp(cb.reason, "combat_start") == 0 && st.holdStartMs == 0);
+    }
     return 0;
 }
 """
@@ -130,7 +163,7 @@ int main() {
 
     def test_d2_wiring(self) -> None:
         lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
-        self.assertIn("EvaluateCoopHealerPullGate(gin)", lead)
+        self.assertIn("StepCoopHealerPullGate(st, sin)", lead)
         self.assertIn("sCompanionBotMgr.IsInAuthorizedCoopGroup(bot)", lead)
         self.assertIn("coop_pull_healer_gate phase=hold", lead)
         self.assertIn("coop_pull_healer_gate phase=release", lead)
@@ -138,7 +171,7 @@ int main() {
         self.assertNotIn("coop_healer_regroup", lead)
         self.assertNotIn("std::min(maxRange, CompanionPullReadinessLogic::COOP_PULL_HEALER_MAX_YARDS)", lead)
         # Gate must execute BEFORE far_walk so the tank waits where it is before walking off
-        self.assertLess(lead.index("EvaluateCoopHealerPullGate(gin)"), lead.index('NoteLeadBranch(bot, "far_walk"'))
+        self.assertLess(lead.index("StepCoopHealerPullGate(st, sin)"), lead.index('NoteLeadBranch(bot, "far_walk"'))
 
 
 if __name__ == "__main__":
