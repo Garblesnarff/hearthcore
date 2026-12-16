@@ -65,7 +65,9 @@ cleanup() {
     SCHEDULE_OPEN=0
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 143' TERM
+trap 'cleanup; exit 130' INT
 
 if [ "$DRY_RUN" = 1 ]; then
   log "DRY RUN: would set lab bots (${LAB_NAMES[*]}, guids 1670-1674, account $LAB_ACCOUNT) to level $LEVEL (offline $PREV_LEVEL -> online $LEVEL, expected $EXPECTED_TALENTS talent pts, XP=0)."
