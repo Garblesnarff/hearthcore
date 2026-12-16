@@ -287,3 +287,83 @@ Limits: combat_engaged comes from a 2 s poll of companion Players (PollSeconds, 
 |---|---|---|---|---|---|---|---|
 | 1 | wipe | 2026-05-28T20:43:20Z | -20.5,-375,52 | pre_tank_engage | 16.0 | 15 | guid 101 at -48.0s |
 ```
+
+## Comparing two sets of runs: `compare-sets` (issue #336, C2)
+
+People compared builds by hand ("Build C: 1 clear in 2 counted runs; Build D: ...") and over-read sets of 2 to 6 runs. `compare-sets` does the arithmetic and says what the samples can and cannot show. It reads files only (stdlib, no database, no network) and reuses `summarize-run`, `check-run` and `wipe-forensics` for every parse.
+
+```
+python3 -m hearthcore.crucible compare-sets --a DIR [DIR ...] --b DIR [DIR ...] [--a-name NAME] [--b-name NAME] \
+    [--participants GUIDS|auto] [--log FILE --log-utc-offset-minutes N] [--count-log-pattern NAME=REGEX ...] [--format md|json]
+```
+
+Per run:
+- **Counted or excluded.** Excluded, with the reason printed, when a human was online (`check-run` criterion 4 is not PASS), when the dump is incomplete (refused, or criterion 1 run_start, 2 run_end or 3 integrity is not PASS), or when `check-run` cannot decide (criterion 5 UNKNOWN, or overall UNKNOWN). Excluded runs are in no count.
+- **Cleared.** `check-run` criterion 5 is PASS (every route boss has a `boss_killed` row before `run_end`).
+- **Stalled.** `run_stalled` (`CompanionCoopLifecycleLogic.h:761`) and `coop_tank_stuck_water` (`CompanionLeadStrategy.cpp:3264`, `RequestAbort` `CompanionCoopLifecycleLogic.h:1160`) are NOT telemetry events. They appear only as the reason of the log line `Opportunity #N finalized as '<state>' (<reason>)`. So a stall is read from (1) that log reason, which needs `--log` and `--log-utc-offset-minutes`, or (2) the telemetry state `stalled` (run_end, no boss killed, no wipe; only when the capability mask records `boss_killed` and `party_wipe`). Without a log, only (2) exists, and the output says "telemetry only". A log shared by several runs is cut by each run's time window.
+- Run minutes, wipes, near-wipes and lab deaths come from `summarize-run`. Wipe labels come from `wipe-forensics` (wipe events only) when `--log` is given; without it the cell says `needs --log`. A run whose labels cannot be computed (for example no tank row) says why.
+- `--count-log-pattern NAME=REGEX` counts log lines inside each run's window (for the log line of a fix, for example `coop_pre_tank_block`). It needs `--log` and `--log-utc-offset-minutes`.
+
+Per set: counted runs n, clears k, clear rate with a Wilson 95% interval, stalls, mean and range of minutes, wipes per run, label counts, pattern counts. Between sets: clear-rate difference with a Fisher exact two-sided p-value (exact hypergeometric sum), and the differences in stalls, minutes, wipes and label counts. The verdict line follows fixed rules that the output prints: it says the clear rate is higher in one set only when p < 0.05; otherwise "the samples cannot tell the sets apart on clear rate (p=..., n=... vs ...)". Stalls, wipes and label counts are counts, not conclusions. Exit 0: a report was printed. Exit 2: unusable input (an empty set, a directory that is not a dump, a directory listed twice, bad option); the message is on stderr.
+
+Sample output. The dumps are SYNTHETIC and the log is made up; this shows the format, not a real result:
+
+```
+$ python3 -m hearthcore.crucible compare-sets --a a1 a2 --b b1 b2 b3 b4 --a-name "Build C" --b-name "Build D" \
+    --log Playerbots.log --log-utc-offset-minutes -360 --count-log-pattern block=coop_pre_tank_block
+## compare-sets
+
+### Set Build C
+
+| dump | counted | cleared | stalled | minutes | wipes | near-wipes | lab deaths | wipe labels | block |
+|---|---|---|---|---|---|---|---|---|---|
+| a1 | yes | yes | no (log and telemetry) | 40.0 | 0 | 0 | 0 | none | 2 |
+| a2 | yes | no | no (log and telemetry) | 55.0 | 1 | 0 | 0 | unavailable: no tank_pull or nav_failure row names the tank: pass --tank GUID | 3 |
+
+### Set Build D
+
+| dump | counted | cleared | stalled | minutes | wipes | near-wipes | lab deaths | wipe labels | block |
+|---|---|---|---|---|---|---|---|---|---|
+| b1 | yes | yes | no (log and telemetry) | 40.0 | 0 | 0 | 0 | none | 2 |
+| b2 | yes | yes | no (log and telemetry) | 35.0 | 0 | 0 | 0 | none | 2 |
+| b3 | EXCLUDED: human online or not ruled out (_humans_online_max=2) | - | - | 40.0 | 0 | 0 | 0 | none | 2 |
+| b4 | yes | no | yes (telemetry state) | 30.0 | 0 | 0 | 0 | none | 2 |
+
+### Per set (counted runs only)
+
+| set | counted (excluded) | clears | clear rate (Wilson 95%) | stalls | minutes mean (range) | wipes per run | near-wipes | lab deaths | block total (per run) |
+|---|---|---|---|---|---|---|---|---|---|
+| Build C | 2 (0) | 1 | 50% (9% to 91%) | 0 | 47.5 (40.0 to 55.0) | 0.5 | 0 | 0 | 5 (2.5) |
+| Build D | 3 (1) | 2 | 67% (21% to 94%) | 1 | 35.0 (30.0 to 40.0) | 0.0 | 0 | 0 | 6 (2.0) |
+
+Wipe labels, set Build C: none (runs with labels: 1 of 2)
+Wipe labels, set Build D: none (runs with labels: 3 of 3)
+
+### Comparison (B minus A)
+
+- clear rate difference: 0.1667; Fisher exact two-sided p = 1.0
+- stalls difference: 1 (a count, not a conclusion)
+- mean run minutes difference: -12.5; wipes per run difference: -0.5
+- label pre_tank_engage: Build C 0, Build D 0
+- label chained_fight: Build C 0, Build D 0
+- label healer_far_pull: Build C 0, Build D 0
+- label boss_fight: Build C 0, Build D 0
+- label unknown: Build C 0, Build D 0
+
+### Verdict
+
+- the samples cannot tell the sets apart on clear rate (p=1, n=2 vs 3)
+- warning: Build C and Build D have fewer than 10 counted runs; a small sample can hide a real difference and can show a false one
+- stalls (counts, no conclusion): Build C 0 of 2, Build D 1 of 3
+
+### Rules behind the verdict
+
+- R1. A set with no counted run: no comparison is made.
+- R2. Fisher exact two-sided p < 0.05: the line says the clear rate is higher in the set that has the higher rate (p given). It does not say why: the sets may differ in more than the build.
+- R3. p >= 0.05: the line says the samples cannot tell the sets apart on clear rate (p, n of both sets). 'better' and 'worse' are never used for clear rate unless R2 holds.
+- R4. A set with fewer than 10 counted runs adds a warning line.
+- R5. Stalls, wipes, run minutes and label counts are printed as counts and means only. They get no verdict.
+- R6. A run is excluded when a human was online, the dump is incomplete, or check-run cannot decide. It is listed with the reason and is not in any count.
+
+Run counts are small. A rate from a few runs has a wide interval, and a p-value from a few runs is weak evidence either way.
+```

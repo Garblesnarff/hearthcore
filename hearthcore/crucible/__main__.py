@@ -154,6 +154,16 @@ def main(argv: list[str] | None = None) -> int:
     ck.add_argument("--lifecycle-state", metavar="STATE", help="the run's final lifecycle state, exactly 'completed (boss_killed:e639:b7:l4)' (full form only; one dump): second evidence for "
                     "criterion 5 when boss_killed rows are missing (never for a missing final boss)")
     ck.add_argument("--set", action="store_true", dest="as_set", help="several runs: one row per run, counts, pass rate with 95%% interval; exit 0")
+    cs = sub.add_parser("compare-sets", help="two sets of lab runs: clear rate with Wilson interval, Fisher exact p, stalls, run length, wipe labels (reads files only)")
+    cs.add_argument("--a", nargs="*", default=[], metavar="DIR", help="dump folders of set A")
+    cs.add_argument("--b", nargs="*", default=[], metavar="DIR", help="dump folders of set B")
+    cs.add_argument("--a-name", default="A")
+    cs.add_argument("--b-name", default="B")
+    cs.add_argument("--participants", metavar="GUIDS|auto", help="same filter as summarize-run: comma separated guids, or auto")
+    cs.add_argument("--log", help="Playerbots.log: wipe labels, stall abort reasons and --count-log-pattern (needs --log-utc-offset-minutes)")
+    cs.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC (log local time = UTC + N)")
+    cs.add_argument("--count-log-pattern", action="append", default=[], metavar="NAME=REGEX", help="count matching log lines inside each run's window (repeatable)")
+    cs.add_argument("--format", choices=("md", "json"), default="md")
     vt = sub.add_parser("verify-target", help="exit 0 only if HEARTHCORE_DB_* positively identifies a lab database (no connection is made)")
     b = sub.add_parser("bundle-validate", help="verify an evidence bundle directory")
     b.add_argument("path")
@@ -302,6 +312,9 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "wipe-forensics":
             from .wipe_forensics import run_cli
             return run_cli(a)
+        if a.cmd == "compare-sets":
+            from .compare_sets import run_cli as compare_sets_cli
+            return compare_sets_cli(a)
         if a.cmd == "check-run":
             from . import runcheck as RC
             from .dumpfile import DumpError
