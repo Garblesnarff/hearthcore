@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -203,6 +204,95 @@ class BadInput(Base):
         rc, _, err = self.cli("--a", self.dump(), "--b", self.dump(), "--participants", "auto")
         self.assertEqual(rc, 2)
         self.assertIn("participants", err)
+
+
+FINAL = "[CompanionCoop] Opportunity #5 finalized as 'completed' (boss_killed:e639:b6:l4)"
+NO_GNILID = (644, 643, 646, 647, 639)   # a real clear whose Gilnid kill row is missing (pet-kill telemetry gap)
+
+
+class PetKillGap(Base):
+    def test_without_log_counted_with_note_and_warning(self):
+        rep = self.js("--a", self.dump(bosses=NO_GNILID), "--b", self.dump())
+        r = rep["sets"]["A"]["runs"][0]
+        self.assertTrue(r["counted"])
+        self.assertFalse(r["cleared"])
+        self.assertTrue(any("criterion 5 FAIL with missing boss rows: 1763" in n and "give --log" in n for n in r["notes"]))
+        self.assertTrue(any("pet-kill" in v for v in rep["verdict"]))
+
+    def test_log_finalize_line_credits_the_clear(self):
+        log = self.log([logline(2420, FINAL)])    # run_end is at 2400 s: the line lands 20 s later
+        rep = self.js("--a", self.dump(bosses=NO_GNILID), "--b", self.dump(), "--log", log, "--log-utc-offset-minutes", TZ)
+        r, sa = rep["sets"]["A"]["runs"][0], rep["sets"]["A"]["summary"]
+        self.assertTrue(r["cleared"] and r["cleared_via_lifecycle"])
+        self.assertEqual((sa["clears"], sa["lifecycle_clears"]), (1, 1))
+        self.assertFalse(any("pet-kill" in v for v in rep["verdict"]))
+        rc, out, err = self.cli("--a", self.dump(bosses=NO_GNILID), "--b", self.dump(), "--log", log, "--log-utc-offset-minutes", TZ)
+        self.assertIn("cleared (lifecycle credit)", out)
+
+    def test_late_wrong_state_or_missing_final_boss_row_is_not_credited(self):
+        for line, bosses in ((logline(2461, FINAL), NO_GNILID),                                              # 61 s after run_end: outside
+                             (logline(2420, FINAL.replace("'completed'", "'aborted'")), NO_GNILID),           # not completed
+                             (logline(2420, FINAL), (644, 643, 1763, 646, 647))):                             # final boss row missing
+            rep = self.js("--a", self.dump(bosses=bosses), "--b", self.dump(), "--log", self.log([line]), "--log-utc-offset-minutes", TZ)
+            r = rep["sets"]["A"]["runs"][0]
+            self.assertTrue(r["counted"])
+            self.assertFalse(r["cleared"], line)
+            self.assertFalse(r["cleared_via_lifecycle"])
+
+
+class StalledWithoutRunEnd(Base):
+    def dump_cut(self):
+        return self.dump(bosses=(644,), run_end=False)
+
+    def test_log_reason_counts_the_run_as_a_stall(self):
+        for reason in ("run_stalled", "coop_tank_stuck_water"):
+            log = self.log([logline(90, f"[CompanionCoop] Opportunity #5 finalized as 'aborted' ({reason})")])
+            rep = self.js("--a", self.dump_cut(), "--b", self.dump(), "--log", log, "--log-utc-offset-minutes", TZ)
+            r = rep["sets"]["A"]["runs"][0]
+            self.assertTrue(r["counted"], r["exclusion_reasons"])
+            self.assertTrue(r["stall"]["stalled"])
+            self.assertFalse(r["cleared"])
+            self.assertEqual((rep["sets"]["A"]["summary"]["counted"], rep["sets"]["A"]["summary"]["stalls"]), (1, 1))
+
+    def test_without_log_still_excluded_with_a_hint(self):
+        r = self.js("--a", self.dump_cut(), "--b", self.dump())["sets"]["A"]["runs"][0]
+        self.assertFalse(r["counted"])
+        self.assertTrue(any("possible stall without run_end; give --log" in x for x in r["exclusion_reasons"]))
+
+    def test_log_without_stall_reason_keeps_excluding(self):
+        log = self.log([logline(90, "[CompanionCoop] Opportunity #5 finalized as 'aborted' (wipe_limit_exceeded)")])
+        r = self.js("--a", self.dump_cut(), "--b", self.dump(), "--log", log, "--log-utc-offset-minutes", TZ)["sets"]["A"]["runs"][0]
+        self.assertFalse(r["counted"])
+
+
+class LogStreaming(Base):
+    def test_log_is_never_read_whole_and_counts_are_right(self):
+        log = self.log([logline(-500, "[Companion] Tank coop_pre_tank_block")] * 30 + [logline(100, "[Companion] Tank coop_pre_tank_block")] * 3
+                       + [logline(2420, FINAL)])
+        real_text, real_bytes = Path.read_text, Path.read_bytes
+
+        def guard(orig):
+            def f(self_, *a, **k):
+                if self_.suffix == ".log":
+                    raise AssertionError("the log was read whole")
+                return orig(self_, *a, **k)
+            return f
+        with mock.patch.object(Path, "read_text", guard(real_text)), mock.patch.object(Path, "read_bytes", guard(real_bytes)):
+            rep = self.js("--a", self.dump(bosses=NO_GNILID), "--b", self.dump(), "--log", log, "--log-utc-offset-minutes", TZ,
+                          "--count-log-pattern", "block=coop_pre_tank_block")
+        r = rep["sets"]["A"]["runs"][0]
+        self.assertEqual(r["patterns"]["block"], 3)
+        self.assertTrue(r["cleared_via_lifecycle"])
+
+    def test_log_that_is_not_utf8_exits_2(self):
+        p = self.tmp / "bad.log"
+        p.write_bytes(b"\xff\xfe\x00bad\n")
+        rc, _, err = self.cli("--a", self.dump(), "--b", self.dump(), "--log", p, "--log-utc-offset-minutes", TZ)
+        self.assertEqual(rc, 2)
+        self.assertNotIn("Traceback", err)
+
+    def test_z_is_1_959964(self):
+        self.assertEqual(CS.Z95, 1.959964)
 
 
 if __name__ == "__main__":

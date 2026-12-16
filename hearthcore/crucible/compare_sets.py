@@ -35,10 +35,14 @@ from . import runcheck as RC
 from . import runsummary as RS
 from .compare import wilson_interval
 from .dumpfile import DumpError
-from .logchannel import read_lines
+from .logchannel import parse_playerbots_log
+from .wipe_forensics import InputError as WF_InputError
 
 ALPHA = 0.05
-Z95 = 1.96
+Z95 = 1.959964
+LOG_AFTER_END_S = 60          # a finalize line may land after run_end (not used for pattern counts)
+LOG_BEFORE_START_S = 100      # wipe-forensics looks 90 s (+1 s) before a wipe
+NO_END_SLACK_S = 6            # duration_min is rounded to 0.1 min when there is no run_end
 MIN_RUNS_PER_SET = 10
 STALL_REASONS = ("run_stalled", "coop_tank_stuck_water")
 NEEDS_LOG = "needs --log"
@@ -56,6 +60,10 @@ VERDICT_RULES = (
     f"R4. A set with fewer than {MIN_RUNS_PER_SET} counted runs adds a warning line.",
     "R5. Stalls, wipes, run minutes and label counts are printed as counts and means only. They get no verdict.",
     "R6. A run is excluded when a human was online, the dump is incomplete, or check-run cannot decide. It is listed with the reason and is not in any count.",
+    "R7. With --log, the run's own finalize line 'Opportunity #N finalized as 'completed' (boss_killed:e<entry>:b<count>:l<n>)' (from run_start to 60 s after run_end; "
+    "the first one after run_end, else the last one inside the run) is passed to check-run as the lifecycle state: criterion 5 passes when the final boss row is present and b is at least the route's boss count. "
+    "Such a run is 'cleared (lifecycle credit)' and counted on its own line. Without it, a run with criterion 5 FAIL and missing boss rows is counted as not cleared, with a note and a warning (possible pet-kill telemetry gap).",
+    "R8. A run with no run_end whose finalize line has the reason run_stalled or coop_tank_stuck_water is counted as a stall and a non-clear. Without that line it stays excluded.",
 )
 
 
@@ -65,8 +73,9 @@ class CompareSetsError(ValueError):
 
 # ----------------------------------------------------------------------------- statistics (pure)
 
-def wilson(k: int, n: int, z: float = Z95) -> tuple[float, float] | None:
+def wilson(k: int, n: int, z: float | None = None) -> tuple[float, float] | None:
     """Wilson score interval of k of n (``compare.wilson_interval``). ``None`` for n == 0 (no interval exists)."""
+    z = Z95 if z is None else z
     if n <= 0:
         return None
     if not 0 <= k <= n:
@@ -107,8 +116,10 @@ def _pct(x: float) -> str:
 
 # ----------------------------------------------------------------------------- per run (pure parts)
 
-def decide_inclusion(summary: dict[str, Any] | None, check: dict[str, Any] | None, refusal: str | None = None) -> tuple[bool, list[str]]:
-    """(counted, reasons). ``refusal`` is the text of a refused or incomplete dump (summary and check are then None)."""
+def decide_inclusion(summary: dict[str, Any] | None, check: dict[str, Any] | None, refusal: str | None = None, *,
+                     stall_without_end: bool = False, log_given: bool = False) -> tuple[bool, list[str]]:
+    """(counted, reasons). ``refusal`` is the text of a refused or incomplete dump (summary and check are then None).
+    ``stall_without_end``: the log proves a stall abort, so the missing run_end (criteria 2 and 8) does not exclude the run."""
     if refusal is not None or summary is None or check is None:
         return False, [f"incomplete dump: {refusal}"]
     st = {c["id"]: c for c in check["criteria"]}
@@ -116,32 +127,62 @@ def decide_inclusion(summary: dict[str, Any] | None, check: dict[str, Any] | Non
     if st[4]["status"] != RC.PASS:
         reasons.append(f"human online or not ruled out ({st[4]['evidence']})")
     for cid in (1, 2, 3):
+        if cid == 2 and stall_without_end:
+            continue
         if st[cid]["status"] != RC.PASS:
-            reasons.append(f"incomplete dump: criterion {cid} {st[cid]['name']} is {st[cid]['status']} ({st[cid]['evidence']})")
+            hint = ""
+            if cid == 2 and summary["end"] is None and not log_given:
+                hint = "; possible stall without run_end; give --log"
+            reasons.append(f"incomplete dump: criterion {cid} {st[cid]['name']} is {st[cid]['status']} ({st[cid]['evidence']}){hint}")
     if st[5]["status"] == RC.UNKNOWN:
         reasons.append(f"check-run cannot decide: criterion 5 all bosses is UNKNOWN ({st[5]['evidence']})")
     if check.get("verdict_reason"):
         reasons.append(f"check-run cannot decide: {check['verdict_reason']}")
-    if not reasons and check["overall"] == RC.UNKNOWN:
+    if not reasons and check["overall"] == RC.UNKNOWN and not stall_without_end:
         bad = ", ".join(f"{c['id']} {c['name']}" for c in check["criteria"] if c["status"] == RC.UNKNOWN)
         reasons.append(f"check-run cannot decide: overall UNKNOWN ({bad})")
     return not reasons, reasons
 
 
-def detect_stall(summary: dict[str, Any], log_applied: bool) -> dict[str, Any]:
-    """``{stalled, source, evidence}``. See the module text for the two sources. ``log_applied``: the log was scoped to this run."""
-    log_state = summary.get("log_state")
-    if log_state:
-        m = RS._OPP_REASON.search(log_state)
-        reason = m[1] if m else ""
-        if reason in STALL_REASONS:
-            return {"stalled": True, "source": "log final state", "evidence": log_state}
+def detect_stall(summary: dict[str, Any], final: dict[str, Any] | None, log_applied: bool) -> dict[str, Any]:
+    """``{stalled, source, evidence}``. See the module text for the two sources. ``final`` is this run's finalize line (``find_finalize``)."""
+    if final and final["reason"] in STALL_REASONS:
+        return {"stalled": True, "source": "log final state", "evidence": f"{final['state']} ({final['reason']})"}
     if (summary["telemetry_state"] == "stalled" and summary["bosses_killed"]["count"] is not None
             and summary["wipes"]["count"] is not None):
         return {"stalled": True, "source": "telemetry state", "evidence": "run_end, no boss killed, no wipe"}
     if log_applied:
-        return {"stalled": False, "source": "log and telemetry", "evidence": f"final state {log_state or 'not in the log window'}"}
+        return {"stalled": False, "source": "log and telemetry",
+                "evidence": f"final state {final['state'] + ' (' + final['reason'] + ')' if final else 'not in the log window'}"}
     return {"stalled": False, "source": "telemetry only", "evidence": "no log scoped to this run: an abort by run_stalled or coop_tank_stuck_water is not visible"}
+
+
+def find_finalize(entries: Sequence[dict[str, Any]], t0: dt.datetime, t_end: dt.datetime) -> dict[str, Any] | None:
+    """This run's finalize line from parsed log entries (``logchannel.parse_playerbots_log``): among ``opp_final`` lines in
+    ``[t0, t_end + 60 s]`` the FIRST one at or after ``t_end`` (it lands just after run_end), else the LAST one inside the run.
+    The dump carries no opportunity id, so the id cannot be matched; a finalize line of the next run is not taken because
+    the first line after run_end wins and nothing later than 60 s is looked at. Returns ``{state, reason, opportunity, time}`` or None."""
+    cands = [e for e in entries if e["kind"] == "opp_final" and t0 <= e["time"] <= t_end + dt.timedelta(seconds=LOG_AFTER_END_S)]
+    cands.sort(key=lambda e: e["time"])
+    after = [e for e in cands if e["time"] >= t_end]
+    pick = after[0] if after else (cands[-1] if cands else None)
+    if pick is None:
+        return None
+    m = RS._OPP_REASON.search(pick["text"])
+    return {"state": pick["fields"].get("state", "?"), "reason": m[1] if m else "", "opportunity": pick["fields"].get("opportunity"),
+            "time": pick["time"].isoformat(sep=" ")}
+
+
+def lifecycle_from_finalize(final: dict[str, Any] | None) -> str | None:
+    """``completed (boss_killed:e639:b6:l4)`` when the finalize line has exactly that form (``runcheck.parse_lifecycle_state`` is strict), else None."""
+    if not final or final["state"] != "completed":
+        return None
+    text = f"completed ({final['reason']})"
+    try:
+        RC.parse_lifecycle_state(text)
+    except RC.LifecycleError:
+        return None
+    return text
 
 
 def wipe_label_counts(forensics: dict[str, Any]) -> dict[str, int]:
@@ -200,7 +241,8 @@ def summarize_set(name: str, runs: Sequence[dict[str, Any]], pattern_names: Sequ
     no_log = [r["path"] for r in counted if r["stall"]["source"] == "telemetry only"]
     return {
         "name": name, "runs_total": len(runs), "counted": n, "excluded": len(runs) - n,
-        "clears": k, "clear_rate": None if n == 0 else round(k / n, 4),
+        "clears": k, "lifecycle_clears": sum(r["cleared_via_lifecycle"] for r in counted),
+        "possible_pet_kill_gaps": sum(any("pet-kill" in n for n in r["notes"]) for r in counted), "clear_rate": None if n == 0 else round(k / n, 4),
         "clear_ci95": None if ci is None else [round(ci[0], 4), round(ci[1], 4)],
         "stalls": sum(r["stall"]["stalled"] for r in counted), "stall_runs_without_log_evidence": no_log,
         "minutes_mean": None if not minutes else round(sum(minutes) / len(minutes), 1),
@@ -230,6 +272,10 @@ def verdict(a: dict[str, Any], b: dict[str, Any], p: float | None) -> list[str]:
     small = [s["name"] for s in (a, b) if s["counted"] < MIN_RUNS_PER_SET]
     if small:
         out.append(f"warning: {' and '.join(small)} {'has' if len(small) == 1 else 'have'} fewer than {MIN_RUNS_PER_SET} counted runs; a small sample can hide a real difference and can show a false one")
+    gaps = [f"{s['name']} {s['possible_pet_kill_gaps']}" for s in (a, b) if s.get("possible_pet_kill_gaps")]
+    if gaps:
+        out.append("warning: counted runs with criterion 5 FAIL and missing boss rows are NOT clears here, but may be real clears with a pet-kill telemetry gap "
+                   f"({', '.join(gaps)}); give --log so the finalize line can credit them")
     out.append(f"stalls (counts, no conclusion): {a['name']} {a['stalls']} of {na}, {b['name']} {b['stalls']} of {nb}")
     return out
 
@@ -257,44 +303,94 @@ def _iso_to_naive(text: str) -> dt.datetime:
     return dt.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
 
 
-def load_run(path: str, *, participants: Any, log_path: str | None, offset: int | None, patterns: dict[str, re.Pattern[str]]) -> dict[str, Any]:
-    """Read one dump and return the per-run record. Raises ParticipantsError (bad or unrecorded list). Reads files only."""
+def read_summary(path: str, participants: Any) -> tuple[dict[str, Any] | None, str | None]:
+    """``(summary, None)`` or ``(None, refusal text)``. Raises CompareSetsError for a path that is no dump directory and ParticipantsError."""
     d = Path(path)
     if not d.is_dir() or not (d / "dump.json").is_file():
         raise CompareSetsError(f"{path}: not a dump directory (no dump.json)")
-    log_lines = read_lines(Path(log_path)) if log_path else None
-    log_applied = log_lines is not None and offset is not None
-    rec: dict[str, Any] = {"path": path, "counted": False, "exclusion_reasons": [], "cleared": False, "stall": None, "minutes": None,
-                           "wipes": None, "near_wipes": None, "lab_deaths": None, "wipe_labels": NEEDS_LOG if log_path is None else None,
-                           "patterns": {}, "scenario": None, "run_id": None}
     try:
-        s = RS.summarize_run(d, log_lines=log_lines, log_utc_offset_minutes=offset, apply_log=log_applied, participants=participants)
+        return RS.summarize_run(d, participants=participants), None
     except RS.ParticipantsError:
         raise
     except (DumpError, RS.SummaryError) as exc:
-        rec["exclusion_reasons"] = decide_inclusion(None, None, str(exc))[1]
+        return None, str(exc)
+
+
+def run_window(s: dict[str, Any], offset: int) -> tuple[dt.datetime, dt.datetime]:
+    """The run on the LOG clock (naive): run_start to run_end, or to the last row (+ rounding slack) when there is no run_end."""
+    t0 = _iso_to_naive(s["start"]) + dt.timedelta(minutes=offset)
+    t1 = (_iso_to_naive(s["end"]) if s["end"] else _iso_to_naive(s["start"]) + dt.timedelta(minutes=s["duration_min"], seconds=NO_END_SLACK_S)) \
+        + dt.timedelta(minutes=offset)
+    return t0, t1
+
+
+def collect_log(log_path: str, windows: Sequence[tuple[dt.datetime, dt.datetime]]) -> list[tuple[dt.datetime, str]]:
+    """Read the log ONCE, line by line (``wipe_forensics.iter_file_lines``: UTF-8 strict, a NUL byte or invalid UTF-8 raises its InputError),
+    keeping only the lines whose time is inside the union of the windows widened by LOG_BEFORE_START_S before and LOG_AFTER_END_S after.
+    Memory is bounded by the windows, not by the log."""
+    from . import wipe_forensics as WF
+    wide = [(lo - dt.timedelta(seconds=LOG_BEFORE_START_S), hi + dt.timedelta(seconds=LOG_AFTER_END_S)) for lo, hi in windows]
+    kept: list[tuple[dt.datetime, str]] = []
+    for line in WF.iter_file_lines(log_path):
+        m = _LOG_TS.match(line.rstrip("\n"))
+        if not m:
+            continue
+        try:
+            t = dt.datetime.fromisoformat(m[1])
+        except ValueError:
+            continue
+        if any(lo <= t <= hi for lo, hi in wide):
+            kept.append((t, line))
+    return kept
+
+
+def load_run(path: str, summary: dict[str, Any] | None, refusal: str | None, *, participants: Any, log_path: str | None,
+             log_lines: Sequence[tuple[dt.datetime, str]] | None, offset: int | None, patterns: dict[str, re.Pattern[str]]) -> dict[str, Any]:
+    """Build the per-run record from one summary (``read_summary``) and the in-memory log slice (``collect_log``). Reads no log file itself."""
+    rec: dict[str, Any] = {"path": path, "counted": False, "exclusion_reasons": [], "cleared": False, "cleared_via_lifecycle": False, "notes": [],
+                           "stall": None, "minutes": None, "wipes": None, "near_wipes": None, "lab_deaths": None,
+                           "wipe_labels": NEEDS_LOG if log_path is None else None, "patterns": {}, "scenario": None, "run_id": None, "finalize_line": None}
+    if summary is None:
+        rec["exclusion_reasons"] = decide_inclusion(None, None, refusal)[1]
         rec["stall"] = {"stalled": False, "source": "none", "evidence": "dump unusable"}
         return rec
-    chk = RC.check_summary(s)
-    counted, reasons = decide_inclusion(s, chk)
+    s = summary
+    log_applied = log_lines is not None and offset is not None
+    own: list[str] = []
+    final = None
+    if log_applied:
+        t0, t1 = run_window(s, offset)  # type: ignore[arg-type]
+        own = [line for t, line in log_lines if t0 <= t <= t1]  # type: ignore[union-attr]
+        extended = [line for t, line in log_lines if t0 <= t <= t1 + dt.timedelta(seconds=LOG_AFTER_END_S)]  # type: ignore[union-attr]
+        final = find_finalize(parse_playerbots_log(extended), t0, t1)
+    rec["finalize_line"] = final
+    lifecycle_text = lifecycle_from_finalize(final)
+    lifecycle = RC.parse_lifecycle_state(lifecycle_text) if lifecycle_text else None
+    chk = RC.check_summary(s, lifecycle=lifecycle)
+    stall_no_end = bool(final and final["reason"] in STALL_REASONS and s["end"] is None)
+    counted, reasons = decide_inclusion(s, chk, stall_without_end=stall_no_end, log_given=log_applied)
     st5 = next(c for c in chk["criteria"] if c["id"] == 5)
-    rec.update(counted=counted, exclusion_reasons=reasons, cleared=st5["status"] == RC.PASS, stall=detect_stall(s, log_applied),
-               minutes=s["duration_min"], wipes=s["wipes"]["count"], near_wipes=s["near_wipes"]["count"], lab_deaths=s["deaths"]["total"],
-               scenario=s["scenario"], run_id=s["run_id"], final_state=s["final_state"], stuck_events=s["stalls"])
+    stall = detect_stall(s, final, log_applied)
+    if stall_no_end and counted:
+        stall["evidence"] += "; no run_end row"
+    rec.update(counted=counted, exclusion_reasons=reasons, cleared=st5["status"] == RC.PASS, cleared_via_lifecycle=bool(chk["lifecycle_credited"]),
+               stall=stall, minutes=s["duration_min"], wipes=s["wipes"]["count"], near_wipes=s["near_wipes"]["count"],
+               lab_deaths=s["deaths"]["total"], scenario=s["scenario"], run_id=s["run_id"], final_state=s["final_state"], stuck_events=s["stalls"])
+    if counted and st5["status"] == RC.FAIL and s["bosses_killed"]["count"] is not None:
+        seen = set(s["integrity"]["boss_entries_before_end"])
+        missing = sorted(e for e in RS.boss_names() if e not in seen)
+        if missing and not rec["stall"]["stalled"]:
+            why = ("no usable 'completed' finalize line for this run in the log" if log_applied else "give --log")
+            rec["notes"].append(f"criterion 5 FAIL with missing boss rows: {', '.join(map(str, missing))}; may be a pet-kill telemetry gap; {why}")
     if log_path is not None:
         from . import wipe_forensics as WF
         try:
-            rec["wipe_labels"] = wipe_label_counts(WF.analyse_dump(
-                d, log_lines=WF.iter_file_lines(log_path), log_utc_offset_minutes=offset, participants=participants))
+            rec["wipe_labels"] = wipe_label_counts(WF.analyse_dump(Path(path), log_lines=iter(own), log_utc_offset_minutes=offset, participants=participants))
         except (WF.TankError, WF.InputError, RS.SummaryError, DumpError) as exc:
             rec["wipe_labels"] = f"unavailable: {exc}"
     if patterns:
-        if not log_applied:
-            rec["patterns"] = {name: None for name in patterns}
-        else:
-            t0 = _iso_to_naive(s["start"]) + dt.timedelta(minutes=offset)  # type: ignore[operator]
-            t1 = (_iso_to_naive(s["end"]) if s["end"] else _iso_to_naive(s["start"]) + dt.timedelta(minutes=s["duration_min"], seconds=6)) + dt.timedelta(minutes=offset)  # type: ignore[operator]
-            rec["patterns"] = {name: count_log_pattern(WF.iter_file_lines(log_path) if log_path else [], rx, (t0, t1)) for name, rx in patterns.items()}
+        rec["patterns"] = {name: (count_log_pattern(own, rx, run_window(s, offset)) if log_applied else None)  # type: ignore[arg-type]
+                           for name, rx in patterns.items()}
     return rec
 
 
@@ -333,19 +429,20 @@ def format_markdown(report: dict[str, Any]) -> str:
         for r in runs:
             counted = "yes" if r["counted"] else "EXCLUDED: " + "; ".join(r["exclusion_reasons"])
             stalled = "-" if not r["counted"] else ("yes" if r["stall"]["stalled"] else "no") + f" ({r['stall']['source']})"
-            lines.append(f"| {_cell(r['path'])} | {_cell(counted)} | {'-' if not r['counted'] else ('yes' if r['cleared'] else 'no')} | {_cell(stalled)} | "
+            lines.append(f"| {_cell(r['path'])} | {_cell(counted)} | {'-' if not r['counted'] else (('cleared (lifecycle credit)' if r['cleared_via_lifecycle'] else 'yes') if r['cleared'] else 'no')} | {_cell(stalled)} | "
                          f"{_cell(r['minutes'])} | {_cell(r['wipes'])} | {_cell(r['near_wipes'])} | {_cell(r['lab_deaths'])} | {_cell(_labels_cell(r['wipe_labels']))} |"
                          + "".join(f" {_cell(r['patterns'].get(p))} |" for p in pats))
+        lines += [f"Note ({r['path']}): {n}" for r in runs for n in r["notes"]]
         lines.append("")
     lines += ["### Per set (counted runs only)", "",
-              "| set | counted (excluded) | clears | clear rate (Wilson 95%) | stalls | minutes mean (range) | wipes per run | near-wipes | lab deaths |"
+              "| set | counted (excluded) | clears (lifecycle credit) | clear rate (Wilson 95%) | stalls | minutes mean (range) | wipes per run | near-wipes | lab deaths |"
               + "".join(f" {p} total (per run) |" for p in pats),
               "|---|---|---|---|---|---|---|---|---|" + "---|" * len(pats)]
     for name, block in report["sets"].items():
         s = block["summary"]
         rate = "n/a (no counted run)" if s["clear_rate"] is None else f"{_pct(s['clear_rate'])} ({_pct(s['clear_ci95'][0])} to {_pct(s['clear_ci95'][1])})"
         mins = "n/a" if s["minutes_mean"] is None else f"{s['minutes_mean']} ({s['minutes_min']} to {s['minutes_max']})"
-        lines.append(f"| {_cell(name)} | {s['counted']} ({s['excluded']}) | {s['clears']} | {rate} | {s['stalls']} | {mins} | {_cell(s['wipes_per_run'])} | "
+        lines.append(f"| {_cell(name)} | {s['counted']} ({s['excluded']}) | {s['clears']} ({s['lifecycle_clears']}) | {rate} | {s['stalls']} | {mins} | {_cell(s['wipes_per_run'])} | "
                      f"{s['near_wipes_total']} | {s['lab_deaths_total']} |" + "".join(f" {s['patterns'][p]['total']} ({_cell(s['patterns'][p]['per_run'])}) |" for p in pats))
     lines.append("")
     for name, block in report["sets"].items():
@@ -400,17 +497,19 @@ def run_cli(a: Any, out=None, err=None) -> int:
             part = None if a.participants is None else ("auto" if a.participants == "auto" else RS.parse_participants(a.participants))
         except RS.ParticipantsError as exc:
             return bad(str(exc))
-        sets: list[list[dict[str, Any]]] = []
-        for paths in (a.a, a.b):
-            runs = []
-            for p in paths:
-                try:
-                    runs.append(load_run(p, participants=part, log_path=a.log, offset=a.log_utc_offset_minutes, patterns=patterns))
-                except RS.ParticipantsError as exc:
-                    return bad(f"{p}: {exc}")
-            sets.append(runs)
+        summaries = {p: read_summary(p, part) for p in [*a.a, *a.b]}   # participants errors are raised here
+        log_slice = None
+        if a.log:
+            wins = [run_window(sm, a.log_utc_offset_minutes) for sm, _ in summaries.values() if sm is not None]
+            log_slice = collect_log(a.log, wins)
+        sets = [[load_run(p, *summaries[p], participants=part, log_path=a.log, log_lines=log_slice, offset=a.log_utc_offset_minutes,
+                          patterns=patterns) for p in paths] for paths in (a.a, a.b)]
+    except RS.ParticipantsError as exc:
+        return bad(str(exc))
     except CompareSetsError as exc:
         return bad(str(exc))
+    except WF_InputError as exc:
+        return bad(f"--log: {exc}")
     except UnicodeDecodeError as exc:
         return bad(f"--log is not UTF-8 text: {exc.reason}")
     except OSError as exc:

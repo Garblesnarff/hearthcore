@@ -300,7 +300,9 @@ python3 -m hearthcore.crucible compare-sets --a DIR [DIR ...] --b DIR [DIR ...] 
 Per run:
 - **Counted or excluded.** Excluded, with the reason printed, when a human was online (`check-run` criterion 4 is not PASS), when the dump is incomplete (refused, or criterion 1 run_start, 2 run_end or 3 integrity is not PASS), or when `check-run` cannot decide (criterion 5 UNKNOWN, or overall UNKNOWN). Excluded runs are in no count.
 - **Cleared.** `check-run` criterion 5 is PASS (every route boss has a `boss_killed` row before `run_end`).
-- **Stalled.** `run_stalled` (`CompanionCoopLifecycleLogic.h:761`) and `coop_tank_stuck_water` (`CompanionLeadStrategy.cpp:3264`, `RequestAbort` `CompanionCoopLifecycleLogic.h:1160`) are NOT telemetry events. They appear only as the reason of the log line `Opportunity #N finalized as '<state>' (<reason>)`. So a stall is read from (1) that log reason, which needs `--log` and `--log-utc-offset-minutes`, or (2) the telemetry state `stalled` (run_end, no boss killed, no wipe; only when the capability mask records `boss_killed` and `party_wipe`). Without a log, only (2) exists, and the output says "telemetry only". A log shared by several runs is cut by each run's time window.
+- **Stalled.** `run_stalled` (`CompanionCoopLifecycleLogic.h:761`) and `coop_tank_stuck_water` (`CompanionLeadStrategy.cpp:3264`, `RequestAbort` `CompanionCoopLifecycleLogic.h:1160`) are NOT telemetry events. They appear only as the reason of the log line `Opportunity #N finalized as '<state>' (<reason>)`. So a stall is read from (1) that log reason, which needs `--log` and `--log-utc-offset-minutes`, or (2) the telemetry state `stalled` (run_end, no boss killed, no wipe; only when the capability mask records `boss_killed` and `party_wipe`). Without a log, only (2) exists, and the output says "telemetry only". A log shared by several runs is cut by each run's time window. A run with no `run_end` (criterion 2) is excluded, unless the log shows its finalize line with reason `run_stalled` or `coop_tank_stuck_water`: then it is a stall and a non-clear. Without a log it stays excluded with the note "possible stall without run_end; give --log".
+- **Pet-kill gap.** A real clear can lack a `boss_killed` row (known telemetry defect), which makes criterion 5 FAIL. With `--log`, the run's finalize line `Opportunity #N finalized as 'completed' (boss_killed:e639:b6:l4)` (from run_start to 60 s after run_end: the first one after run_end, else the last one inside the run; the dump has no opportunity id) is passed to check-run as the lifecycle state, with the same rule as `check-run --lifecycle-state` (final boss row present and b at least the route's boss count). Such a run is `cleared (lifecycle credit)` and has its own count. Without it a run with criterion 5 FAIL and missing boss rows stays counted as not cleared, with a note naming the entries and a warning next to the verdict.
+- The log is read once, line by line (`wipe_forensics.iter_file_lines`: UTF-8, a NUL byte or invalid UTF-8 exits 2), and only lines near a run window are kept in memory.
 - Run minutes, wipes, near-wipes and lab deaths come from `summarize-run`. Wipe labels come from `wipe-forensics` (wipe events only) when `--log` is given; without it the cell says `needs --log`. A run whose labels cannot be computed (for example no tank row) says why.
 - `--count-log-pattern NAME=REGEX` counts log lines inside each run's window (for the log line of a fix, for example `coop_pre_tank_block`). It needs `--log` and `--log-utc-offset-minutes`.
 
@@ -319,6 +321,7 @@ $ python3 -m hearthcore.crucible compare-sets --a a1 a2 --b b1 b2 b3 b4 --a-name
 |---|---|---|---|---|---|---|---|---|---|
 | a1 | yes | yes | no (log and telemetry) | 40.0 | 0 | 0 | 0 | none | 2 |
 | a2 | yes | no | no (log and telemetry) | 55.0 | 1 | 0 | 0 | unavailable: no tank_pull or nav_failure row names the tank: pass --tank GUID | 3 |
+Note (a2): criterion 5 FAIL with missing boss rows: 639, 646, 647, 1763; may be a pet-kill telemetry gap; no usable 'completed' finalize line for this run in the log
 
 ### Set Build D
 
@@ -331,10 +334,10 @@ $ python3 -m hearthcore.crucible compare-sets --a a1 a2 --b b1 b2 b3 b4 --a-name
 
 ### Per set (counted runs only)
 
-| set | counted (excluded) | clears | clear rate (Wilson 95%) | stalls | minutes mean (range) | wipes per run | near-wipes | lab deaths | block total (per run) |
+| set | counted (excluded) | clears (lifecycle credit) | clear rate (Wilson 95%) | stalls | minutes mean (range) | wipes per run | near-wipes | lab deaths | block total (per run) |
 |---|---|---|---|---|---|---|---|---|---|
-| Build C | 2 (0) | 1 | 50% (9% to 91%) | 0 | 47.5 (40.0 to 55.0) | 0.5 | 0 | 0 | 5 (2.5) |
-| Build D | 3 (1) | 2 | 67% (21% to 94%) | 1 | 35.0 (30.0 to 40.0) | 0.0 | 0 | 0 | 6 (2.0) |
+| Build C | 2 (0) | 1 (0) | 50% (9% to 91%) | 0 | 47.5 (40.0 to 55.0) | 0.5 | 0 | 0 | 5 (2.5) |
+| Build D | 3 (1) | 2 (0) | 67% (21% to 94%) | 1 | 35.0 (30.0 to 40.0) | 0.0 | 0 | 0 | 6 (2.0) |
 
 Wipe labels, set Build C: none (runs with labels: 1 of 2)
 Wipe labels, set Build D: none (runs with labels: 3 of 3)
@@ -354,6 +357,7 @@ Wipe labels, set Build D: none (runs with labels: 3 of 3)
 
 - the samples cannot tell the sets apart on clear rate (p=1, n=2 vs 3)
 - warning: Build C and Build D have fewer than 10 counted runs; a small sample can hide a real difference and can show a false one
+- warning: counted runs with criterion 5 FAIL and missing boss rows are NOT clears here, but may be real clears with a pet-kill telemetry gap (Build C 1); give --log so the finalize line can credit them
 - stalls (counts, no conclusion): Build C 0 of 2, Build D 1 of 3
 
 ### Rules behind the verdict
@@ -364,6 +368,8 @@ Wipe labels, set Build D: none (runs with labels: 3 of 3)
 - R4. A set with fewer than 10 counted runs adds a warning line.
 - R5. Stalls, wipes, run minutes and label counts are printed as counts and means only. They get no verdict.
 - R6. A run is excluded when a human was online, the dump is incomplete, or check-run cannot decide. It is listed with the reason and is not in any count.
+- R7. With --log, the run's own finalize line 'Opportunity #N finalized as 'completed' (boss_killed:e<entry>:b<count>:l<n>)' (from run_start to 60 s after run_end; the first one after run_end, else the last one inside the run) is passed to check-run as the lifecycle state: criterion 5 passes when the final boss row is present and b is at least the route's boss count. Such a run is 'cleared (lifecycle credit)' and counted on its own line. Without it, a run with criterion 5 FAIL and missing boss rows is counted as not cleared, with a note and a warning (possible pet-kill telemetry gap).
+- R8. A run with no run_end whose finalize line has the reason run_stalled or coop_tank_stuck_water is counted as a stall and a non-clear. Without that line it stays excluded.
 
 Run counts are small. A rate from a few runs has a wide interval, and a p-value from a few runs is weak evidence either way.
 ```
