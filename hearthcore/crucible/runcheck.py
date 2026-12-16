@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from .compare import wilson_interval
+from .dumpfile import read_sidecar
 from .runsummary import FINAL_BOSS_ENTRY, SummaryError, boss_names, describe_filter, summarize_run
 from .telemetry import decode_mask
 
@@ -95,7 +96,8 @@ def _missing_events(mask: Any, needed: Sequence[str]) -> list[str]:
 
 
 def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
-                  allow_humans_online: bool = False, lifecycle: dict[str, int] | None = None) -> dict[str, Any]:
+                  allow_humans_online: bool = False, lifecycle: dict[str, int] | None = None,
+                  lifecycle_source: str = "operator (--lifecycle-state); not in the dump") -> dict[str, Any]:
     """Judge one ``summarize_run`` result. Pure. ``lifecycle`` is a parsed ``--lifecycle-state`` (second evidence for criterion 5)."""
     mask, integ = s["capability_mask"], s["integrity"]
     dropped, seq_max, events = integ["dropped_total"], integ["seq_max"], integ["events"]
@@ -250,7 +252,7 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
             "exit_code": EXIT[status], "criteria": rows, "max_wipes": wipe_limit, "max_wipes_source": "given" if max_wipes is not None else "default",
             "max_minutes": max_minutes, "participants": s.get("participants"),
             "lifecycle_state": None if lifecycle is None else {"entry": lifecycle["entry"], "bosses": lifecycle["bosses"], "loot": lifecycle["loot"],
-                                                               "source": "operator (--lifecycle-state); not in the dump"}}
+                                                               "source": lifecycle_source}}
 
 
 def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
@@ -258,9 +260,18 @@ def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int 
               participants: Any = None, lifecycle_state: str | None = None) -> dict[str, Any]:
     """Read one dump (through ``summarize_run``) and judge it. Raises ``DumpError`` when the dump is refused, ``ParticipantsError`` for a
     bad or unrecorded ``participants`` and ``LifecycleError`` for a malformed ``lifecycle_state``."""
-    lifecycle = None if lifecycle_state is None else parse_lifecycle_state(lifecycle_state)
     if route not in ROUTES:
         raise ValueError(f"unknown route {route!r}: known routes are {', '.join(ROUTES)}")
+    lifecycle_source = "operator (--lifecycle-state); not in the dump"
+    if lifecycle_state is not None:
+        lifecycle = parse_lifecycle_state(lifecycle_state)
+    else:
+        lifecycle = None
+        side = read_sidecar(dump_dir)
+        side_lc = side.get("lifecycle_state")
+        if isinstance(side_lc, str) and LIFECYCLE_RE.fullmatch(side_lc):
+            lifecycle = parse_lifecycle_state(side_lc)
+            lifecycle_source = "dump.json (lifecycle_state)"
     try:
         s = summarize_run(dump_dir, log_lines=log_lines, participants=participants)
     except SummaryError as exc:
@@ -269,7 +280,8 @@ def check_run(dump_dir: str | Path, *, route: str = "deadmines", max_wipes: int 
         st = overall([r["status"] for r in rows])
         return {"scenario": None, "run_id": None, "build_rev": None, "route": route, "overall": st, "exit_code": EXIT[st], "criteria": rows,
                 "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes, "participants": None, "lifecycle_state": None, "verdict_reason": None, "lifecycle_credited": False}
-    out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online, lifecycle=lifecycle)
+    out = check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online,
+                        lifecycle=lifecycle, lifecycle_source=lifecycle_source)
     out["route"] = route
     return out
 

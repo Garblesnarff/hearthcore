@@ -229,6 +229,57 @@ class TruncatedDumpIsCaughtByIntegrity(DumpCase):
         self.assertNotEqual(res["integrity"]["attempt_state"], "completed")
 
 
+class SidecarParticipantsAndLifecycle(DumpCase):
+    def test_dump_sidecar_writes_participants_and_lifecycle_state(self):
+        code, out, err = self.cli(
+            "dump-sidecar", str(self.dump),
+            "--scenario-id", "deadmines-autonomous",
+            "--attempt", "1",
+            "--dumped-at", "2026-12-10T21:00:00Z",
+            "--participants", "104,101,103,102",
+            "--lifecycle-state", "completed (boss_killed:e639:b6:l3)",
+        )
+        self.assertEqual(code, 0, err)
+        side = json.loads((self.dump / "dump.json").read_text(encoding="utf-8"))
+        self.assertEqual(side["participants"], [101, 102, 103, 104])
+        self.assertEqual(side["lifecycle_state"], "completed (boss_killed:e639:b6:l3)")
+
+        # --participants auto works without operator GUID list
+        code2, out2, err2 = self.cli("summarize-run", str(self.dump), "--participants", "auto", "--format", "json")
+        self.assertEqual(code2, 0, err2)
+        summ = json.loads(out2)["runs"][0]
+        self.assertEqual(summ["participants"]["mode"], "auto")
+        self.assertEqual(summ["participants"]["guids"], [101, 102, 103, 104])
+
+    def test_check_run_reads_lifecycle_state_from_sidecar_without_cli_flag(self):
+        from hearthcore.crucible.runcheck import check_run
+        # Verify lifecycle_state is picked up from dump.json with source="dump.json (lifecycle_state)".
+        DF.write_sidecar(
+            self.dump, "deadmines-autonomous", 1, "2026-12-10T21:00:00Z",
+            participants=[101, 102, 103, 104],
+            lifecycle_state="completed (boss_killed:e639:b7:l4)",
+        )
+        res = check_run(self.dump, participants="auto")
+        self.assertIsNotNone(res["lifecycle_state"])
+        self.assertEqual(res["lifecycle_state"]["source"], "dump.json (lifecycle_state)")
+        self.assertEqual(res["lifecycle_state"]["entry"], 639)
+        self.assertEqual(res["lifecycle_state"]["bosses"], 7)
+
+        # Non-completion lifecycle_state in dump.json (e.g. aborted) does not raise LifecycleError.
+        DF.write_sidecar(
+            self.dump, "deadmines-autonomous", 1, "2026-12-10T21:00:00Z",
+            participants=[101, 102, 103, 104],
+            lifecycle_state="aborted (stalled)",
+        )
+        res2 = check_run(self.dump, participants="auto")
+        self.assertIsNone(res2["lifecycle_state"])
+
+        # Explicit CLI --lifecycle-state still overrides dump.json.
+        res3 = check_run(self.dump, participants="auto", lifecycle_state="completed (boss_killed:e639:b6:l2)")
+        self.assertEqual(res3["lifecycle_state"]["source"], "operator (--lifecycle-state); not in the dump")
+        self.assertEqual(res3["lifecycle_state"]["bosses"], 6)
+
+
 class NoDatabase(unittest.TestCase):
     def test_the_reader_has_no_way_to_reach_a_database_or_network(self):
         src = (ROOT / "hearthcore" / "crucible" / "dumpfile.py").read_text(encoding="utf-8")

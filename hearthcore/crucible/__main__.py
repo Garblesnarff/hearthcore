@@ -119,6 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     ds.add_argument("--scenario-id", required=True)
     ds.add_argument("--attempt", type=int, required=True)
     ds.add_argument("--dumped-at", required=True, help="ISO-8601 UTC time the SELECTs ran, e.g. 2026-12-10T21:00:00Z")
+    ds.add_argument("--participants", metavar="GUIDS", help="comma separated party member guids to record in dump.json (enables --participants auto)")
+    ds.add_argument("--lifecycle-state", metavar="STATE", help="final opportunity lifecycle state to record in dump.json, e.g. 'completed (boss_killed:e639:b7:l4)'")
     sr = sub.add_parser("summarize-run", help="per-run report table from one or more dump folders (reads files only)")
     sr.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
     sr.add_argument("--log", help="Playerbots.log of the run(s): adds lead branch counts and the finalized state")
@@ -261,7 +263,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if a.cmd == "dump-sidecar":
             from .dumpfile import write_sidecar
-            _print({"written": str(write_sidecar(a.dump_dir, a.scenario_id, a.attempt, a.dumped_at))})
+            from .runsummary import ParticipantsError, parse_participants
+            try:
+                part = None if a.participants is None else sorted(parse_participants(a.participants))
+            except ParticipantsError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            _print({"written": str(write_sidecar(a.dump_dir, a.scenario_id, a.attempt, a.dumped_at,
+                                                 participants=part, lifecycle_state=a.lifecycle_state))})
             return 0
         if a.cmd == "analyze-dump":
             from .dumpfile import analyze_dump

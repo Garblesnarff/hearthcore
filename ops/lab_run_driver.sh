@@ -397,8 +397,14 @@ PYEOF
   qb "SELECT id, scenario_id, attempt_id, seq, ts_ms, event_type, guid, group_id, instance_id, map_id, val_a, val_b, detail, x, y, z FROM acore_characters.companion_telemetry_events WHERE scenario_id = '$SCENARIO' AND attempt_id = $n ORDER BY seq" > "$DUMP_DIR/events.tsv" || dump_ok=0
   qb "SELECT scenario_id, attempt_id, guid, counter_key, value FROM acore_characters.companion_telemetry_counters WHERE scenario_id = '$SCENARIO' AND attempt_id = $n ORDER BY guid, counter_key" > "$DUMP_DIR/counters.tsv" || dump_ok=0
   if [ "$dump_ok" = 1 ]; then
+    sidecar_args=(--scenario-id "$SCENARIO" --attempt "$n" --dumped-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --participants "$PARTICIPANTS")
+    if [ -n "$st" ]; then
+      lifecycle_token="$st"
+      [ -n "$reason" ] && lifecycle_token="$st ($reason)"
+      sidecar_args+=(--lifecycle-state "$lifecycle_token")
+    fi
     PYTHONPATH="$REPO_ROOT" python3 -m hearthcore.crucible dump-sidecar "$DUMP_DIR" \
-      --scenario-id "$SCENARIO" --attempt "$n" --dumped-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+      "${sidecar_args[@]}" \
       >> "$OUT_DIR/driver.log" 2>&1 || dump_ok=0
   fi
 
