@@ -125,6 +125,33 @@ int main() {
         auto d = StepPaladinBlessingOverlay(st, false, true, has);
         assert(d.add.empty() && d.remove.empty());
     }
+
+    // 5. Manual chat strategy command (co/nc -> Save) while overlay is active:
+    //    Suspend restores stock & removes companion class nc before Save; Resume re-applies cleanly.
+    {
+        std::set<std::string> strats = {"tank", "bmight", "baoe"};
+        PaladinBlessingOverlayState st;
+        auto has = [&](char const* s) { return strats.count(s) > 0; };
+
+        // Enter dungeon overlay
+        apply_diff(strats, StepPaladinBlessingOverlay(st, true, true, has));
+        assert(strats.count("companion class nc") == 1 && strats.count("bmight") == 0);
+
+        // Suspend before HandleCommand (co +threat -> PlayerbotRepository::Save)
+        apply_diff(strats, StepPaladinBlessingOverlay(st, false, true, has));
+        assert(strats.count("companion class nc") == 0 && strats.count("bmight") == 1);
+        strats.insert("threat");  // manual command mutation
+        std::set<std::string> const dbSnapshot = strats;
+        assert(dbSnapshot.count("bmight") == 1 && dbSnapshot.count("companion class nc") == 0);
+
+        // Resume after HandleCommand
+        apply_diff(strats, StepPaladinBlessingOverlay(st, true, true, has));
+        assert(strats.count("companion class nc") == 1 && strats.count("bmight") == 0 && strats.count("threat") == 1);
+
+        // Leave dungeon -> exact restore including manual "threat"
+        apply_diff(strats, StepPaladinBlessingOverlay(st, false, true, has));
+        assert(strats == dbSnapshot);
+    }
     return 0;
 }
 """
@@ -154,7 +181,10 @@ int main() {
         idx_fallback = cls.index("return FindDefaultGroupBlessingWork(botAI, bot, recastMs, seen);")
         self.assertLess(idx_explicit, idx_fallback)
         self.assertIn("SyncRandomPaladinDungeonBlessing(PlayerbotAI* botAI)", cls)
+        self.assertIn("SuspendPaladinBlessingOverlay(PlayerbotAI* botAI)", cls)
+        self.assertIn("ResumePaladinBlessingOverlay(PlayerbotAI* botAI)", cls)
         self.assertIn("CompanionClass::SyncRandomPaladinDungeonBlessing(botAI)", pb)
+        self.assertIn("ScopedPaladinOverlaySuspend", pb)
 
 
 if __name__ == "__main__":
