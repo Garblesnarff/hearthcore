@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // Pure C++17 complete party roster & exact-instance pull readiness contract (Issue #39, shared with #35).
@@ -221,6 +222,8 @@ inline constexpr float COOP_MEMBER_STOP_YARDS = 12.0f;
 inline constexpr std::uint32_t COOP_HOLD_TIMEOUT_MS = 6000u;
 inline constexpr std::uint32_t COOP_HOLD_FRESH_MS = 500u;
 inline constexpr float COOP_HOLD_EMERGENCY_HP_PCT = 40.0f;
+inline constexpr std::uint32_t COOP_ENGAGE_UNREACHABLE_MS = 20000u;        // #336 N2 (D9b): 20 s no-LOS/no-path -> unreachable
+inline constexpr std::uint32_t COOP_ENGAGE_UNREACHABLE_BLOCK_MS = 120000u; // #336 N2 (D9b): 120 s block on unreachable attacker
 
 struct CoopEngageInput
 {
@@ -228,6 +231,8 @@ struct CoopEngageInput
     bool inAuthorizedCoopGroup = false;
     float attackerDist = 0.0f;
     bool attackerInLos = false;
+    bool hasCompletePath = true;  // #336 N2 (D9b): default true for callers that don't run PathGenerator
+    bool attackerBlocked = false; // #336 N2 (D9b): true while in 120 s unreachable block
     bool hasHealer = false;
     float healerDist = 0.0f;
     bool hasPackOnPath = false;
@@ -241,34 +246,137 @@ struct CoopEngageDecision
     bool allowEngage = false;
     char const* branch = "coop_hold_far";
     char const* reason = "out_of_range";
+    bool shouldMoveToWaypoint = false;
+    bool markUnreachable = false;
 };
 
 inline CoopEngageDecision EvaluateCoopEngage(CoopEngageInput const& in)
 {
     if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup)
-        return {false, "none", "not_coop"};
+        return {false, "none", "not_coop", false, false};
+    if (in.attackerBlocked)
+        return {false, "coop_hold_far", "attacker_unreachable_blocked", false, false};
+    // #336 N2 (D9b): never engage an attacker through a floor/wall (no LOS AND no complete path).
+    // Move to the route waypoint and let the attacker come; after 20 s mark unreachable for 120 s.
+    if (!in.attackerInLos && !in.hasCompletePath)
+    {
+        if (in.heldForMs >= COOP_ENGAGE_UNREACHABLE_MS)
+            return {false, "coop_engage_unreachable", "no_los_no_path_timeout", true, true};
+        return {false, "coop_engage_no_los_path", "no_los_no_path", false, false};
+    }
     // Never charge through an unengaged pack on the path — even on hold timeout or emergency.
     if (in.hasPackOnPath)
-        return {false, "coop_hold_far", "pack_on_path"};
+        return {false, "coop_hold_far", "pack_on_path", false, false};
     if (in.attackerDist <= COOP_ENGAGE_CLOSE_YARDS)
-        return {true, "coop_engage", "within_20yd"};
+        return {true, "coop_engage", "within_20yd", false, false};
     if (in.attackerDist > COOP_ENGAGE_OVERRIDE_MAX_YARDS)
-        return {false, "coop_hold_far", "too_far"};
+        return {false, "coop_hold_far", "too_far", false, false};
     if (in.victimIsHealer)
-        return {true, "coop_engage", "victim_healer"};
+        return {true, "coop_engage", "victim_healer", false, false};
     if (in.victimHealthPct < COOP_HOLD_EMERGENCY_HP_PCT)
-        return {true, "coop_engage", "victim_low_hp"};
+        return {true, "coop_engage", "victim_low_hp", false, false};
     if (in.heldForMs >= COOP_HOLD_TIMEOUT_MS)
-        return {true, "coop_engage", "hold_timeout"};
+        return {true, "coop_engage", "hold_timeout", false, false};
     bool const healerNear = !in.hasHealer || in.healerDist <= COOP_ENGAGE_HEALER_MAX_YARDS;
     if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && in.attackerInLos && healerNear)
-        return {true, "coop_engage", "within_30yd_los_healer"};
+        return {true, "coop_engage", "within_30yd_los_healer", false, false};
     if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && !in.attackerInLos)
-        return {false, "coop_hold_far", "no_los"};
+        return {false, "coop_hold_far", "no_los", false, false};
     if (in.attackerDist <= COOP_ENGAGE_MID_YARDS && !healerNear)
-        return {false, "coop_hold_far", "healer_too_far"};
-    return {false, "coop_hold_far", "too_far"};
+        return {false, "coop_hold_far", "healer_too_far", false, false};
+    return {false, "coop_hold_far", "too_far", false, false};
 }
+
+// #336 N2 (D9b): An attacker that is within melee range of any member, has LOS + a walkable path
+// to any member, or is a member's active combat target is NEVER unreachable (and clears any block).
+inline constexpr float COOP_ENGAGE_MEMBER_MELEE_YARDS = 8.0f;
+
+inline bool IsAttackerReachableForAnyMember(bool withinMeleeOfAnyMember,
+                                            bool hasLosAndPathToAnyMember,
+                                            bool isAnyMemberCurrentTarget)
+{
+    return withinMeleeOfAnyMember || hasLosAndPathToAnyMember || isAnyMemberCurrentTarget;
+}
+
+// #336 N2 (D9b): When a bot-only coop dungeon group is in combat ONLY with unreachable/blocked attackers
+// (no LOS and no complete path for >=20 s, or suppressed in the 120 s block, and NOT hitting any member),
+// retreat back to the previous safe waypoint so distance makes the mob evade and reset by normal game rules.
+// Bound at 45 s -> named abort.
+inline constexpr std::uint32_t COOP_UNREACHABLE_COMBAT_ABORT_MS = 45000;
+inline constexpr std::uint32_t COOP_UNREACHABLE_MAX_BLOCKS_PER_GUID = 3;
+
+struct CoopUnreachableCombatDecision
+{
+    bool retreatToSafeWaypoint = false;
+    bool abortRun = false;
+};
+
+inline CoopUnreachableCombatDecision EvaluateCoopUnreachableCombat(
+    bool isGroupedWithOwner,
+    bool inAuthorizedCoopGroup,
+    bool inDungeon,
+    bool onlyUnreachableCombat,
+    std::uint32_t totalElapsedMs,
+    std::uint32_t abortMs = COOP_UNREACHABLE_COMBAT_ABORT_MS,
+    std::uint32_t sameAttackerBlocks = 0,
+    std::uint32_t maxBlocks = COOP_UNREACHABLE_MAX_BLOCKS_PER_GUID)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !inDungeon || !onlyUnreachableCombat)
+        return {false, false};
+    if (totalElapsedMs >= abortMs || sameAttackerBlocks >= maxBlocks)
+        return {false, true};
+    return {true, false};
+}
+
+inline bool IsCoopEngageBlockActive(std::uint32_t nowMs, std::uint32_t blockedUntilMs)
+{
+    return static_cast<std::int32_t>(blockedUntilMs - nowMs) > 0;
+}
+
+// Per-instance unreachable-combat cycle tracker (#336 N2 / D9b). Lives outside transient hold state so
+// engaging a reachable mob (or clearing hold state) never resets the cumulative 45 s / 3-block abort cap.
+// Reset ONLY on instance change or bot logout.
+struct UnreachableCycleState
+{
+    std::uint32_t instanceId = 0;
+    std::uint32_t totalUnreachableCombatMs = 0;
+    std::uint32_t lastUnreachableTickMs = 0;
+    bool abortLogged = false;
+    std::unordered_map<std::uint64_t, std::uint32_t> blockCountByGuid;
+
+    void ResetIfInstanceChanged(std::uint32_t curInstId)
+    {
+        if (instanceId != curInstId)
+        {
+            instanceId = curInstId;
+            totalUnreachableCombatMs = 0;
+            lastUnreachableTickMs = 0;
+            abortLogged = false;
+            blockCountByGuid.clear();
+        }
+    }
+
+    void AccumulateTick(std::uint32_t nowMs, std::uint32_t maxDeltaMs = 5000u)
+    {
+        if (lastUnreachableTickMs != 0)
+        {
+            std::uint32_t const delta = nowMs - lastUnreachableTickMs;
+            if (delta <= maxDeltaMs)
+                totalUnreachableCombatMs += delta;
+        }
+        lastUnreachableTickMs = nowMs;
+    }
+
+    void PauseTick() { lastUnreachableTickMs = 0; }
+
+    void RecordBlock(std::uint64_t guidRaw) { ++blockCountByGuid[guidRaw]; }
+
+    std::uint32_t BlockCount(std::uint64_t guidRaw) const
+    {
+        auto it = blockCountByGuid.find(guidRaw);
+        return (it != blockCountByGuid.end()) ? it->second : 0u;
+    }
+};
 
 // #284: Bounded reversed tether — non-healer coop DPS moves to the holding tank (stopping at 12 yd)
 // ONLY when the tank is actively holding in coop_hold_far for an attacker whose victim is this member,
