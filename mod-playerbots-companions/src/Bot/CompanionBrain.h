@@ -198,6 +198,8 @@ public:
     static bool IsCoopGroupReadyForPull(Group const* group);
     static bool PeekCoopProgressionWaypoint(Player const* bot, float& outX, float& outY, float& outZ);
     static bool NextCoopProgressionWaypoint(Player const* bot, float& outX, float& outY, float& outZ);
+    // #324 D9: Fast named abort for an active bot-only coop dungeon run (e.g. coop_tank_stuck_water).
+    static bool AbortCoopRun(Player const* bot, char const* reason);
     static bool SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY, float& outZ,
                                          std::size_t* outWpIdx = nullptr);
     static bool SelectCoopPreviousSafeWaypoint(Player const* bot, float& outX, float& outY, float& outZ,

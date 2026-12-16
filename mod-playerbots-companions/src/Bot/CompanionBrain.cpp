@@ -2355,6 +2355,27 @@ bool CompanionBrain::NextCoopProgressionWaypoint(Player const* bot, float& outX,
     return ok;
 }
 
+bool CompanionBrain::AbortCoopRun(Player const* bot, char const* reason)
+{
+    if (!gHasActiveLifecycleRuns.load() || !bot || !bot->GetMap() || !bot->GetMap()->IsNonRaidDungeon() ||
+        sCompanionBotMgr.IsGroupedWithOwner(bot))
+        return false;
+    Group const* group = bot->GetGroup();
+    if (!group)
+        return false;
+    uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
+    std::string const r = (reason && *reason) ? reason : "coop_run_aborted";
+    bool aborted = false;
+    {
+        std::lock_guard<std::mutex> lock(gLifecycleMutex);
+        aborted = gLifecycleController.RequestAbort(group->GetGUID().GetCounter(), r, now);
+    }
+    if (aborted)
+        LOG_INFO("playerbots", "[CompanionCoop] {} requested fast abort reason={} pos=({:.1f},{:.1f},{:.1f})",
+                 bot->GetName(), r, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+    return aborted;
+}
+
 bool CompanionBrain::SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY,
                                               float& outZ, std::size_t* outWpIdx)
 {

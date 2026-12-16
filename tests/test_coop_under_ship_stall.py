@@ -16,46 +16,75 @@ class TestCoopUnderShipStall(unittest.TestCase):
         cpp = r"""
 #include <cassert>
 #include "CompanionPullReadinessLogic.h"
+#include "CompanionCoopLifecycleLogic.h"
 using namespace CompanionPullReadinessLogic;
+using namespace CompanionCoopLifecycle;
 
 int main() {
     // --- ShouldRejectFarPullPath ---
-    // 1. PATHFIND_NOPATH always rejected (coop or owner-led)
     assert(ShouldRejectFarPullPath(false, true, true, false, 0.0f));
     assert(ShouldRejectFarPullPath(true, false, true, false, 0.0f));
-
-    // 2. Bot-only coop: PATHFIND_INCOMPLETE + |dz| > 8 yd (e.g. tank at z=-15, Shipbuilder at z=28 -> dz=43.5) -> REJECT
     assert(ShouldRejectFarPullPath(false, true, false, true, 43.5f));
     assert(ShouldRejectFarPullPath(false, true, false, true, -28.7f));
     assert(ShouldRejectFarPullPath(false, true, false, true, 8.1f));
-
-    // 3. Bot-only coop: PATHFIND_INCOMPLETE on same floor (|dz| <= 8.0 yd) -> allow
     assert(!ShouldRejectFarPullPath(false, true, false, true, 8.0f));
     assert(!ShouldRejectFarPullPath(false, true, false, true, 2.5f));
-
-    // 4. Bot-only coop: complete path even across levels -> allow (valid ramp path)
     assert(!ShouldRejectFarPullPath(false, true, false, false, 28.7f));
-
-    // 5. Owner-led or non-authorized coop -> ZERO effect on incomplete paths
     assert(!ShouldRejectFarPullPath(true, false, false, true, 43.5f));
     assert(!ShouldRejectFarPullPath(false, false, false, true, 43.5f));
 
-    // --- ShouldAbortPullInWater ---
-    // 6. Bot-only coop tank in water targeting elevated deck mob (|dz| > 6 yd) -> abort pull (return to waypoint)
+    // --- ShouldAbortPullInWater (incl. INCOMPLETE + water together) ---
     assert(ShouldAbortPullInWater(false, true, true, 28.7f));
     assert(ShouldAbortPullInWater(false, true, true, 6.1f));
     assert(ShouldAbortPullInWater(false, true, true, -10.0f));
-
-    // 7. In water targeting mob at water level (|dz| <= 6 yd) -> allow
     assert(!ShouldAbortPullInWater(false, true, true, 6.0f));
     assert(!ShouldAbortPullInWater(false, true, true, 1.5f));
-
-    // 8. Not in water -> allow
     assert(!ShouldAbortPullInWater(false, true, false, 28.7f));
-
-    // 9. Owner-led or non-authorized coop -> ZERO effect
     assert(!ShouldAbortPullInWater(true, false, true, 28.7f));
     assert(!ShouldAbortPullInWater(false, false, true, 28.7f));
+
+    // Combined: tank in water AND PATHFIND_INCOMPLETE on deck mob -> both reject
+    assert(ShouldAbortPullInWater(false, true, true, 43.5f) &&
+           ShouldRejectFarPullPath(false, true, false, true, 43.5f));
+
+    // --- ShouldBypassHoldForWaterOrElevation ---
+    // Tank in water -> bypass holds even if waypoint dz is small
+    assert(ShouldBypassHoldForWaterOrElevation(false, true, true, true, 2.0f));
+    assert(ShouldBypassHoldForWaterOrElevation(false, true, true, false, 0.0f));
+    // Not in water, but waypoint |dz| > 8 yd -> bypass holds
+    assert(ShouldBypassHoldForWaterOrElevation(false, true, false, true, 15.0f));
+    assert(ShouldBypassHoldForWaterOrElevation(false, true, false, true, -8.1f));
+    // Not in water and waypoint |dz| <= 8.0 yd -> normal holds apply
+    assert(!ShouldBypassHoldForWaterOrElevation(false, true, false, true, 8.0f));
+    assert(!ShouldBypassHoldForWaterOrElevation(false, true, false, false, 30.0f));
+    // Owner-led / non-coop -> never bypass
+    assert(!ShouldBypassHoldForWaterOrElevation(true, false, true, true, 30.0f));
+    assert(!ShouldBypassHoldForWaterOrElevation(false, false, true, true, 30.0f));
+
+    // --- ShouldAbortCoopTankStuckWater ---
+    // Water bound: 29.9s false, 30.0s true
+    assert(!ShouldAbortCoopTankStuckWater(false, true, true, true, 29999, 0));
+    assert(ShouldAbortCoopTankStuckWater(false, true, true, true, 30000, 0));
+    // No-progress bound: 44.9s false, 45.0s true
+    assert(!ShouldAbortCoopTankStuckWater(false, true, true, false, 0, 44999));
+    assert(ShouldAbortCoopTankStuckWater(false, true, true, false, 0, 45000));
+    // Owner-led / non-coop / non-dungeon -> never abort
+    assert(!ShouldAbortCoopTankStuckWater(true, false, true, true, 60000, 60000));
+    assert(!ShouldAbortCoopTankStuckWater(false, false, true, true, 60000, 60000));
+    assert(!ShouldAbortCoopTankStuckWater(false, true, false, true, 60000, 60000));
+
+    // --- LifecycleController::RequestAbort ---
+    LifecycleController ctrl;
+    ctrl.RegisterOrRefreshRun(83, 1, 36, 1000, true);
+    assert(ctrl.RequestAbort(1, "coop_tank_stuck_water", 1050));
+    auto const* rec = ctrl.GetRun(83);
+    assert(rec != nullptr);
+    assert(rec->phase == RunPhase::AbortedExitPending);
+    assert(rec->abortReason == "coop_tank_stuck_water");
+    assert(rec->terminalEnteredAt == 1050);
+    // Second RequestAbort is a safe no-op
+    assert(!ctrl.RequestAbort(1, "other", 1060));
+    assert(rec->abortReason == "coop_tank_stuck_water");
     return 0;
 }
 """
@@ -73,9 +102,14 @@ int main() {
         lead = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionLeadStrategy.cpp").read_text(encoding="utf-8")
         self.assertIn("ShouldRejectFarPullPath(", lead)
         self.assertIn("ShouldAbortPullInWater(", lead)
-        self.assertIn("PATHFIND_INCOMPLETE", lead)
-        self.assertIn("coop_dz_nopath_drop", lead)
-        self.assertIn("water_dz_skip", lead)
+        self.assertIn("ShouldBypassHoldForWaterOrElevation(", lead)
+        self.assertIn("ShouldAbortCoopTankStuckWater(", lead)
+        self.assertIn("!SkullHasPath(bot, unit)", lead)
+        self.assertIn("coop_dz_nopath_drop target={} entry={} pathType=", lead)
+        self.assertIn("coop_water_pull_drop target={} entry=", lead)
+        self.assertIn('CompanionBrain::AbortCoopRun(bot, "coop_tank_stuck_water")', lead)
+        self.assertIn("inWater={}", lead)
+        self.assertIn("gCoopWaterRecovery.erase(lowGuid)", lead)
 
 
 if __name__ == "__main__":

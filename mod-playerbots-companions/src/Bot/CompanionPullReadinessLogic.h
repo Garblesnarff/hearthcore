@@ -92,6 +92,38 @@ inline bool ShouldAbortPullInWater(bool isGroupedWithOwner, bool inAuthorizedCoo
     return std::fabs(targetDeltaZ) > maxWaterDeltaZ;
 }
 
+// #324 D9: Skip hold_behind / hold_tether before NextCoopProgressionWaypoint when a bot-only
+// coop tank is in water or separated vertically (|dz| > 8 yd) from its next route waypoint,
+// so the tank immediately navigates back to the route instead of cycling hold_tether in the cove.
+inline bool ShouldBypassHoldForWaterOrElevation(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool botInWater,
+                                                bool hasWaypoint, float wpDeltaZ,
+                                                float maxWpDeltaZ = MAX_GATHER_LEVEL_DELTA_Z)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup)
+        return false;
+    if (botInWater)
+        return true;
+    return hasWaypoint && std::fabs(wpDeltaZ) > maxWpDeltaZ;
+}
+
+// #324 D9: Bounded end for water / unpathable cove recovery — if a bot-only coop tank stays
+// in water > 30 s or makes no waypoint progress for > 45 s during water/elevation recovery,
+// emit a fast, named abort ("coop_tank_stuck_water") instead of a 10-minute silent stall.
+inline constexpr std::uint32_t COOP_WATER_STUCK_ABORT_MS = 30000;
+inline constexpr std::uint32_t COOP_WP_NOPROGRESS_ABORT_MS = 45000;
+
+inline bool ShouldAbortCoopTankStuckWater(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool inDungeon,
+                                          bool botInWater, std::uint32_t inWaterMs, std::uint32_t noWpProgressMs)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !inDungeon)
+        return false;
+    if (botInWater && inWaterMs >= COOP_WATER_STUCK_ABORT_MS)
+        return true;
+    if (noWpProgressMs >= COOP_WP_NOPROGRESS_ABORT_MS)
+        return true;
+    return false;
+}
+
 // #284: Solo-revived tank at dungeon entrance rejoins alive party ahead along cleared route
 // only when no pullable hostile is adjacent to the tank.
 inline bool ShouldRejoinPartyAhead(float tankDistToWp, float minMemberDistToWp, bool anyHostileNearTank)
