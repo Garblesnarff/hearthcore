@@ -84,6 +84,10 @@ INVENTORY = {
     f"{P}::EvaluateGatherDetourPull": ("excluded", "GatherDetourInput.ownerLed", "n/a: ownerLed=true is the legacy path of the pre-existing detour rule", "P:992"),
     f"{P}::SelectRestoDruidHeal": ("excluded", "RestoDruidHealInput.ownerHealerCovers", "n/a: #334 heal-threshold input that is true only when the human owner's healer covers the target (owner-led feature, intended); not a coop gate", "P:571-573"),
     f"{P}::IsMemberAheadTowardTarget": ("excluded", "isOwner = roster member data", "n/a: pre-existing rule; isOwner describes a party member", "P:1056"),
+    f"{P}::EvaluateCoopShamanHealPriority": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
+                                              "overrideActive=false, stock priorities 24/18 (owner-led unchanged)", "P:1400-1420; ClassStrategy.cpp"),
+    f"{P}::ShouldCastCoopTremorTotem": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
+                                        "false (no bot-only Tremor Totem override)", "P:1422-1435; ClassStrategy.cpp"),
     # ---- other coop headers
     f"{G}::AllowDungeonGather": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
                                  "owner-grouped => true (allow, no spread guard); not authorized => false (== pre-#306 `(owner||coop)`)", "G:27-42; GatherStrategy.cpp:128,150"),
@@ -309,6 +313,22 @@ int main()
         auto a = EvaluateCoopUnreachableCombat(false, true, true, true, COOP_UNREACHABLE_COMBAT_ABORT_MS);
         CHECK(r.retreatToSafeWaypoint && !r.abortRun && !a.retreatToSafeWaypoint && a.abortRun,
               "control: unreachable combat retreat/abort active"); }
+    // ---- 7c: EvaluateCoopShamanHealPriority & ShouldCastCoopTremorTotem (#336 N10) ----
+    for (Mode const& m : NeutralModes(false)) for (int b = 0; b < 8; ++b) {
+        auto d = EvaluateCoopShamanHealPriority(m.owner, m.auth, b & 1, b & 2, b & 4);
+        CTX("owner=%d auth=%d b=%d", m.owner, m.auth, b);
+        CHECK(!d.overrideActive && d.criticalHealPrio == SHAMAN_STOCK_CRITICAL_HEAL_PRIO &&
+              d.lowHealPrio == SHAMAN_STOCK_LOW_HEAL_PRIO, "EvaluateCoopShamanHealPriority neutral");
+    }
+    {   auto d = EvaluateCoopShamanHealPriority(false, true, true, true, false);
+        CHECK(d.overrideActive && d.criticalHealPrio > SHAMAN_STOCK_FLEE_PRIO &&
+              d.criticalHealPrio > SHAMAN_STOCK_STONECLAW_PRIO, "control: coop shaman heal priority active"); }
+    for (Mode const& m : NeutralModes(false)) for (int b = 0; b < 32; ++b) {
+        bool ok = ShouldCastCoopTremorTotem(m.owner, m.auth, b & 1, b & 2, b & 4, b & 8, b & 16);
+        CTX("owner=%d auth=%d b=%d", m.owner, m.auth, b);
+        CHECK(!ok, "ShouldCastCoopTremorTotem neutral");
+    }
+    CHECK(ShouldCastCoopTremorTotem(false, true, true, true, false, true, true), "control: coop tremor totem active");
     // ---- 8: ShouldAttackedMemberMoveToTank ----
     for (Mode const& m : NeutralModes(false)) for (int b = 0; b < 256; ++b) for (float d : DIST) {
         CoopMemberMoveInput in; in.isGroupedWithOwner = m.owner; in.inAuthorizedCoopGroup = m.auth;

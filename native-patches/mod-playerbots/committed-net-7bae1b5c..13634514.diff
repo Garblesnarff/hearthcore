@@ -561,7 +561,7 @@ index 6e41eb06..5d69477f 100644
  #include "GiveItemAction.h"
  #include "GreetAction.h"
  #include "GuildAcceptAction.h"
-@@ -137,6 +146,25 @@ public:
+@@ -137,6 +146,28 @@ public:
          creators["stay"] = &ActionContext::stay;
          creators["sit"] = &ActionContext::sit;
          creators["aggressive target"] = &ActionContext::aggressive_target;
@@ -584,10 +584,13 @@ index 6e41eb06..5d69477f 100644
 +        creators["companion furious howl"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion furious howl"); };
 +        creators["companion rogue stealth up"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion rogue stealth up"); };
 +        creators["companion rogue opener"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion rogue opener"); };
++        creators["companion coop shaman critical heal"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion coop shaman critical heal"); };
++        creators["companion coop shaman low heal"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion coop shaman low heal"); };
++        creators["companion coop tremor totem"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion coop tremor totem"); };
          creators["attack anything"] = &ActionContext::attack_anything;
          creators["attack least hp target"] = &ActionContext::attack_least_hp_target;
          creators["attack enemy player"] = &ActionContext::attack_enemy_player;
-@@ -179,6 +207,7 @@ public:
+@@ -179,6 +210,7 @@ public:
          creators["stoneform"] = &ActionContext::stoneform;
          creators["escape artist"] = &ActionContext::escape_artist;
          creators["use trinket"] = &ActionContext::use_trinket;
@@ -595,7 +598,7 @@ index 6e41eb06..5d69477f 100644
          creators["auto talents"] = &ActionContext::auto_talents;
          creators["auto share quest"] = &ActionContext::auto_share_quest;
          creators["auto maintenance on levelup"] = &ActionContext::auto_maintenance_on_levelup;
-@@ -226,6 +255,9 @@ public:
+@@ -226,6 +258,9 @@ public:
          creators["bg protect fc"] = &ActionContext::bg_protect_fc;
          creators["bg use buff"] = &ActionContext::bg_use_buff;
          creators["attack enemy flag carrier"] = &ActionContext::attack_enemy_fc;
@@ -605,7 +608,7 @@ index 6e41eb06..5d69477f 100644
          creators["bg check flag"] = &ActionContext::bg_check_flag;
  
          // Vehicles
-@@ -237,6 +269,7 @@ public:
+@@ -237,6 +272,7 @@ public:
          creators["steam blast"] = &ActionContext::steam_blast;
          creators["napalm"] = &ActionContext::napalm;
          creators["fire cannon"] = &ActionContext::fire_cannon;
@@ -11556,7 +11559,7 @@ index 5219992e..293ac0fa 100644
  
  class PlayerbotAI;
  
-@@ -95,6 +103,26 @@ public:
+@@ -95,6 +103,29 @@ public:
          creators["enemy player near"] = &TriggerContext::enemy_player_near;
  
          creators["tank assist"] = &TriggerContext::TankAssist;
@@ -11580,10 +11583,13 @@ index 5219992e..293ac0fa 100644
 +        creators["companion rogue finisher"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion rogue finisher"); };
 +        creators["companion blade flurry"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion blade flurry"); };
 +        creators["companion adrenaline rush"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion adrenaline rush"); };
++        creators["companion coop shaman critical heal"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion coop shaman critical heal"); };
++        creators["companion coop shaman low heal"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion coop shaman low heal"); };
++        creators["companion coop tremor totem"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion coop tremor totem"); };
          creators["lose aggro"] = &TriggerContext::LoseAggro;
          creators["has aggro"] = &TriggerContext::HasAggro;
  
-@@ -192,6 +220,9 @@ public:
+@@ -192,6 +223,9 @@ public:
          creators["team has flag"] = &TriggerContext::team_has_flag;
          creators["enemy team has flag"] = &TriggerContext::enemy_team_has_flag;
          creators["enemy flagcarrier near"] = &TriggerContext::enemy_flagcarrier_near;
@@ -11593,7 +11599,7 @@ index 5219992e..293ac0fa 100644
          creators["in Battleground"] = &TriggerContext::player_is_in_BATTLEGROUND;
          creators["in Battleground without flag"] = &TriggerContext::player_is_in_BATTLEGROUND_no_flag;
          creators["wants in bg"] = &TriggerContext::player_wants_in_bg;
-@@ -206,6 +237,7 @@ public:
+@@ -206,6 +240,7 @@ public:
  
          creators["vehicle near"] = &TriggerContext::vehicle_near;
          creators["in vehicle"] = &TriggerContext::in_vehicle;
@@ -11601,7 +11607,7 @@ index 5219992e..293ac0fa 100644
  
          creators["need world buff"] = &TriggerContext::need_world_buff;
          creators["falling"] = &TriggerContext::falling;
-@@ -335,6 +367,10 @@ private:
+@@ -335,6 +370,10 @@ private:
      static Trigger* LootAvailable(PlayerbotAI* botAI) { return new LootAvailableTrigger(botAI); }
      static Trigger* NoAttackers(PlayerbotAI* botAI) { return new NoAttackersTrigger(botAI); }
      static Trigger* TankAssist(PlayerbotAI* botAI) { return new TankAssistTrigger(botAI); }
