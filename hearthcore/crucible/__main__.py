@@ -128,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
     sr.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC: keeps only log lines inside each run's window")
     sr.add_argument("--participants", metavar="GUIDS|auto", help="comma separated guids (e.g. 1670,1671,1672,1673,1674): per-actor events count only for them; "
                     "auto = the party the dump records (exit 2 when it records none)")
+    sr.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
     wf = sub.add_parser("wipe-forensics", help="the N seconds before each wipe and near-wipe: combat-entry order vs the tank, pulls, holds, first death (reads files only)")
     wf.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
     wf.add_argument("--set", action="store_true", dest="as_set", help="several runs: adds a count of labels over all runs")
@@ -141,9 +142,11 @@ def main(argv: list[str] | None = None) -> int:
     wf.add_argument("--near-wipe-window", type=float, default=60.0, help="near-wipe rule of summarize-run: seconds between deaths of one fight (default 60)")
     wf.add_argument("--healer", action="append", type=int, default=[], metavar="GUID", help="healer guid (repeatable): a healer death counts as a near-wipe, as in summarize-run")
     wf.add_argument("--format", choices=("md", "json"), default="md")
+    wf.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
     ck = sub.add_parser("check-run", help="automatic PASS/FAIL/UNKNOWN for one bot-only dungeon run (#17); exit 0/1/2; reads files only")
     ck.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
-    ck.add_argument("--route", choices=("deadmines",), default="deadmines")
+    ck.add_argument("--route", choices=("deadmines", "stockade"), help="same as --map 36 / --map 34 (default: found from the dump)")
+    ck.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
     ck.add_argument("--max-wipes", type=int, help="wipes allowed (default 2: the dump does not record the run's own limit)")
     ck.add_argument("--max-minutes", type=float, default=120.0, help="duration limit in minutes (default 120)")
     ck.add_argument("--log", help="Playerbots.log (read with the summary; no criterion depends on it)")
@@ -290,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
             for d in a.dump_dirs:
                 try:
                     runs.append(summarize_run(d, log_lines=log_lines, window_s=a.near_wipe_window, healer_guids=a.healer,
-                                              log_utc_offset_minutes=a.log_utc_offset_minutes, apply_log=per_run, participants=part))
+                                              log_utc_offset_minutes=a.log_utc_offset_minutes, apply_log=per_run, participants=part, map_id=a.map))
                 except ParticipantsError as exc:
                     print(f"error: {d}: {exc}", file=sys.stderr)
                     return 2
@@ -306,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
             from . import runcheck as RC
             from .dumpfile import DumpError
             from .logchannel import read_lines
+            from .routes import MapError
             if a.log and not Path(a.log).is_file():
                 raise ValueError(f"--log file not found: {a.log}")
             if not a.as_set and len(a.dump_dirs) != 1:
@@ -326,8 +330,11 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     results.append(RC.check_run(d, route=a.route, max_wipes=a.max_wipes, max_minutes=a.max_minutes,
                                               allow_humans_online=a.allow_humans_online, log_lines=log_lines,
-                                              participants=part, lifecycle_state=a.lifecycle_state))
+                                              participants=part, lifecycle_state=a.lifecycle_state, map_id=a.map))
                 except ParticipantsError as exc:
+                    print(f"error: {d}: {exc}", file=sys.stderr)
+                    return 2
+                except MapError as exc:  # cannot tell the dungeon, or the evidence conflicts: no verdict, also inside --set
                     print(f"error: {d}: {exc}", file=sys.stderr)
                     return 2
                 except DumpError as exc:

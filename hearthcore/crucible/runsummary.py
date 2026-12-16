@@ -24,11 +24,11 @@ from typing import Any, Iterable, Sequence
 from .dumpfile import read_dump, read_sidecar
 from .integrity import parse_identity
 from .logchannel import parse_playerbots_log
+from . import routes as _routes
 from .telemetry import decode_mask
 
 CLUSTER_YD = 15.0
 NEAR_WIPE_WINDOW_S = 60.0
-FINAL_BOSS_ENTRY = 639  # Edwin VanCleef, experiments/deadmines/stages.json (route.final_boss_entry)
 _LEAD_BRANCH = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) .*\blead decision: .*?\bbranch=(\S*?)@(\d+)s")
 _BRANCH_NOTE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (.*?)\bbranch=(\w+)(?=\s|$)(.*)$")
 _KV = re.compile(r"(\w+)=(\S+)")
@@ -106,13 +106,18 @@ def filter_participant_rows(all_rows: Sequence[dict[str, Any]], pset: frozenset[
     return [r for r in all_rows if r["guid"] == 0 or r["guid"] in pset or r["event_type"] == "boss_killed"]
 
 
-def boss_names() -> dict[int, str]:
-    """Boss entry -> name from the Deadmines route spec. Empty when the spec is unreadable (entries are then shown)."""
+def boss_names(map_id: int | None = 36) -> dict[int, str]:
+    """Boss entry -> name of the REQUIRED bosses of the map's route (``routes.py``). Empty when ``map_id`` is None (entries are then
+    shown). Default 36 = Deadmines, for callers written before the table existed."""
+    return {} if map_id is None else _routes.required_bosses(map_id)
+
+
+def map_for_rows(rows: Sequence[dict[str, Any]], explicit: int | None = None) -> int | None:
+    """The dungeon of a dump (``routes.resolve_map``) or None when nothing tells it. A conflict is a ``SummaryError``."""
     try:
-        from .deadmines import load_spec
-        return {int(b["entry"]): str(b["name"]) for b in load_spec()["route"]["bosses"]}
-    except (OSError, ValueError, KeyError):
-        return {}
+        return _routes.resolve_map(rows, explicit)[0]
+    except _routes.MapError as exc:
+        raise SummaryError(str(exc)) from None
 
 
 def _pos(r: dict[str, Any]) -> tuple[float, float, float] | None:
@@ -242,13 +247,15 @@ _COUNT_EVENTS = {"bosses_killed": "boss_killed", "wipes": "party_wipe", "deaths"
 
 def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = None, window_s: float = NEAR_WIPE_WINDOW_S,
                   healer_guids: Iterable[int] = (), log_utc_offset_minutes: int | None = None, apply_log: bool = True,
-                  participants: Iterable[int] | str | None = None) -> dict[str, Any]:
+                  participants: Iterable[int] | str | None = None, map_id: int | None = None) -> dict[str, Any]:
     """One dump directory (and optional log lines) -> the summary dict. Raises ``DumpError`` (a ``ValueError``) when the
     dump is refused and ``SummaryError`` when it holds no events or no ``run_start``. Reads files only.
 
     ``participants`` (None, ``"auto"`` or guids): when given, every row whose ``guid`` is an actor counts only if that guid is in the
     set; rows with guid 0 (no actor) are kept. ``"auto"`` uses the party the dump records (``ParticipantsError`` when it records none).
     Integrity facts (``_seq_max``, rows after run_end, the ``events`` count) always cover the WHOLE dump.
+
+    ``map_id`` (``--map``): the dungeon, when the rows do not show it (``routes.resolve_map``).
 
     ``apply_log=False`` ignores the log for this run (use it when several runs share one log and no offset scopes it).
     Counts of event types whose bit is not set in the run's capability mask (``run_start.val_b``) are ``None``
@@ -266,7 +273,9 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
     rows = filter_participant_rows(all_rows, pset)
     end = next((r for r in reversed(all_rows) if r["event_type"] == "run_end"), None)
     ident = parse_identity(start["detail"]) or {}
-    names = boss_names()
+    dungeon = map_for_rows(all_rows, map_id)  # None: nothing in the dump tells it, so no names and no final boss
+    final_entry = None if dungeon is None else _routes.final_boss(dungeon)
+    names = boss_names(dungeon)
     meta = cap["meta"]
     mask = start["val_b"]
     mask_missing = mask == 0
@@ -325,7 +334,7 @@ def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = Non
     if end is None:
         warnings.append("no run_end event: the run is cut off or still going")
     log_state = log_final_state(log_lines, window) if use_log else None
-    final_kill = any(b["entry"] == FINAL_BOSS_ENTRY for b in bosses)
+    final_kill = final_entry is not None and any(b["entry"] == final_entry for b in bosses)
     tel_state = _telemetry_state(end is not None, final_kill, len(wipes), len(bosses))
     disagree = log_state is not None and (tel_state == "completed") != log_state.startswith("completed")
     if log_state is None:
