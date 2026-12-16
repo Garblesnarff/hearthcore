@@ -26,6 +26,8 @@ struct WorldMemCounts
     std::size_t humans = 0;
     std::size_t maps = 0;
     std::size_t gridsLoaded = 0;
+    std::size_t gridsContinent = 0;
+    std::size_t gridsInstance = 0;
     std::size_t creatures = 0;
     std::size_t gameobjects = 0;
 };
@@ -40,6 +42,8 @@ inline std::string FormatMemStatsLine(WorldMemCounts const& w, StatList const& c
        << " humans=" << w.humans
        << " maps=" << w.maps
        << " grids_loaded=" << w.gridsLoaded
+       << " grids_continent=" << w.gridsContinent
+       << " grids_instance=" << w.gridsInstance
        << " creatures=" << w.creatures
        << " gameobjects=" << w.gameobjects;
     for (auto const& kv : containers)
