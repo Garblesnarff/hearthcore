@@ -7,10 +7,10 @@
 #
 # Authorized SQL writes (exact list — enforced by tests/test_lab_run_driver.py):
 #   1. UPDATE acore_characters.companion_schedule SET days_mask=$1 WHERE shift_group='dungeon-lab'
-#   2. INSERT INTO acore_characters.companion_opportunities (...) VALUES (...,1670,'alliance',6,36,...)
+#   2. INSERT INTO acore_characters.companion_opportunities (...) VALUES (...,1670,'alliance',6,$MAP_ID,...,$LFG_DUNGEON_ID,...,'$corr_key')
 #   3. UPDATE acore_characters.companion_opportunities SET correlation_key=... WHERE id=$opp
 #   4. INSERT INTO acore_characters.companion_opportunity_interests (...) VALUES (...1670..1674...)
-#   5. UPDATE acore_characters.companion_opportunities SET state='cancelled', outcome_reason='...' WHERE id=$opp AND state IN (...)
+#   5. UPDATE acore_characters.companion_opportunities SET state='cancelled', outcome_reason='...' WHERE (id=$opp | correlation_key='$corr_key' AND creator_guid=1670) AND state IN (...)
 set -u
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,6 +18,8 @@ SCENARIO=""
 MAX_RUNS=3
 CUTOFF_HHMM=""
 OUT_DIR=""
+MAP_ID=36
+EXPECTED_LEVEL=""
 HEALER_GUID=1671
 PARTICIPANTS="1670,1671,1672,1673,1674"
 MAX_WIPES=2
@@ -67,6 +69,8 @@ Usage: ops/lab_run_driver.sh --scenario <slug> [options]
 Options:
   --scenario <slug>       Required. Lowercase telemetry scenario_id matching ^[a-z0-9][a-z0-9_.-]{2,63}$
   --runs <N>              Number of back-to-back runs (default: 3)
+  --map <36|34>           Dungeon map id: 36=Deadmines (default), 34=The Stockade
+  --level <N>             Expected lab-bot level (default: 18 for map 36, 24 for map 34)
   --cutoff <HHMM>         Optional local HHMM (0000-2359) cutoff; next occurrence in epoch seconds
   --out-dir <DIR>         Output directory (default: runtime/lab-runs/<scenario>)
   --healer-guid <GUID>    Healer GUID for summarize-run (default: 1671)
@@ -83,6 +87,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --scenario)       SCENARIO="${2:-}"; shift 2 ;;
     --runs)           MAX_RUNS="${2:-}"; shift 2 ;;
+    --map)            MAP_ID="${2:-}"; shift 2 ;;
+    --level)          EXPECTED_LEVEL="${2:-}"; shift 2 ;;
     --cutoff)         CUTOFF_HHMM="${2:-}"; shift 2 ;;
     --out-dir)        OUT_DIR="${2:-}"; shift 2 ;;
     --healer-guid)    HEALER_GUID="${2:-}"; shift 2 ;;
@@ -103,6 +109,28 @@ if [ -z "$SCENARIO" ] || [[ ! "$SCENARIO" =~ ^[a-z0-9][a-z0-9_.-]{2,63}$ ]]; the
 fi
 if [[ ! "$MAX_RUNS" =~ ^[1-9][0-9]*$ ]]; then
   echo "ERROR: --runs '$MAX_RUNS' must be a positive integer" >&2
+  exit 2
+fi
+case "$MAP_ID" in
+  36)
+    LFG_DUNGEON_ID=6
+    ROUTE_NAME="deadmines"
+    [ -z "$EXPECTED_LEVEL" ] && EXPECTED_LEVEL=18
+    FIXTURE_ID="F284-lab${EXPECTED_LEVEL}"
+    ;;
+  34)
+    LFG_DUNGEON_ID=12
+    ROUTE_NAME="stockade"
+    [ -z "$EXPECTED_LEVEL" ] && EXPECTED_LEVEL=24
+    FIXTURE_ID="F34-lab${EXPECTED_LEVEL}"
+    ;;
+  *)
+    echo "ERROR: --map '$MAP_ID' is unsupported (allowed: 36=Deadmines, 34=The Stockade)" >&2
+    exit 2
+    ;;
+esac
+if [[ ! "$EXPECTED_LEVEL" =~ ^[1-9][0-9]*$ ]] || [ "$EXPECTED_LEVEL" -lt 15 ] || [ "$EXPECTED_LEVEL" -gt 34 ]; then
+  echo "ERROR: --level '$EXPECTED_LEVEL' must be an integer between 15 and 34" >&2
   exit 2
 fi
 if [[ ! "$HEALER_GUID" =~ ^[1-9][0-9]*$ ]]; then
@@ -217,7 +245,7 @@ wait_lab() {
   return 1
 }
 fixture_ok() {
-  [ "$(q "SELECT COUNT(*) FROM acore_characters.characters c WHERE c.guid BETWEEN 1670 AND 1674 AND c.level=18 AND c.xp=0 AND EXISTS (SELECT 1 FROM acore_characters.character_talent t WHERE t.guid=c.guid)")" = 5 ]
+  [ "$(q "SELECT COUNT(*) FROM acore_characters.characters c WHERE c.guid BETWEEN 1670 AND 1674 AND c.level=$EXPECTED_LEVEL AND c.xp=0 AND EXISTS (SELECT 1 FROM acore_characters.character_talent t WHERE t.guid=c.guid)")" = 5 ]
 }
 roster() {
   qt "SELECT c.guid,c.name,c.level,c.xp,c.online,c.map,c.zone,c.money,(SELECT COUNT(*) FROM acore_characters.character_talent t WHERE t.guid=c.guid) talent_rows FROM acore_characters.characters c WHERE c.guid BETWEEN 1670 AND 1674;
@@ -232,7 +260,7 @@ if [ "$existing_opp" != "0" ]; then
 fi
 CLEANUP_ARMED=1
 
-log "driver start (scenario=$SCENARIO runs=$MAX_RUNS cutoff=${CUTOFF_HHMM:-none} cutoff_epoch=$CUTOFF_EPOCH fixture=F284-lab18)"
+log "driver start (scenario=$SCENARIO runs=$MAX_RUNS map=$MAP_ID lfg=$LFG_DUNGEON_ID level=$EXPECTED_LEVEL cutoff=${CUTOFF_HHMM:-none} cutoff_epoch=$CUTOFF_EPOCH fixture=$FIXTURE_ID)"
 HUMAN_ABORTED=0
 for n in $(seq 1 "$MAX_RUNS"); do
   if past_cutoff; then
@@ -308,7 +336,7 @@ PYEOF
   if [ "$xp_lock_ok" != 1 ]; then
     stop "run $n: XP-cap fail-closed lock check failed (live_positions.json / Playerbots.log)"
   fi
-  log "run $n: fixture OK (level 18, xp 0, talents); humans online at start=$(humans)"
+  log "run $n: fixture OK (level $EXPECTED_LEVEL, xp 0, talents); humans online at start=$(humans)"
   roster > "$OUT_DIR/run$n-roster-before.txt"
 
   plog_start_bytes=$(stat -c%s "$PLOG" 2>/dev/null || echo 0)
@@ -320,9 +348,14 @@ PYEOF
   done
   [ $ok = 1 ] || stop "run $n: telemetry begin did not take"
 
-  opp=$(q "INSERT INTO acore_characters.companion_opportunities (schema_version,revision,kind,creator_guid,faction,guild_id,dungeon_map_id,difficulty,roles_json,state,created_at,recruit_until,estimated_minutes,group_guid,outcome_reason,is_shadow,lfg_dungeon_id,native_queue_id,native_proposal_id,native_run_id,correlation_key) VALUES (1,1,'dungeon_run',1670,'alliance',6,36,0,'{\\\"damage\\\":3,\\\"healer\\\":1,\\\"tank\\\":1}','assembling',UNIX_TIMESTAMP(),UNIX_TIMESTAMP()+1800,45,0,'',0,6,'',0,'',''); SELECT LAST_INSERT_ID();")
+  corr_key="lab:${SCENARIO}:run${n}:pid$$:$(date +%s)"
+  opp=$(q "INSERT INTO acore_characters.companion_opportunities (schema_version,revision,kind,creator_guid,faction,guild_id,dungeon_map_id,difficulty,roles_json,state,created_at,recruit_until,estimated_minutes,group_guid,outcome_reason,is_shadow,lfg_dungeon_id,native_queue_id,native_proposal_id,native_run_id,correlation_key) VALUES (1,1,'dungeon_run',1670,'alliance',6,$MAP_ID,0,'{\\\"damage\\\":3,\\\"healer\\\":1,\\\"tank\\\":1}','assembling',UNIX_TIMESTAMP(),UNIX_TIMESTAMP()+1800,45,0,'',0,$LFG_DUNGEON_ID,'',0,'','$corr_key'); SELECT LAST_INSERT_ID();")
   if [[ ! "$opp" =~ ^[1-9][0-9]*$ ]]; then
-    stop "run $n: INSERT opportunity returned invalid id ('$opp')"
+    opp=$(q "SELECT id FROM acore_characters.companion_opportunities WHERE correlation_key='$corr_key' ORDER BY id DESC LIMIT 1")
+  fi
+  if [[ ! "$opp" =~ ^[1-9][0-9]*$ ]]; then
+    q "UPDATE acore_characters.companion_opportunities SET state='cancelled', outcome_reason='driver_unreadable_id' WHERE correlation_key='$corr_key' AND creator_guid=1670 AND state IN ('assembling','proposed','queued','active')" >/dev/null || true
+    stop "run $n: INSERT opportunity returned invalid id ('$opp'); orphan cancelled by correlation_key=$corr_key"
   fi
   ACTIVE_OPP="$opp"
   q "UPDATE acore_characters.companion_opportunities SET correlation_key=CONCAT('opp:',id,':rev1') WHERE id=$opp;
@@ -381,7 +414,8 @@ PYEOF
   do_sleep 60
   ok=0; for _ in 1 2 3; do
     con ".companion telemetry end"; do_sleep 5
-    [ "$(q "SELECT COUNT(*) FROM acore_characters.companion_telemetry_events WHERE scenario_id='$SCENARIO' AND attempt_id=$n AND event_type='run_end'")" != 0 ] && { ok=1; break; }
+    run_end_cnt=$(q "SELECT COUNT(*) FROM acore_characters.companion_telemetry_events WHERE scenario_id='$SCENARIO' AND attempt_id=$n AND event_type='run_end'")
+    if [[ "$run_end_cnt" =~ ^[1-9][0-9]*$ ]]; then ok=1; break; fi
   done
   TELEMETRY_OPEN=0
   [ $ok = 1 ] || log "run $n: WARNING run_end row not found after 3 tries"
@@ -456,9 +490,9 @@ PYEOF
   shift_to 0
   # Logout wait MUST ignore cutoff so bots are always cleanly logged out.
   wait_lab 0 15 0 || stop "run $n: the lab bots did not log out within 15 min"
-  [ "$(q "SELECT COUNT(*) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674 AND level=18")" = 5 ] || \
-    stop "run $n: a lab bot is no longer level 18 (XP lock failed)"
-  log "run $n: lab bots offline, still level 18 (xp: $(q "SELECT GROUP_CONCAT(xp) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674"))"
+  [ "$(q "SELECT COUNT(*) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674 AND level=$EXPECTED_LEVEL")" = 5 ] || \
+    stop "run $n: a lab bot is no longer level $EXPECTED_LEVEL (XP lock failed)"
+  log "run $n: lab bots offline, still level $EXPECTED_LEVEL (xp: $(q "SELECT GROUP_CONCAT(xp) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674"))"
   if [ "$human_seen" = 1 ]; then
     HUMAN_ABORTED=1
     log "run $n: stopping driver because human logged in mid-run"
