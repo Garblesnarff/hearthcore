@@ -541,6 +541,12 @@ std::atomic<uint32> CompanionBrain::_bankMaxStacks{3};
 //  13. BANK: armour or weapon of quality 2 or better, Bonding BIND_WHEN_EQUIPPED, not an upgrade (usage other
 //      than EQUIP or REPLACE; any usage such as AH, DISENCHANT, NONE, BAD_EQUIP or BROKEN_EQUIP).
 //  14. KEEP: everything else.
+namespace
+{
+CompanionItemDisposition::AlternateRoleItemInfo BuildAltRoleInfo(Player* bot, Item* item, ItemTemplate const* proto,
+                                                                 bool usable, uint32 equippedItemLevel);
+}  // namespace
+
 CompanionEvalContext::InventoryEvalContext CompanionBrain::BuildInventoryEvalContext(Player* bot)
 {
     CompanionEvalContext::InventoryEvalContext ctx;
@@ -574,8 +580,50 @@ CompanionEvalContext::InventoryEvalContext CompanionBrain::BuildInventoryEvalCon
     Item* const equippedOffhand = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_OFFHAND);
     bool const alreadyHasShieldEquipped = equippedOffhand && CompanionBotMgr::IsShield(equippedOffhand->GetTemplate());
     bool const tankKeepsShield = !alreadyHasShieldEquipped && sCompanionBotMgr.TankKeepsShield(bot);
-    return CompanionEvalContext::InventoryEvalContext::Build(bot->GetGUID().GetCounter(), backpackFree, bags,
-                                                             alreadyHasShieldEquipped, tankKeepsShield);
+    auto evalCtx = CompanionEvalContext::InventoryEvalContext::Build(bot->GetGUID().GetCounter(), backpackFree, bags,
+                                                                     alreadyHasShieldEquipped, tankKeepsShield);
+    evalCtx.protectOffSpecGear = sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.ProtectOffSpecGear", false);
+    if (evalCtx.protectOffSpecGear && CompanionItemDisposition::IsHybridClass(bot->getClass()))
+    {
+        auto recordCandidate = [&](Item* bagItem) {
+            if (!bagItem)
+                return;
+            ItemTemplate const* op = bagItem->GetTemplate();
+            if (!op || (op->Class != ITEM_CLASS_ARMOR && op->Class != ITEM_CLASS_WEAPON) ||
+                op->Quality < CompanionItemDisposition::QUALITY_UNCOMMON)
+                return;
+            bool const usable =
+                (sCompanionBotMgr.ArmorTypeAllowed(bot, op) || sCompanionBotMgr.CanEquip(bot, op)) &&
+                (op->Class != ITEM_CLASS_WEAPON || bot->CanUseItem(op) == EQUIP_ERR_OK ||
+                 op->RequiredLevel > bot->GetLevel());
+            if (!usable)
+                return;
+            uint32 eqILvl = 0;
+            for (uint8 eslot = EQUIPMENT_SLOT_START; eslot < EQUIPMENT_SLOT_END; ++eslot)
+            {
+                if (Item* eq = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, eslot))
+                    if (ItemTemplate const* ep = eq->GetTemplate(); ep && ep->InventoryType == op->InventoryType)
+                        eqILvl = std::max(eqILvl, ep->ItemLevel);
+            }
+            auto info = BuildAltRoleInfo(bot, bagItem, op, usable, eqILvl);
+            if (!CompanionItemDisposition::IsAlternateRoleGearCandidate(info))
+                return;
+            auto& slotBest = evalCtx.bestAltRoleByInvType[static_cast<uint8>(op->InventoryType)];
+            if (op->ItemLevel > slotBest.first || (op->ItemLevel == slotBest.first && op->ItemId > slotBest.second))
+                slotBest = {op->ItemLevel, op->ItemId};
+        };
+        for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+            recordCandidate(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+        for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+        {
+            Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
+            if (!bag)
+                continue;
+            for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+                recordCandidate(bag->GetItemByPos(i));
+        }
+    }
+    return evalCtx;
 }
 
 namespace
@@ -592,7 +640,7 @@ CompanionItemDisposition::BotRole ActiveRoleForBot(Player* bot)
 }
 
 CompanionItemDisposition::AlternateRoleItemInfo BuildAltRoleInfo(Player* bot, Item* item, ItemTemplate const* proto,
-                                                                 bool usable)
+                                                                 bool usable, uint32 equippedItemLevel)
 {
     CompanionItemDisposition::AlternateRoleItemInfo info;
     info.playerClass = bot->getClass();
@@ -601,6 +649,7 @@ CompanionItemDisposition::AlternateRoleItemInfo BuildAltRoleInfo(Player* bot, It
     info.requiredLevel = proto->RequiredLevel;
     info.quality = proto->Quality;
     info.itemLevel = proto->ItemLevel;
+    info.equippedItemLevel = equippedItemLevel;
     info.isEquipment = (proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON);
     info.isUsableByBotClass = usable;
     info.isSoulbound = item->IsSoulBound();
@@ -659,48 +708,17 @@ CompanionItemDisposition::AlternateRoleItemInfo BuildAltRoleInfo(Player* bot, It
     return info;
 }
 
-// #300: True if item is an alternate-role gear candidate AND is the highest-iLvl candidate in bags for its slot.
-bool IsProtectedAlternateRoleGear(Player* bot, Item* item, ItemTemplate const* proto, bool usable)
+// #300: O(1) lookup against the precomputed per-slot best alternate-role map in InventoryEvalContext
+// (config read once per batch in BuildInventoryEvalContext; zero O(N^2) bag rescan).
+bool IsProtectedAlternateRoleGear(ItemTemplate const* proto, CompanionEvalContext::InventoryEvalContext const& evalCtx)
 {
-    if (!sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.ProtectOffSpecGear", false))
+    if (!evalCtx.protectOffSpecGear || !proto)
         return false;
-    auto const info = BuildAltRoleInfo(bot, item, proto, usable);
-    if (!CompanionItemDisposition::IsAlternateRoleGearCandidate(info))
+    auto it = evalCtx.bestAltRoleByInvType.find(static_cast<uint8>(proto->InventoryType));
+    if (it == evalCtx.bestAltRoleByInvType.end())
         return false;
-
-    uint32 bestILvl = proto->ItemLevel;
-    uint32 bestEntry = proto->ItemId;
-    auto considerBagItem = [&](Item* other) {
-        if (!other || other == item)
-            return;
-        ItemTemplate const* op = other->GetTemplate();
-        if (!op || op->InventoryType != proto->InventoryType)
-            return;
-        bool const otherUsable =
-            (op->Class == ITEM_CLASS_ARMOR || op->Class == ITEM_CLASS_WEAPON) &&
-            (sCompanionBotMgr.ArmorTypeAllowed(bot, op) || sCompanionBotMgr.CanEquip(bot, op)) &&
-            (op->Class != ITEM_CLASS_WEAPON || bot->CanUseItem(op) == EQUIP_ERR_OK ||
-             op->RequiredLevel > bot->GetLevel());
-        if (!CompanionItemDisposition::IsAlternateRoleGearCandidate(BuildAltRoleInfo(bot, other, op, otherUsable)))
-            return;
-        if (op->ItemLevel > bestILvl || (op->ItemLevel == bestILvl && op->ItemId > bestEntry))
-        {
-            bestILvl = op->ItemLevel;
-            bestEntry = op->ItemId;
-        }
-    };
-
-    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
-        considerBagItem(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
-    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
-    {
-        Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
-        if (!bag)
-            continue;
-        for (uint32 i = 0; i < bag->GetBagSize(); ++i)
-            considerBagItem(bag->GetItemByPos(i));
-    }
-    return CompanionItemDisposition::IsBestAltRoleForSlot(proto->ItemLevel, proto->ItemId, bestILvl, bestEntry);
+    return CompanionItemDisposition::IsBestAltRoleForSlot(proto->ItemLevel, proto->ItemId, it->second.first,
+                                                          it->second.second);
 }
 }  // namespace
 
@@ -761,7 +779,7 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
                                proto->RequiredLevel > bot->GetLevel());
     dctx.isAlternateRoleGear =
         dctx.isEquipment && dctx.quality >= CompanionItemDisposition::QUALITY_UNCOMMON && dctx.isUsableByBotClass &&
-        IsProtectedAlternateRoleGear(bot, item, proto, dctx.isUsableByBotClass);
+        IsProtectedAlternateRoleGear(proto, *ctx);
     dctx.isGuildBankTransferable = CompanionLife::IsGuildBankTransferable(proto);
     uint32 const low = bot->GetGUID().GetCounter();
     dctx.isPendingOrderDelivery = CompanionLife::HasPendingDeliveryFor(low, proto->ItemId);

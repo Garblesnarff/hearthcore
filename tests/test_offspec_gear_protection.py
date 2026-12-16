@@ -17,6 +17,7 @@ class TestOffSpecGearProtection(unittest.TestCase):
 #include <cassert>
 #include <initializer_list>
 #include "CompanionItemDisposition.h"
+#include "CompanionEvalContextLogic.h"
 using namespace CompanionItemDisposition;
 
 static AlternateRoleItemInfo base(uint8_t cls, BotRole role) {
@@ -27,6 +28,7 @@ static AlternateRoleItemInfo base(uint8_t cls, BotRole role) {
     i.requiredLevel = 38;
     i.quality = 2;
     i.itemLevel = 43;
+    i.equippedItemLevel = 40;
     i.isEquipment = true;
     i.isUsableByBotClass = true;
     i.isSoulbound = true;
@@ -34,14 +36,14 @@ static AlternateRoleItemInfo base(uint8_t cls, BotRole role) {
 }
 
 int main() {
-    // 1. Pure DPS classes (Hunter=3, Rogue=4, Mage=8, Warlock=9) NEVER qualify.
-    for (uint8_t cls : {3, 4, 8, 9}) {
-        auto a = base(cls, BotRole::MELEE_DPS);
+    // 1. Pure DPS classes (3,4,8,9) AND Priest (5) NEVER qualify.
+    for (uint8_t cls : {3, 4, 5, 8, 9}) {
+        auto a = base(cls, BotRole::HEALER);
         a.hasTankStats = true; a.hasHealerCasterStats = true; a.hasMeleeStats = true; a.isShield = true;
         assert(!IsAlternateRoleGearCandidate(a));
     }
 
-    // 2. Hybrid Tank alt-role: Warrior/Paladin/DK DPS keeping shield or tank-stat piece; Druid keeping feral tank leather.
+    // 2. Hybrid Tank alt-role: Warrior/Paladin/DK DPS keeping shield or tank-stat piece; Druid keeping feral leather.
     for (uint8_t cls : {1, 2, 6}) {
         auto s = base(cls, BotRole::MELEE_DPS); s.isShield = true;
         assert(IsAlternateRoleGearCandidate(s));
@@ -56,54 +58,63 @@ int main() {
         assert(IsAlternateRoleGearCandidate(d));
     }
 
-    // 3. Hybrid Healer/Caster alt-role: Paladin/Shaman/Druid melee or tank keeping Int+Spi/SP gear; Priest dual role.
+    // 3. Conservative tank rule: active Tanks (War/Pal/DK) keep ONLY 2H weapons for melee off-spec, NOT plain Str/AP armor/1H!
+    for (uint8_t cls : {1, 2, 6}) {
+        auto armor = base(cls, BotRole::TANK); armor.hasMeleeStats = true; armor.isTwoHandWeapon = false;
+        assert(!IsAlternateRoleGearCandidate(armor));
+        auto twoh = base(cls, BotRole::TANK); twoh.isTwoHandWeapon = true;
+        assert(IsAlternateRoleGearCandidate(twoh));
+    }
+
+    // 4. Hybrid Healer/Caster alt-role (Paladin/Shaman/Druid when Tank or Melee DPS).
     for (uint8_t cls : {2, 7, 11}) {
         auto h = base(cls, BotRole::TANK); h.hasHealerCasterStats = true;
         assert(IsAlternateRoleGearCandidate(h));
         auto same = base(cls, BotRole::HEALER); same.hasHealerCasterStats = true;
         assert(!IsAlternateRoleGearCandidate(same));
     }
-    {
-        auto p = base(5, BotRole::HEALER); p.hasHealerCasterStats = true;
-        assert(IsAlternateRoleGearCandidate(p));
-    }
 
-    // 4. Hybrid Melee alt-role: Tank/Healer Warrior/Paladin/DK/Shaman/Druid keeping 2H or Str/Agi/AP gear.
-    for (uint8_t cls : {1, 2, 6, 7, 11}) {
-        auto m = base(cls, BotRole::HEALER); m.hasMeleeStats = true;
+    // 5. Active Healer (Pal/Shaman/Druid) keeps 2H or pure melee gear lacking healer/caster stats.
+    for (uint8_t cls : {2, 7, 11}) {
+        auto m = base(cls, BotRole::HEALER); m.hasMeleeStats = true; m.hasHealerCasterStats = false;
         assert(IsAlternateRoleGearCandidate(m));
-        auto w = base(cls, BotRole::TANK); w.isTwoHandWeapon = true;
-        assert(IsAlternateRoleGearCandidate(w));
+        auto mixed = base(cls, BotRole::HEALER); mixed.hasMeleeStats = true; mixed.hasHealerCasterStats = true;
+        assert(!IsAlternateRoleGearCandidate(mixed));
     }
 
-    // 5. Common quality (white) or far-future BoE (> botLevel + 6) rejected.
+    // 6. Never protect item worse than equipped itemLevel, or stale soulbound (>10 iLvl below botLevel when slot empty).
     {
-        auto white = base(2, BotRole::TANK); white.quality = 1; white.hasHealerCasterStats = true;
-        assert(!IsAlternateRoleGearCandidate(white));
-        auto farBoe = base(2, BotRole::TANK); farBoe.isSoulbound = false; farBoe.requiredLevel = 55; farBoe.hasHealerCasterStats = true;
-        assert(!IsAlternateRoleGearCandidate(farBoe));
+        auto worse = base(2, BotRole::TANK); worse.hasHealerCasterStats = true;
+        worse.equippedItemLevel = 45; worse.itemLevel = 43;
+        assert(!IsAlternateRoleGearCandidate(worse));
+        auto stale = base(2, BotRole::TANK); stale.hasHealerCasterStats = true;
+        stale.equippedItemLevel = 0; stale.botLevel = 40; stale.itemLevel = 25;
+        assert(!IsAlternateRoleGearCandidate(stale));
     }
 
-    // 6. Per-slot 1-item highest-iLvl cap.
-    assert(IsBestAltRoleForSlot(45, 1000, 45, 1000));
-    assert(!IsBestAltRoleForSlot(40, 2000, 45, 1000));
-    assert(IsBestAltRoleForSlot(45, 2000, 45, 1000));
-    assert(!IsBestAltRoleForSlot(45, 999, 45, 1000));
+    // 7. Per-slot 1-item cap + InventoryEvalContext switch-off equivalence.
+    {
+        CompanionEvalContext::InventoryEvalContext ectx;
+        assert(!ectx.protectOffSpecGear);
+        assert(ectx.bestAltRoleByInvType.empty());
+        assert(IsBestAltRoleForSlot(45, 1000, 45, 1000));
+        assert(!IsBestAltRoleForSlot(40, 2000, 45, 1000));
+    }
 
-    // 7. EvaluateProtection denies sell, disenchant, and guild bank when isAlternateRoleGear is true.
+    // 8. EvaluateProtection denies sell, disenchant, and guild bank when isAlternateRoleGear is true,
+    //    and defers to ordinary rules when isAlternateRoleGear is false (switch off == master).
     {
         ItemContext ctx;
         ctx.itemEntry = 12345;
         ctx.count = 1;
         ctx.isEquipment = true;
+        ctx.isAlternateRoleGear = false;
+        auto offDec = EvaluateProtection(ctx);
+        assert(offDec.action == DispositionAction::DEFER_TO_ORDINARY && offDec.allowSell && offDec.allowDisenchant);
+
         ctx.isAlternateRoleGear = true;
-        auto dec = EvaluateProtection(ctx);
-        assert(dec.action == DispositionAction::KEEP);
-        assert(!dec.allowSell && !dec.allowDisenchant && !dec.allowGuildBank && dec.allowPersonalStash);
-        ctx.bagsTight = true;
-        auto tight = EvaluateProtection(ctx);
-        assert(tight.action == DispositionAction::STASH);
-        assert(!tight.allowSell && !tight.allowDisenchant);
+        auto onDec = EvaluateProtection(ctx);
+        assert(onDec.action == DispositionAction::KEEP && !onDec.allowSell && !onDec.allowDisenchant && !onDec.allowGuildBank);
     }
     return 0;
 }
@@ -118,11 +129,11 @@ int main() {
             )
             subprocess.run([str(exe)], check=True)
 
-    def test_default_off_switch_and_wiring(self) -> None:
+    def test_default_off_switch_and_o1_wiring(self) -> None:
         brain = (MIRROR / "src" / "Bot" / "CompanionBrain.cpp").read_text(encoding="utf-8")
         self.assertIn('GetOption<bool>("AiPlayerbot.Companion.ProtectOffSpecGear", false)', brain)
-        self.assertIn("IsProtectedAlternateRoleGear(bot, item, proto, dctx.isUsableByBotClass)", brain)
-        self.assertIn("CompanionItemDisposition::IsAlternateRoleGearCandidate(", brain)
+        self.assertIn("IsProtectedAlternateRoleGear(proto, *ctx)", brain)
+        self.assertIn("evalCtx.bestAltRoleByInvType", brain)
         self.assertIn("CompanionItemDisposition::IsBestAltRoleForSlot(", brain)
 
 

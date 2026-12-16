@@ -235,6 +235,7 @@ struct AlternateRoleItemInfo
     uint32_t requiredLevel = 0;
     uint32_t quality = 1;
     uint32_t itemLevel = 0;
+    uint32_t equippedItemLevel = 0;    // itemLevel of currently equipped item in this slot (0 if empty)
     bool isEquipment = false;
     bool isUsableByBotClass = false;
     bool isSoulbound = false;
@@ -243,13 +244,14 @@ struct AlternateRoleItemInfo
     bool hasTankStats = false;         // Defense / Dodge / Parry / Block rating
     bool hasHealerCasterStats = false; // Intellect+Spirit or Spell Power / MP5
     bool hasMeleeStats = false;        // Strength / Agility / Attack Power / Crit
-    bool hasFeralTankStats = false;    // Stamina + Agility/Armor (Druid tank)
+    bool hasFeralTankStats = false;    // Stamina + Agility (Druid leather)
 };
 
 inline bool IsHybridClass(uint8_t cls)
 {
-    // Warrior(1), Paladin(2), Priest(5), DeathKnight(6), Shaman(7), Druid(11)
-    return cls == 1 || cls == 2 || cls == 5 || cls == 6 || cls == 7 || cls == 11;
+    // Warrior(1), Paladin(2), DeathKnight(6), Shaman(7), Druid(11).
+    // Priest(5) is excluded: healer and shadow share caster stats so an off-spec stat rule would protect main-role trash.
+    return cls == 1 || cls == 2 || cls == 6 || cls == 7 || cls == 11;
 }
 
 inline bool IsAlternateRoleGearCandidate(AlternateRoleItemInfo const& in)
@@ -257,6 +259,12 @@ inline bool IsAlternateRoleGearCandidate(AlternateRoleItemInfo const& in)
     if (!in.isEquipment || in.quality < QUALITY_UNCOMMON || !in.isUsableByBotClass)
         return false;
     if (!in.isSoulbound && in.requiredLevel > in.botLevel + FUTURE_GEAR_BAG_LOOKAHEAD)
+        return false;
+    // Never protect an off-spec item strictly worse in itemLevel than what is already equipped in that slot,
+    // and drop stale low-level soulbound pieces (> 10 itemLevels below botLevel when slot is empty).
+    if (in.equippedItemLevel > 0 && in.itemLevel < in.equippedItemLevel)
+        return false;
+    if (in.equippedItemLevel == 0 && in.itemLevel + 10 < in.botLevel)
         return false;
     if (!IsHybridClass(in.playerClass))
         return false;
@@ -271,30 +279,34 @@ inline bool IsAlternateRoleGearCandidate(AlternateRoleItemInfo const& in)
         }
         else if (in.playerClass == 11)
         {
-            if (in.hasTankStats || in.hasFeralTankStats)
+            // For Healer/Caster Druids, feral leather (Stamina+Agility) serves both Bear and Cat off-spec.
+            if (in.hasTankStats || (in.hasFeralTankStats && !in.hasHealerCasterStats))
                 return true;
         }
     }
 
-    // 2. Healer / Caster alt-role (Paladin, Druid, Shaman, Priest)
-    if (in.hasHealerCasterStats)
+    // 2. Healer / Caster alt-role (Paladin, Druid, Shaman when currently Tank or Melee DPS)
+    if (in.hasHealerCasterStats && !in.hasTankStats)
     {
         if ((in.playerClass == 2 || in.playerClass == 7 || in.playerClass == 11) &&
             in.activeRole != BotRole::HEALER && in.activeRole != BotRole::CASTER_DPS)
             return true;
-        if (in.playerClass == 5 && (in.activeRole == BotRole::HEALER || in.activeRole == BotRole::CASTER_DPS))
-            return true;
     }
 
-    // 3. Melee / Physical DPS alt-role (Warrior, Paladin, Druid, Shaman, DK when currently Tank or Healer)
-    if (in.activeRole == BotRole::TANK || in.activeRole == BotRole::HEALER)
+    // 3. Melee / Physical DPS alt-role:
+    //    - Active Tanks (War/Pal/DK/Druid): ONLY 2H weapons (never 1H/armor with plain Str/AP, which is tank main-stat).
+    //    - Active Healers (Pal/Shaman/Druid): 2H weapons OR pure melee-stat gear lacking healer/caster stats.
+    if (in.activeRole == BotRole::TANK)
     {
-        if (in.playerClass == 1 || in.playerClass == 2 || in.playerClass == 6 || in.playerClass == 7 ||
-            in.playerClass == 11)
-        {
-            if (in.isTwoHandWeapon || in.hasMeleeStats)
-                return true;
-        }
+        if ((in.playerClass == 1 || in.playerClass == 2 || in.playerClass == 6 || in.playerClass == 11) &&
+            in.isTwoHandWeapon)
+            return true;
+    }
+    else if (in.activeRole == BotRole::HEALER)
+    {
+        if ((in.playerClass == 2 || in.playerClass == 7 || in.playerClass == 11) &&
+            (in.isTwoHandWeapon || (in.hasMeleeStats && !in.hasHealerCasterStats)))
+            return true;
     }
 
     return false;
