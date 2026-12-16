@@ -308,6 +308,17 @@ Limits: combat_engaged comes from a 2 s poll of companion Players (PollSeconds, 
 | 1 | wipe | 2026-05-28T20:43:20Z | -20.5,-375,52 | tank_first_death, healer_oom, tank_wrong_form | -2.0 | 11 | guid 101 at -30.0s |
 ```
 
+## Supported maps and how a dump tells its map
+
+`check-run`, `summarize-run` and `wipe-forensics` read the boss list of the run's map from `hearthcore/crucible/routes.py`, a mirror of `LookupDungeonRoute` in `CompanionCoopLifecycleLogic.h` (`tests/test_crucible_routes.py` parses the header and fails when the two disagree).
+
+| map | dungeon | final boss | required bosses | optional |
+|---|---|---|---|---|
+| 34 | Stockade | 1716 Bazil Thredd | 1696, 1663, 1666, 1716 | none |
+| 36 | Deadmines | 639 Edwin VanCleef | 644, 643, 1763, 646, 647, 639 | 645 Cookie |
+
+The dump has no map field of its own. The map comes from the `map_id` column of its event rows (the native emitter writes the player's `GetMapId()`: `CompanionTelemetry.cpp:118`, and for `boss_killed` the killer's, `:395-396`; only a map of the table counts, so 0 or a world map is ignored) and from the boss entries in `val_a` of `boss_killed`, `boss_engaged` and `tank_pull` rows. Two maps in one dump, or `--map` against the rows, is exit 2. If the rows show nothing, `--map 34|36` (or `check-run --route stockade|deadmines`) decides; with neither, `check-run` exits 2 with "cannot tell the dungeon; give --map". A Deadmines-only dump with no map field is still Deadmines.
+
 ## Comparing two sets of runs: `compare-sets` (issue #336, C2)
 
 People compared builds by hand ("Build C: 1 clear in 2 counted runs; Build D: ...") and over-read sets of 2 to 6 runs. `compare-sets` does the arithmetic and says what the samples can and cannot show. It reads files only (stdlib, no database, no network) and reuses `summarize-run`, `check-run` and `wipe-forensics` for every parse.

@@ -608,7 +608,7 @@ def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: flo
                  log_lines: Iterable[str] | None = None, log_utc_offset_minutes: int | None = None,
                  participants: Iterable[int] | str | None = None, near_wipe_window_s: float = RS.NEAR_WIPE_WINDOW_S,
                  healer_guids: Iterable[int] = (), tank_name: str | None = None, all_actors: bool = False,
-                 healer_oom_mana: int | None = None, healer_name: str | None = None) -> dict[str, Any]:
+                 healer_oom_mana: int | None = None, healer_name: str | None = None, map_id: int | None = None) -> dict[str, Any]:
     """One dump (+ optional log) -> the run report. ``log_lines`` is consumed ONCE, line by line (a generator is fine): only lines
     inside the windows of the wipes are kept. Raises DumpError / SummaryError / ParticipantsError / TankError / InputError (all
     ValueError)."""
@@ -618,6 +618,7 @@ def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: flo
     if start is None:
         raise RS.SummaryError("the dump has no run_start event: it is not a whole run")
     pset, pmode = RS.resolve_participants(participants, dump_dir)
+    dungeon = RS.map_for_rows(all_rows, map_id, pset)  # a conflict (two dungeons in one dump, or --map against the rows) is exit 2 here
     pinfo = RS._participant_info(all_rows, cap["counters"], pset, pmode)
     if tank is not None and not any(r["guid"] == tank for r in all_rows):
         raise InputError(f"--tank {tank} has no row in the dump: check the guid")
@@ -650,7 +651,7 @@ def analyse_dump(dump_dir: str | Path, *, tank: int | None = None, window_s: flo
         raise TankError(f"the tank {tank_guid} is not in --participants: check the list or --tank")
     out["tank"] = {"guid": tank_guid, "source": source}
     st = out["log"]["status"]
-    bosses = RS.boss_names()
+    bosses = RS.boss_names(dungeon)
     pending = [(r["ts_ms"], "wipe", None, RS._round(RS._pos(r))) for r in wipe_rows]
     for n in near:
         first = next((d for d in deaths if d["ts_ms"] == n["start_ms"]), None)
@@ -903,7 +904,7 @@ def run_cli(a: Any, out=None, err=None) -> int:
                                          log_utc_offset_minutes=a.log_utc_offset_minutes, participants=part,
                                          near_wipe_window_s=a.near_wipe_window, healer_guids=a.healer, tank_name=a.tank_name, all_actors=a.all_actors,
                                          healer_oom_mana=getattr(a, "healer_oom_mana", None),
-                                         healer_name=getattr(a, "healer_name", None)))
+                                         healer_name=getattr(a, "healer_name", None), map_id=getattr(a, "map", None)))
             except TankError as exc:
                 return bad(f"{d}: {exc}")
             except (DumpError, RS.SummaryError, RS.ParticipantsError, InputError) as exc:
