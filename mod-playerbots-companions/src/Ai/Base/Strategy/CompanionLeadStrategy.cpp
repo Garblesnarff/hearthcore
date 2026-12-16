@@ -2513,7 +2513,7 @@ void ClearCoopHoldState(uint32 tankLow)
 // Issue #284: Bot-only coop lead tank helper. When the tank has no living victim (including when stuck in the
 // non-combat engine while another group member is already in combat), return the nearest living hostile creature
 // attacking any same-instance group member (or their guardian pet). Zero effect on owner-led groups.
-Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint = nullptr)
+Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint)
 {
     if (outMoveToWaypoint)
         *outMoveToWaypoint = false;
@@ -2777,6 +2777,11 @@ Unit* CoopGroupAttacker(PlayerbotAI* botAI, bool* outMoveToWaypoint = nullptr)
         }
     }
     return dec.allowEngage ? best : nullptr;
+}
+
+Unit* CoopGroupAttacker(PlayerbotAI* botAI)
+{
+    return CoopGroupAttacker(botAI, nullptr);
 }
 
 // #284: Bounded reversed tether — non-healer coop DPS moves toward the holding lead tank (stopping at 12 yd)
