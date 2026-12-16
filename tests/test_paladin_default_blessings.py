@@ -44,11 +44,115 @@ int main() {
             )
             subprocess.run([str(exe)], check=True)
 
+    def test_compiled_blessing_overlay_lifecycle(self) -> None:
+        header_dir = MIRROR / "src" / "Bot"
+        cpp = r"""
+#include <cassert>
+#include <set>
+#include <string>
+#include "CompanionPullReadinessLogic.h"
+using namespace CompanionPullReadinessLogic;
+
+static void apply_diff(std::set<std::string>& strats, PaladinBlessingOverlayDiff const& d) {
+    for (auto const& r : d.remove) strats.erase(r);
+    for (auto const& a : d.add) strats.insert(a);
+}
+
+int main() {
+    // 1. Random Paladin enters dungeon with stock bmight + bdps (no companion class nc).
+    {
+        std::set<std::string> strats = {"tank", "bmight", "bdps", "baoe"};
+        PaladinBlessingOverlayState st;
+        auto has = [&](char const* s) { return strats.count(s) > 0; };
+
+        auto d1 = StepPaladinBlessingOverlay(st, true, true, has);
+        apply_diff(strats, d1);
+        assert(st.active && st.addedCompanionNc);
+        assert(strats.count("companion class nc") == 1);
+        assert(strats.count("bmight") == 0);
+        assert(strats.count("bdps") == 0);
+        assert(strats.count("tank") == 1 && strats.count("baoe") == 1);
+
+        // Idempotent while staying in dungeon: no strategy churn.
+        auto d2 = StepPaladinBlessingOverlay(st, true, true, has);
+        assert(d2.add.empty() && d2.remove.empty());
+
+        // Leaving dungeon removes companion class nc and restores *exact* disabled stock strategies.
+        auto d3 = StepPaladinBlessingOverlay(st, false, true, has);
+        apply_diff(strats, d3);
+        assert(!st.active && !st.addedCompanionNc && st.disabledStock.empty());
+        assert(strats.count("companion class nc") == 0);
+        assert(strats.count("bmight") == 1 && strats.count("bdps") == 1);
+        assert(strats.count("bkings") == 0 && strats.count("bwisdom") == 0);
+    }
+
+    // 2. Random Paladin that already had "companion class nc" keeps it on exit.
+    {
+        std::set<std::string> strats = {"companion class nc", "bkings"};
+        PaladinBlessingOverlayState st;
+        auto has = [&](char const* s) { return strats.count(s) > 0; };
+
+        apply_diff(strats, StepPaladinBlessingOverlay(st, true, true, has));
+        assert(!st.addedCompanionNc);
+        assert(strats.count("bkings") == 0);
+
+        apply_diff(strats, StepPaladinBlessingOverlay(st, false, true, has));
+        assert(strats.count("companion class nc") == 1);
+        assert(strats.count("bkings") == 1);
+    }
+
+    // 3. Non-Aldric companion Paladin (manageCompanionNc=false): strips stock while grouped, restores on leave.
+    {
+        std::set<std::string> strats = {"companion class nc", "bwisdom", "bsanc"};
+        PaladinBlessingOverlayState st;
+        auto has = [&](char const* s) { return strats.count(s) > 0; };
+
+        apply_diff(strats, StepPaladinBlessingOverlay(st, true, false, has));
+        assert(strats.count("companion class nc") == 1);
+        assert(strats.count("bwisdom") == 0 && strats.count("bsanc") == 0);
+
+        apply_diff(strats, StepPaladinBlessingOverlay(st, false, false, has));
+        assert(strats.count("companion class nc") == 1);
+        assert(strats.count("bwisdom") == 1 && strats.count("bsanc") == 1);
+        assert(strats.count("bmight") == 0);
+    }
+
+    // 4. Inactive exit is a no-op.
+    {
+        std::set<std::string> strats = {"bmight"};
+        PaladinBlessingOverlayState st;
+        auto has = [&](char const* s) { return strats.count(s) > 0; };
+        auto d = StepPaladinBlessingOverlay(st, false, true, has);
+        assert(d.add.empty() && d.remove.empty());
+    }
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "t_overlay.cpp"
+            exe = Path(tmp) / "t_overlay"
+            src.write_text(cpp, encoding="utf-8")
+            subprocess.run(
+                ["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", f"-I{header_dir}", str(src), "-o", str(exe)],
+                check=True,
+            )
+            subprocess.run([str(exe)], check=True)
+
     def test_blessing_wiring(self) -> None:
         cls = (MIRROR / "src" / "Ai" / "Base" / "Strategy" / "CompanionClassStrategy.cpp").read_text(encoding="utf-8")
         pb = (MIRROR / "src" / "Script" / "Playerbots.cpp").read_text(encoding="utf-8")
         self.assertIn("SelectDefaultPaladinBlessing(", cls)
         self.assertIn("FindDefaultGroupBlessingWork(", cls)
+        self.assertIn("HasFreshBlessingFromAnyone(", cls)
+        self.assertIn("botAI->GetAura(spell, unit, false)", cls)
+        self.assertIn('botAI->GetAura("greater " + spell, unit, false)', cls)
+        self.assertIn("botAI->CanCastSpell(spell, member)", cls)
+        self.assertIn("ApplyPaladinBlessingOverlay(", cls)
+        self.assertIn("gPaladinBlessingOverlay.erase(lowGuid)", cls)
+        # Aldric explicit list runs before default group fallback.
+        idx_explicit = cls.index('PerCompanionOption(bot, "Blessings", DEFAULT_ALDRIC_BLESSINGS)')
+        idx_fallback = cls.index("return FindDefaultGroupBlessingWork(botAI, bot, recastMs, seen);")
+        self.assertLess(idx_explicit, idx_fallback)
         self.assertIn("SyncRandomPaladinDungeonBlessing(PlayerbotAI* botAI)", cls)
         self.assertIn("CompanionClass::SyncRandomPaladinDungeonBlessing(botAI)", pb)
 

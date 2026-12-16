@@ -322,6 +322,21 @@ struct BlessingWork
     std::string spell;
 };
 
+// Returns true if unit already has `spell` (or its Greater Blessing counterpart) from ANY caster
+// with remaining duration > recastMs (or permanent). Uses checkIsOwner=false so two Paladins never
+// overwrite each other's blessings in a loop.
+bool HasFreshBlessingFromAnyone(PlayerbotAI* botAI, Unit* unit, std::string const& spell, int32 recastMs)
+{
+    auto isFresh = [recastMs](Aura* aura) {
+        return aura && (aura->GetDuration() < 0 || aura->GetDuration() > recastMs);
+    };
+    if (isFresh(botAI->GetAura(spell, unit, false)))
+        return true;
+    if (isFresh(botAI->GetAura("greater " + spell, unit, false)))
+        return true;
+    return false;
+}
+
 // Default group blessing fallback (Rob's rule): target with mana -> Blessing of Wisdom, else Blessing of Kings
 // (falling back to Might if Kings is not known). Used for random Paladin bots in dungeons and for any companion
 // group member not explicitly listed in a per-companion Blessings config.
@@ -350,8 +365,9 @@ BlessingWork FindDefaultGroupBlessingWork(PlayerbotAI* botAI, Player* bot, int32
             CompanionPullReadinessLogic::SelectDefaultPaladinBlessing(hasMana, knowsWisdom, knowsKings, knowsMight);
         if (!spell || !*spell)
             continue;
-        Aura* aura = botAI->GetAura(spell, member, true);
-        if (aura && (aura->GetDuration() < 0 || aura->GetDuration() > recastMs))
+        if (HasFreshBlessingFromAnyone(botAI, member, spell, recastMs))
+            continue;
+        if (!botAI->CanCastSpell(spell, member))
             continue;
         work.target = member;
         work.spell = spell;
@@ -360,9 +376,10 @@ BlessingWork FindDefaultGroupBlessingWork(PlayerbotAI* botAI, Player* bot, int32
     return work;
 }
 
-// First entry of the list whose target lacks the blessing (ours) or has under BlessingRecastMs left. One blessing
-// per target: the first list entry for a target wins. Unlisted group members (and random Paladin bots in dungeons)
-// fall back to the default rule: Wisdom for mana users, Kings (or Might) for non-mana users.
+// First entry of the list whose target lacks the blessing (from anyone, incl. Greater Blessing) or has under
+// BlessingRecastMs left. One blessing per target: the first list entry for a target wins. Unlisted group members
+// (and random Paladin bots in dungeons) fall back to the default rule: Wisdom for mana users, Kings (or Might)
+// for non-mana users.
 BlessingWork FindBlessingWork(PlayerbotAI* botAI, Player* bot)
 {
     BlessingWork work;
@@ -394,8 +411,9 @@ BlessingWork FindBlessingWork(PlayerbotAI* botAI, Player* bot)
             if (unit->GetMapId() != bot->GetMapId() || bot->GetDistance(unit) > BLESSING_RANGE ||
                 !bot->IsWithinLOSInMap(unit))
                 continue;
-            Aura* aura = botAI->GetAura(spell, unit, true);
-            if (aura && (aura->GetDuration() < 0 || aura->GetDuration() > recastMs))
+            if (HasFreshBlessingFromAnyone(botAI, unit, spell, recastMs))
+                continue;
+            if (!botAI->CanCastSpell(spell, unit))
                 continue;
             work.target = unit;
             work.spell = spell;
@@ -1374,6 +1392,32 @@ public:
         return true;   // out of energy: wait for it
     }
 };
+std::mutex gPaladinBlessingOverlayMutex;
+std::unordered_map<uint32, CompanionPullReadinessLogic::PaladinBlessingOverlayState> gPaladinBlessingOverlay;
+
+void ApplyPaladinBlessingOverlay(PlayerbotAI* botAI, Player* bot, bool wantActive, bool manageCompanionNc)
+{
+    if (!botAI || !bot)
+        return;
+    uint32 const lowGuid = bot->GetGUID().GetCounter();
+    CompanionPullReadinessLogic::PaladinBlessingOverlayDiff diff;
+    {
+        std::lock_guard<std::mutex> lk(gPaladinBlessingOverlayMutex);
+        auto it = gPaladinBlessingOverlay.find(lowGuid);
+        if (!wantActive && it == gPaladinBlessingOverlay.end())
+            return;
+        auto& state = (it != gPaladinBlessingOverlay.end()) ? it->second : gPaladinBlessingOverlay[lowGuid];
+        diff = CompanionPullReadinessLogic::StepPaladinBlessingOverlay(
+            state, wantActive, manageCompanionNc,
+            [botAI](char const* name) { return botAI->HasStrategy(name, BOT_STATE_NON_COMBAT); });
+        if (!state.active)
+            gPaladinBlessingOverlay.erase(lowGuid);
+    }
+    for (std::string const& s : diff.remove)
+        botAI->ChangeStrategy("-" + s, BOT_STATE_NON_COMBAT);
+    for (std::string const& s : diff.add)
+        botAI->ChangeStrategy("+" + s, BOT_STATE_NON_COMBAT);
+}
 }  // namespace
 
 // --- Public API ------------------------------------------------------------------------------------------------
@@ -1436,10 +1480,12 @@ void SyncStrategies(PlayerbotAI* botAI)
         sync("baoe", true, BOT_STATE_NON_COMBAT);
         sync("baoe", true, BOT_STATE_COMBAT);
     }
-    // The blessing list replaces the stock party blessings (Might, Wisdom, Kings, Sanctuary on party).
-    if (ItemEnabled("Blessings") && !PerCompanionOption(bot, "Blessings", DEFAULT_ALDRIC_BLESSINGS).empty())
-        for (char const* stock : {"bmight", "bwisdom", "bkings", "bsanc"})
-            sync(stock, false, BOT_STATE_NON_COMBAT);
+    // Companion/default blessings replace stock party blessings while active; restore exact disabled
+    // strategies when Blessings is turned off or a non-listed companion leaves group.
+    bool const wantOverlay =
+        on && ItemEnabled("Blessings") &&
+        (bot->GetGroup() != nullptr || !PerCompanionOption(bot, "Blessings", DEFAULT_ALDRIC_BLESSINGS).empty());
+    ApplyPaladinBlessingOverlay(botAI, bot, wantOverlay, false);
 }
 
 void SyncRandomPaladinDungeonBlessing(PlayerbotAI* botAI)
@@ -1449,11 +1495,7 @@ void SyncRandomPaladinDungeonBlessing(PlayerbotAI* botAI)
         return;
     bool const want = MasterEnabled() && ItemEnabled("Blessings") && bot->GetGroup() != nullptr && bot->GetMap() &&
                       (bot->GetMap()->IsDungeon() || bot->GetMap()->IsRaid());
-    bool const has = botAI->HasStrategy("companion class nc", BOT_STATE_NON_COMBAT);
-    if (want && !has)
-        botAI->ChangeStrategy("+companion class nc", BOT_STATE_NON_COMBAT);
-    else if (!want && has)
-        botAI->ChangeStrategy("-companion class nc", BOT_STATE_NON_COMBAT);
+    ApplyPaladinBlessingOverlay(botAI, bot, want, true);
 }
 
 bool IsKeepItem(Player* bot, uint32 itemId)
@@ -1730,6 +1772,10 @@ void OnLogout(Player* player)
         std::lock_guard<std::mutex> lk(gPetMutex);
         wasCoopTracked = (gCoopPassivePets.erase(lowGuid) > 0);
         gDiamondActive.erase(lowGuid);
+    }
+    {
+        std::lock_guard<std::mutex> lk(gPaladinBlessingOverlayMutex);
+        gPaladinBlessingOverlay.erase(lowGuid);
     }
     if (wasCoopTracked)
     {
