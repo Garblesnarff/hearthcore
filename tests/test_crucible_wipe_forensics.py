@@ -743,6 +743,27 @@ class NewLabels(Base):
         self.assertNotIn("tank_wrong_form", e["labels"])
         self.assertEqual(e["rules"]["tank_wrong_form"]["status"], "not_evaluable")
 
+    def test_coop_bear_form_shift_after_ooc_form_0_clears_tank_wrong_form(self):
+        # Exact Stockade Run 1 Wipe 2 sequence (#336): OOC form=0 at -92 s, then D11
+        # coop_bear_form_shift at -88 s before tank combat entry at -80 s -> FORM_BEAR, not_fired.
+        e = self.forms("shift_ok", "druid", [
+            lead(-92, 0),
+            logline(-88, "[Companion] Proofwarden coop_bear_form_shift before_lead combat=0"),
+        ])
+        self.assertEqual(e["tank_form_at_engage"]["value"], 5)
+        self.assertEqual(e["tank_form_at_engage"]["source"], "bear_form_shift")
+        self.assertEqual(e["tank_form_at_engage"]["line_age_s"], 8.0)
+        self.assertNotIn("tank_wrong_form", e["labels"])
+        self.assertEqual(e["rules"]["tank_wrong_form"]["status"], "not_fired")
+
+        # Another druid bot's shift must NOT clear our tank's form=0.
+        e_other = self.forms("shift_other", "druid", [
+            lead(-92, 0),
+            logline(-88, "[Companion] Otherdruid coop_bear_form_shift before_lead combat=0"),
+        ])
+        self.assertEqual(e_other["tank_form_at_engage"]["value"], 0)
+        self.assertIn("tank_wrong_form", e_other["labels"])
+
     # --- no log
     def test_no_log_says_needs_log_for_every_new_log_field(self):
         d = self.dump("a", build_wipe(TANK_FIRST, deaths=((TANK, -30), (HEAL, -20))))
