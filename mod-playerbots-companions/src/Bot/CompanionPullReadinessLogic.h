@@ -92,36 +92,107 @@ inline bool ShouldAbortPullInWater(bool isGroupedWithOwner, bool inAuthorizedCoo
     return std::fabs(targetDeltaZ) > maxWaterDeltaZ;
 }
 
-// #324 D9: Skip hold_behind / hold_tether before NextCoopProgressionWaypoint when a bot-only
-// coop tank is in water or separated vertically (|dz| > 8 yd) from its next route waypoint,
-// so the tank immediately navigates back to the route instead of cycling hold_tether in the cove.
-inline bool ShouldBypassHoldForWaterOrElevation(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool botInWater,
-                                                bool hasWaypoint, float wpDeltaZ,
-                                                float maxWpDeltaZ = MAX_GATHER_LEVEL_DELTA_Z)
+// #324 D9: Skip hold_behind / hold_tether before NextCoopProgressionWaypoint ONLY when a bot-only
+// coop tank is actually in water (never bypass holds on dry ramps like Ship Ramp 9.2 or Foundry 16.7).
+inline bool ShouldBypassHoldForWater(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool botInWater)
 {
-    if (isGroupedWithOwner || !inAuthorizedCoopGroup)
-        return false;
-    if (botInWater)
-        return true;
-    return hasWaypoint && std::fabs(wpDeltaZ) > maxWpDeltaZ;
+    return !isGroupedWithOwner && inAuthorizedCoopGroup && botInWater;
 }
 
-// #324 D9: Bounded end for water / unpathable cove recovery — if a bot-only coop tank stays
-// in water > 30 s or makes no waypoint progress for > 45 s during water/elevation recovery,
-// emit a fast, named abort ("coop_tank_stuck_water") instead of a 10-minute silent stall.
+// #324 D9: Pure timer/progress state machine for bounded water-stuck recovery.
+// Armed ONLY while the tank is in water. Resets both timers on combat, hold, leaving water,
+// instance change, or any >10 s gap between waypoint-branch ticks so fights/holds never cause
+// a false abort.
 inline constexpr std::uint32_t COOP_WATER_STUCK_ABORT_MS = 30000;
 inline constexpr std::uint32_t COOP_WP_NOPROGRESS_ABORT_MS = 45000;
+inline constexpr std::uint32_t COOP_WATER_TICK_GAP_RESET_MS = 10000;
+inline constexpr float COOP_WATER_PROGRESS_YARDS = 3.0f;
 
-inline bool ShouldAbortCoopTankStuckWater(bool isGroupedWithOwner, bool inAuthorizedCoopGroup, bool inDungeon,
-                                          bool botInWater, std::uint32_t inWaterMs, std::uint32_t noWpProgressMs)
+struct CoopWaterRecoveryState
 {
-    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !inDungeon)
-        return false;
-    if (botInWater && inWaterMs >= COOP_WATER_STUCK_ABORT_MS)
-        return true;
-    if (noWpProgressMs >= COOP_WP_NOPROGRESS_ABORT_MS)
-        return true;
-    return false;
+    std::uint32_t instanceId = 0;
+    std::uint32_t lastSeenMs = 0;
+    std::uint32_t inWaterSinceMs = 0;
+    std::uint32_t wpNoProgressSinceMs = 0;
+    float bestWpDist = 1e9f;
+    float lastWpX = 0.0f;
+    float lastWpY = 0.0f;
+    float lastWpZ = 0.0f;
+    bool aborted = false;
+};
+
+struct CoopWaterRecoveryInput
+{
+    bool isGroupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    bool inDungeon = false;
+    bool inCombat = false;
+    bool inHold = false;
+    bool botInWater = false;
+    std::uint32_t instanceId = 0;
+    std::uint32_t nowMs = 0;
+    float wpX = 0.0f;
+    float wpY = 0.0f;
+    float wpZ = 0.0f;
+    float wpDist = 0.0f;
+};
+
+struct CoopWaterRecoveryResult
+{
+    bool shouldAbort = false;
+    std::uint32_t inWaterMs = 0;
+    std::uint32_t noWpProgressMs = 0;
+};
+
+inline CoopWaterRecoveryResult UpdateCoopWaterRecovery(CoopWaterRecoveryState& st, CoopWaterRecoveryInput const& in)
+{
+    CoopWaterRecoveryResult res;
+    if (st.instanceId != in.instanceId)
+    {
+        st = CoopWaterRecoveryState{};
+        st.instanceId = in.instanceId;
+    }
+    if (in.isGroupedWithOwner || !in.inAuthorizedCoopGroup || !in.inDungeon)
+    {
+        st.inWaterSinceMs = 0;
+        st.wpNoProgressSinceMs = 0;
+        st.lastSeenMs = 0;
+        return res;
+    }
+    bool const tickGap = (st.lastSeenMs != 0 && static_cast<std::uint32_t>(in.nowMs - st.lastSeenMs) > COOP_WATER_TICK_GAP_RESET_MS);
+    if (in.inCombat || in.inHold || !in.botInWater || tickGap)
+    {
+        st.inWaterSinceMs = 0;
+        st.wpNoProgressSinceMs = 0;
+        st.bestWpDist = 1e9f;
+        st.lastSeenMs = (in.inCombat || in.inHold) ? 0 : in.nowMs;
+        if (!in.botInWater || in.inCombat || in.inHold)
+            return res;
+    }
+    st.lastSeenMs = in.nowMs;
+    if (st.inWaterSinceMs == 0)
+        st.inWaterSinceMs = in.nowMs;
+    res.inWaterMs = static_cast<std::uint32_t>(in.nowMs - st.inWaterSinceMs);
+
+    bool const sameWp = (std::fabs(st.lastWpX - in.wpX) < 1.0f && std::fabs(st.lastWpY - in.wpY) < 1.0f &&
+                         std::fabs(st.lastWpZ - in.wpZ) < 1.0f);
+    if (!sameWp || st.wpNoProgressSinceMs == 0 || (in.wpDist + COOP_WATER_PROGRESS_YARDS) < st.bestWpDist)
+    {
+        st.lastWpX = in.wpX;
+        st.lastWpY = in.wpY;
+        st.lastWpZ = in.wpZ;
+        st.bestWpDist = in.wpDist;
+        st.wpNoProgressSinceMs = in.nowMs;
+    }
+    res.noWpProgressMs = static_cast<std::uint32_t>(in.nowMs - st.wpNoProgressSinceMs);
+
+    if (!st.aborted &&
+        (res.inWaterMs >= COOP_WATER_STUCK_ABORT_MS || res.noWpProgressMs >= COOP_WP_NOPROGRESS_ABORT_MS))
+    {
+        st.aborted = true;
+        res.shouldAbort = true;
+    }
+    return res;
 }
 
 // #284: Solo-revived tank at dungeon entrance rejoins alive party ahead along cleared route
