@@ -1737,7 +1737,13 @@ namespace CompanionClass
 // seen (instant casts too), not only the casts made inside the heal action. Logging only.
 void OnCoopHealerCastStart(Player* healer, Spell* spell)
 {
-    if (!healer || !spell || !PlayerbotAI::IsHeal(healer) || !sCompanionBotMgr.IsCompanion(healer))
+    // Hot path: runs for every cast by every player and bot. Cheapest checks first.
+    if (!healer || !spell)
+        return;
+    uint8 const cls = healer->getClass();
+    if (cls != CLASS_PRIEST && cls != CLASS_PALADIN && cls != CLASS_SHAMAN && cls != CLASS_DRUID)
+        return;
+    if (!GET_PLAYERBOT_AI(healer) || !PlayerbotAI::IsHeal(healer) || !sCompanionBotMgr.IsCompanion(healer))
         return;
     if (sCompanionBotMgr.IsGroupedWithOwner(healer) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(healer))
         return;
