@@ -10,7 +10,7 @@ Both the native C++17 admission controller (`CompanionCoopAdmissionLogic.h` / `C
 | Metric | Source | Pause / Block New Admits | Recover / Resume Admits | On Missing / Stale / NaN |
 | --- | --- | --- | --- | --- |
 | **Available RAM** | `/proc/meminfo` (`MemAvailable`) | `< 512 MiB` | `>= 640 MiB` | **Fail CLOSED** |
-| **World Tick Tail Latency (p99)** | World-thread tick ring buffer (`>= 20` samples) / `/api/state` histogram | `> 45.0 ms` | `<= 38.0 ms` | **Fail CLOSED** |
+| **World Tick Tail Latency (p99)** | World-thread tick ring buffer (`>= 20` samples) / `/api/state` histogram | `> 45.0 ms` (native key `AiPlayerbot.Companion.Coop.MaxTickP99Ms`; Acer: 80, see note) | `<= 38.0 ms` (native key `AiPlayerbot.Companion.Coop.RecoverTickP99Ms`; Acer: 60) | **Fail CLOSED** |
 | **Swap I/O Rate** | `/proc/vmstat` delta `(pswpin + pswpout) / dt` | `> 25.0 pages/s` | `<= 10.0 pages/s` | **Fail CLOSED** |
 | **CPU Contention (Linux PSI)** | `/proc/pressure/cpu` (`some avg10`) | `> 20.0 %` | `<= 10.0 %` | **Fail CLOSED** |
 | **CPU cgroup Throttling** | Python benchmark/admission when `cpu.stat` supplied (native uses Linux PSI) | `> 15.0 %` | `<= 5.0 %` | **Fail CLOSED** (if invalid/NaN) |
@@ -20,6 +20,10 @@ Both the native C++17 admission controller (`CompanionCoopAdmissionLogic.h` / `C
 | **Total Active + Pending Instances** | `sMapMgr->GetNumInstances(dungeons, bgs, arenas)` + pending proposals | `>= 4` (`AiPlayerbot.Companion.Coop.MaxTotalInstances`, includes human/ordinary instances) | `< max_total_instances` | **Fail CLOSED** |
 | **Online Population Cap** | `sWorldSessionMgr->GetPlayerCount()` | `>= 45` (`AiPlayerbot.Companion.Coop.MaxOnlinePopulation`) | `< max_online_population` | **Fail CLOSED** |
 | **Companion Login Stagger** | `CompanionBotMgr::LoginMissingCompanions()` | `AiPlayerbot.Companion.MaxLoginsPerPass` (`0` = unlimited when coop OFF; defaults to `2` per 30 s pass when coop ON); no forced mass logins (`additionalLoginsNeeded == 0`) | No forced mass logins for coop admission | **Fail CLOSED** |
+
+> **Acer override, 2026-12-18 (issue #353):** the live `playerbots.conf` on the Acer sets `AiPlayerbot.Companion.Coop.MaxTickP99Ms = 80` and `AiPlayerbot.Companion.Coop.RecoverTickP99Ms = 60` (native controller only). Reason: a game client (`Wow.exe`, about 39 % CPU) on the same host pushed the measured tick p99 over 45 ms and blocked every lab run's LFG join, with no server fault; real worldserver update times were 10-27 ms (one 46 ms spike). The code defaults stay 45.0 / 38.0 ms, and the Python gate (`hearthcore/opportunities.py`) still uses 45.0 / 38.0.
+>
+> **To revert:** delete both keys from `playerbots.conf` and restart worldserver (or `.reload config`); the defaults 45 / 38 apply.
 
 ## 2. Non-Negotiable Safety Invariants
 

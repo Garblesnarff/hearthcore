@@ -68,6 +68,8 @@ Captured 2026-12-03. Not re-verified on 2026-12-05 (no docker commands were run)
 - `AiPlayerbot.Companion.Coop.MaxManagedGroups = 1`
 - `AiPlayerbot.Companion.Coop.MaxTotalInstances = 4`
 - `AiPlayerbot.Companion.Coop.MaxOnlinePopulation = 80`
+- `AiPlayerbot.Companion.Coop.MaxTickP99Ms = 80` (code default 45; raised 2026-12-18, see PHASE_II_STAGING_THRESHOLDS.md section 1)
+- `AiPlayerbot.Companion.Coop.RecoverTickP99Ms = 60` (code default 38)
 - `AiPlayerbot.Companion.Lead.SearchRange = 400`
 
 ## 6. Exported Native Patches (`native-patches/`)
