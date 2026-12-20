@@ -50,6 +50,7 @@ A = "CompanionCoopAuthLogic.h"
 D = "CompanionCoopDrainLogic.h"
 M = "CompanionCoopAdmissionLogic.h"
 H = "CompanionHunterAmmoLogic.h"
+R = "CompanionCoopReturnLogic.h"   # #355 C walk-back hold (bot-only gate)
 
 INVENTORY = {
     # ---- CompanionPullReadinessLogic.h (call sites: Ai/Base/Strategy/CompanionLeadStrategy.cpp, CompanionClassStrategy.cpp)
@@ -107,6 +108,7 @@ INVENTORY = {
     f"{D}::IsHoldingForDrain": ("gate", "hasHumanMember (owner or human)", "false (never holds a human/owner group for drain)", "D:261-268; CompanionBrain.cpp:1667"),
     f"{D}::EvaluateMember": ("gate", "MemberBoundaryInput.hasHumanMember (owner or human; ownerRecalled is a bot-only recall input)",
                              "DrainDecision default: action NotOwned, nothing queued; IsHoldingForDrain (same arg) => false", "D:409-418, 261-268; CompanionBrain.cpp:1726"),
+    f"{R}::ReturnHoldActive": ("gate", "coopBotOnly", "false (no hold; owner-led or not bot-only coop)", "R:33; PullReadinessLogic.h:939; LeadStrategy.cpp:392"),
     f"{M}::TryAdmitNewQueueOrProposal": ("gate", "AdmissionConfig.coopEnabled", "admitted=false, no token (for any new opportunity)", "M:452-490"),
     f"{M}::EvaluateHeadroom": ("excluded", "AdmissionConfig.coopEnabled (field never read)", "n/a: pure telemetry/hysteresis check, does not read coopEnabled", "M:398"),
     f"{H}::EvaluateAmmoNeed": ("excluded", "AmmoNeedInput.inDungeonOrCoop", "n/a: merged `IsDungeon() || coop` flag (CompanionDuty.cpp:1658); suppresses hunter ammo trips in ANY dungeon, owner-led included, pre-existing", "H:47"),
@@ -125,7 +127,7 @@ EXEMPT_HEADERS = {
 }
 
 # Header -> compiled property-test source key.
-COVERED_BY = {P: "pull", G: "gather", C: "corpse", L: "lifecycle", B: "lfg", A: "auth", D: "drain", M: "admission"}
+COVERED_BY = {P: "pull", G: "gather", C: "corpse", L: "lifecycle", B: "lfg", A: "auth", D: "drain", M: "admission", R: "return"}
 
 _PAT = re.compile(r"owner|coop|authoriz|human|botonly|bot_only", re.I)
 _KW = {"if", "for", "while", "switch", "return", "catch", "sizeof"}
@@ -729,6 +731,28 @@ int main()
 '''
 
 
+RETURN_CPP = r'''
+#include "CompanionCoopReturnLogic.h"
+using namespace CompanionCoopReturn;
+int main()
+{
+    float const dists[] = {0.0f, 24.9f, 25.0f, 25.1f, 450.0f, -1.0f};
+    for (int b = 0; b < 8; ++b) for (float d : dists) {
+        bool const returning = (b & 1) != 0, coop = (b & 2) != 0;
+        CTX("coop=%d returning=%d dist=%.1f", (int)coop, (int)returning, d);
+        CHECK(ReturnHoldActive(coop, returning, d) == (coop && returning && d > kArrivedYards),
+              "hold iff bot-only coop, returning and above 25 yd");
+        CHECK(!ReturnHoldActive(false, true, d), "coopBotOnly=false => no hold at any distance");
+    }
+    for (float d : {25.0f, 25.1f, 450.0f}) CHECK(ReturnHoldActive(true, true, d) == (d > 25.0f), "hold above 25 yd only");
+    CHECK(ReturnArrived(25.0f) && !ReturnArrived(25.1f), "arrived at the 25 yd rejoin end");
+    CHECK(!ReturnTimedOut(1000u, 1480u) && ReturnTimedOut(1000u, 1481u), "timeout after 480 s");
+    CHECK(kReturnTimeoutSec < 600u, "timeout stays below the 600 s coop stall timer");
+    FINISH();
+}
+'''
+
+
 SOURCES = {
     "pull": (P, PULL_CPP),
     "gather": (G, GATHER_CPP),
@@ -738,6 +762,7 @@ SOURCES = {
     "auth": (A, AUTH_CPP),
     "drain": (D, DRAIN_CPP),
     "admission": (M, ADMISSION_CPP),
+    "return": (R, RETURN_CPP),
 }
 
 
@@ -839,6 +864,9 @@ class TestOwnerLedInvariance(unittest.TestCase):
 
     def test_admission_gate(self) -> None:
         self._run("admission")
+
+    def test_return_hold_gate(self) -> None:
+        self._run("return")
 
 
 if __name__ == "__main__":

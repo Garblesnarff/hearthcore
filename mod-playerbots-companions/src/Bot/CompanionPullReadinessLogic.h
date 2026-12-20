@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+
+#include "CompanionCoopReturnLogic.h"
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -41,6 +43,7 @@ struct RosterMember
     bool isAfk = false;
     bool isDrinking = false;
     bool isGathering = false;
+    bool isReturning = false;      // #355 C: bot-only member released and walking back (coop only)
     float healthPct = 100.0f;
     std::uint32_t maxMana = 0;
     std::uint32_t manaPct = 100;
@@ -930,6 +933,13 @@ inline RosterReadinessResult EvaluateRosterReadiness(std::vector<RosterMember> c
             if (firstFailure.empty())
                 firstFailure = m.isHealer ? "healer_dead" : "member_dead";
             continue;
+        }
+
+        // #355 C: the party holds (no new pulls) while a bot-only member walks back alone. Coop only.
+        if (!m.isSelf && CompanionCoopReturn::ReturnHoldActive(pol.isCoopGroup, m.isReturning, m.distance))
+        {
+            if (firstFailure.empty())
+                firstFailure = "member_returning";
         }
 
         if (!pol.isChainPull && m.inCombat)
