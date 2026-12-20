@@ -14,6 +14,8 @@
 #include "ObjectGuid.h"
 #include "Strategy.h"
 
+class Spell;
+
 class Action;
 class Item;
 class Player;
@@ -89,6 +91,8 @@ void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 void OnLogin(Player* player);
 // Restores REACT_DEFENSIVE before pet save if tracked in gCoopPassivePets, then clears per-bot tracking (#326).
 void OnLogout(Player* player);
+// #360 Phase 2a: cast-start log for the bot-only coop healer, called from the core spell-cast hook.
+void OnCoopHealerCastStart(Player* healer, Spell* spell);
 }  // namespace CompanionClass
 
 #endif

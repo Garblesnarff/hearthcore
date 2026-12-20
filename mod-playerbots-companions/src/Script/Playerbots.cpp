@@ -195,6 +195,7 @@ public:
     void OnPlayerSpellCast(Player* player, Spell* spell, bool /*skipCheck*/) override
     {
         CompanionTelemetry::OnSpellCast(player, spell);           // Crucible: no-op unless a telemetry run is active
+        CompanionClass::OnCoopHealerCastStart(player, spell);     // #360 A: bot-only coop healer cast-start log
     }
 
     // Quest accept and turn-in times for companions, shown by .companion status.

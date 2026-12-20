@@ -1,62 +1,56 @@
-"""#360 Phase 2a: compiled and wiring checks for the coop healer cast-start log (logging only).
+"""#360 Phase 2a: cast-start log for the bot-only coop healer (logging only), wiring checks (revised on review of #363).
 
-The rule is pure (CompanionCoopCastLogic.h): a new cast starts when the current generic spell object changes; the
-same object is not logged twice; no current spell logs nothing. The call site is coop-gated (bot-only, shaman healer).
-Limit: the log runs from the coop heal action, so instant casts that never become the current spell are not seen.
+The log runs from the core spell-cast hook (PlayerScript::OnPlayerSpellCast -> CompanionClass::OnCoopHealerCastStart),
+which the core calls in Spell::cast() before TakePower(), so manaAtStart is the mana before the cost, and every cast is
+seen (instant casts too). These checks pin the hook wiring, the gate, the approved and review fields, and the absence of
+the old polling path. No behaviour is tested here: this is logging only.
 """
 from __future__ import annotations
 
-import shutil
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BOT_DIR = ROOT / "mod-playerbots-companions" / "src" / "Bot"
-CALLSITE = ROOT / "mod-playerbots-companions" / "src" / "Ai" / "Base" / "Strategy" / "CompanionClassStrategy.cpp"
+SRC = ROOT / "mod-playerbots-companions" / "src"
+CLASS_CPP = SRC / "Ai" / "Base" / "Strategy" / "CompanionClassStrategy.cpp"
+CLASS_H = SRC / "Ai" / "Base" / "Strategy" / "CompanionClassStrategy.h"
+PLAYERBOTS_CPP = SRC / "Script" / "Playerbots.cpp"
 
-CPP = r'''
-#include "CompanionCoopCastLogic.h"
-#include <cstdio>
-using namespace CompanionCoopCast;
-static int fails = 0;
-#define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
-int main()
-{
-    int a = 0, b = 0;
-    CHECK(IsNewCastStart(nullptr, &a));       // first cast starts
-    CHECK(!IsNewCastStart(&a, &a));           // same cast object: no second line
-    CHECK(IsNewCastStart(&a, &b));            // next cast starts: one line
-    CHECK(!IsNewCastStart(&b, nullptr));      // no current spell: nothing
-    CHECK(IsNewCastStart(nullptr, &b));       // after a gap, a cast is new again
-    std::printf(fails ? "FAILED %d\n" : "OK\n", fails);
-    return fails ? 1 : 0;
-}
-'''
+
+def _function_body(src: str, signature: str) -> str:
+    start = src.index(signature)
+    return src[start:src.index("\n}\n", start)]
 
 
 class TestCoopHealerCastLog360(unittest.TestCase):
-    def test_compiled_cast_start_rule(self) -> None:
-        cxx = shutil.which("g++") or shutil.which("clang++")
-        if not cxx:
-            self.skipTest("no C++ compiler available")
-        with tempfile.TemporaryDirectory() as td:
-            src = Path(td) / "t.cpp"
-            exe = Path(td) / "t"
-            src.write_text(CPP, encoding="utf-8")
-            subprocess.run([cxx, "-std=c++17", "-Wall", "-Werror", f"-I{BOT_DIR}", str(src), "-o", str(exe)],
-                           check=True, capture_output=True, text=True)
-            run = subprocess.run([str(exe)], capture_output=True, text=True)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+    def test_hook_calls_the_log_after_telemetry(self) -> None:
+        src = PLAYERBOTS_CPP.read_text(encoding="utf-8")
+        hook = _function_body(src, "void OnPlayerSpellCast(Player* player, Spell* spell, bool /*skipCheck*/) override")
+        self.assertIn("CompanionClass::OnCoopHealerCastStart(player, spell);", hook)
 
-    def test_callsite_is_coop_gated_and_logs_fields(self) -> None:
-        src = CALLSITE.read_text(encoding="utf-8")
-        i = src.index("LogCoopHealerCastStart(bot);")
-        gate = src.index("IsInAuthorizedCoopGroup(bot))", 0, i)
-        self.assertLess(gate, i, "cast log must sit after the bot-only coop gate")
-        for field in ("coop_cast spell=", "manaAtStart=", "cost="):
-            self.assertIn(field, src)
+    def test_log_is_gated_to_bot_only_coop_healers(self) -> None:
+        body = _function_body(CLASS_CPP.read_text(encoding="utf-8"), "void OnCoopHealerCastStart(Player* healer, Spell* spell)")
+        self.assertIn("PlayerbotAI::IsHeal(healer)", body)
+        self.assertIn("sCompanionBotMgr.IsCompanion(healer)", body)
+        self.assertIn("IsGroupedWithOwner(healer) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(healer)", body)
+
+    def test_log_line_has_approved_and_review_fields(self) -> None:
+        body = _function_body(CLASS_CPP.read_text(encoding="utf-8"), "void OnCoopHealerCastStart(Player* healer, Spell* spell)")
+        for field in ("coop_cast spell=", " id=", "manaAtStart=", "cost=", "target=", "targetHp=", "inCombat="):
+            self.assertIn(field, body)
+        self.assertIn("healer->GetPower(POWER_MANA)", body)
+        self.assertIn("spell->GetUnitTarget()", body)
+
+    def test_polling_path_and_pure_header_are_gone(self) -> None:
+        src = CLASS_CPP.read_text(encoding="utf-8")
+        self.assertNotIn("LogCoopHealerCastStart", src)
+        self.assertNotIn("CompanionCoopCastLogic", src)
+        self.assertFalse((SRC / "Bot" / "CompanionCoopCastLogic.h").exists())
+
+    def test_declared_in_the_class_header(self) -> None:
+        h = CLASS_H.read_text(encoding="utf-8")
+        self.assertIn("void OnCoopHealerCastStart(Player* healer, Spell* spell);", h)
+        self.assertIn("class Spell;", h)
 
 
 if __name__ == "__main__":
