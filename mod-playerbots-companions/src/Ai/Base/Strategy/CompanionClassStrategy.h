@@ -89,6 +89,8 @@ void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
 void OnLogin(Player* player);
 // Restores REACT_DEFENSIVE before pet save if tracked in gCoopPassivePets, then clears per-bot tracking (#326).
 void OnLogout(Player* player);
+// #355 logging state: drops the coop release/rez log state for one bot on logout (defined in ReleaseSpiritAction.cpp).
+void ClearCoopReleaseLogOnLogout(uint32 lowGuid);
 }  // namespace CompanionClass
 
 #endif
