@@ -4,6 +4,7 @@
  * or (at your option) any later version.
  */
 
+#include "CompanionCoopCastLogic.h"
 #include "CompanionClassStrategy.h"
 
 #include <algorithm>
@@ -35,6 +36,8 @@
 #include "ObjectMgr.h"
 #include "Pet.h"
 #include "PlayerbotAI.h"
+#include "Spell.h"
+#include "SpellInfo.h"
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
 #include "SpellAuras.h"
@@ -1464,6 +1467,34 @@ private:
     bool _criticalOnly;
 };
 
+// #360 Phase 2a: one line per cast start for the bot-only coop healer, with mana and the spell's mana cost.
+// Mana is read when the cast is first seen, so it is the mana at cast start, not the exact pre-cast value.
+namespace
+{
+    std::mutex gCoopCastLogMutex;
+    std::unordered_map<uint32, void const*> gCoopLastCastStart;
+
+    void LogCoopHealerCastStart(Player* healer)
+    {
+        Spell const* cur = healer->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+        if (!cur)
+            return;
+        std::lock_guard<std::mutex> lock(gCoopCastLogMutex);
+        uint32 const low = healer->GetGUID().GetCounter();
+        void const*& last = gCoopLastCastStart[low];
+        if (!CompanionCoopCast::IsNewCastStart(last, cur))
+            return;
+        last = cur;
+        SpellInfo const* info = cur->GetSpellInfo();
+        if (!info)
+            return;
+        uint32 const mana = healer->GetPower(POWER_MANA);
+        uint32 const cost = static_cast<uint32>(info->CalcPowerCost(healer, info->GetSchoolMask()));
+        LOG_INFO("playerbots", "[CompanionCoop] {} coop_cast spell={} id={} manaAtStart={} cost={}",
+                 healer->GetName(), info->SpellName[0], info->Id, mana, cost);
+    }
+}
+
 class CoopShamanHealAction : public Action
 {
 public:
@@ -1475,6 +1506,7 @@ public:
             return false;
         if (sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
             return false;
+        LogCoopHealerCastStart(bot);
 
         Unit* target = botAI->GetAiObjectContext()->GetValue<Unit*>("party member to heal")->Get();
         if (!target || !target->IsAlive())
