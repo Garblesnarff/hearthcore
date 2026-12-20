@@ -20,6 +20,8 @@
 #include "PlayerbotTextMgr.h"
 #include "Playerbots.h"
 #include "ServerFacade.h"
+#include "SpellAuraEffects.h"
+#include "SpellInfo.h"
 
 #include <mutex>
 #include <unordered_map>
@@ -431,7 +433,7 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
         in.isGhost = bot->HasPlayerFlag(PLAYER_FLAGS_GHOST);
         in.aliveSameInstanceMembers = aliveSameInstance;
         in.aliveSameInstanceInCombat = aliveInCombat;
-        in.botOnlyCoopGroup = botOnlyCoop;
+        in.botOnlyCoopGroup = !sCompanionBotMgr.IsGroupedWithOwner(bot);   // same value as botOnlyCoop above
         in.aliveRezCapableInInstance = aliveRezCapable;
         int64 const fallbackSec = TrackCoopDeadSeconds(lowGuid, nowTime);
         in.deadSeconds =
