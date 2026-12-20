@@ -18,7 +18,7 @@
     "src/Ai/Base/Strategy/CompanionDutyStrategy.h": "40af2738e8017ed4a4f0043253d7ad6a05aaa0b69bac06046b4d4bb3d85dcf5d",
     "src/Ai/Base/Strategy/CompanionGatherStrategy.cpp": "3a33b0c806fb56da6d8b94ced0b78b0a8673344faf85b8a97df5ca7462e1ad15",
     "src/Ai/Base/Strategy/CompanionGatherStrategy.h": "25a6ceb8a8f4ce393c04636e7974c03e295171df5f3ed0606b6f0b7a6160705a",
-    "src/Ai/Base/Strategy/CompanionLeadStrategy.cpp": "ca2398f9a689d1d27d3eb96904a04a7e0ff3361d0ccb0ceb3933f95d76acb414",
+    "src/Ai/Base/Strategy/CompanionLeadStrategy.cpp": "6fda22a522732aef04fb488807d910c14ec6aa05a91197095efd58a1f9bb6da5",
     "src/Ai/Base/Strategy/CompanionLeadStrategy.h": "d405e6d725b6c409721fb0d3c850dbbfd5278f5822698450023bcc0dff41730f",
     "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.cpp": "6f9dd308484d364fd8096c67e1390d243df2d1bbeb68414464755fd125145e6e",
     "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.h": "e4c3744cff029334f2765d9ac98820518fad6aa813ead10ba580f887f8f40744",
@@ -98,7 +98,7 @@
     "src/Script/PlayerbotCommandScript.cpp": "0636899e240f1f8d59fe390f05323880b362a777bab574ceeeee446babafd034",
     "src/Script/Playerbots.cpp": "dc3163101196fc8c70264f34fde580277ed71d26eee76aeb9b8896486c3ba62a"
   },
-  "mod_playerbots_sha": "6940845a",
+  "mod_playerbots_sha": "1a339738",
   "mod_playerbots_upstream_base": "7bae1b5c",
-  "synced_at": "2026-12-10T16:11:16Z"
+  "synced_at": "2026-12-18T17:38:10Z"
 }

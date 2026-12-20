@@ -952,6 +952,22 @@ Unit* FindFarPull(PlayerbotAI* botAI)
                              bot->GetName(), candidate->GetName(), candidate->GetEntry(), pathType, std::fabs(candDz),
                              botInWater ? 1 : 0);
             }
+            // #356: a bot-only tank that just rejected this target for its path must not pick it again next tick.
+            // Block it for the usual set-aside window, so the other pullables (and the skull) are chosen instead.
+            if (authCoop)
+            {
+                bool newlyBlocked = false;
+                {
+                    std::lock_guard<std::mutex> lock(gUnreachableMutex);
+                    newlyBlocked = gUnreachable.Block(bot->GetGUID().GetCounter(), candidate->GetGUID().GetRawValue(),
+                                                      getMSTime());
+                }
+                if (newlyBlocked)
+                    LOG_INFO("playerbots",
+                             "[Companion] {} coop_nopath_block target={} entry={} pathType={} dz={:.1f} for {} s",
+                             bot->GetName(), candidate->GetName(), candidate->GetEntry(), pathType, std::fabs(candDz),
+                             CompanionPull::BLOCK_MS / 1000);
+            }
             continue;
         }
         Movement::PointsArray const& points = path.GetPath();
