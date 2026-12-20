@@ -9,70 +9,33 @@
 
 #include <cstdint>
 
-// #355 Phase 2c (approved): a bot-only coop member that was released and is walking back alone.
-// The party holds (no new pulls) until the member is within kArrivedYards, or the return times out.
-// Pure rules; the call sites in CompanionLeadStrategy.cpp and CompanionPullReadinessLogic.h are gated on
-// bot-only coop (owner-led groups never set a returning member, so they are unchanged).
+// #355 Phase 2c (approved, revised on review): a bot-only coop member released after a death and walking back alone.
+// The party holds (no new pulls) while the member is walking back and not yet near the party. The return ends at
+// kArrivedYards (the same 25 yd where the rejoin route stops in CompanionCoopLifecycleLogic.h) or at the timeout.
+// The timeout is kReturnTimeoutSec, which is below the 600 s coop stall timer (DEFAULT_STALL_TIMEOUT_SEC), so the hold
+// always ends before run_stalled could fire. The death-to-rejoin window stays at kReturnWindowSec (unchanged).
 namespace CompanionCoopReturn
 {
-inline constexpr float kArrivedYards = 15.0f;
-inline constexpr std::uint32_t kReturnTimeoutSec = 600u;                 // 10 min, approved
-inline constexpr std::uint32_t kReturnWindowSec = kReturnTimeoutSec + 180u;   // death-to-return window
+inline constexpr float kArrivedYards = 25.0f;
+inline constexpr std::uint32_t kReturnTimeoutSec = 480u;   // 8 min (revised from 10 min for the stall timer)
+inline constexpr std::uint32_t kReturnWindowSec = 180u;    // death -> rejoin start (unchanged)
 
-enum class ReturnState : std::uint8_t
+// The party holds only for a bot-only coop group, a member that is returning, and a member not yet near.
+inline bool ReturnHoldActive(bool coopBotOnly, bool returning, float distToParty)
 {
-    IDLE = 0,
-    RETURNING = 1,
-    ARRIVED = 2,
-    TIMEOUT = 3,
-};
-
-enum class ReturnEvent : std::uint8_t
-{
-    NONE = 0,
-    START = 1,
-    ARRIVED = 2,
-    TIMEOUT = 3,
-};
-
-struct ReturnInput
-{
-    bool returning = false;     // the member is released and walking back (rejoin branch active)
-    bool timedOut = false;      // the return window ran out
-    float distToParty = 0.0f;   // yards from the member to the party
-};
-
-// The party holds (no new pulls) while a member is returning and not yet near.
-inline bool ReturnHoldActive(bool returning, float distToParty)
-{
-    return returning && distToParty > kArrivedYards;
+    return coopBotOnly && returning && distToParty > kArrivedYards;
 }
 
-inline ReturnState NextReturnState(ReturnState prev, ReturnInput const& in)
+// The return has arrived: the member is within the rejoin end distance.
+inline bool ReturnArrived(float distToParty)
 {
-    if (in.timedOut)
-        return ReturnState::TIMEOUT;
-    if (!in.returning)
-        return ReturnState::IDLE;
-    if (prev == ReturnState::IDLE || prev == ReturnState::TIMEOUT)
-        return ReturnState::RETURNING;
-    if (prev == ReturnState::RETURNING && in.distToParty <= kArrivedYards)
-        return ReturnState::ARRIVED;
-    return prev;
+    return distToParty <= kArrivedYards;
 }
 
-// One log line per transition: start, arrived, timeout. Staying in a state logs nothing.
-inline ReturnEvent ReturnTransitionEvent(ReturnState prev, ReturnState next)
+// The return has timed out: more than kReturnTimeoutSec since the rejoin started.
+inline bool ReturnTimedOut(std::uint32_t startedSec, std::uint32_t nowSec)
 {
-    if (prev == next)
-        return ReturnEvent::NONE;
-    switch (next)
-    {
-        case ReturnState::RETURNING: return ReturnEvent::START;
-        case ReturnState::ARRIVED: return ReturnEvent::ARRIVED;
-        case ReturnState::TIMEOUT: return ReturnEvent::TIMEOUT;
-        default: return ReturnEvent::NONE;
-    }
+    return nowSec >= startedSec && (nowSec - startedSec) > kReturnTimeoutSec;
 }
 
 }   // namespace CompanionCoopReturn

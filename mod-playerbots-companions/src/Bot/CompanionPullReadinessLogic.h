@@ -936,7 +936,7 @@ inline RosterReadinessResult EvaluateRosterReadiness(std::vector<RosterMember> c
         }
 
         // #355 C: the party holds (no new pulls) while a bot-only member walks back alone. Coop only.
-        if (pol.isCoopGroup && !m.isSelf && CompanionCoopReturn::ReturnHoldActive(m.isReturning, m.distance))
+        if (!m.isSelf && CompanionCoopReturn::ReturnHoldActive(pol.isCoopGroup, m.isReturning, m.distance))
         {
             if (firstFailure.empty())
                 firstFailure = "member_returning";

@@ -1,6 +1,6 @@
 {
   "azerothcore_sha": "d01b06014",
-  "file_count": 95,
+  "file_count": 96,
   "file_sha256": {
     "src/Ai/Base/Actions/AcceptInvitationAction.cpp": "9a6791903fc94e6d9077468e5f57b96bc07e163574de1e8b138b6b9ef1b6c781",
     "src/Ai/Base/Actions/EquipAction.cpp": "d9423c836d3b79af12c593fe4bc8b2c499f18237805a92847121fc248417816f",
@@ -18,7 +18,7 @@
     "src/Ai/Base/Strategy/CompanionDutyStrategy.h": "40af2738e8017ed4a4f0043253d7ad6a05aaa0b69bac06046b4d4bb3d85dcf5d",
     "src/Ai/Base/Strategy/CompanionGatherStrategy.cpp": "3a33b0c806fb56da6d8b94ced0b78b0a8673344faf85b8a97df5ca7462e1ad15",
     "src/Ai/Base/Strategy/CompanionGatherStrategy.h": "25a6ceb8a8f4ce393c04636e7974c03e295171df5f3ed0606b6f0b7a6160705a",
-    "src/Ai/Base/Strategy/CompanionLeadStrategy.cpp": "6fda22a522732aef04fb488807d910c14ec6aa05a91197095efd58a1f9bb6da5",
+    "src/Ai/Base/Strategy/CompanionLeadStrategy.cpp": "13e759fb1b8606a49c8270fbcdf5de37a2c6b6b8bd8fc99ebfa58dd7c16ba620",
     "src/Ai/Base/Strategy/CompanionLeadStrategy.h": "d405e6d725b6c409721fb0d3c850dbbfd5278f5822698450023bcc0dff41730f",
     "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.cpp": "6f9dd308484d364fd8096c67e1390d243df2d1bbeb68414464755fd125145e6e",
     "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.h": "e4c3744cff029334f2765d9ac98820518fad6aa813ead10ba580f887f8f40744",
@@ -34,6 +34,7 @@
     "src/Bot/CompanionCoopDrainLogic.h": "2aaabe071ae0cf90a0096e920811b9f1333b1022122cd6e873b206e21d688b3e",
     "src/Bot/CompanionCoopGatherLogic.h": "b495dd7469df80bb77014a9df3dd8ee78b8594772de53e01a87df24da7d2c024",
     "src/Bot/CompanionCoopLifecycleLogic.h": "eda0e66640564f283b6c4cb9c1fbd202ac8734555ed6161d32b01b2e88f6cd1f",
+    "src/Bot/CompanionCoopReturnLogic.h": "7e7ed1414a63408ec015652903e2a249e9994e451db1f90b533d286191a64c03",
     "src/Bot/CompanionCraft.cpp": "0984a3e7e26114a2ab4a17abb6d4abf5050a757dd96f77b5379dea3ad24fb523",
     "src/Bot/CompanionCraft.h": "f5ceca07c0ac454962e3f8dcef5a5221fa205fc498a1e53f7389d59ff18458ef",
     "src/Bot/CompanionCraftDemandLogic.h": "1758d19a70e5c350cb669384c3dc422db8cb64b4eda8296b5e2db1b50c6a649b",
@@ -66,7 +67,7 @@
     "src/Bot/CompanionPartyBlackboardShadowLogic.h": "6091b7f3baf74f5ab7b4928f4c1aee1aa8efb9238da17f82b30e6730284c4d7c",
     "src/Bot/CompanionPoisonLogic.h": "76604e3ee8b20cbbf503e5dfe1675cca94f4eb67bf54c9a3b6f6c50b9a57a113",
     "src/Bot/CompanionPullLogic.h": "26518bb2784befe862b5d0f2e1249195d8b2bb74c5ffbd5f5c575bee3158aa94",
-    "src/Bot/CompanionPullReadinessLogic.h": "030b64ee4298eaca758e8d6257a81acaa72414878d34d388a4501a90fdda546e",
+    "src/Bot/CompanionPullReadinessLogic.h": "a1e98d890fbe76166495158e481535931d9d1717b585d416c62f11ea7246f8e2",
     "src/Bot/CompanionQuest.cpp": "a770485351dc5115b0b255735ab0c9cc786cb6a48d256df27b2af3c983932eca",
     "src/Bot/CompanionQuest.h": "b38d37c17b22b81988697decf6e6a7dcfc001abe54f28188633f1ce7155691c6",
     "src/Bot/CompanionQuestCleanupLogic.h": "aa26f0a4b3f35c353a7564dc8b2631a123038d316e39646bb9e3c8956ff096c1",

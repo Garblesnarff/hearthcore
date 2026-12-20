@@ -345,13 +345,7 @@ std::unordered_map<uint32, HealerTetherState> gHealerTether; // tank low guid ->
 // Builds the complete party roster snapshot for exact-instance readiness checks (Issue #39).
 // Iterates every actual Group::MemberSlot and resolves strictly via map-local ObjectAccessor::GetPlayer
 // so disconnected, transferring, or other-instance members are never silently skipped or cross-dereferenced.
-struct CoopReturnStatus
-{
-    bool returning = false;
-    bool timedOut = false;
-};
-CoopReturnStatus CoopMemberReturnStatus(Player* member);
-void UpdateCoopReturnLog(Player* member, bool returning, bool timedOut, float dist);
+bool CoopMemberReturnStatus(Player* member);
 
 std::vector<CompanionPullReadinessLogic::RosterMember> BuildRosterSnapshot(Player* bot, Group* group, bool coopGroup,
                                                                            std::vector<Unit*>* outEngaged = nullptr)
@@ -395,12 +389,7 @@ std::vector<CompanionPullReadinessLogic::RosterMember> BuildRosterSnapshot(Playe
         rm.manaPct = rm.maxMana > 0 ? (member->GetPower(POWER_MANA) * 100 / rm.maxMana) : 100u;
         rm.distance = rm.isSelf ? 0.0f : bot->GetDistance(member);
         if (coopGroup && !rm.isSelf)
-        {
-            // #355 C: bot-only coop only. A released member walking back holds the party until it is near.
-            CoopReturnStatus const rs = CoopMemberReturnStatus(member);
-            rm.isReturning = rs.returning;
-            UpdateCoopReturnLog(member, rs.returning, rs.timedOut, rm.distance);
-        }
+            rm.isReturning = CoopMemberReturnStatus(member);   // #355 C: bot-only coop only
         rm.deltaZ = rm.isSelf ? 0.0f : std::fabs(bot->GetPositionZ() - member->GetPositionZ());
         rm.inLos = rm.isSelf ? true : bot->IsWithinLOSInMap(member);
 
@@ -550,59 +539,24 @@ struct MemberDeathStamp { uint32 atSec = 0; uint32 instanceId = 0; };
 std::unordered_map<uint32, MemberDeathStamp> gMemberDiedAt;      // #284 member low guid -> last coop dungeon death (gates route rejoin to 180s)
 std::unordered_map<uint32, uint32> gRejoinStartedAt;             // #284 member low guid -> uptime sec rejoin started (kReturnTimeoutSec cap, approved 10 min)
 
-// #355 C: returning status of a bot-only member (same gates as FindCoopRejoinWaypointForFollower).
-CoopReturnStatus CoopMemberReturnStatus(Player* member)
+// #355 C: a bot-only member is returning while its rejoin is active and not timed out (the same timers as
+// FindCoopRejoinWaypointForFollower; the rejoin itself logs start / arrived / timeout).
+bool CoopMemberReturnStatus(Player* member)
 {
-    CoopReturnStatus out;
     if (!member || !member->IsAlive() || sCompanionBotMgr.IsGroupedWithOwner(member) ||
         !sCompanionBotMgr.IsInAuthorizedCoopGroup(member))
-        return out;
+        return false;
     uint32 const low = member->GetGUID().GetCounter();
     uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
     std::lock_guard<std::mutex> lock(gStateMutex);
     auto dit = gMemberDiedAt.find(low);
     if (dit == gMemberDiedAt.end() || dit->second.instanceId != member->GetInstanceId() ||
         nowSec < dit->second.atSec || (nowSec - dit->second.atSec) > CompanionCoopReturn::kReturnWindowSec)
-        return out;
+        return false;
     auto sit = gRejoinStartedAt.find(low);
-    if (sit == gRejoinStartedAt.end() || nowSec < sit->second)
-        return out;   // rejoin not started yet
-    if ((nowSec - sit->second) > CompanionCoopReturn::kReturnTimeoutSec)
-    {
-        out.timedOut = true;
-        return out;
-    }
-    out.returning = true;
-    return out;
-}
-
-// #355 C: state per member, one coop_return line per transition (start / arrived / timeout).
-struct CoopReturnTrack
-{
-    CompanionCoopReturn::ReturnState state = CompanionCoopReturn::ReturnState::IDLE;
-    uint32 startedAtSec = 0;
-};
-std::unordered_map<uint32, CoopReturnTrack> gCoopReturnTrack;
-
-void UpdateCoopReturnLog(Player* member, bool returning, bool timedOut, float dist)
-{
-    uint32 const low = member->GetGUID().GetCounter();
-    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
-    std::lock_guard<std::mutex> lock(gStateMutex);
-    CoopReturnTrack& t = gCoopReturnTrack[low];
-    CompanionCoopReturn::ReturnState const next =
-        CompanionCoopReturn::NextReturnState(t.state, {returning, timedOut, dist});
-    CompanionCoopReturn::ReturnEvent const ev = CompanionCoopReturn::ReturnTransitionEvent(t.state, next);
-    if (ev == CompanionCoopReturn::ReturnEvent::START)
-        t.startedAtSec = nowSec;
-    uint32 const sec = nowSec >= t.startedAtSec ? nowSec - t.startedAtSec : 0u;
-    t.state = next;
-    if (ev == CompanionCoopReturn::ReturnEvent::START)
-        LOG_INFO("playerbots", "[CompanionCoop] coop_return start member={} dist={:.1f} sec={}", member->GetName(), dist, sec);
-    else if (ev == CompanionCoopReturn::ReturnEvent::ARRIVED)
-        LOG_INFO("playerbots", "[CompanionCoop] coop_return arrived member={} dist={:.1f} sec={}", member->GetName(), dist, sec);
-    else if (ev == CompanionCoopReturn::ReturnEvent::TIMEOUT)
-        LOG_INFO("playerbots", "[CompanionCoop] coop_return_timeout member={} dist={:.1f} sec={}", member->GetName(), dist, sec);
+    if (sit == gRejoinStartedAt.end())
+        return false;
+    return !CompanionCoopReturn::ReturnTimedOut(sit->second, nowSec);
 }
 std::unordered_map<uint32, ObjectGuid> gNotYetSaid;    // low guid -> skull already refused with "Not yet."
 std::unordered_map<uint32, ObjectGuid> gChainLogged;   // low guid -> skull already logged as a chain pull
@@ -3234,6 +3188,8 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
     uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
     uint32 const instId = bot->GetInstanceId();
     bool rejoinTimedOut = false;
+    bool rejoinStarted = false;
+    uint32 rejoinStartedAtSec = 0;
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
         auto dit = gMemberDiedAt.find(low);
@@ -3242,27 +3198,49 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
             return false;
         auto sit = gRejoinStartedAt.find(low);
         if (sit == gRejoinStartedAt.end())
-            gRejoinStartedAt[low] = nowSec;
-        else if (nowSec >= sit->second && (nowSec - sit->second) > CompanionCoopReturn::kReturnTimeoutSec)
         {
+            gRejoinStartedAt[low] = nowSec;
+            rejoinStarted = true;
+            rejoinStartedAtSec = nowSec;
+        }
+        else if (CompanionCoopReturn::ReturnTimedOut(sit->second, nowSec))
+        {
+            rejoinStartedAtSec = sit->second;   // captured before the erase below, so the log can use it
             gMemberDiedAt.erase(low);
             gRejoinStartedAt.erase(low);
             rejoinTimedOut = true;
         }
     }
+    // #355 C logs: one line per transition, at the place that starts or ends the rejoin.
+    Player* const tankForLog = CompanionLead::GroupLead(bot->GetGroup(), bot);
+    float const distForLog = tankForLog && tankForLog != bot ? bot->GetDistance(tankForLog) : -1.0f;
+    if (rejoinStarted)
+        LOG_INFO("playerbots", "[CompanionCoop] coop_return start member={} dist={:.1f} sec=0", bot->GetName(), distForLog);
     if (rejoinTimedOut)
     {
+        LOG_INFO("playerbots", "[CompanionCoop] coop_return_timeout member={} dist={:.1f} sec={}", bot->GetName(),
+                 distForLog, nowSec - rejoinStartedAtSec);
         LOG_INFO("playerbots", "[Companion] {} branch=rejoin_timeout", bot->GetName());
         return false;
     }
-    Player* tank = CompanionLead::GroupLead(bot->GetGroup(), bot);
+    Player* tank = tankForLog;
     if (!tank || tank == bot || !tank->IsAlive() || !SameExactInstance(bot, tank))
         return false;
     if (!CompanionBrain::SelectCoopRejoinWaypoint(bot, tank, outX, outY, outZ, outWpIdx))
     {
-        std::lock_guard<std::mutex> lock(gStateMutex);
-        gMemberDiedAt.erase(low);
-        gRejoinStartedAt.erase(low);
+        std::uint32_t sec = 0;
+        bool const arrived = distForLog >= 0.0f && CompanionCoopReturn::ReturnArrived(distForLog);
+        {
+            std::lock_guard<std::mutex> lock(gStateMutex);
+            auto sit = gRejoinStartedAt.find(low);
+            if (sit != gRejoinStartedAt.end() && nowSec >= sit->second)
+                sec = nowSec - sit->second;
+            gMemberDiedAt.erase(low);
+            gRejoinStartedAt.erase(low);
+        }
+        if (arrived)
+            LOG_INFO("playerbots", "[CompanionCoop] coop_return arrived member={} dist={:.1f} sec={}", bot->GetName(),
+                     distForLog, sec);
         return false;
     }
     return true;
@@ -4458,6 +4436,8 @@ void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out)
 void OnLogout(uint32 lowGuid)
 {
     std::lock_guard<std::mutex> lock(gStateMutex);
+    gMemberDiedAt.erase(lowGuid);       // #355 C return timers
+    gRejoinStartedAt.erase(lowGuid);
     gPreTankLogAt.erase(lowGuid);
     gBearShiftLogAt.erase(lowGuid);
     gDzNoPathLogAt.erase(lowGuid);
