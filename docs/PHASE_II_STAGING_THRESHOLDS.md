@@ -10,7 +10,9 @@ Both the native C++17 admission controller (`CompanionCoopAdmissionLogic.h` / `C
 | Metric | Source | Pause / Block New Admits | Recover / Resume Admits | On Missing / Stale / NaN |
 | --- | --- | --- | --- | --- |
 | **Available RAM** | `/proc/meminfo` (`MemAvailable`) | `< 512 MiB` | `>= 640 MiB` | **Fail CLOSED** |
-| **World Tick Tail Latency (p99)** | World-thread tick ring buffer (`>= 20` samples) / `/api/state` histogram | `> 45.0 ms` | `<= 38.0 ms` | **Fail CLOSED** |
+| **World Tick Tail Latency (p99)** | World-thread tick ring buffer (`>= 20` samples) / `/api/state` histogram | `> 80.0 ms` (`AiPlayerbot.Companion.Coop.MaxTickP99Ms`) | `<= 60.0 ms` (`AiPlayerbot.Companion.Coop.RecoverTickP99Ms`) | **Fail CLOSED** |
+
+> **Changed 2026-12-18 (issue #353):** the code defaults were 45.0 / 38.0 ms. Raised on the Acer host because another process on the same machine (a game client, `Wow.exe`, at about 39% CPU) pushed the tick p99 over 45 ms and blocked every lab run's LFG join, with no server fault. Real worldserver update times were 10-27 ms (one 46 ms spike). The keys are set in the live `playerbots.conf`; the code defaults still read 45.0 / 38.0 if the keys are absent.
 | **Swap I/O Rate** | `/proc/vmstat` delta `(pswpin + pswpout) / dt` | `> 25.0 pages/s` | `<= 10.0 pages/s` | **Fail CLOSED** |
 | **CPU Contention (Linux PSI)** | `/proc/pressure/cpu` (`some avg10`) | `> 20.0 %` | `<= 10.0 %` | **Fail CLOSED** |
 | **CPU cgroup Throttling** | Python benchmark/admission when `cpu.stat` supplied (native uses Linux PSI) | `> 15.0 %` | `<= 5.0 %` | **Fail CLOSED** (if invalid/NaN) |
