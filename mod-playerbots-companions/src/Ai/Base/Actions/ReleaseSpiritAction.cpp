@@ -37,6 +37,55 @@ namespace
         gCoopCombatEndedAt.erase(lowGuid);
     }
 
+    // #355 Phase 2a: logging state only. Last decision per dead bot, and last rez-attempt log time per (healer, dead member).
+    std::mutex gCoopReleaseLogMutex;
+    std::unordered_map<uint32, CompanionCoopCorpse::ReleaseDecision> gCoopLastReleaseDecision;
+    std::unordered_map<uint64, uint32> gCoopRezLogAt;
+
+    char const* HealerStateName(Player* healer)
+    {
+        if (healer->IsInCombat())
+            return "combat";
+        if (healer->HasAura(430))   // Drink
+            return "drinking";
+        if (healer->isMoving())
+            return "moving";
+        return "idle";
+    }
+
+    // One line per (healer, dead member) every 5 s: why the healer does or does not rez this member now.
+    // Logging only: result=eligible means no blocker was found; the cast itself is not observed here.
+    void LogCoopRezAttempt(Player* healer, Player* deadMember)
+    {
+        PlayerbotAI* healerAI = GET_PLAYERBOT_AI(healer);
+        CompanionCoopCorpse::RezAttemptInput in;
+        in.healerHasNonCombatStrategy = healerAI && healerAI->HasStrategy("nc", BOT_STATE_NON_COMBAT);
+        in.healerInCombat = healer->IsInCombat();
+        in.healerDrinking = healer->HasAura(430);
+        in.healerMoving = healer->isMoving();
+        in.targetInRange = healer->GetDistance(deadMember) <= 30.0f;
+        in.targetInLineOfSight = healer->IsWithinLOSInMap(deadMember);
+        in.rezOnCooldown = false;
+        auto const reason = CompanionCoopCorpse::DecideRezAttemptReason(in);
+
+        uint64 const key = (static_cast<uint64>(healer->GetGUID().GetCounter()) << 32) |
+                           deadMember->GetGUID().GetCounter();
+        uint32 const nowMs = getMSTime();
+        {
+            std::lock_guard<std::mutex> lock(gCoopReleaseLogMutex);
+            uint32& last = gCoopRezLogAt[key];
+            if (!CompanionCoopCorpse::RezLogDue(last, nowMs))
+                return;
+            last = nowMs == 0u ? 1u : nowMs;
+        }
+        LOG_INFO("playerbots",
+                 "[CompanionCoop] {} coop_rez target={} result={} reason={} dist={:.1f} engine={}",
+                 healer->GetName(), deadMember->GetName(),
+                 reason == CompanionCoopCorpse::RezAttemptReason::NONE ? "eligible" : "skip",
+                 CompanionCoopCorpse::RezAttemptReasonName(reason), healer->GetDistance(deadMember),
+                 in.healerHasNonCombatStrategy ? "nc" : (healerAI ? "other" : "none"));
+    }
+
     int64 TrackCoopDeadSeconds(uint32 lowGuid, time_t now)
     {
         std::lock_guard<std::mutex> lock(gCoopDeathWaitMutex);
@@ -287,6 +336,7 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
         uint32 aliveSameInstance = 0;
         bool aliveInCombat = false;
         bool aliveRezCapable = false;
+        Player* healerForLog = nullptr;   // #355 logging: first alive rez-capable member
         for (GroupReference* itr = group->GetFirstMember(); itr != nullptr; itr = itr->next())
         {
             Player* member = itr->GetSource();
@@ -300,7 +350,12 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
                     aliveInCombat = true;
                 uint8 const cls = member->getClass();
                 if (cls == CLASS_PRIEST || cls == CLASS_PALADIN || cls == CLASS_SHAMAN || cls == CLASS_DRUID)
+                {
                     aliveRezCapable = true;
+                    if (!healerForLog)
+                        healerForLog = member;
+                    LogCoopRezAttempt(member, bot);
+                }
             }
         }
         time_t const nowTime = time(nullptr);
@@ -319,6 +374,25 @@ bool AutoReleaseSpiritAction::ShouldAutoRelease() const
             CompanionCoopCorpse::ElapsedDeadSecondsFromDeathTimer(bot->GetDeathTimer(), fallbackSec);
         in.postCombatSeconds = TrackCoopPostCombatSeconds(lowGuid, aliveInCombat, nowTime);
         auto const dec = CompanionCoopCorpse::DecideCoopDungeonRelease(in);
+        {
+            // #355 Phase 2a: one line per decision change for this dead bot (not per tick).
+            std::lock_guard<std::mutex> lock(gCoopReleaseLogMutex);
+            auto& last = gCoopLastReleaseDecision[lowGuid];
+            if (CompanionCoopCorpse::ReleaseDecisionChanged(last, dec))
+            {
+                LOG_INFO("playerbots",
+                         "[CompanionCoop] {} coop_release decision={} deadSec={} postCombatSec={} aliveInInstance={} aliveInCombat={} rezCapableAlive={} healer={} healerDist={:.1f} healerState={}",
+                         bot->GetName(), dec == CompanionCoopCorpse::ReleaseDecision::WAIT_FOR_REZ ? "WAIT" : "ALLOW",
+                         in.deadSeconds, in.postCombatSeconds, in.aliveSameInstanceMembers,
+                         in.aliveSameInstanceInCombat ? 1 : 0, in.aliveRezCapableInInstance ? 1 : 0,
+                         healerForLog ? healerForLog->GetName() : "none",
+                         healerForLog ? bot->GetDistance(healerForLog) : -1.0f,
+                         healerForLog ? HealerStateName(healerForLog) : "none");
+                last = dec;
+            }
+            if (dec == CompanionCoopCorpse::ReleaseDecision::ALLOW_RELEASE)
+                gCoopLastReleaseDecision.erase(lowGuid);   // the next death starts fresh
+        }
         if (dec == CompanionCoopCorpse::ReleaseDecision::WAIT_FOR_REZ)
             return false;
         ClearCoopDeathWait(bot->GetGUID().GetCounter());
