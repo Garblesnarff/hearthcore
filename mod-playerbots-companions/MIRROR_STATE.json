@@ -10,8 +10,8 @@
     "src/Ai/Base/Actions/LfgActions.cpp": "77b731f13cd7248586f1b60e4fc7b2061761434929fc3b44b8bb2c6e358e969f",
     "src/Ai/Base/Actions/ReleaseSpiritAction.cpp": "ae4532f0af5e5bf6bb1256ee01be95503b3c2b29fe8884a275a8b5e3bb4c0d14",
     "src/Ai/Base/Actions/ReviveFromCorpseAction.cpp": "7f590ee177c6041b05aaf3a7cf63c16d61c233a278a95154f0ddabc892276cef",
-    "src/Ai/Base/Strategy/CompanionClassStrategy.cpp": "d0abf393a73a7473e5123cd76b86bc91ea79eb6b7d8fc47105a9c69bc51fc126",
-    "src/Ai/Base/Strategy/CompanionClassStrategy.h": "017e388eb177afa0175be30ccd9fec735da079d27c94abf228384a1d91c1679d",
+    "src/Ai/Base/Strategy/CompanionClassStrategy.cpp": "142afe1ea4a49d84a9fad3a4c5f9b63f23bea0bce4ed42af19096ba81344fd81",
+    "src/Ai/Base/Strategy/CompanionClassStrategy.h": "c58a3ceab33df889c92db7c414f5f90f85d9b2bf70b444ee128df4836e59c18c",
     "src/Ai/Base/Strategy/CompanionCraftStrategy.cpp": "c587da0e38b0834a3a35301e57322e8938be4db4d183bcd345bca1e4ff728cb9",
     "src/Ai/Base/Strategy/CompanionCraftStrategy.h": "f293171e2c69e9bff6cb05219df8370542d36b914fa7c720a95a166d8738e1bb",
     "src/Ai/Base/Strategy/CompanionDutyStrategy.cpp": "475b5a5d07615a2ef3266494723e894530750fec2805310b6c503662c9229c08",
@@ -97,7 +97,7 @@
     "src/Bot/CompanionWorkOrderLogic.h": "0b326891e5520cc63d26456a5d7b35a737ac363fe47186614c8a4b6ea6c137a4",
     "src/Bot/PlayerbotAI.h": "1c546298d778797140d2a8944246aaa20ff97291c4be562c9c4c7ae6783e156e",
     "src/Script/PlayerbotCommandScript.cpp": "0636899e240f1f8d59fe390f05323880b362a777bab574ceeeee446babafd034",
-    "src/Script/Playerbots.cpp": "dc3163101196fc8c70264f34fde580277ed71d26eee76aeb9b8896486c3ba62a"
+    "src/Script/Playerbots.cpp": "730f2461fdf4a2c1afea6701f9617d0b34d2f09290be22a0ad6cc08aceb39d2b"
   },
   "mod_playerbots_sha": "1a339738",
   "mod_playerbots_upstream_base": "7bae1b5c",
