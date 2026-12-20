@@ -206,7 +206,13 @@ require_uint() {
     stop "DB query for $label returned non-integer ('$val')"
   fi
 }
-humans() { q "SELECT COUNT(*) FROM acore_characters.characters c JOIN acore_auth.account a ON a.id=c.account WHERE c.online=1 AND a.username NOT LIKE 'RNDBOT%' AND a.username NOT REGEXP '^(PARTY|GUILD|DUNGEONLAB)[0-9]*\\\$'"; }
+# LAB_DRIVER_ALLOWED_HUMAN_ACCOUNT (optional): one owner account that may stay online without blocking a run.
+# Every other human account still blocks. Must be a plain account name (letters, digits, underscore).
+ALLOWED_HUMAN_ACCOUNT="${LAB_DRIVER_ALLOWED_HUMAN_ACCOUNT:-}"
+if [ -n "$ALLOWED_HUMAN_ACCOUNT" ] && ! [[ "$ALLOWED_HUMAN_ACCOUNT" =~ ^[A-Za-z0-9_]+$ ]]; then
+  echo "ERROR: LAB_DRIVER_ALLOWED_HUMAN_ACCOUNT must be a plain account name" >&2; exit 2
+fi
+humans() { q "SELECT COUNT(*) FROM acore_characters.characters c JOIN acore_auth.account a ON a.id=c.account WHERE c.online=1 AND a.username NOT LIKE 'RNDBOT%' AND a.username NOT REGEXP '^(PARTY|GUILD|DUNGEONLAB)[0-9]*\\\$'${ALLOWED_HUMAN_ACCOUNT:+ AND a.username <> '$ALLOWED_HUMAN_ACCOUNT'}"; }
 labonline() { q "SELECT COUNT(*) FROM acore_characters.characters WHERE guid BETWEEN 1670 AND 1674 AND online=1"; }
 running() { [ "$(docker inspect ac-worldserver -f '{{.State.Status}}' 2>/dev/null)" = running ]; }
 con() { "$CONSOLE_SH" "$1" >/dev/null 2>&1; do_sleep 2; }
