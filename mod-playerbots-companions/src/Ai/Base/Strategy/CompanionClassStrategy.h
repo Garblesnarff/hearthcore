@@ -93,6 +93,8 @@ void OnLogin(Player* player);
 void OnLogout(Player* player);
 // #360 Phase 2a: cast-start log for the bot-only coop healer, called from the core spell-cast hook.
 void OnCoopHealerCastStart(Player* healer, Spell* spell);
+// #355 logging state: drops the coop release/rez log state for one bot on logout (defined in ReleaseSpiritAction.cpp).
+void ClearCoopReleaseLogOnLogout(uint32 lowGuid);
 }  // namespace CompanionClass
 
 #endif
