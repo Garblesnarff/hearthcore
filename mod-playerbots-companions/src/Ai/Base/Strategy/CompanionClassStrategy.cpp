@@ -2105,6 +2105,7 @@ void OnLogout(Player* player)
     if (!player)
         return;
     uint32 const lowGuid = player->GetGUID().GetCounter();
+    ClearCoopReleaseLogOnLogout(lowGuid);
     bool wasCoopTracked = false;
     {
         std::lock_guard<std::mutex> lk(gPetMutex);

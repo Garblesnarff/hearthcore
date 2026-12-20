@@ -180,6 +180,79 @@ inline OrphanedGhostDecision DecideOrphanedCrossMapGhostRecovery(OrphanedGhostIn
     return OrphanedGhostDecision::REVIVE_IN_PLACE;
 }
 
+// #355 Phase 2a: logging rules only (no behaviour change).
+// One line per decision CHANGE for a dead bot (the first decision counts as a change), not per tick.
+inline bool ReleaseDecisionChanged(ReleaseDecision prev, ReleaseDecision cur)
+{
+    return cur != ReleaseDecision::NOT_APPLICABLE && prev != cur;
+}
+
+// One rez-attempt log line per (healer, dead member) every kRezLogIntervalMs. lastLogMs == 0 means never logged.
+inline constexpr std::uint32_t kRezLogIntervalMs = 5000u;
+inline bool RezLogDue(std::uint32_t lastLogMs, std::uint32_t nowMs)
+{
+    return lastLogMs == 0u || (nowMs - lastLogMs) >= kRezLogIntervalMs;
+}
+
+// Why a rez-capable healer did not (or could) rez a dead party member right now. Checked in this order, so
+// reason=no_strategy wins when the non-combat engine is not active (the rez only lives in that engine).
+enum class RezAttemptReason : std::uint8_t
+{
+    NONE = 0,
+    NO_STRATEGY = 1,
+    COMBAT = 2,
+    DRINKING = 3,
+    MOVING = 4,
+    RANGE = 5,
+    LOS = 6,
+    COOLDOWN = 7,
+};
+
+struct RezAttemptInput
+{
+    bool healerHasNonCombatStrategy = false;
+    bool healerInCombat = false;
+    bool healerDrinking = false;
+    bool healerMoving = false;
+    bool targetInRange = false;        // within 30 yd of the dead member
+    bool targetInLineOfSight = false;
+    bool rezOnCooldown = false;
+};
+
+inline RezAttemptReason DecideRezAttemptReason(RezAttemptInput const& in)
+{
+    if (!in.healerHasNonCombatStrategy)
+        return RezAttemptReason::NO_STRATEGY;
+    if (in.healerInCombat)
+        return RezAttemptReason::COMBAT;
+    if (in.healerDrinking)
+        return RezAttemptReason::DRINKING;
+    if (in.healerMoving)
+        return RezAttemptReason::MOVING;
+    if (!in.targetInRange)
+        return RezAttemptReason::RANGE;
+    if (!in.targetInLineOfSight)
+        return RezAttemptReason::LOS;
+    if (in.rezOnCooldown)
+        return RezAttemptReason::COOLDOWN;
+    return RezAttemptReason::NONE;
+}
+
+inline char const* RezAttemptReasonName(RezAttemptReason r)
+{
+    switch (r)
+    {
+        case RezAttemptReason::NO_STRATEGY: return "no_strategy";
+        case RezAttemptReason::COMBAT: return "combat";
+        case RezAttemptReason::DRINKING: return "drinking";
+        case RezAttemptReason::MOVING: return "moving";
+        case RezAttemptReason::RANGE: return "range";
+        case RezAttemptReason::LOS: return "los";
+        case RezAttemptReason::COOLDOWN: return "cooldown";
+        default: return "none";
+    }
+}
+
 }   // namespace CompanionCoopCorpse
 
 #endif
