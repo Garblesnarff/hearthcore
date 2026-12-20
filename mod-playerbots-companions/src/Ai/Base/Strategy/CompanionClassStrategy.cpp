@@ -1744,7 +1744,7 @@ void OnCoopHealerCastStart(Player* healer, Spell* spell)
     SpellInfo const* info = spell->GetSpellInfo();
     if (!info)
         return;
-    Unit* target = spell->GetUnitTarget();
+    Unit* target = spell->m_targets.GetUnitTarget();   // SpellCastTargets; Spell has no GetUnitTarget in this core
     LOG_INFO("playerbots",
              "[CompanionCoop] {} coop_cast spell={} id={} manaAtStart={} cost={} target={} targetHp={:.0f} inCombat={}",
              healer->GetName(), info->SpellName[0], info->Id, healer->GetPower(POWER_MANA),

@@ -10,7 +10,7 @@
     "src/Ai/Base/Actions/LfgActions.cpp": "77b731f13cd7248586f1b60e4fc7b2061761434929fc3b44b8bb2c6e358e969f",
     "src/Ai/Base/Actions/ReleaseSpiritAction.cpp": "41babe80ad07081801eb9e309b0d24bd6d3da5c378967871606a76b5999eec1e",
     "src/Ai/Base/Actions/ReviveFromCorpseAction.cpp": "7f590ee177c6041b05aaf3a7cf63c16d61c233a278a95154f0ddabc892276cef",
-    "src/Ai/Base/Strategy/CompanionClassStrategy.cpp": "db32c1b1f8bdf9696962d1c780056869d2e6e644ccaaaf0c9216e0ecada303af",
+    "src/Ai/Base/Strategy/CompanionClassStrategy.cpp": "80fc312db5dd81f87fb9396b8003ce19af74988dba01c5b8b9e33e6891c84304",
     "src/Ai/Base/Strategy/CompanionClassStrategy.h": "76611536e0e82dac6351593a893b8430a75f2db9d76538a094e132a695367776",
     "src/Ai/Base/Strategy/CompanionCraftStrategy.cpp": "c587da0e38b0834a3a35301e57322e8938be4db4d183bcd345bca1e4ff728cb9",
     "src/Ai/Base/Strategy/CompanionCraftStrategy.h": "f293171e2c69e9bff6cb05219df8370542d36b914fa7c720a95a166d8738e1bb",

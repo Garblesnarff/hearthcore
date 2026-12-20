@@ -39,7 +39,7 @@ class TestCoopHealerCastLog360(unittest.TestCase):
         for field in ("coop_cast spell=", " id=", "manaAtStart=", "cost=", "target=", "targetHp=", "inCombat="):
             self.assertIn(field, body)
         self.assertIn("healer->GetPower(POWER_MANA)", body)
-        self.assertIn("spell->GetUnitTarget()", body)
+        self.assertIn("spell->m_targets.GetUnitTarget()", body)
 
     def test_polling_path_and_pure_header_are_gone(self) -> None:
         src = CLASS_CPP.read_text(encoding="utf-8")
