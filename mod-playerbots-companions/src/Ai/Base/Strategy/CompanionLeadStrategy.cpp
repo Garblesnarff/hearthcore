@@ -537,7 +537,7 @@ std::unordered_map<uint32, ObjectGuid> gLastAttack;    // low guid -> last attac
 std::unordered_map<uint32, CompanionCoopLifecycle::CoopParkDeathTracker> gParkDeathTrackers;  // #284 tank low guid -> member deaths while tank alive & out of combat
 struct MemberDeathStamp { uint32 atSec = 0; uint32 instanceId = 0; };
 std::unordered_map<uint32, MemberDeathStamp> gMemberDiedAt;      // #284 member low guid -> last coop dungeon death (gates route rejoin to 180s)
-std::unordered_map<uint32, uint32> gRejoinStartedAt;             // #284 member low guid -> uptime sec rejoin started (kReturnTimeoutSec cap, approved 10 min)
+std::unordered_map<uint32, uint32> gRejoinStartedAt;             // #284 member low guid -> uptime sec rejoin started (kReturnTimeoutSec cap, 480 s)
 
 // #355 C: a bot-only member is returning while its rejoin is active and not timed out (the same timers as
 // FindCoopRejoinWaypointForFollower; the rejoin itself logs start / arrived / timeout).
@@ -550,9 +550,10 @@ bool CoopMemberReturnStatus(Player* member)
     uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
     std::lock_guard<std::mutex> lock(gStateMutex);
     auto dit = gMemberDiedAt.find(low);
-    if (dit == gMemberDiedAt.end() || dit->second.instanceId != member->GetInstanceId() ||
-        nowSec < dit->second.atSec || (nowSec - dit->second.atSec) > CompanionCoopReturn::kReturnWindowSec)
+    if (dit == gMemberDiedAt.end() || dit->second.instanceId != member->GetInstanceId() || nowSec < dit->second.atSec)
         return false;
+    // The hold exists only for a started rejoin. Once started, it is capped by kReturnTimeoutSec, not by the
+    // death-to-rejoin window (that window only decides whether a rejoin may start).
     auto sit = gRejoinStartedAt.find(low);
     if (sit == gRejoinStartedAt.end())
         return false;
@@ -3193,12 +3194,15 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
         auto dit = gMemberDiedAt.find(low);
-        if (dit == gMemberDiedAt.end() || dit->second.instanceId != instId || nowSec < dit->second.atSec ||
-            (nowSec - dit->second.atSec) > CompanionCoopReturn::kReturnWindowSec)
+        if (dit == gMemberDiedAt.end() || dit->second.instanceId != instId || nowSec < dit->second.atSec)
             return false;
         auto sit = gRejoinStartedAt.find(low);
         if (sit == gRejoinStartedAt.end())
         {
+            // The death-to-rejoin window only decides whether a rejoin may START; a started rejoin is capped by
+            // kReturnTimeoutSec (480 s, below the 600 s run-stall timer) and logs coop_return_timeout.
+            if ((nowSec - dit->second.atSec) > CompanionCoopReturn::kReturnWindowSec)
+                return false;
             gRejoinStartedAt[low] = nowSec;
             rejoinStarted = true;
             rejoinStartedAtSec = nowSec;
@@ -3241,6 +3245,9 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
         if (arrived)
             LOG_INFO("playerbots", "[CompanionCoop] coop_return arrived member={} dist={:.1f} sec={}", bot->GetName(),
                      distForLog, sec);
+        else
+            LOG_INFO("playerbots", "[CompanionCoop] coop_return ended member={} dist={:.1f} sec={} reason=no_waypoint",
+                     bot->GetName(), distForLog, sec);
         return false;
     }
     return true;
