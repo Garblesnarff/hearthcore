@@ -3071,6 +3071,26 @@ def run_cycle(
                         )
                 except Exception as exc:
                     logger.warning("companion_chat_outbox skipped: %s: %s", type(exc).__name__, exc)
+                try:
+                    from .guild_nightly import guild_nightly_enabled, maybe_run_guild_nightly_volunteer
+                    if guild_nightly_enabled():
+                        def _mysql_count(q: str) -> list[tuple[Any, ...]]:
+                            raw = (sql_exec or run_sql)(q)
+                            rows = []
+                            for ln in str(raw or "").splitlines():
+                                parts = ln.strip().split("\t")
+                                if parts and parts[0].isdigit():
+                                    rows.append((int(parts[0]),))
+                            return rows
+                        maybe_run_guild_nightly_volunteer(
+                            world_ctx=world_ctx,
+                            db_path=store.path,
+                            runtime_dir=runtime_dir,
+                            now_ts=now_ts,
+                            sql_query=_mysql_count,
+                        )
+                except Exception as exc:
+                    logger.warning("guild_nightly_volunteer skipped: %s: %s", type(exc).__name__, exc)
                 summary = write_active_plans_json(store, now_ts, mem=mem, budget=budget, runtime_dir=runtime_dir)
             else:
                 # Strict shadow isolation (Issue #7): never overwrite active_plans.json!
