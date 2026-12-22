@@ -14,16 +14,23 @@ from hearthcore.guild_nightly import (
     MAX_RUNS_PER_NIGHT,
     maybe_run_guild_nightly_volunteer,
 )
+from hearthcore.native_lfg_bridge import sync_coop_native_lfg_bridge
 from hearthcore.opportunities import OpportunityCoordinator
 
 CT = ZoneInfo("America/Chicago")
+GOOD_VITALS = {
+    "mem_avail_gib": 1.2,
+    "tick_p99": 18.0,
+    "online_population": 67,
+    "max_online_population": 80,
+}
 
 
 def _ts_ct(year: int, month: int, day: int, hour: int, minute: int = 0) -> int:
     return int(datetime(year, month, day, hour, minute, tzinfo=CT).timestamp())
 
 
-def _seed_db(db_path: Path, extra_personas: list[tuple[str, str, str, int]] | None = None) -> OpportunityCoordinator:
+def _seed_db(db_path: Path, extra_personas: list[tuple[str, str, str, int, int]] | None = None) -> OpportunityCoordinator:
     coord = OpportunityCoordinator(db_path)
     conn = sqlite3.connect(db_path)
     conn.execute(
@@ -43,19 +50,38 @@ def _seed_db(db_path: Path, extra_personas: list[tuple[str, str, str, int]] | No
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS persona_characters (
+            persona_id TEXT NOT NULL,
+            realm_id INTEGER NOT NULL DEFAULT 1,
+            character_guid INTEGER NOT NULL,
+            character_slug TEXT NOT NULL,
+            incarnation INTEGER NOT NULL DEFAULT 1,
+            slot_kind TEXT NOT NULL DEFAULT 'main',
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (persona_id, realm_id, character_guid)
+        )
+        """
+    )
     rows = [
-        ("per_boogalooper", "boogalooper", "night-owls", 1),
-        ("per_vaelen", "vaelen", "night-owls", 1),
-        ("per_fizzlespark", "fizzlespark", "night-owls", 1),
-        ("per_moonwhisper", "moonwhisper", "night-owls", 1),
-        ("per_mordecai", "mordecai", "night-owls", 1),
+        ("per_boogalooper", "boogalooper", "night-owls", 1, 1630),
+        ("per_vaelen", "vaelen", "night-owls", 1, 1653),
+        ("per_fizzlespark", "fizzlespark", "night-owls", 1, 1644),
+        ("per_moonwhisper", "moonwhisper", "night-owls", 1, 1646),
+        ("per_mordecai", "mordecai", "night-owls", 1, 1645),
     ]
     if extra_personas:
         rows.extend(extra_personas)
-    for pid, slug, og, enr in rows:
+    for pid, slug, og, enr, guid in rows:
         conn.execute(
             "INSERT OR REPLACE INTO personas (persona_id, slug, owner_group, enrolled_coop) VALUES (?, ?, ?, ?)",
             (pid, slug, og, enr),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO persona_characters (persona_id, realm_id, character_guid, character_slug, incarnation, active) VALUES (?, 1, ?, ?, 1, 1)",
+            (pid, guid, slug),
         )
     conn.commit()
     conn.close()
@@ -99,6 +125,10 @@ def _valid_night_owls() -> list[dict]:
     ]
 
 
+def _mysql_none(_q: str) -> list[tuple[int]]:
+    return [(0,)]
+
+
 class TestGuildNightlyVolunteer367(unittest.TestCase):
     def _count_opps(self, db_path: Path) -> tuple[int, int]:
         conn = sqlite3.connect(db_path)
@@ -114,11 +144,9 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
             env = {"HEARTHCORE_COOP_ENABLED": "1", "HEARTHCORE_COOP_MODE": "enabled", "HEARTHCORE_COOP_DUNGEONS": "deadmines_n"}
             with mock.patch.dict(os.environ, env, clear=True):
                 res = maybe_run_guild_nightly_volunteer(
-                    world_ctx={"humans_online": 0},
-                    db_path=db,
-                    runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 1, 0),
-                    shadow_fn=_fake_shadow(_valid_night_owls()),
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
             self.assertFalse(res["created"])
             self.assertEqual(res["reason"], "guild_nightly_disabled")
@@ -131,17 +159,15 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
             env = {"HEARTHCORE_COOP_GUILD_NIGHTLY": "1", "HEARTHCORE_COOP_ENABLED": "0"}
             with mock.patch.dict(os.environ, env, clear=True):
                 res = maybe_run_guild_nightly_volunteer(
-                    world_ctx={"humans_online": 0},
-                    db_path=db,
-                    runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 1, 0),
-                    shadow_fn=_fake_shadow(_valid_night_owls()),
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
             self.assertFalse(res["created"])
             self.assertEqual(res["reason"], "coop_disabled")
             self.assertEqual(self._count_opps(db), (0, 0))
 
-    def test_refuses_outside_window_and_near_0500_cutoff(self) -> None:
+    def test_refuses_outside_window_and_near_0415_cutoff(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "brain.db"
             _seed_db(db)
@@ -154,20 +180,23 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
             with mock.patch.dict(os.environ, env, clear=True):
                 r_late = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 21, 23, 30), shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=_ts_ct(2026, 12, 21, 23, 30), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
                 r_after = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 5, 5), shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=_ts_ct(2026, 12, 22, 4, 20), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
-                # 04:30 CT -> only 30 min before 05:00 < 45 min estimated for Deadmines
+                # 03:40 CT -> only 35 min before 04:15 CT < 45 min estimated for Deadmines
                 r_short = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 4, 30), shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=_ts_ct(2026, 12, 22, 3, 40), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
             self.assertEqual(r_late["reason"], "outside_nightly_window")
             self.assertEqual(r_after["reason"], "outside_nightly_window")
-            self.assertEqual(r_short["reason"], "insufficient_time_before_0500")
+            self.assertEqual(r_short["reason"], "insufficient_time_before_cutoff")
             self.assertEqual(self._count_opps(db), (0, 0))
 
     def test_refuses_when_humans_online_or_unknown(self) -> None:
@@ -178,38 +207,65 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
             with mock.patch.dict(os.environ, env, clear=True):
                 r1 = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 1}, db_path=db, runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 1, 0), shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
                 r2 = maybe_run_guild_nightly_volunteer(
                     world_ctx={}, db_path=db, runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 1, 0), shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
             self.assertEqual(r1["reason"], "humans_online")
             self.assertEqual(r2["reason"], "unknown_humans_online")
             self.assertEqual(self._count_opps(db), (0, 0))
 
-    def test_refuses_when_active_opportunity_exists_local_or_mysql(self) -> None:
+    def test_fail_closed_on_mysql_assembling_sql_error_empty_or_none(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "brain.db"
-            coord = _seed_db(db)
+            _seed_db(db)
             env = {"HEARTHCORE_COOP_GUILD_NIGHTLY": "1", "HEARTHCORE_COOP_ENABLED": "1", "HEARTHCORE_COOP_MODE": "enabled"}
+            seen_sql: list[str] = []
+
+            def _capture_assembling(q: str):
+                seen_sql.append(q)
+                return [(1,)]
+
+            def _raise_sql(_q: str):
+                raise RuntimeError("mysql connection lost")
+
             with mock.patch.dict(os.environ, env, clear=True):
-                # MySQL active lab run blocks even when brain.db has 0 rows
-                r_mysql = maybe_run_guild_nightly_volunteer(
+                r_assem = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 1, 0),
-                    sql_query=lambda q: [(1,)],
-                    shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=_capture_assembling, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
-                self.assertEqual(r_mysql["reason"], "active_opportunity_exists")
-                # Local active opportunity also blocks
-                coord.create_opportunity(dungeon_id="deadmines_n", creator_guid=1670, now_ts=_ts_ct(2026, 12, 22, 0, 30), is_shadow=False)
-                r_local = maybe_run_guild_nightly_volunteer(
+                r_err = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 1, 0),
-                    shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=_raise_sql, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
-                self.assertEqual(r_local["reason"], "active_opportunity_exists")
+                r_empty = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=lambda _q: [], shadow_fn=_fake_shadow(_valid_night_owls()),
+                )
+                r_none = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=None, shadow_fn=_fake_shadow(_valid_night_owls()),
+                )
+                r_missing_db = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=Path(td) / "missing.db", runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
+                )
+            self.assertEqual(r_assem["reason"], "active_opportunity_exists")
+            self.assertIn("'assembling'", seen_sql[0])
+            self.assertIn("'active'", seen_sql[0])
+            self.assertTrue(r_err["reason"].startswith("mysql_query_error:"))
+            self.assertEqual(r_empty["reason"], "mysql_query_empty")
+            self.assertEqual(r_none["reason"], "mysql_query_unavailable")
+            self.assertEqual(r_missing_db["reason"], "brain_db_missing")
 
     def test_hard_refuses_core_logan_even_if_enrolled_coop_1_and_lab_bots(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -217,17 +273,20 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
             _seed_db(
                 db,
                 extra_personas=[
-                    ("per_bramblepaw", "bramblepaw", "core-logan", 1),
-                    ("per_proofwarden", "proofwarden", "dungeon-lab", 1),
+                    ("per_bramblepaw", "bramblepaw", "core-logan", 1, 1637),
+                    ("per_proofwarden", "proofwarden", "dungeon-lab", 1, 1670),
                 ],
             )
-            env = {"HEARTHCORE_COOP_GUILD_NIGHTLY": "1", "HEARTHCORE_COOP_ENABLED": "1", "HEARTHCORE_COOP_MODE": "enabled"}
-            # Replace guild tank with core-logan tank (enrolled_coop=1) -> must be refused!
+            env = {
+                "HEARTHCORE_COOP_GUILD_NIGHTLY": "1",
+                "HEARTHCORE_COOP_ENABLED": "1",
+                "HEARTHCORE_COOP_MODE": "enabled",
+                "HEARTHCORE_COOP_DUNGEONS": "deadmines_n",
+            }
             party_with_logan = [
                 _make_member("per_bramblepaw", 1637, "bramblepaw", "Bramblepaw", "tank"),
                 *_valid_night_owls()[1:],
             ]
-            # Replace guild tank with lab bot (1670) -> must be refused!
             party_with_lab = [
                 _make_member("per_proofwarden", 1670, "proofwarden", "Proofwarden", "tank"),
                 *_valid_night_owls()[1:],
@@ -235,11 +294,13 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
             with mock.patch.dict(os.environ, env, clear=True):
                 r_logan = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 1, 0), shadow_fn=_fake_shadow(party_with_logan),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(party_with_logan),
                 )
                 r_lab = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=_ts_ct(2026, 12, 22, 1, 0), shadow_fn=_fake_shadow(party_with_lab),
+                    now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(party_with_lab),
                 )
             self.assertFalse(r_logan["created"])
             self.assertEqual(r_logan["reason"], "core_owner_group_refused")
@@ -247,20 +308,130 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
             self.assertEqual(r_lab["reason"], "lab_bot_refused")
             self.assertEqual(self._count_opps(db), (0, 0))
 
-    def test_happy_path_nightly_cap_and_failed_cooldown(self) -> None:
+    def test_real_shadow_match_to_confirmed_and_mysql_publish(self) -> None:
+        """End-to-end: real run_shadow_match_snapshot + real vitals -> confirmed -> MySQL publish SQL."""
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "brain.db"
             _seed_db(db)
-            env = {"HEARTHCORE_COOP_GUILD_NIGHTLY": "1", "HEARTHCORE_COOP_ENABLED": "1", "HEARTHCORE_COOP_MODE": "enabled"}
             t1 = _ts_ct(2026, 12, 22, 1, 0)
+            # Build realistic world_ctx matching fetch_world_context() for the 5 night-owl guild bots
+            def _comp(guid: int, name: str, cls: str, lvl: int, role_mask: int, spec_tab: int) -> dict:
+                return {
+                    "guid": guid,
+                    "name": name,
+                    "level": lvl,
+                    "class": cls,
+                    "faction": "alliance",
+                    "online": True,
+                    "in_combat": False,
+                    "in_group": False,
+                    "in_lfg_queue": False,
+                    "is_dead": False,
+                    "dead": False,
+                    "paused": False,
+                    "native_lfg_eligible": True,
+                    "live_telemetry": {
+                        "class_name": cls,
+                        "native_role_mask": role_mask,
+                        "spec_tab": spec_tab,
+                        "is_dead": False,
+                        "in_combat": False,
+                        "in_group": False,
+                        "in_lfg_queue": False,
+                        "native_lfg_eligible": True,
+                        "known_spells": (
+                            [71, 355] if cls == "warrior"
+                            else [331, 8004] if cls == "shaman"
+                            else []
+                        ),
+                        "equipped": {"has_main_hand": True, "has_shield": (cls == "warrior")},
+                    },
+                    "locked_maps": [],
+                    "available_minutes": 180,
+                    "schedule": {"shift_group": "night-owls", "start_hour": 0, "end_hour": 5, "days_mask": 127},
+                    "telemetry_fresh": True,
+                    "observed_at": t1,
+                }
+            world_ctx = {
+                "humans_online": 0,
+                "live_pos_fresh": True,
+                "observed_at": t1,
+                "companions": {
+                    "boogalooper": _comp(1630, "Boogalooper", "warrior", 25, 2, 2),
+                    "vaelen": _comp(1653, "Vaelen", "shaman", 24, 4, 2),
+                    "fizzlespark": _comp(1644, "Fizzlespark", "mage", 26, 8, 1),
+                    "moonwhisper": _comp(1646, "Moonwhisper", "druid", 15, 8, 0),
+                    "mordecai": _comp(1645, "Mordecai", "warlock", 22, 8, 0),
+                },
+            }
+            env = {
+                "HEARTHCORE_COOP_GUILD_NIGHTLY": "1",
+                "HEARTHCORE_COOP_ENABLED": "1",
+                "HEARTHCORE_COOP_MODE": "enabled",
+                "HEARTHCORE_COOP_DUNGEONS": "deadmines_n",
+                "HEARTHCORE_COOP_MAX_ONLINE_POPULATION": "80",
+            }
+            published_sql: list[str] = []
+
+            def _fake_sql_exec(sql: str):
+                published_sql.append(sql)
+                up = sql.upper()
+                if "INFORMATION_SCHEMA.COLUMNS" in up:
+                    return [["5"]]
+                if "SELECT O.CORRELATION_KEY" in up:
+                    conn = sqlite3.connect(db)
+                    row = conn.execute("SELECT correlation_key, revision FROM opportunities WHERE id=1").fetchone()
+                    conn.close()
+                    ck = (row[0] if row and row[0] else f"opp:1:r{row[1] if row else 2}")
+                    return [[ck, "5"]]
+                return []
+
+            with mock.patch.dict(os.environ, env, clear=True):
+                res = maybe_run_guild_nightly_volunteer(
+                    world_ctx=world_ctx,
+                    db_path=db,
+                    runtime_dir=Path(td),
+                    now_ts=t1,
+                    vitals=GOOD_VITALS,
+                    sql_query=_mysql_none,
+                    # NO shadow_fn override — uses the REAL run_shadow_match_snapshot!
+                )
+                self.assertTrue(res["created"], res)
+                self.assertEqual(res["state"], "confirmed")
+                self.assertEqual(res["confirmed"], 5)
+
+                sync_res = sync_coop_native_lfg_bridge(
+                    db_path=db,
+                    sql_exec=_fake_sql_exec,
+                    now_ts=t1,
+                )
+                self.assertTrue(sync_res.get("ok"), sync_res)
+                self.assertGreaterEqual(int(sync_res.get("published") or 0), 1, sync_res)
+
+            joined_sql = "\n".join(published_sql)
+            self.assertIn("companion_opportunities", joined_sql)
+            self.assertIn("INSERT INTO companion_opportunities", joined_sql)
+            self.assertIn("INSERT INTO companion_opportunity_interests", joined_sql)
+
+    def test_nightly_cap_and_failed_cooldown(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "brain.db"
+            _seed_db(db)
+            env = {
+                "HEARTHCORE_COOP_GUILD_NIGHTLY": "1",
+                "HEARTHCORE_COOP_ENABLED": "1",
+                "HEARTHCORE_COOP_MODE": "enabled",
+                "HEARTHCORE_COOP_DUNGEONS": "deadmines_n",
+            }
+            t1 = _ts_ct(2026, 12, 22, 0, 15)
             with mock.patch.dict(os.environ, env, clear=True):
                 res = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=t1, shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=t1, vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
                 self.assertTrue(res["created"], res)
-                self.assertEqual(res["expressed"], 5)
-                self.assertEqual(self._count_opps(db), (1, 5))
+                self.assertEqual(res["state"], "confirmed")
 
                 # Mark run #1 as aborted -> member is on 30-min cooldown at t1 + 10 min
                 conn = sqlite3.connect(db)
@@ -271,7 +442,8 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
 
                 r_cd = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=t1 + 600, shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=t1 + 600, vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
                 self.assertFalse(r_cd["created"])
                 self.assertEqual(r_cd["reason"], "member_failed_cooldown")
@@ -281,7 +453,8 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
                     t_next = t1 + run_idx * 2400
                     r_ok = maybe_run_guild_nightly_volunteer(
                         world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                        now_ts=t_next, shadow_fn=_fake_shadow(_valid_night_owls()),
+                        now_ts=t_next, vitals=GOOD_VITALS,
+                        sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                     )
                     self.assertTrue(r_ok["created"], r_ok)
                     conn = sqlite3.connect(db)
@@ -291,7 +464,8 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
 
                 r_cap = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=t1 + 4 * 2400, shadow_fn=_fake_shadow(_valid_night_owls()),
+                    now_ts=t1 + 4 * 2400, vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
                 self.assertFalse(r_cap["created"])
                 self.assertEqual(r_cap["reason"], "nightly_cap_reached")

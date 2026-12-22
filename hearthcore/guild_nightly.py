@@ -4,31 +4,42 @@ Runs inside `brain-tick` (`bridge.run_cycle`) ONLY when BOTH:
   - `HEARTHCORE_COOP_GUILD_NIGHTLY=1` (default 0 = OFF, zero writes)
   - `coop_enabled()` is True (`HEARTHCORE_COOP_ENABLED=1` / `HEARTHCORE_COOP_MODE=enabled`)
 
-Hard safety gates (fail-closed):
-  1. Time window: 00:00-05:00 America/Chicago, AND remaining minutes before 05:00 >= dungeon estimated_minutes.
+Hard safety gates (strict fail-closed):
+  1. Time window: 00:00-04:15 America/Chicago (backup runs at 04:00-04:05 CT on the Acer),
+     AND remaining minutes before 04:15 >= dungeon estimated_minutes.
   2. Zero humans online (strict `humans_online == 0`; unknown fails closed).
-  3. No active or assembling opportunity (including lab runs) in `brain.db` or live MySQL.
+  3. No active or assembling opportunity (including lab runs) in `brain.db`
+     (`recruiting`, `assembling`, `confirmed`, `active`, `cancelling`) OR live MySQL
+     (`native_lfg_bridge.MYSQL_LIVE_STATES`: `assembling`, `active`). Any DB/SQL error or
+     missing `sql_query` fails closed.
   4. Guild bots only: hard refusal for any `core-*` owner_group (even if `enrolled_coop = 1`)
      and for the 5 dungeon-lab bots (GUIDs 1670-1674).
   5. Max 3 runs per night (since 00:00 CT), and 30-minute per-member cooldown after any failed run.
-  6. Uses existing `run_shadow_match_snapshot` + `OpportunityCoordinator.create_opportunity` /
-     `express_interest`; zero paid LLM calls.
+  6. Uses existing `run_shadow_match_snapshot`, `create_opportunity`, `express_interest`,
+     `admit_cooperative_opportunity` (headroom-guarded `reserve_party`), and `confirm_member`
+     so the opportunity reaches `confirmed` and is published to MySQL by
+     `sync_coop_native_lfg_bridge`. If any step fails, cancels the opportunity in the same tick.
+     Zero paid LLM calls.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
 import tempfile
 import time
-from datetime import datetime, timezone
+import urllib.request
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 from .dungeons import DUNGEON_BY_ID
+from .native_lfg_bridge import MYSQL_LIVE_STATES
 from .opportunities import (
     OpportunityCoordinator,
+    admit_cooperative_opportunity,
     coop_enabled,
     run_shadow_match_snapshot,
 )
@@ -37,21 +48,19 @@ logger = logging.getLogger("hearthcore")
 
 CT_TZ = ZoneInfo("America/Chicago")
 LAB_BOT_GUIDS = frozenset(range(1670, 1675))
-ACTIVE_OPPORTUNITY_STATES = (
+LOCAL_ACTIVE_OPPORTUNITY_STATES = (
     "recruiting",
-    "matching",
-    "confirming",
-    "queued",
-    "proposed",
-    "entering",
+    "assembling",
+    "confirmed",
     "active",
-    "draining",
+    "cancelling",
 )
 MAX_RUNS_PER_NIGHT = 3
 FAILED_COOLDOWN_SEC = 30 * 60
 FAILED_STATES = ("aborted", "failed", "cancelled", "expired")
-NIGHTLY_START_HOUR = 0
-NIGHTLY_END_HOUR = 5
+NIGHTLY_START_MINUTE = 0          # 00:00 CT
+NIGHTLY_CUTOFF_MINUTE = 4 * 60 + 15  # 04:15 CT (daily backups run 04:00-04:05 CT)
+DEFAULT_MAX_ONLINE_POP = 80       # matches playerbots.conf Coop.MaxOnlinePopulation = 80
 
 
 def guild_nightly_enabled() -> bool:
@@ -60,10 +69,29 @@ def guild_nightly_enabled() -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+def fetch_live_vitals(url: str = "http://127.0.0.1:8787/api/state", timeout: float = 3.0) -> tuple[dict[str, Any], int]:
+    """Fetch live RAM, tick p99, population, and raid_stage from azeroth-watch (same path as __main__.py)."""
+    max_pop = int(os.getenv("HEARTHCORE_COOP_MAX_ONLINE_POPULATION") or DEFAULT_MAX_ONLINE_POP)
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        st = json.load(r)
+    v = st.get("vitals") or {}
+    t = st.get("ticks") or {}
+    pop = st.get("population") or {}
+    vitals: dict[str, Any] = {
+        "mem_avail_gib": v.get("mem_avail_gib"),
+        "tick_p99": t.get("p99"),
+        "online_population": pop.get("total_online"),
+        "max_online_population": max_pop,
+    }
+    raid_stage = int((st.get("raid") or {}).get("stage") or 0)
+    return vitals, raid_stage
+
+
 def _midnight_and_cutoff_ct(now_ts: int, tz: Any = CT_TZ) -> tuple[datetime, int, int]:
     local_dt = datetime.fromtimestamp(int(now_ts), tz=tz)
     midnight = local_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-    cutoff = local_dt.replace(hour=NIGHTLY_END_HOUR, minute=0, second=0, microsecond=0)
+    cutoff_h, cutoff_m = divmod(NIGHTLY_CUTOFF_MINUTE, 60)
+    cutoff = local_dt.replace(hour=cutoff_h, minute=cutoff_m, second=0, microsecond=0)
     return local_dt, int(midnight.timestamp()), int(cutoff.timestamp())
 
 
@@ -78,67 +106,88 @@ def _extract_humans_online(world_ctx: dict[str, Any]) -> int | None:
     return None
 
 
-def _load_persona_owner_groups(db_path: Path) -> dict[str, str]:
+def _load_persona_owner_groups(db_path: Path) -> tuple[dict[str, str] | None, str]:
     if not db_path.is_file():
-        return {}
+        return None, "brain_db_missing"
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         rows = conn.execute("SELECT persona_id, COALESCE(owner_group, '') FROM personas").fetchall()
-        return {str(r[0]): str(r[1]).strip().lower() for r in rows}
-    except sqlite3.OperationalError:
-        return {}
+        return {str(r[0]): str(r[1]).strip().lower() for r in rows}, ""
+    except sqlite3.Error as exc:
+        return None, f"brain_db_error:{type(exc).__name__}"
     finally:
         conn.close()
 
 
-def _has_active_local_opportunity(db_path: Path) -> bool:
+def _check_active_local_opportunity(db_path: Path) -> tuple[bool, str]:
+    """Return (blocked, reason). Strictly fail-closed on missing DB or SQL error."""
     if not db_path.is_file():
-        return False
+        return True, "brain_db_missing"
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
-        placeholders = ",".join("?" for _ in ACTIVE_OPPORTUNITY_STATES)
+        placeholders = ",".join("?" for _ in LOCAL_ACTIVE_OPPORTUNITY_STATES)
         row = conn.execute(
             f"SELECT COUNT(*) FROM opportunities WHERE state IN ({placeholders})",
-            tuple(ACTIVE_OPPORTUNITY_STATES),
+            tuple(LOCAL_ACTIVE_OPPORTUNITY_STATES),
         ).fetchone()
-        return bool(row and int(row[0]) > 0)
-    except sqlite3.OperationalError:
-        return False
+        if not row or row[0] is None:
+            return True, "brain_db_empty_count"
+        if int(row[0]) > 0:
+            return True, "active_opportunity_exists"
+        return False, ""
+    except (sqlite3.Error, TypeError, ValueError) as exc:
+        return True, f"brain_db_error:{type(exc).__name__}"
     finally:
         conn.close()
 
 
-def _has_active_mysql_opportunity(sql_query: Callable[[str], list[tuple[Any, ...]]] | None) -> bool:
+def _check_active_mysql_opportunity(
+    sql_query: Callable[[str], list[tuple[Any, ...]]] | None,
+) -> tuple[bool, str]:
+    """Return (blocked, reason). Strictly fail-closed when sql_query is None, errors, or returns empty."""
     if sql_query is None:
-        return False
-    states_sql = ",".join(f"'{s}'" for s in sorted(ACTIVE_OPPORTUNITY_STATES))
-    rows = sql_query(
-        f"SELECT COUNT(*) FROM acore_characters.companion_opportunities WHERE state IN ({states_sql})"
-    )
-    if not rows or not rows[0]:
-        return False
-    return int(rows[0][0]) > 0
+        return True, "mysql_query_unavailable"
+    states_sql = ",".join(f"'{s}'" for s in sorted(MYSQL_LIVE_STATES))
+    try:
+        rows = sql_query(
+            f"SELECT COUNT(*) FROM acore_characters.companion_opportunities WHERE state IN ({states_sql})"
+        )
+    except Exception as exc:
+        return True, f"mysql_query_error:{type(exc).__name__}"
+    if not rows or not rows[0] or rows[0][0] is None:
+        return True, "mysql_query_empty"
+    try:
+        cnt = int(rows[0][0])
+    except (TypeError, ValueError):
+        return True, "mysql_query_invalid"
+    if cnt > 0:
+        return True, "active_opportunity_exists"
+    return False, ""
 
 
-def _runs_created_tonight(db_path: Path, midnight_ts: int) -> int:
+def _runs_created_tonight(db_path: Path, midnight_ts: int) -> tuple[int | None, str]:
     if not db_path.is_file():
-        return 0
+        return None, "brain_db_missing"
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         row = conn.execute(
             "SELECT COUNT(*) FROM opportunities WHERE is_shadow = 0 AND created_at >= ?",
             (int(midnight_ts),),
         ).fetchone()
-        return int(row[0]) if row else 0
-    except sqlite3.OperationalError:
-        return 0
+        if not row or row[0] is None:
+            return None, "brain_db_empty_count"
+        return int(row[0]), ""
+    except (sqlite3.Error, TypeError, ValueError) as exc:
+        return None, f"brain_db_error:{type(exc).__name__}"
     finally:
         conn.close()
 
 
-def _personas_on_failed_cooldown(db_path: Path, now_ts: int, cooldown_sec: int = FAILED_COOLDOWN_SEC) -> set[str]:
+def _personas_on_failed_cooldown(
+    db_path: Path, now_ts: int, cooldown_sec: int = FAILED_COOLDOWN_SEC
+) -> tuple[set[str] | None, str]:
     if not db_path.is_file():
-        return set()
+        return None, "brain_db_missing"
     cutoff = int(now_ts) - int(cooldown_sec)
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
@@ -153,9 +202,9 @@ def _personas_on_failed_cooldown(db_path: Path, now_ts: int, cooldown_sec: int =
             """,
             (*FAILED_STATES, cutoff),
         ).fetchall()
-        return {str(r[0]) for r in rows if r and r[0]}
-    except sqlite3.OperationalError:
-        return set()
+        return {str(r[0]) for r in rows if r and r[0]}, ""
+    except sqlite3.Error as exc:
+        return None, f"brain_db_error:{type(exc).__name__}"
     finally:
         conn.close()
 
@@ -173,6 +222,27 @@ def _is_guild_only_member(member: dict[str, Any], owner_groups: dict[str, str]) 
     return True, "ok"
 
 
+def _cancel_half_party(coord: OpportunityCoordinator, opp_id: int, reason: str, now_ts: int) -> None:
+    try:
+        coord.release_party(opp_id, reason, now_ts=now_ts)
+    except Exception:
+        pass
+    try:
+        conn = sqlite3.connect(coord.db_path)
+        conn.execute(
+            "UPDATE opportunities SET state='cancelled', outcome_reason=?, updated_at=? WHERE id=? AND state IN ('recruiting','assembling','confirmed')",
+            (reason[:120], int(now_ts), int(opp_id)),
+        )
+        conn.execute(
+            "UPDATE opportunity_interests SET state='released', reserved_until=0, reason_code=?, updated_at=? WHERE opportunity_id=? AND state IN ('interested','reserved','accepted')",
+            (reason[:64], int(now_ts), int(opp_id)),
+        )
+        conn.commit()
+        conn.close()
+    except Exception as exc:
+        logger.warning("Failed to cancel half-built guild nightly opportunity #%s: %s", opp_id, exc)
+
+
 def maybe_run_guild_nightly_volunteer(
     *,
     world_ctx: dict[str, Any],
@@ -185,7 +255,7 @@ def maybe_run_guild_nightly_volunteer(
     sql_query: Callable[[str], list[tuple[Any, ...]]] | None = None,
     shadow_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Deterministically volunteer one nightly guild 5-man (1T/1H/3D) when all gates pass.
+    """Deterministically volunteer and confirm one nightly guild 5-man (1T/1H/3D) when all gates pass.
 
     Returns a structured status dict; writes nothing unless every gate passes.
     """
@@ -196,7 +266,8 @@ def maybe_run_guild_nightly_volunteer(
 
     ts = int(now_ts if now_ts is not None else time.time())
     local_dt, midnight_ts, cutoff_ts = _midnight_and_cutoff_ct(ts, tz=tz)
-    if not (NIGHTLY_START_HOUR <= local_dt.hour < NIGHTLY_END_HOUR):
+    cur_min = local_dt.hour * 60 + local_dt.minute
+    if not (NIGHTLY_START_MINUTE <= cur_min < NIGHTLY_CUTOFF_MINUTE):
         return {"ok": False, "created": False, "reason": "outside_nightly_window"}
 
     humans = _extract_humans_online(world_ctx)
@@ -205,12 +276,33 @@ def maybe_run_guild_nightly_volunteer(
     if humans > 0:
         return {"ok": False, "created": False, "reason": "humans_online"}
 
-    if _has_active_local_opportunity(db_path) or _has_active_mysql_opportunity(sql_query):
-        return {"ok": False, "created": False, "reason": "active_opportunity_exists"}
+    blocked_local, local_reason = _check_active_local_opportunity(db_path)
+    if blocked_local:
+        return {"ok": False, "created": False, "reason": local_reason}
 
-    tonight_cnt = _runs_created_tonight(db_path, midnight_ts)
+    blocked_mysql, mysql_reason = _check_active_mysql_opportunity(sql_query)
+    if blocked_mysql:
+        return {"ok": False, "created": False, "reason": mysql_reason}
+
+    tonight_cnt, tonight_err = _runs_created_tonight(db_path, midnight_ts)
+    if tonight_cnt is None:
+        return {"ok": False, "created": False, "reason": tonight_err}
     if tonight_cnt >= MAX_RUNS_PER_NIGHT:
         return {"ok": False, "created": False, "reason": "nightly_cap_reached"}
+
+    owner_groups, og_err = _load_persona_owner_groups(db_path)
+    if owner_groups is None:
+        return {"ok": False, "created": False, "reason": og_err}
+
+    cooldown_pids, cd_err = _personas_on_failed_cooldown(db_path, ts)
+    if cooldown_pids is None:
+        return {"ok": False, "created": False, "reason": cd_err}
+
+    eff_vitals: dict[str, Any] = dict(vitals or {})
+    if "max_online_population" not in eff_vitals or eff_vitals["max_online_population"] is None:
+        eff_vitals["max_online_population"] = int(
+            os.getenv("HEARTHCORE_COOP_MAX_ONLINE_POPULATION") or DEFAULT_MAX_ONLINE_POP
+        )
 
     snap_fn = shadow_fn or run_shadow_match_snapshot
     with tempfile.TemporaryDirectory(prefix="hc_guild_nightly_") as td:
@@ -218,17 +310,21 @@ def maybe_run_guild_nightly_volunteer(
             world_ctx,
             db_path=db_path,
             runtime_dir=Path(td),
-            vitals=vitals,
+            vitals=eff_vitals,
             raid_stage=raid_stage,
             now_ts=ts,
             tz=tz,
         )
 
-    if not (shadow.get("headroom") or {}).get("admit_ok", False):
-        return {"ok": False, "created": False, "reason": "headroom_blocked"}
+    hr = shadow.get("headroom") or {}
+    if not hr.get("admit_ok", False):
+        return {
+            "ok": False,
+            "created": False,
+            "reason": "headroom_blocked",
+            "headroom_reasons": list(hr.get("reasons") or []),
+        }
 
-    owner_groups = _load_persona_owner_groups(db_path)
-    cooldown_pids = _personas_on_failed_cooldown(db_path, ts)
     mins_left = (cutoff_ts - ts) // 60
     last_refusal = "no_enabled_dungeon"
 
@@ -240,7 +336,7 @@ def maybe_run_guild_nightly_volunteer(
         if not spec or not spec.supported:
             continue
         if mins_left < int(spec.estimated_minutes):
-            last_refusal = "insufficient_time_before_0500"
+            last_refusal = "insufficient_time_before_cutoff"
             continue
 
         avail_members = list(((d.get("stages") or {}).get("available") or {}).get("members") or [])
@@ -285,13 +381,16 @@ def maybe_run_guild_nightly_volunteer(
             now_ts=ts,
             is_shadow=False,
         )
+        opp_id = int(opp["id"])
+        rev = int(opp["revision"])
+
         expressed = 0
         for m in chosen:
             role = str(m.get("primary_role") or m.get("role") or "damage").strip().lower()
             avail_min = int(m.get("available_minutes") or spec.estimated_minutes)
             ok_int = coord.express_interest(
-                opportunity_id=int(opp["id"]),
-                expected_revision=int(opp["revision"]),
+                opportunity_id=opp_id,
+                expected_revision=rev,
                 persona_id=str(m["persona_id"]),
                 character_guid=int(m["character_guid"]),
                 character_slug=str(m["slug"]),
@@ -303,21 +402,85 @@ def maybe_run_guild_nightly_volunteer(
             if ok_int:
                 expressed += 1
 
+        if expressed != 5:
+            _cancel_half_party(coord, opp_id, "guild_nightly_interest_incomplete", ts)
+            return {"ok": False, "created": False, "reason": "interest_incomplete"}
+
+        mem_mib = eff_vitals.get("mem_avail_mib")
+        if mem_mib is None and eff_vitals.get("mem_avail_gib") is not None:
+            mem_mib = float(eff_vitals["mem_avail_gib"]) * 1024.0
+        tick_p99 = eff_vitals.get("tick_p99_ms")
+        if tick_p99 is None:
+            tick_p99 = eff_vitals.get("tick_p99")
+        online_pop = eff_vitals.get("online_population")
+        max_pop = int(eff_vitals.get("max_online_population") or DEFAULT_MAX_ONLINE_POP)
+
+        admit_res = admit_cooperative_opportunity(
+            coord,
+            opp_id,
+            expected_revision=rev,
+            state_path=runtime_dir / "headroom_state.json",
+            mem_avail_mib=float(mem_mib) if mem_mib is not None else None,
+            tick_p99_ms=float(tick_p99) if tick_p99 is not None else None,
+            active_managed_groups=0,
+            online_population=int(online_pop) if online_pop is not None else None,
+            max_online_population=max_pop,
+            now_ts=ts,
+            enforce_live_flags=True,
+        )
+        if not admit_res.get("ok"):
+            _cancel_half_party(coord, opp_id, f"guild_nightly_reserve_failed:{admit_res.get('reason', 'unknown')}", ts)
+            return {
+                "ok": False,
+                "created": False,
+                "reason": str(admit_res.get("reason") or "reserve_failed"),
+            }
+
+        rev = int(admit_res.get("revision") or (rev + 1))
+        confirmed = 0
+        final_state = ""
+        for m in chosen:
+            cres = coord.confirm_member(
+                opp_id,
+                expected_revision=rev,
+                persona_id=str(m["persona_id"]),
+                character_guid=int(m["character_guid"]),
+                accepted=True,
+                ack_token=f"guild_nightly:{opp_id}:{int(m['character_guid'])}",
+                now_ts=ts,
+            )
+            if not cres.get("ok"):
+                _cancel_half_party(coord, opp_id, f"guild_nightly_confirm_failed:{cres.get('reason', 'unknown')}", ts)
+                return {
+                    "ok": False,
+                    "created": False,
+                    "reason": str(cres.get("reason") or "confirm_failed"),
+                }
+            confirmed += 1
+            if cres.get("revision") is not None:
+                rev = int(cres["revision"])
+            final_state = str(cres.get("opportunity_state") or cres.get("state") or final_state)
+
+        if confirmed != 5 or final_state != "confirmed":
+            _cancel_half_party(coord, opp_id, "guild_nightly_not_confirmed", ts)
+            return {"ok": False, "created": False, "reason": "not_confirmed"}
+
         logger.info(
-            "guild_nightly_volunteer created opp=%s dungeon=%s members=%s expressed=%d",
-            opp["id"],
+            "guild_nightly_volunteer confirmed opp=%s dungeon=%s members=%s",
+            opp_id,
             did,
             [m["name"] for m in chosen],
-            expressed,
         )
         return {
             "ok": True,
             "created": True,
-            "reason": "created",
-            "opportunity_id": int(opp["id"]),
+            "reason": "confirmed",
+            "opportunity_id": opp_id,
+            "state": final_state,
             "dungeon_id": did,
             "members": [str(m["name"]) for m in chosen],
             "expressed": expressed,
+            "confirmed": confirmed,
         }
 
     return {"ok": False, "created": False, "reason": last_refusal}
