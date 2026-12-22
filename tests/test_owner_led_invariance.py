@@ -91,6 +91,8 @@ INVENTORY = {
                                         "false (no bot-only Tremor Totem override)", "P:1422-1435; ClassStrategy.cpp"),
     f"{P}::ShouldSuppressCoopShamanTotem": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
                                             "false (multiplier 1.0f; owner-led totems untouched)", "P:1458-1468; ClassStrategy.cpp"),
+    f"{P}::ShouldUseEnhancedTankPull": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
+                                        "warriorEnhancedConfig (owner-led Warrior TankPullEnhanced unchanged)", "P:1475-1486; LeadStrategy.cpp:884"),
     # ---- other coop headers
     f"{G}::AllowDungeonGather": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
                                  "owner-grouped => true (allow, no spread guard); not authorized => false (== pre-#306 `(owner||coop)`)", "G:27-42; GatherStrategy.cpp:128,150"),
@@ -340,6 +342,13 @@ int main()
     }
     CHECK(ShouldSuppressCoopShamanTotem(false, true, true, 15.f, false), "control: coop totem suppressed on low mana");
     CHECK(ShouldSuppressCoopShamanTotem(false, true, true, 90.f, true), "control: coop totem suppressed when party needs heal");
+    for (Mode const& m : NeutralModes(false)) for (bool cfg : {false, true}) {
+        CTX("owner=%d auth=%d cfg=%d", m.owner, m.auth, cfg);
+        CHECK(ShouldUseEnhancedTankPull(true, cfg, m.owner, m.auth) == cfg, "ShouldUseEnhancedTankPull warrior neutral");
+        CHECK(ShouldUseEnhancedTankPull(false, cfg, m.owner, m.auth) == true, "ShouldUseEnhancedTankPull non-warrior always true");
+    }
+    CHECK(ShouldUseEnhancedTankPull(true, false, false, true) == true, "control: bot-only coop warrior enhanced");
+    CHECK(ShouldUseEnhancedTankPull(true, false, true, true) == false, "control: owner-led warrior stays unenhanced when cfg=false");
     // ---- 8: ShouldAttackedMemberMoveToTank ----
     for (Mode const& m : NeutralModes(false)) for (int b = 0; b < 256; ++b) for (float d : DIST) {
         CoopMemberMoveInput in; in.isGroupedWithOwner = m.owner; in.inAuthorizedCoopGroup = m.auth;

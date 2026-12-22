@@ -1467,6 +1467,22 @@ inline bool ShouldSuppressCoopShamanTotem(
         return true;
     return !(healerManaPct >= SHAMAN_COOP_TOTEM_MIN_MANA_PCT);
 }
+
+// #367 D: Enhanced tank pull (FarPullSortScore + PackOnPath, pre-pull Shout, ranged opener)
+// for Warriors in bot-only coop groups even when TankPull.WarriorEnhanced = 0.
+// Owner-led groups keep the exact legacy behavior (returns warriorEnhancedConfig).
+inline bool ShouldUseEnhancedTankPull(
+    bool isWarrior,
+    bool warriorEnhancedConfig,
+    bool isGroupedWithOwner,
+    bool inAuthorizedCoopGroup)
+{
+    if (!isWarrior)
+        return true;
+    if (!isGroupedWithOwner && inAuthorizedCoopGroup)
+        return true;
+    return warriorEnhancedConfig;
+}
 }  // namespace CompanionPullReadinessLogic
 
 #endif
