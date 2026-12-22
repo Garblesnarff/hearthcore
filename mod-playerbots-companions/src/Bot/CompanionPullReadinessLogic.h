@@ -1446,6 +1446,27 @@ inline bool ShouldCastCoopTremorTotem(
         return false;
     return inCombat && knowsTremor && !hasTremorUp && spellReady && anyPartyMemberFeared;
 }
+
+// #360: Bot-only coop Resto Shaman non-emergency totem mana/heal gate.
+// Stock TotemsShamanStrategy runs searing/stoneskin totems at priority 55.0f with no mana floor,
+// preempting coop heals (42/41) and burning 27-39 mana even when OOM (<100 mana).
+// Returning true suppresses non-emergency totems (multiplier 0.0f) in bot-only coop groups whenever
+// manaPct < SHAMAN_COOP_TOTEM_MIN_MANA_PCT or a party member needs a heal. Owner-led groups: always false.
+inline constexpr float SHAMAN_COOP_TOTEM_MIN_MANA_PCT = 40.0f;
+
+inline bool ShouldSuppressCoopShamanTotem(
+    bool isGroupedWithOwner,
+    bool inAuthorizedCoopGroup,
+    bool isRestoShaman,
+    float healerManaPct,
+    bool partyNeedsHeal)
+{
+    if (isGroupedWithOwner || !inAuthorizedCoopGroup || !isRestoShaman)
+        return false;
+    if (partyNeedsHeal)
+        return true;
+    return !(healerManaPct >= SHAMAN_COOP_TOTEM_MIN_MANA_PCT);
+}
 }  // namespace CompanionPullReadinessLogic
 
 #endif

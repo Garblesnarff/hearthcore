@@ -18,6 +18,7 @@ class Spell;
 
 class Action;
 class Item;
+class Multiplier;
 class Player;
 class PlayerbotAI;
 class Trigger;
@@ -77,6 +78,7 @@ public:
 
     std::string const getName() override { return "companion class cb"; }
     void InitTriggers(std::vector<TriggerNode*>& triggers) override;
+    void InitMultipliers(std::vector<Multiplier*>& multipliers) override;
 };
 
 // Factories used by the context registries (name = the registered trigger or action name).

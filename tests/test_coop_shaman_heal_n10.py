@@ -76,6 +76,22 @@ int main() {
         // Not in authorized coop group -> false
         assert(!ShouldCastCoopTremorTotem(false, false, true, true, false, true, true));
     }
+
+    // 5. #360 Totem mana/heal gate: suppress non-emergency totems in bot-only coop when mana < 40% OR party needs heal
+    {
+        // Healthy party + >= 40% mana -> allow totem (false)
+        assert(!ShouldSuppressCoopShamanTotem(false, true, true, 40.0f, false));
+        assert(!ShouldSuppressCoopShamanTotem(false, true, true, 85.0f, false));
+        // Low mana (< 40%) even when party is healthy -> suppress (true)
+        assert(ShouldSuppressCoopShamanTotem(false, true, true, 39.9f, false));
+        assert(ShouldSuppressCoopShamanTotem(false, true, true, 5.0f, false));
+        // Party needs heal even at 100% mana -> suppress so 55.0f totem never preempts 42/41 heal
+        assert(ShouldSuppressCoopShamanTotem(false, true, true, 100.0f, true));
+        // Owner-led or non-coop or non-resto -> NEVER suppress
+        assert(!ShouldSuppressCoopShamanTotem(true, true, true, 5.0f, true));
+        assert(!ShouldSuppressCoopShamanTotem(false, false, true, 5.0f, true));
+        assert(!ShouldSuppressCoopShamanTotem(false, true, false, 5.0f, true));
+    }
     return 0;
 }
 """
@@ -104,6 +120,9 @@ int main() {
         self.assertIn("companion coop shaman critical heal", cls)
         self.assertIn("companion coop shaman low heal", cls)
         self.assertIn("companion coop tremor totem", cls)
+        self.assertIn("ShouldSuppressCoopShamanTotem(", cls)
+        self.assertIn("class CoopShamanTotemManaMultiplier : public Multiplier", cls)
+        self.assertIn("CompanionClassCombatStrategy::InitMultipliers(", cls)
 
     def test_every_companion_trigger_and_action_has_native_patch_creator(self) -> None:
         """Guard against dead strategy nodes: every `companion ...` TriggerNode and NextAction in
