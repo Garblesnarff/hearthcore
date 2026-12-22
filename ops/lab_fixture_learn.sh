@@ -5,15 +5,19 @@
 # Rules (#360 Claude decision 2026-12-20):
 #   1. Only while all 5 lab bots are verified offline (online=0) AND on account DUNGEONLAB (5/5).
 #   2. Only class-trainer spells (tr.Type=0, tr.Requirement=c.class, ts.ReqSkillLine=0, ts.ReqLevel<=LEVEL),
-#      excluding talent spells (Talent.dbc when readable + character_talent) and already-known spells.
+#      excluding talent spells (Talent.dbc — required, aborts if empty/unreadable — plus character_talent)
+#      and already-known spells.
+#      Note: trainer_spell.ReqAbility1-3 is not checked (none present in the current lab-bot lists).
 #   3. Verifies SHOW COLUMNS FROM acore_characters.character_spell (guid, spell, specMask) and copies
 #      specMask from each bot's existing trained spell rows (never guesses columns).
-#   4. INSERT IGNORE only (no change to existing rows); logs each inserted (guid, spell, specMask) to
-#      ~/companion-tests/fixture-learned-<YYYYMMDD>.tsv for one-DELETE-per-row revert.
+#   4. Writes planned (not-yet-known) rows to ~/companion-tests/fixture-learned-<YYYYMMDD>.tsv before
+#      executing a single atomic multi-row INSERT IGNORE guarded by WHERE NOT EXISTS (online != 0),
+#      and reports the affected-row count via ROW_COUNT().
 #   5. --dry-run prints planned rows and writes nothing (no DB writes, no TSV writes).
 #
 # Authorized SQL writes (enforced by tests/test_lab_fixture_learn_360.py):
-#   - INSERT IGNORE INTO acore_characters.character_spell (guid, spell, specMask) VALUES (<guid>, <spell>, <specMask>)
+#   - Single atomic INSERT IGNORE INTO acore_characters.character_spell (guid, spell, specMask)
+#     SELECT v.guid, v.spell, v.specMask FROM (...) v WHERE NOT EXISTS (online != 0)
 #
 # NEVER touches family characters, named companions, or the guild bank. NEVER calls .learn all_myclass.
 #
@@ -71,14 +75,14 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-q "SELECT guid, specMask FROM (SELECT guid, specMask, COUNT(*) AS cnt FROM acore_characters.character_spell WHERE guid BETWEEN $GUID_LO AND $GUID_HI AND specMask > 0 GROUP BY guid, specMask ORDER BY guid, cnt DESC) t" > "$tmp/specmasks.txt"
+q "SELECT guid, specMask FROM (SELECT guid, specMask, COUNT(*) AS cnt FROM acore_characters.character_spell WHERE guid BETWEEN $GUID_LO AND $GUID_HI AND specMask > 0 GROUP BY guid, specMask) t ORDER BY guid ASC, cnt DESC, specMask ASC" > "$tmp/specmasks.txt"
 
 # 5. Collect trainer gap rows (class trainers only: tr.Type=0, tr.Requirement=c.class, ReqSkillLine=0, ReqLevel<=LEVEL).
 q "SELECT DISTINCT c.guid, c.name, ts.SpellId, ts.ReqLevel FROM acore_characters.characters c JOIN acore_world.trainer tr ON tr.Requirement=c.class AND tr.Type=0 JOIN acore_world.trainer_spell ts ON ts.TrainerId=tr.Id WHERE c.guid BETWEEN $GUID_LO AND $GUID_HI AND ts.ReqSkillLine=0 AND ts.ReqLevel<=$LEVEL ORDER BY c.guid, ts.SpellId" > "$tmp/trainer.txt"
 q "SELECT guid, spell FROM acore_characters.character_spell WHERE guid BETWEEN $GUID_LO AND $GUID_HI" > "$tmp/known.txt"
 q "SELECT DISTINCT spell FROM acore_characters.character_talent WHERE guid BETWEEN $GUID_LO AND $GUID_HI" > "$tmp/char_talents.txt"
 
-# Optional Talent.dbc spell-id exclusion (when container/DBC is readable) so no talent spell can ever be inserted.
+# Required Talent.dbc spell-id exclusion so no talent spell can ever be inserted.
 : > "$tmp/dbc_talents.txt"
 if [ -n "${LAB_FIXTURE_TALENT_IDS_FILE:-}" ] && [ -r "${LAB_FIXTURE_TALENT_IDS_FILE}" ]; then
   cp "${LAB_FIXTURE_TALENT_IDS_FILE}" "$tmp/dbc_talents.txt"
@@ -97,6 +101,12 @@ if len(data) >= 20 and data[:4] == b"WDBC":
     for sp in sorted(out):
         print(sp)
 ' > "$tmp/dbc_talents.txt" || true
+fi
+
+dbc_talent_cnt=$(grep -cE '^[0-9]+$' "$tmp/dbc_talents.txt" || true)
+if [ "$dbc_talent_cnt" -eq 0 ]; then
+  echo "ERROR: Talent.dbc spell ID list is empty (unreadable or failed to parse '$TALENT_DBC_PATH' in '$TALENT_DBC_CONTAINER') — refusing to proceed without talent exclusion" >&2
+  exit 1
 fi
 
 # Build filtered plan: (guid, name, spell, reqLevel, specMask)
@@ -164,30 +174,49 @@ fi
 echo "character_spell count BEFORE insert:"
 q "SELECT guid, COUNT(*) FROM acore_characters.character_spell WHERE guid BETWEEN $GUID_LO AND $GUID_HI GROUP BY guid ORDER BY guid"
 
-mkdir -p "$(dirname "$OUT_TSV")"
-if [ ! -s "$OUT_TSV" ]; then
-  printf "guid\tspell\tspecMask\n" > "$OUT_TSV"
-fi
-
-# Re-verify offline immediately before writing.
+# Re-verify offline immediately before writing TSV and executing atomic insert.
 online_cnt=$(q "SELECT COUNT(*) FROM acore_characters.characters WHERE guid BETWEEN $GUID_LO AND $GUID_HI AND online!=0")
 if [ "$online_cnt" != "0" ]; then
   echo "ERROR: $online_cnt lab bot(s) came online before insert — aborting" >&2
   exit 1
 fi
 
-inserted=0
+# Build validated multi-row SELECT union and write planned (not-yet-known) TSV rows BEFORE the insert.
+rows_sql=""
+row_cnt=0
+: > "$tmp/out_rows.tsv"
 while IFS=$'\t' read -r g name sp req sm; do
   [[ "$g" =~ ^[0-9]+$ && "$sp" =~ ^[0-9]+$ && "$sm" =~ ^[0-9]+$ ]] || continue
   if [ "$g" -lt "$GUID_LO" ] || [ "$g" -gt "$GUID_HI" ]; then
     echo "ERROR: guid $g outside $GUID_LO-$GUID_HI — aborting" >&2
     exit 1
   fi
-  q "INSERT IGNORE INTO acore_characters.character_spell (guid, spell, specMask) VALUES ($g, $sp, $sm)"
-  printf "%s\t%s\t%s\n" "$g" "$sp" "$sm" >> "$OUT_TSV"
-  inserted=$((inserted + 1))
+  if [ "$row_cnt" -eq 0 ]; then
+    rows_sql="SELECT $g AS guid, $sp AS spell, $sm AS specMask"
+  else
+    rows_sql="$rows_sql UNION ALL SELECT $g, $sp, $sm"
+  fi
+  printf "%s\t%s\t%s\n" "$g" "$sp" "$sm" >> "$tmp/out_rows.tsv"
+  row_cnt=$((row_cnt + 1))
 done < "$tmp/plan.tsv"
 
-echo "Inserted $inserted spell row(s) via INSERT IGNORE; revert log written to $OUT_TSV"
+mkdir -p "$(dirname "$OUT_TSV")"
+if [ ! -s "$OUT_TSV" ]; then
+  printf "guid\tspell\tspecMask\n" > "$OUT_TSV"
+fi
+cat "$tmp/out_rows.tsv" >> "$OUT_TSV"
+
+# Single atomic multi-row INSERT IGNORE guarded by NOT EXISTS (online != 0); report ROW_COUNT().
+affected=$(q "INSERT IGNORE INTO acore_characters.character_spell (guid, spell, specMask) SELECT v.guid, v.spell, v.specMask FROM ($rows_sql) v WHERE NOT EXISTS (SELECT 1 FROM acore_characters.characters WHERE guid BETWEEN $GUID_LO AND $GUID_HI AND online!=0); SELECT ROW_COUNT();" | tail -n 1 | tr -d '[:space:]')
+if ! [[ "$affected" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: unexpected ROW_COUNT() result: '$affected'" >&2
+  exit 1
+fi
+if [ "$affected" -eq 0 ] && [ "$row_cnt" -gt 0 ]; then
+  echo "ERROR: 0 of $row_cnt planned spell row(s) inserted (lab bot may have come online or rows already existed)" >&2
+  exit 1
+fi
+
+echo "Affected rows: $affected (planned: $row_cnt) via atomic INSERT IGNORE; revert log written to $OUT_TSV"
 echo "character_spell count AFTER insert:"
 q "SELECT guid, COUNT(*) FROM acore_characters.character_spell WHERE guid BETWEEN $GUID_LO AND $GUID_HI GROUP BY guid ORDER BY guid"
