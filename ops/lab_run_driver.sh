@@ -374,7 +374,8 @@ PYEOF
   log "run $n: telemetry $SCENARIO attempt $n begun, opportunity #$opp inserted"
   echo "$opp" > "$OUT_DIR/run$n-opp"
 
-  st=""; formed=0; qsince=0; human_seen=0; timed_out=1
+  st=""; formed=0; qsince=0; entered_at=0; lead_seen=0; human_seen=0; timed_out=1
+  no_tank_sec="${LAB_DRIVER_NO_TANK_ELECTED_SEC:-180}"
   for _ in $(seq 1 "$POLL_MAX"); do
     row=$(q "SELECT state, group_guid, IF(native_queue_id='','-',native_queue_id), native_proposal_id FROM acore_characters.companion_opportunities WHERE id=$opp")
     read -r st gg nq np <<< "$row"
@@ -397,6 +398,18 @@ PYEOF
     fi
     if [ "${gg:-0}" != 0 ] || [ "${np:-0}" != 0 ]; then
       [ $formed = 0 ] && log "run $n: proposal/group seen (proposal=$np group=$gg)"; formed=1
+    fi
+    if [ "$st" = "active" ] && [ $entered_at = 0 ]; then
+      entered_at=$(date +%s)
+    fi
+    if [ $entered_at != 0 ] && [ $lead_seen = 0 ]; then
+      if tail -c "+$((plog_start_bytes + 1))" "$PLOG" 2>/dev/null | grep -a -q "lead elected"; then
+        lead_seen=1
+      elif [ "$no_tank_sec" -gt 0 ] && [ $(( $(date +%s) - entered_at )) -ge "$no_tank_sec" ]; then
+        q "UPDATE acore_characters.companion_opportunities SET state='cancelled', outcome_reason='no_tank_elected' WHERE id=$opp AND state IN ('assembling','active')"
+        log "run $n: no lead elected within ${no_tank_sec}s after entry, opportunity #$opp cancelled (no_tank_elected)"
+        st=cancelled; timed_out=0; break
+      fi
     fi
     if [ $formed = 0 ] && [ "${nq:--}" != "-" ] && [ $qsince = 0 ]; then
       qsince=$(date +%s); log "run $n: all five confirmed queued ($nq)"

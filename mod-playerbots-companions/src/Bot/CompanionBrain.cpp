@@ -4191,6 +4191,21 @@ bool CompanionBrain::IsAuthorizedCoopMember(uint32 lowGuid, uint64& outOppId, ui
     return gCoopRegistry.LookupBoundMember(lowGuid, now, outOppId, outTargetMap, outGroupId);
 }
 
+bool CompanionBrain::IsAcceptedCoopRole(uint32 lowGuid, char const* role)
+{
+    if (!CoopEnabled() || !lowGuid || !role || !*role)
+        return false;
+    uint64 oppId = 0;
+    uint32 targetMap = 0;
+    uint32 groupId = 0;
+    std::string memberRole;
+    uint32 const now = static_cast<uint32>(GameTime::GetGameTime().count());
+    std::lock_guard<std::mutex> lock(gCoopMutex);
+    if (!gCoopRegistry.LookupBoundMember(lowGuid, now, oppId, targetMap, groupId, &memberRole))
+        return false;
+    return memberRole == role;
+}
+
 bool CompanionBrain::AuthorizeCoopGroup(Player const* bot, CompanionCoopAuth::NativeGroupSnapshot const& snap,
                                         bool allowQueueBind, bool* outAssemblyInProgress, std::string* outReason)
 {

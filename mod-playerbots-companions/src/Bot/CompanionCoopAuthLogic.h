@@ -311,11 +311,14 @@ public:
 
     // Finds a strictly confirmed, non-expired, non-shadow, bound membership for a single bot GUID.
     bool LookupBoundMember(std::uint32_t botGuid, std::uint32_t nowSec, std::uint64_t& outOppId,
-                           std::uint32_t& outTargetMap, std::uint32_t& outGroupId) const
+                           std::uint32_t& outTargetMap, std::uint32_t& outGroupId,
+                           std::string* outRole = nullptr) const
     {
         outOppId = 0;
         outTargetMap = 0;
         outGroupId = 0;
+        if (outRole)
+            outRole->clear();
         if (_ambiguousMembers.count(botGuid) > 0)
             return false;
         auto it = _memberToRunIdx.find(botGuid);
@@ -336,6 +339,8 @@ public:
         outOppId = run.opportunityId;
         outTargetMap = run.targetMapId;
         outGroupId = run.expectedGroupId;
+        if (outRole)
+            *outRole = mem->role;
         return true;
     }
 

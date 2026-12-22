@@ -93,6 +93,8 @@ INVENTORY = {
                                             "false (multiplier 1.0f; owner-led totems untouched)", "P:1458-1468; ClassStrategy.cpp"),
     f"{P}::ShouldUseEnhancedTankPull": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
                                         "warriorEnhancedConfig (owner-led Warrior TankPullEnhanced unchanged)", "P:1475-1486; LeadStrategy.cpp:884"),
+    f"{P}::DecideCoopDruidTankStrategy": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
+                                          "None when no saved overlay (owner-led Druid bear/cat untouched); RestorePrevious if overlay was left over", "P:1495-1515; ClassStrategy.cpp:SyncStrategies"),
     # ---- other coop headers
     f"{G}::AllowDungeonGather": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
                                  "owner-grouped => true (allow, no spread guard); not authorized => false (== pre-#306 `(owner||coop)`)", "G:27-42; GatherStrategy.cpp:128,150"),
@@ -349,6 +351,17 @@ int main()
     }
     CHECK(ShouldUseEnhancedTankPull(true, false, false, true) == true, "control: bot-only coop warrior enhanced");
     CHECK(ShouldUseEnhancedTankPull(true, false, true, true) == false, "control: owner-led warrior stays unenhanced when cfg=false");
+    for (Mode const& m : NeutralModes(false)) for (bool dr : {false, true}) for (bool tk : {false, true}) {
+        CTX("owner=%d auth=%d dr=%d tk=%d", m.owner, m.auth, dr, tk);
+        CHECK(DecideCoopDruidTankStrategy(dr, m.owner, m.auth, tk, false) == CoopDruidTankStrategyAction::None,
+              "DecideCoopDruidTankStrategy neutral");
+        CHECK(DecideCoopDruidTankStrategy(dr, m.owner, m.auth, tk, true) == CoopDruidTankStrategyAction::RestorePrevious,
+              "DecideCoopDruidTankStrategy restores stale overlay");
+    }
+    CHECK(DecideCoopDruidTankStrategy(true, false, true, true, false) == CoopDruidTankStrategyAction::ApplyBearTank,
+          "control: bot-only coop druid tank gets ApplyBearTank");
+    CHECK(DecideCoopDruidTankStrategy(true, false, true, false, false) == CoopDruidTankStrategyAction::None,
+          "control: bot-only coop druid non-tank stays None");
     // ---- 8: ShouldAttackedMemberMoveToTank ----
     for (Mode const& m : NeutralModes(false)) for (int b = 0; b < 256; ++b) for (float d : DIST) {
         CoopMemberMoveInput in; in.isGroupedWithOwner = m.owner; in.inAuthorizedCoopGroup = m.auth;
