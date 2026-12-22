@@ -2020,6 +2020,55 @@ void CompanionClassCombatStrategy::InitTriggers(std::vector<TriggerNode*>& trigg
     }
 }
 
+namespace
+{
+// #360: Suppresses non-emergency damage/armor totems (55.0f in stock TotemsShamanStrategy) for bot-only
+// coop Resto Shamans whenever manaPct < 40% or a party member is at/below lowHealth, so totems never
+// preempt heals (42/41) or burn mana while OOM. Leaves Tremor/Mana Tide/Mana Spring/Healing Stream/Cleanse
+// and all owner-led groups untouched.
+class CoopShamanTotemManaMultiplier : public Multiplier
+{
+public:
+    CoopShamanTotemManaMultiplier(PlayerbotAI* botAI) : Multiplier(botAI, "companion coop shaman totem mana") {}
+
+    float GetValue(Action* action) override
+    {
+        if (!action || !botAI)
+            return 1.0f;
+        Player* bot = botAI->GetBot();
+        if (!bot || !bot->IsAlive() || bot->getClass() != CLASS_SHAMAN || !PlayerbotAI::IsHeal(bot))
+            return 1.0f;
+
+        std::string const& name = action->getName();
+        if (name != "searing totem" && name != "stoneskin totem" && name != "flametongue totem" &&
+            name != "magma totem" && name != "strength of earth totem")
+            return 1.0f;
+
+        bool const isGroupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
+        bool const inAuthorizedCoop = sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+        if (isGroupedWithOwner || !inAuthorizedCoop)
+            return 1.0f;
+
+        uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
+        float const manaPct = maxMana > 0 ? (static_cast<float>(bot->GetPower(POWER_MANA)) * 100.0f / maxMana) : 100.0f;
+        Unit* target = botAI->GetAiObjectContext()->GetValue<Unit*>("party member to heal")->Get();
+        bool const partyNeedsHeal = (target && target->IsAlive() && target->GetHealthPct() <= sPlayerbotAIConfig.lowHealth);
+
+        return CompanionPullReadinessLogic::ShouldSuppressCoopShamanTotem(
+                   isGroupedWithOwner, inAuthorizedCoop, true, manaPct, partyNeedsHeal)
+                   ? 0.0f
+                   : 1.0f;
+    }
+};
+}  // namespace
+
+void CompanionClassCombatStrategy::InitMultipliers(std::vector<Multiplier*>& multipliers)
+{
+    Player* bot = botAI ? botAI->GetBot() : nullptr;
+    if (bot && bot->getClass() == CLASS_SHAMAN)
+        multipliers.push_back(new CoopShamanTotemManaMultiplier(botAI));
+}
+
 // --- Factories -------------------------------------------------------------------------------------------------
 
 Trigger* CreateCompanionClassTrigger(PlayerbotAI* botAI, std::string const& name)

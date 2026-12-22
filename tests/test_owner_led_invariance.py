@@ -89,6 +89,8 @@ INVENTORY = {
                                               "overrideActive=false, stock priorities 24/18 (owner-led unchanged)", "P:1400-1420; ClassStrategy.cpp"),
     f"{P}::ShouldCastCoopTremorTotem": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
                                         "false (no bot-only Tremor Totem override)", "P:1422-1435; ClassStrategy.cpp"),
+    f"{P}::ShouldSuppressCoopShamanTotem": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
+                                            "false (multiplier 1.0f; owner-led totems untouched)", "P:1458-1468; ClassStrategy.cpp"),
     # ---- other coop headers
     f"{G}::AllowDungeonGather": ("gate", "isGroupedWithOwner / inAuthorizedCoopGroup",
                                  "owner-grouped => true (allow, no spread guard); not authorized => false (== pre-#306 `(owner||coop)`)", "G:27-42; GatherStrategy.cpp:128,150"),
@@ -331,6 +333,13 @@ int main()
         CHECK(!ok, "ShouldCastCoopTremorTotem neutral");
     }
     CHECK(ShouldCastCoopTremorTotem(false, true, true, true, false, true, true), "control: coop tremor totem active");
+    for (Mode const& m : NeutralModes(false)) for (bool resto : {false, true}) for (bool heal : {false, true})
+        for (float mp : {0.f, 5.f, 39.9f, 40.f, 100.f, -1.f}) {
+        CTX("owner=%d auth=%d resto=%d heal=%d mp=%f", m.owner, m.auth, resto, heal, mp);
+        CHECK(!ShouldSuppressCoopShamanTotem(m.owner, m.auth, resto, mp, heal), "ShouldSuppressCoopShamanTotem neutral");
+    }
+    CHECK(ShouldSuppressCoopShamanTotem(false, true, true, 15.f, false), "control: coop totem suppressed on low mana");
+    CHECK(ShouldSuppressCoopShamanTotem(false, true, true, 90.f, true), "control: coop totem suppressed when party needs heal");
     // ---- 8: ShouldAttackedMemberMoveToTank ----
     for (Mode const& m : NeutralModes(false)) for (int b = 0; b < 256; ++b) for (float d : DIST) {
         CoopMemberMoveInput in; in.isGroupedWithOwner = m.owner; in.inAuthorizedCoopGroup = m.auth;
