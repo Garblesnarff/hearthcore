@@ -880,14 +880,19 @@ Unit* PackOnPath(Player* bot, Movement::PointsArray const& points, std::vector<U
     return nullptr;
 }
 
-// Owner rule: Prot Warriors keep their master pull behaviour unchanged unless explicitly opted in.
+// Owner rule: Prot Warriors keep their master pull behaviour unchanged in owner-led groups unless opted in,
+// while bot-only coop groups enable enhanced pull selection, pre-pull Shout, and ranged opener (#367 D).
 bool TankPullEnhanced(Player* bot)
 {
     if (!bot)
         return false;
-    if (bot->getClass() != CLASS_WARRIOR)
-        return true;
-    return sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.TankPull.WarriorEnhanced", false, false);
+    bool const isWarrior = (bot->getClass() == CLASS_WARRIOR);
+    bool const warriorEnhancedCfg =
+        sConfigMgr->GetOption<bool>("AiPlayerbot.Companion.TankPull.WarriorEnhanced", false, false);
+    bool const groupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
+    bool const inAuthCoop = !groupedWithOwner && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+    return CompanionPullReadinessLogic::ShouldUseEnhancedTankPull(
+        isWarrior, warriorEnhancedCfg, groupedWithOwner, inAuthCoop);
 }
 
 // In an owner-led run the tank does not open on a boss or a far higher mob without a mark.
