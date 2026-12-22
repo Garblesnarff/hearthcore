@@ -16,13 +16,18 @@ from __future__ import annotations
 import argparse
 import csv
 import math
+import os
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-PLOG = Path("/home/wonky/AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log")
+# Same variable as ops/atlas_sample.sh; default is the usual checkout under the current user's home.
+PLOG = Path(
+    os.getenv("HEARTHCORE_PLAYERBOTS_LOG")
+    or Path.home() / "AzerothCore" / "azerothcore-wotlk" / "env" / "dist" / "logs" / "Playerbots.log"
+)
 MEM_RE = re.compile(
     r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+companion_mem:.*?"
     r"\bbots=(\d+).*?\bgrids_loaded=(\d+).*?\bgrids_continent=(\d+).*?"
