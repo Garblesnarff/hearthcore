@@ -1,0 +1,63 @@
+diff --git a/conf/mod_playerbot_chatter.conf.dist b/conf/mod_playerbot_chatter.conf.dist
+index 2404f2f..3c36a20 100644
+--- a/conf/mod_playerbot_chatter.conf.dist
++++ b/conf/mod_playerbot_chatter.conf.dist
+@@ -8,6 +8,12 @@
+ #   Master switch. Default 0. setup.sh sets this from .env CHATTER_ENABLE.
+ PlayerbotChatter.Enable = 0
+ 
++# PlayerbotChatter.AreaBackfillOnStartup
++#   1 -> run creature area/zone backfill automatically on worldserver startup.
++#   0 -> skip startup backfill (avoids loading maps/grids on boot). Default 0.
++#   Manual `.chatter backfillareas` still works regardless of this setting.
++PlayerbotChatter.AreaBackfillOnStartup = 0
++
+ # PlayerbotChatter.Debug
+ #   Extra logging of classification + Ollama requests. Default 0.
+ PlayerbotChatter.Debug = 0
+diff --git a/src/PBChatterConfig.cpp b/src/PBChatterConfig.cpp
+index 05200bb..2b57ded 100644
+--- a/src/PBChatterConfig.cpp
++++ b/src/PBChatterConfig.cpp
+@@ -6,6 +6,7 @@
+ #include <sstream>
+ 
+ bool        g_PBChatEnable        = false;
++bool        g_PBChatAreaBackfillOnStartup = false;
+ bool        g_PBChatDebug         = false;
+ std::string g_PBChatUrl           = "http://localhost:11434/api/generate";
+ std::string g_PBChatModel         = "gemma4:e4b";
+@@ -136,6 +137,7 @@ static std::vector<std::string> SplitCsvLower(std::string const& csv)
+ void PBChatterLoadConfig()
+ {
+     g_PBChatEnable        = sConfigMgr->GetOption<bool>("PlayerbotChatter.Enable", false);
++    g_PBChatAreaBackfillOnStartup = sConfigMgr->GetOption<bool>("PlayerbotChatter.AreaBackfillOnStartup", false);
+     g_PBChatDebug         = sConfigMgr->GetOption<bool>("PlayerbotChatter.Debug", false);
+     g_PBChatUrl           = sConfigMgr->GetOption<std::string>("PlayerbotChatter.Url", "http://localhost:11434/api/generate");
+     g_PBChatModel         = sConfigMgr->GetOption<std::string>("PlayerbotChatter.Model", "gemma4:e4b");
+diff --git a/src/PBChatterConfig.h b/src/PBChatterConfig.h
+index 1fe7cd0..f9e6ea1 100644
+--- a/src/PBChatterConfig.h
++++ b/src/PBChatterConfig.h
+@@ -6,6 +6,7 @@
+ #include <vector>
+ 
+ extern bool        g_PBChatEnable;
++extern bool        g_PBChatAreaBackfillOnStartup;
+ extern bool        g_PBChatDebug;
+ extern std::string g_PBChatUrl;          // full /api/generate URL
+ extern std::string g_PBChatModel;        // gemma4:e4b
+diff --git a/src/PBChatterWorld.cpp b/src/PBChatterWorld.cpp
+index ed5fc96..e6dc562 100644
+--- a/src/PBChatterWorld.cpp
++++ b/src/PBChatterWorld.cpp
+@@ -23,7 +23,8 @@ void PBChatterWorld::OnStartup()
+     // idempotent (PK + INSERT IGNORE + skip-already-resolved), throttled across
+     // ticks, and silent when the table is already full. `.chatter backfillareas`
+     // still works for manual re-runs after content updates.
+-    PBChatterAreaBackfill::Start();
++    if (g_PBChatAreaBackfillOnStartup)
++        PBChatterAreaBackfill::Start();
+ }
+ 
+ void PBChatterWorld::OnUpdate(uint32 diff)
