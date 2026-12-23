@@ -3071,6 +3071,42 @@ def run_cycle(
                         )
                 except Exception as exc:
                     logger.warning("companion_chat_outbox skipped: %s: %s", type(exc).__name__, exc)
+                try:
+                    from .guild_nightly import (
+                        fetch_live_vitals,
+                        guild_nightly_enabled,
+                        maybe_run_guild_nightly_volunteer,
+                    )
+                    if guild_nightly_enabled():
+                        def _mysql_count(q: str) -> list[tuple[Any, ...]]:
+                            raw = (sql_exec or run_sql)(q)
+                            if isinstance(raw, list):
+                                return [tuple(r) for r in raw if r]
+                            rows = []
+                            for ln in str(raw or "").splitlines():
+                                parts = ln.strip().split("\t")
+                                if parts and parts[0].isdigit():
+                                    rows.append((int(parts[0]),))
+                            return rows
+                        gn_vitals, gn_raid_stage = fetch_live_vitals()
+                        gn_res = maybe_run_guild_nightly_volunteer(
+                            world_ctx=world_ctx,
+                            db_path=store.path,
+                            runtime_dir=runtime_dir,
+                            now_ts=now_ts,
+                            vitals=gn_vitals,
+                            raid_stage=gn_raid_stage,
+                            sql_query=_mysql_count,
+                        )
+                        if gn_res.get("created"):
+                            from .native_lfg_bridge import sync_coop_native_lfg_bridge
+                            sync_coop_native_lfg_bridge(
+                                db_path=store.path,
+                                sql_exec=sql_exec if sql_exec is not None else run_sql,
+                                now_ts=now_ts,
+                            )
+                except Exception as exc:
+                    logger.warning("guild_nightly_volunteer skipped: %s: %s", type(exc).__name__, exc)
                 summary = write_active_plans_json(store, now_ts, mem=mem, budget=budget, runtime_dir=runtime_dir)
             else:
                 # Strict shadow isolation (Issue #7): never overwrite active_plans.json!
