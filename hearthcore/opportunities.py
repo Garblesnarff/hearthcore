@@ -678,7 +678,13 @@ class OpportunityCoordinator:
         now_ts: int | None = None,
         recruit_ttl_sec: int = DEFAULT_RECRUIT_TTL_SEC,
         is_shadow: bool = True,
+        above_id: int | None = None,
     ) -> dict[str, Any]:
+        """Create a recruiting opportunity.
+
+        Pass `above_id` (the highest MySQL `companion_opportunities.id`) for a live run: lab runs insert into MySQL
+        directly, so the next local id can already belong to an old MySQL row, and the publish step would then skip it.
+        """
         spec = DUNGEON_BY_ID.get(dungeon_id)
         if not spec or not spec.supported:
             raise ValueError(f"Unsupported dungeon_id: {dungeon_id}")
@@ -687,16 +693,20 @@ class OpportunityCoordinator:
         conn = self._conn()
         try:
             conn.execute("BEGIN IMMEDIATE")
+            new_id: int | None = None  # None lets SQLite pick the next rowid
+            if above_id is not None:
+                local_max = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM opportunities").fetchone()[0])
+                new_id = max(local_max, int(above_id)) + 1
             cur = conn.execute(
                 """
                 INSERT INTO opportunities (
-                    schema_version, revision, kind, creator_guid, faction, guild_id,
+                    id, schema_version, revision, kind, creator_guid, faction, guild_id,
                     dungeon_id, dungeon_map_id, difficulty, roles_json, state,
                     created_at, recruit_until, estimated_minutes, is_shadow
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
-                    SCHEMA_VERSION, 1, "dungeon_run", int(creator_guid), faction.lower(), int(guild_id),
+                    new_id, SCHEMA_VERSION, 1, "dungeon_run", int(creator_guid), faction.lower(), int(guild_id),
                     spec.dungeon_id, spec.map_id, spec.difficulty, json.dumps(roles_dict, sort_keys=True),
                     "recruiting", ts, ts + int(recruit_ttl_sec), spec.estimated_minutes, 1 if is_shadow else 0,
                 ),

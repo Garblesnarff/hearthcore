@@ -413,6 +413,73 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
             self.assertIn("INSERT INTO companion_opportunities", joined_sql)
             self.assertIn("INSERT INTO companion_opportunity_interests", joined_sql)
 
+    def test_new_id_is_above_every_mysql_row(self) -> None:
+        """Lab runs insert into MySQL directly; a reused id would never be published."""
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "brain.db"
+            _seed_db(db)
+            env = {
+                "HEARTHCORE_COOP_GUILD_NIGHTLY": "1", "HEARTHCORE_COOP_ENABLED": "1",
+                "HEARTHCORE_COOP_MODE": "enabled", "HEARTHCORE_COOP_DUNGEONS": "deadmines_n",
+            }
+
+            def _max_109(q: str):
+                return [(109,)] if "MAX(id)" in q else [(0,)]
+
+            def _max_fails(q: str):
+                return [] if "MAX(id)" in q else [(0,)]
+
+            kw = dict(
+                world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS, shadow_fn=_fake_shadow(_valid_night_owls()),
+            )
+            with mock.patch.dict(os.environ, env, clear=True):
+                r_fail = maybe_run_guild_nightly_volunteer(sql_query=_max_fails, **kw)
+                self.assertTrue(r_fail["reason"].startswith("mysql_max_id_error:"), r_fail)
+                self.assertEqual(self._count_opps(db), (0, 0))
+                res = maybe_run_guild_nightly_volunteer(sql_query=_max_109, **kw)
+            self.assertTrue(res["created"], res)
+            self.assertEqual(res["opportunity_id"], 110)
+
+    def test_failed_step_cancels_the_opportunity_and_frees_members(self) -> None:
+        env = {
+            "HEARTHCORE_COOP_GUILD_NIGHTLY": "1", "HEARTHCORE_COOP_ENABLED": "1",
+            "HEARTHCORE_COOP_MODE": "enabled", "HEARTHCORE_COOP_DUNGEONS": "deadmines_n",
+        }
+        real_confirm = OpportunityCoordinator.confirm_member
+        calls = {"n": 0}
+
+        def _confirm_but_wrong_state(self, *a, **k):
+            calls["n"] += 1
+            res = real_confirm(self, *a, **k)
+            # The 5th member is really confirmed (row state 'confirmed'), then the step reports a failure.
+            return {"ok": False, "reason": "injected"} if calls["n"] == 5 else res
+
+        broken = {
+            "reserve": mock.patch("hearthcore.guild_nightly.admit_cooperative_opportunity",
+                                  return_value={"ok": False, "reason": "injected"}),
+            "confirm": mock.patch.object(OpportunityCoordinator, "confirm_member", _confirm_but_wrong_state),
+        }
+        for name, patcher in broken.items():
+            with self.subTest(step=name), tempfile.TemporaryDirectory() as td:
+                db = Path(td) / "brain.db"
+                _seed_db(db)
+                with mock.patch.dict(os.environ, env, clear=True), patcher:
+                    res = maybe_run_guild_nightly_volunteer(
+                        world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                        now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                        sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
+                    )
+                self.assertFalse(res["created"], res)
+                conn = sqlite3.connect(db)
+                states = [r[0] for r in conn.execute("SELECT state FROM opportunities")]
+                held = conn.execute(
+                    "SELECT COUNT(*) FROM opportunity_interests WHERE state IN ('reserved','accepted','active')"
+                ).fetchone()[0]
+                conn.close()
+                self.assertEqual(states, ["cancelled"])
+                self.assertEqual(held, 0)
+
     def test_nightly_cap_and_failed_cooldown(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             db = Path(td) / "brain.db"

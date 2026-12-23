@@ -223,24 +223,26 @@ def _is_guild_only_member(member: dict[str, Any], owner_groups: dict[str, str]) 
 
 
 def _cancel_half_party(coord: OpportunityCoordinator, opp_id: int, reason: str, now_ts: int) -> None:
+    """Cancel an opportunity that never reached MySQL and free its members.
+
+    `native_confirmed=True` is right here: nothing was published, so there is no native group to tear down.
+    Without it a confirmed opportunity would stay in 'cancelling' and block every later night.
+    """
     try:
-        coord.release_party(opp_id, reason, now_ts=now_ts)
-    except Exception:
-        pass
-    try:
-        conn = sqlite3.connect(coord.db_path)
-        conn.execute(
-            "UPDATE opportunities SET state='cancelled', outcome_reason=?, updated_at=? WHERE id=? AND state IN ('recruiting','assembling','confirmed')",
-            (reason[:120], int(now_ts), int(opp_id)),
-        )
-        conn.execute(
-            "UPDATE opportunity_interests SET state='released', reserved_until=0, reason_code=?, updated_at=? WHERE opportunity_id=? AND state IN ('interested','reserved','accepted')",
-            (reason[:64], int(now_ts), int(opp_id)),
-        )
-        conn.commit()
-        conn.close()
+        coord.release_party(opp_id, reason, native_confirmed=True, now_ts=now_ts)
     except Exception as exc:
-        logger.warning("Failed to cancel half-built guild nightly opportunity #%s: %s", opp_id, exc)
+        logger.warning(
+            "Failed to cancel half-built guild nightly opportunity #%s: %s: %s", opp_id, type(exc).__name__, exc
+        )
+
+
+def _max_mysql_opportunity_id(sql_query: Callable[[str], list[tuple[Any, ...]]]) -> tuple[int | None, str]:
+    """Highest opportunity id in MySQL (lab runs insert there directly), or None with a reason."""
+    try:
+        rows = sql_query("SELECT COALESCE(MAX(id), 0) FROM acore_characters.companion_opportunities")
+        return int(rows[0][0]), ""
+    except Exception as exc:
+        return None, f"mysql_max_id_error:{type(exc).__name__}"
 
 
 def maybe_run_guild_nightly_volunteer(
@@ -372,6 +374,10 @@ def maybe_run_guild_nightly_volunteer(
             continue
 
         chosen = [tanks[0], healers[0], dps[0], dps[1], dps[2]]
+        mysql_max_id, max_id_err = _max_mysql_opportunity_id(sql_query)
+        if mysql_max_id is None:
+            return {"ok": False, "created": False, "reason": max_id_err}
+
         coord = OpportunityCoordinator(db_path)
         opp = coord.create_opportunity(
             dungeon_id=did,
@@ -380,6 +386,7 @@ def maybe_run_guild_nightly_volunteer(
             guild_id=6,
             now_ts=ts,
             is_shadow=False,
+            above_id=mysql_max_id,
         )
         opp_id = int(opp["id"])
         rev = int(opp["revision"])
