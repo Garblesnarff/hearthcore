@@ -20,6 +20,7 @@
 #include "AiObjectContext.h"
 #include "CharmInfo.h"
 #include "CompanionBotMgr.h"
+#include "CompanionBrain.h"
 #include "CompanionDuty.h"
 #include "CompanionElixirLogic.h"
 #include "CompanionLeadStrategy.h"
@@ -1787,6 +1788,64 @@ void SyncStrategies(PlayerbotAI* botAI)
     };
     sync("companion class nc", on, BOT_STATE_NON_COMBAT);
     sync("companion class cb", on, BOT_STATE_COMBAT);
+
+    // #360: In bot-only coop, a companion Druid whose accepted role in the opportunity is "tank" gets the same
+    // combat set that AiFactory gives a bear tank (it gives the cat DPS set to a Feral Druid who knows Cat Form and
+    // lacks Rank 3 Thick Hide). The earlier flags come back when the coop party ends. Owner-led groups are untouched.
+    if (bot->getClass() == CLASS_DRUID)
+    {
+        struct TankFlag
+        {
+            char const* name;
+            bool want;
+        };
+        // Off first: "cat"/"bear" and "dps assist"/"tank assist" exclude each other.
+        static constexpr TankFlag TANK_FLAGS[] = {
+            {"cat", false}, {"dps assist", false}, {"aoe", false}, {"cc", false},
+            {"bear", true}, {"tank assist", true}, {"pull", true}, {"pull back", true},
+        };
+        static std::mutex gDruidTankOverlayMutex;
+        static std::unordered_map<uint32, std::vector<bool>> gDruidTankOverlay;   // flags before the overlay
+
+        uint32 const lowGuid = bot->GetGUID().GetCounter();
+        bool const groupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(bot);
+        bool const inAuthCoop = !groupedWithOwner && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot);
+        bool const acceptedTank = inAuthCoop && CompanionBrain::IsAcceptedCoopRole(lowGuid, "tank");
+
+        std::vector<bool> saved;
+        {
+            std::lock_guard<std::mutex> lk(gDruidTankOverlayMutex);
+            auto it = gDruidTankOverlay.find(lowGuid);
+            if (it != gDruidTankOverlay.end())
+                saved = it->second;
+        }
+
+        auto const act = CompanionPullReadinessLogic::DecideCoopDruidTankStrategy(
+            true, groupedWithOwner, inAuthCoop, acceptedTank, !saved.empty());
+        if (act == CompanionPullReadinessLogic::CoopDruidTankStrategyAction::ApplyBearTank)
+        {
+            if (saved.empty())
+            {
+                for (TankFlag const& f : TANK_FLAGS)
+                    saved.push_back(botAI->HasStrategy(f.name, BOT_STATE_COMBAT));
+                std::lock_guard<std::mutex> lk(gDruidTankOverlayMutex);
+                gDruidTankOverlay[lowGuid] = saved;
+            }
+            for (TankFlag const& f : TANK_FLAGS)
+                sync(f.name, f.want, BOT_STATE_COMBAT);
+        }
+        else if (act == CompanionPullReadinessLogic::CoopDruidTankStrategyAction::RestorePrevious)
+        {
+            // Remove what was off before, then add what was on (the pairs above exclude each other).
+            for (bool const want : {false, true})
+                for (std::size_t i = 0; i < saved.size(); ++i)
+                    if (saved[i] == want)
+                        sync(TANK_FLAGS[i].name, want, BOT_STATE_COMBAT);
+            std::lock_guard<std::mutex> lk(gDruidTankOverlayMutex);
+            gDruidTankOverlay.erase(lowGuid);
+        }
+        return;
+    }
 
     // In dungeons/raids with a group, Warlock companions use Imp (Blood Pact + Fire Shield) instead of Voidwalker;
     // after leaving a group dungeon/raid, restore Voidwalker and remove Imp (without clobbering Felguard/etc. or Lv 1-9).

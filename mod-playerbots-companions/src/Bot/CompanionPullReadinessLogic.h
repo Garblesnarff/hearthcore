@@ -1483,6 +1483,32 @@ inline bool ShouldUseEnhancedTankPull(
         return true;
     return warriorEnhancedConfig;
 }
+
+// #360: In bot-only coop, a companion Druid whose accepted role in the opportunity is "tank"
+// gets +bear,-cat (even after learning Cat Form at level 20 without Rank 3 Thick Hide), and
+// restores its earlier strategy set when the coop party ends. Owner-led groups: never ApplyBearTank.
+enum class CoopDruidTankStrategyAction : std::uint8_t
+{
+    None = 0,
+    ApplyBearTank = 1,
+    RestorePrevious = 2,
+};
+
+inline CoopDruidTankStrategyAction DecideCoopDruidTankStrategy(
+    bool isDruid,
+    bool isGroupedWithOwner,
+    bool inAuthorizedCoopGroup,
+    bool acceptedCoopTankRole,
+    bool hasSavedOverlay)
+{
+    bool const wantBearTank =
+        isDruid && !isGroupedWithOwner && inAuthorizedCoopGroup && acceptedCoopTankRole;
+    if (wantBearTank)
+        return CoopDruidTankStrategyAction::ApplyBearTank;
+    if (hasSavedOverlay)
+        return CoopDruidTankStrategyAction::RestorePrevious;
+    return CoopDruidTankStrategyAction::None;
+}
 }  // namespace CompanionPullReadinessLogic
 
 #endif

@@ -145,6 +145,7 @@ public:
     static CompanionCoopDrain::CoopMode GetCoopMode();
     static bool CoopEnabled();
     static bool IsAuthorizedCoopMember(uint32 lowGuid, uint64& outOppId, uint32& outTargetMap, uint32& outGroupId);
+    static bool IsAcceptedCoopRole(uint32 lowGuid, char const* role);
     // Any thread (pure in-memory, never blocks map threads on DB I/O). When allowQueueBind=true (TickBot),
     // ready-to-bind groups are queued for atomic world-thread DB commit and outAssemblyInProgress is set true.
     static bool AuthorizeCoopGroup(Player const* bot, CompanionCoopAuth::NativeGroupSnapshot const& snap,
