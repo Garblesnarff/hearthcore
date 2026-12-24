@@ -100,6 +100,8 @@ INVENTORY = {
                                  "owner-grouped => true (allow, no spread guard); not authorized => false (== pre-#306 `(owner||coop)`)", "G:27-42; GatherStrategy.cpp:128,150"),
     f"{C}::DecideCoopDungeonRelease": ("gate", "botOnlyCoopGroup (false when grouped with owner)",
                                        "legacy 30 s rez window: result independent of aliveRezCapableInInstance / aliveSameInstanceInCombat / postCombatSeconds", "C:76-100; ReleaseSpiritAction.cpp:321"),
+    f"{C}::ShouldWalkToCoopRezTarget": ("gate", "CoopRezApproachInput.groupedWithOwner / inAuthorizedCoopGroup / inDungeon",
+                                        "false (never walks for rez in owner-led, unauthorized, or non-dungeon groups)", "C:255-285; ClassStrategy.cpp:FindCoopRezApproachTarget"),
     f"{L}::EvaluateMember": ("gate", "MemberControlInput.groupedWithOwner (and hasHumanMember)",
                              "default decision: action Ignore, no pulls/leader/outcome, and NO run registered (HasActiveRuns stays false)", "L:615-620; CompanionBrain.cpp:2495"),
     f"{B}::CanMatchBotOnlyProposal": ("gate", "coopEnabled", "allowed=false", "B:641-650"),
@@ -533,6 +535,30 @@ int main()
         CHECK(DecideCoopDungeonRelease(in) == ReleaseDecision::WAIT_FOR_REZ, "control: coop combat wait active");
         in.botOnlyCoopGroup = false;
         CHECK(DecideCoopDungeonRelease(in) == ReleaseDecision::ALLOW_RELEASE, "control: same input owner-led releases"); }
+    {   // #355 ShouldWalkToCoopRezTarget owner-led invariance sweep
+        float const dists[] = {0.0f, 11.9f, 25.0f, 25.1f, 35.0f, 120.0f, 120.1f};
+        for (int g = 0; g < 8; ++g) {
+            bool const owner = (g & 1) != 0, auth = (g & 2) != 0, dung = (g & 4) != 0;
+            if (!owner && auth && dung) continue;
+            for (int f = 0; f < 16; ++f) for (float dist : dists) {
+                CoopRezApproachInput in;
+                in.groupedWithOwner = owner; in.inAuthorizedCoopGroup = auth; in.inDungeon = dung;
+                in.healerAlive = true; in.hasRezSpell = true; in.targetDeadCorpseSameInstance = true;
+                in.healerInCombat = (f & 1) != 0; in.healerDrinking = (f & 2) != 0;
+                in.groupInCombat = (f & 4) != 0; in.targetInLineOfSight = (f & 8) != 0;
+                in.distToTargetYd = dist;
+                CTX("owner=%d auth=%d dung=%d f=%d dist=%.1f", owner, auth, dung, f, dist);
+                CHECK(!ShouldWalkToCoopRezTarget(in), "ShouldWalkToCoopRezTarget neutral when owner-led/non-coop/non-dungeon");
+            }
+        }
+        CoopRezApproachInput ctrl;
+        ctrl.groupedWithOwner = false; ctrl.inAuthorizedCoopGroup = true; ctrl.inDungeon = true;
+        ctrl.healerAlive = true; ctrl.hasRezSpell = true; ctrl.targetDeadCorpseSameInstance = true;
+        ctrl.distToTargetYd = 11.9f; ctrl.targetInLineOfSight = false;
+        CHECK(ShouldWalkToCoopRezTarget(ctrl), "control: coop healer walks when dead member out of LOS");
+        ctrl.groupedWithOwner = true;
+        CHECK(!ShouldWalkToCoopRezTarget(ctrl), "control: owner-led healer never uses coop rez approach");
+    }
     FINISH();
 }
 '''

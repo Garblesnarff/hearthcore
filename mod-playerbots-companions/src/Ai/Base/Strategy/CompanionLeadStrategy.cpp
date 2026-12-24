@@ -538,6 +538,7 @@ std::unordered_map<uint32, CompanionCoopLifecycle::CoopParkDeathTracker> gParkDe
 struct MemberDeathStamp { uint32 atSec = 0; uint32 instanceId = 0; };
 std::unordered_map<uint32, MemberDeathStamp> gMemberDiedAt;      // #284 member low guid -> last coop dungeon death (gates route rejoin to 180s)
 std::unordered_map<uint32, uint32> gRejoinStartedAt;             // #284 member low guid -> uptime sec rejoin started (kReturnTimeoutSec cap, 480 s)
+std::unordered_map<uint32, std::size_t> gRejoinHighWaterWp;      // #355 member low guid -> monotonic highest rejoin waypoint index
 
 // #355 C: a bot-only member is returning while its rejoin is active and not timed out (the same timers as
 // FindCoopRejoinWaypointForFollower; the rejoin itself logs start / arrived / timeout).
@@ -1383,6 +1384,7 @@ void NoteDeath(Player* victim)
             std::lock_guard<std::mutex> lock(gStateMutex);
             gMemberDiedAt[victim->GetGUID().GetCounter()] = {nowSec, instId};
             gRejoinStartedAt.erase(victim->GetGUID().GetCounter());
+            gRejoinHighWaterWp.erase(victim->GetGUID().GetCounter());
         }
         if (Player* tank = GroupLead(group, victim);
             tank && tank != victim && tank->IsAlive() && !tank->IsInCombat() && SameExactInstance(victim, tank))
@@ -3196,6 +3198,7 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
     bool rejoinTimedOut = false;
     bool rejoinStarted = false;
     uint32 rejoinStartedAtSec = 0;
+    std::size_t minWpIdx = 0;
     {
         std::lock_guard<std::mutex> lock(gStateMutex);
         auto dit = gMemberDiedAt.find(low);
@@ -3209,6 +3212,7 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
             if ((nowSec - dit->second.atSec) > CompanionCoopReturn::kReturnWindowSec)
                 return false;
             gRejoinStartedAt[low] = nowSec;
+            gRejoinHighWaterWp[low] = 0;
             rejoinStarted = true;
             rejoinStartedAtSec = nowSec;
         }
@@ -3217,7 +3221,14 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
             rejoinStartedAtSec = sit->second;   // captured before the erase below, so the log can use it
             gMemberDiedAt.erase(low);
             gRejoinStartedAt.erase(low);
+            gRejoinHighWaterWp.erase(low);
             rejoinTimedOut = true;
+        }
+        else
+        {
+            auto wit = gRejoinHighWaterWp.find(low);
+            if (wit != gRejoinHighWaterWp.end())
+                minWpIdx = wit->second;
         }
     }
     // #355 C logs: one line per transition, at the place that starts or ends the rejoin.
@@ -3235,7 +3246,8 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
     Player* tank = tankForLog;
     if (!tank || tank == bot || !tank->IsAlive() || !SameExactInstance(bot, tank))
         return false;
-    if (!CompanionBrain::SelectCoopRejoinWaypoint(bot, tank, outX, outY, outZ, outWpIdx))
+    std::size_t chosenWpIdx = 0;
+    if (!CompanionBrain::SelectCoopRejoinWaypoint(bot, tank, outX, outY, outZ, &chosenWpIdx, minWpIdx))
     {
         std::uint32_t sec = 0;
         bool const arrived = distForLog >= 0.0f && CompanionCoopReturn::ReturnArrived(distForLog);
@@ -3246,6 +3258,7 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
                 sec = nowSec - sit->second;
             gMemberDiedAt.erase(low);
             gRejoinStartedAt.erase(low);
+            gRejoinHighWaterWp.erase(low);
         }
         if (arrived)
             LOG_INFO("playerbots", "[CompanionCoop] coop_return arrived member={} dist={:.1f} sec={}", bot->GetName(),
@@ -3255,6 +3268,14 @@ bool FindCoopRejoinWaypointForFollower(Player* bot, float& outX, float& outY, fl
                      bot->GetName(), distForLog, sec);
         return false;
     }
+    {
+        std::lock_guard<std::mutex> lock(gStateMutex);
+        std::size_t& hw = gRejoinHighWaterWp[low];
+        if (chosenWpIdx > hw)
+            hw = chosenWpIdx;
+    }
+    if (outWpIdx)
+        *outWpIdx = chosenWpIdx;
     return true;
 }
 
@@ -4450,6 +4471,7 @@ void OnLogout(uint32 lowGuid)
     std::lock_guard<std::mutex> lock(gStateMutex);
     gMemberDiedAt.erase(lowGuid);       // #355 C return timers
     gRejoinStartedAt.erase(lowGuid);
+    gRejoinHighWaterWp.erase(lowGuid);
     gPreTankLogAt.erase(lowGuid);
     gBearShiftLogAt.erase(lowGuid);
     gDzNoPathLogAt.erase(lowGuid);

@@ -21,6 +21,7 @@
 #include "CharmInfo.h"
 #include "CompanionBotMgr.h"
 #include "CompanionBrain.h"
+#include "CompanionCoopCorpseLogic.h"
 #include "CompanionDuty.h"
 #include "CompanionElixirLogic.h"
 #include "CompanionLeadStrategy.h"
@@ -1973,11 +1974,159 @@ Unit* DiamondUnit(PlayerbotAI* botAI)
     return unit;
 }
 
-bool IsOffTankUnit(PlayerbotAI* botAI, Unit* unit)
-{
-    return unit && ItemEnabled("DiamondTank") && DiamondUnit(botAI) == unit;
-}
+    bool IsOffTankUnit(PlayerbotAI* botAI, Unit* unit)
+    {
+        return unit && ItemEnabled("DiamondTank") && DiamondUnit(botAI) == unit;
+    }
 }  // namespace CompanionClass
+
+namespace
+{
+std::mutex gCoopRezApproachLogMutex;
+std::unordered_map<uint32, uint32> gCoopRezApproachLogAt;
+
+uint32 CoopRezSpellFor(Player* healer)
+{
+    if (!healer)
+        return 0;
+    static constexpr uint32 kSpells[] = {2006u, 2008u, 7328u, 50769u};   // Resurrection, Ancestral Spirit, Redemption, Revive
+    for (uint32 id : kSpells)
+        if (healer->HasSpell(id))
+            return id;
+    return 0;
+}
+
+bool IsCoopHealerDrinking(Player* healer)
+{
+    if (!healer)
+        return false;
+    for (AuraType type : {SPELL_AURA_MOD_POWER_REGEN, SPELL_AURA_OBS_MOD_POWER})
+    {
+        for (AuraEffect const* eff : healer->GetAuraEffectsByType(type))
+        {
+            if (!eff)
+                continue;
+            SpellInfo const* info = eff->GetSpellInfo();
+            if (eff->GetMiscValue() == POWER_MANA && info &&
+                (info->AuraInterruptFlags & AURA_INTERRUPT_FLAG_NOT_SEATED))
+                return true;
+        }
+    }
+    return false;
+}
+
+// #355: Find nearest dead non-ghost party member in the same dungeon instance that this bot-only
+// coop healer needs to walk toward (out of LOS or > 25 yd) before casting rez.
+Player* FindCoopRezApproachTarget(Player* healer)
+{
+    if (!healer || !healer->IsAlive() || !healer->GetMap() || !healer->GetMap()->IsNonRaidDungeon())
+        return nullptr;
+    Group* group = healer->GetGroup();
+    if (!group)
+        return nullptr;
+    bool const groupedWithOwner = sCompanionBotMgr.IsGroupedWithOwner(healer);
+    bool const inAuthCoop = sCompanionBotMgr.IsInAuthorizedCoopGroup(healer);
+    if (groupedWithOwner || !inAuthCoop)
+        return nullptr;
+    uint32 const rezSpell = CoopRezSpellFor(healer);
+    if (rezSpell == 0)
+        return nullptr;
+
+    bool groupInCombat = healer->IsInCombat();
+    Player* best = nullptr;
+    float bestDist = CompanionCoopCorpse::kCoopRezApproachMaxDistYd + 1.0f;
+    uint32 const mapId = healer->GetMapId();
+    uint32 const instId = healer->GetInstanceId();
+
+    std::vector<Player*> deadCandidates;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+    {
+        if (slot.guid == healer->GetGUID())
+            continue;
+        Player* m = ObjectAccessor::GetPlayer(*healer, slot.guid);
+        if (!m || !m->IsInWorld() || m->GetMapId() != mapId || m->GetInstanceId() != instId)
+            continue;
+        if (m->IsAlive())
+        {
+            if (m->IsInCombat())
+                groupInCombat = true;
+        }
+        else if (!m->HasPlayerFlag(PLAYER_FLAGS_GHOST))
+        {
+            deadCandidates.push_back(m);
+        }
+    }
+    if (groupInCombat || deadCandidates.empty())
+        return nullptr;
+
+    bool const drinking = IsCoopHealerDrinking(healer);
+    bool const onCd = healer->HasSpellCooldown(rezSpell);
+    for (Player* m : deadCandidates)
+    {
+        float const dist = healer->GetDistance(m);
+        CompanionCoopCorpse::CoopRezApproachInput in;
+        in.groupedWithOwner = groupedWithOwner;
+        in.inAuthorizedCoopGroup = inAuthCoop;
+        in.inDungeon = true;
+        in.healerAlive = true;
+        in.healerInCombat = healer->IsInCombat();
+        in.healerDrinking = drinking;
+        in.hasRezSpell = true;
+        in.rezOnCooldown = onCd;
+        in.groupInCombat = groupInCombat;
+        in.targetDeadCorpseSameInstance = true;
+        in.distToTargetYd = dist;
+        in.targetInLineOfSight = healer->IsWithinLOSInMap(m);
+        if (CompanionCoopCorpse::ShouldWalkToCoopRezTarget(in) && dist < bestDist)
+        {
+            best = m;
+            bestDist = dist;
+        }
+    }
+    return best;
+}
+
+class CoopRezApproachTrigger : public Trigger
+{
+public:
+    CoopRezApproachTrigger(PlayerbotAI* botAI) : Trigger(botAI, "companion coop rez approach") {}
+    bool IsActive() override { return FindCoopRezApproachTarget(botAI->GetBot()) != nullptr; }
+};
+
+class CoopRezApproachAction : public MovementAction
+{
+public:
+    CoopRezApproachAction(PlayerbotAI* botAI) : MovementAction(botAI, "companion coop rez approach") {}
+
+    bool Execute(Event /*event*/) override
+    {
+        Player* healer = botAI->GetBot();
+        Player* target = FindCoopRezApproachTarget(healer);
+        if (!target)
+            return false;
+        uint32 const low = healer->GetGUID().GetCounter();
+        uint32 const nowMs = getMSTime();
+        bool shouldLog = false;
+        {
+            std::lock_guard<std::mutex> lk(gCoopRezApproachLogMutex);
+            uint32& last = gCoopRezApproachLogAt[low];
+            if (CompanionCoopCorpse::RezLogDue(last, nowMs))
+            {
+                last = nowMs == 0u ? 1u : nowMs;
+                shouldLog = true;
+            }
+        }
+        if (shouldLog)
+            LOG_INFO("playerbots",
+                     "[CompanionCoop] {} coop_rez_approach target={} dist={:.1f} los={}",
+                     healer->GetName(), target->GetName(), healer->GetDistance(target),
+                     healer->IsWithinLOSInMap(target) ? 1 : 0);
+        return MoveTo(target->GetMapId(), target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
+    }
+
+    bool isUseful() override { return FindCoopRezApproachTarget(botAI->GetBot()) != nullptr; }
+};
+}  // namespace
 
 // --- Strategies ------------------------------------------------------------------------------------------------
 
@@ -1993,10 +2142,17 @@ void CompanionClassNonCombatStrategy::InitTriggers(std::vector<TriggerNode*>& tr
 
     switch (bot->getClass())
     {
+        case CLASS_PRIEST:
+        case CLASS_SHAMAN:
+            triggers.push_back(new TriggerNode(
+                "companion coop rez approach", { NextAction("companion coop rez approach", ACTION_HIGH + 2.0f) }));
+            break;
         case CLASS_DRUID:
             // Register unconditionally (Check/Execute re-test PlayerbotAI::IsHeal dynamically so respecs/init order work).
             triggers.push_back(new TriggerNode(
                 "companion paladin heal", { NextAction("companion paladin heal", ACTION_CRITICAL_HEAL) }));
+            triggers.push_back(new TriggerNode(
+                "companion coop rez approach", { NextAction("companion coop rez approach", ACTION_HIGH + 2.0f) }));
             break;
         case CLASS_PALADIN:
             triggers.push_back(new TriggerNode(
@@ -2005,6 +2161,8 @@ void CompanionClassNonCombatStrategy::InitTriggers(std::vector<TriggerNode*>& tr
                 "companion gift of the naaru", { NextAction("companion gift of the naaru", ACTION_CRITICAL_HEAL - 1.0f) }));
             triggers.push_back(new TriggerNode(
                 "companion blessing needed", { NextAction("companion bless", ACTION_NORMAL + 3.0f) }));
+            triggers.push_back(new TriggerNode(
+                "companion coop rez approach", { NextAction("companion coop rez approach", ACTION_HIGH + 2.0f) }));
             break;
         case CLASS_HUNTER:
             triggers.push_back(new TriggerNode(
@@ -2162,6 +2320,8 @@ Trigger* CreateCompanionClassTrigger(PlayerbotAI* botAI, std::string const& name
         return new CoopShamanHealTrigger(botAI, name, false);
     if (name == "companion coop tremor totem")
         return new CoopTremorTotemTrigger(botAI);
+    if (name == "companion coop rez approach")
+        return new CoopRezApproachTrigger(botAI);
     return nullptr;
 }
 
@@ -2187,6 +2347,8 @@ Action* CreateCompanionClassAction(PlayerbotAI* botAI, std::string const& name)
         return new CoopShamanHealAction(botAI, name);
     if (name == "companion coop tremor totem")
         return new CoopTremorTotemAction(botAI);
+    if (name == "companion coop rez approach")
+        return new CoopRezApproachAction(botAI);
     return nullptr;
 }
 
@@ -2257,6 +2419,10 @@ void OnLogout(Player* player)
         std::lock_guard<std::mutex> lk(gCoopHealLogMutex);
         gCoopHealCastLogAt.erase(lowGuid);
         gCoopHealFailLogAt.erase(lowGuid);
+    }
+    {
+        std::lock_guard<std::mutex> lk(gCoopRezApproachLogMutex);
+        gCoopRezApproachLogAt.erase(lowGuid);
     }
     if (wasCoopTracked)
     {
