@@ -18,7 +18,7 @@ Never use this on family characters or named companions. Use server GM console c
 
 - **Level 18.** The server enforces the Deadmines finder band from the installed `LFGDungeons.dbc`, row 6:
   MinLevel 15, MaxLevel 25, target 19 (range 17-20). `CompanionBrain.cpp` passes the DBC bounds to the bridge, and
-  `CompanionLfgBridgeLogic.h` prefers them over the table row (15-28), which is only a fallback. A level above 25 is
+  `CompanionLfgBridgeLogic.h` prefers them over the table row, which is only a fallback (corrected from 15-28 to 15-25 on 2026-12-23, #367). A level above 25 is
   refused with `level_out_of_lfg_band`.
 - **XP 0 and no XP gain.** Each bot has an assigned owner name that has no character (`Labnoowner`). The companion XP
   cap (#31) then resolves `unresolved_assignment` and fails closed: XP is zeroed, and quests still complete.

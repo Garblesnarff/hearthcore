@@ -88,7 +88,7 @@ def _seed_db(db_path: Path, extra_personas: list[tuple[str, str, str, int, int]]
     return coord
 
 
-def _make_member(pid: str, guid: int, slug: str, name: str, role: str) -> dict:
+def _make_member(pid: str, guid: int, slug: str, name: str, role: str, level: int = 20) -> dict:
     return {
         "persona_id": pid,
         "character_guid": guid,
@@ -96,6 +96,7 @@ def _make_member(pid: str, guid: int, slug: str, name: str, role: str) -> dict:
         "name": name,
         "role": role,
         "primary_role": role,
+        "level": level,
         "available_minutes": 180,
     }
 
@@ -359,8 +360,8 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
                 "companions": {
                     "boogalooper": _comp(1630, "Boogalooper", "warrior", 25, 2, 2),
                     "vaelen": _comp(1653, "Vaelen", "shaman", 24, 4, 2),
-                    "fizzlespark": _comp(1644, "Fizzlespark", "mage", 26, 8, 1),
-                    "moonwhisper": _comp(1646, "Moonwhisper", "druid", 15, 8, 0),
+                    "fizzlespark": _comp(1644, "Fizzlespark", "mage", 25, 8, 1),
+                    "moonwhisper": _comp(1646, "Moonwhisper", "druid", 16, 8, 0),
                     "mordecai": _comp(1645, "Mordecai", "warlock", 22, 8, 0),
                 },
             }
@@ -479,6 +480,35 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
                 conn.close()
                 self.assertEqual(states, ["cancelled"])
                 self.assertEqual(held, 0)
+
+    def test_deadmines_band_matches_the_installed_dbc(self) -> None:
+        """LFGDungeons.dbc row 6 is 15-25 (docs/dungeon-lab-fixture.md). A wider band matched three level-26 bots that
+        the server then refused with level_out_of_lfg_band (opp #111 and #112, 2026-12-23)."""
+        from hearthcore.dungeons import DUNGEON_BY_ID
+        spec = DUNGEON_BY_ID["deadmines_n"]
+        self.assertEqual((spec.min_level, spec.max_level), (15, 25))
+
+    def test_member_far_below_the_dungeon_is_not_picked(self) -> None:
+        env = {"HEARTHCORE_COOP_GUILD_NIGHTLY": "1", "HEARTHCORE_COOP_ENABLED": "1", "HEARTHCORE_COOP_MODE": "enabled",
+               "HEARTHCORE_COOP_DUNGEONS": "deadmines_n"}
+        for level, reason in ((15, "member_level_too_low"), (0, "member_level_too_low"), (16, None)):
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as td:
+                db = Path(td) / "brain.db"
+                _seed_db(db)
+                party = _valid_night_owls()
+                party[3]["level"] = level
+                with mock.patch.dict(os.environ, env, clear=True):
+                    res = maybe_run_guild_nightly_volunteer(
+                        world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                        now_ts=_ts_ct(2026, 12, 22, 1, 0), vitals=GOOD_VITALS,
+                        sql_query=_mysql_none, shadow_fn=_fake_shadow(party),
+                    )
+                if reason:
+                    self.assertFalse(res["created"], res)
+                    self.assertEqual(res["reason"], reason)
+                    self.assertEqual(self._count_opps(db)[0], 0)
+                else:
+                    self.assertTrue(res["created"], res)
 
     def test_nightly_cap_and_failed_cooldown(self) -> None:
         with tempfile.TemporaryDirectory() as td:
