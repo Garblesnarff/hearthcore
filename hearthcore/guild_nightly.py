@@ -14,6 +14,7 @@ Hard safety gates (strict fail-closed):
      missing `sql_query` fails closed.
   4. Guild bots only: hard refusal for any `core-*` owner_group (even if `enrolled_coop = 1`)
      and for the 5 dungeon-lab bots (GUIDs 1670-1674).
+     A member more than 1 level below the dungeon's recommended minimum (or with no known level) is not picked.
   5. Max 3 runs per night (since 00:00 CT), and 30-minute per-member cooldown after any failed run.
   6. Uses existing `run_shadow_match_snapshot`, `create_opportunity`, `express_interest`,
      `admit_cooperative_opportunity` (headroom-guarded `reserve_party`), and `confirm_member`
@@ -57,6 +58,7 @@ LOCAL_ACTIVE_OPPORTUNITY_STATES = (
 )
 MAX_RUNS_PER_NIGHT = 3
 FAILED_COOLDOWN_SEC = 30 * 60
+MAX_LEVELS_BELOW_RECOMMENDED = 1  # a level-16 member may join Deadmines (17+), but not the Stockade (22+)
 FAILED_STATES = ("aborted", "failed", "cancelled", "expired")
 NIGHTLY_START_MINUTE = 0          # 00:00 CT
 NIGHTLY_CUTOFF_MINUTE = 4 * 60 + 15  # 04:15 CT (daily backups run 04:00-04:05 CT)
@@ -356,6 +358,13 @@ def maybe_run_guild_nightly_volunteer(
             if pid in cooldown_pids:
                 refused_reasons.append("member_failed_cooldown")
                 continue
+            try:
+                level = int(m.get("level") or 0)
+            except (TypeError, ValueError):
+                level = 0
+            if level < int(spec.recommended_min) - MAX_LEVELS_BELOW_RECOMMENDED:
+                refused_reasons.append("member_level_too_low")
+                continue
             role = str(m.get("primary_role") or m.get("role") or "").strip().lower()
             if role == "tank":
                 tanks.append(m)
@@ -367,6 +376,8 @@ def maybe_run_guild_nightly_volunteer(
         if len(tanks) < 1 or len(healers) < 1 or len(dps) < 3:
             if "member_failed_cooldown" in refused_reasons and len(tanks) + len(healers) + len(dps) < 5:
                 last_refusal = "member_failed_cooldown"
+            elif "member_level_too_low" in refused_reasons and len(tanks) + len(healers) + len(dps) < 5:
+                last_refusal = "member_level_too_low"
             elif "core_owner_group_refused" in refused_reasons or "lab_bot_refused" in refused_reasons:
                 last_refusal = refused_reasons[0]
             else:
