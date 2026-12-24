@@ -14,9 +14,9 @@ This is a living skill updated continuously after every Claude Opus 5.5 High QA 
 
 1. **Zero `ac-worldserver` downtime** unless the user explicitly approves a maintenance window. Never rebuild, stop, or restart `ac-worldserver` during normal Python/dashboard/SQL/addon sprints.
 2. **One issue per clean branch/PR** off latest `master`.
-3. **Run local tests + secret scan first:**
+3. **Run the local tests that `CLAUDE.md` asks for at your change's level, and the secret scan.** CI does the full run. For a risky change, run the full suite locally too:
    ```bash
-   python3 -W ignore::ResourceWarning -m unittest discover -s tests -v
+   python3 -W ignore::ResourceWarning -m unittest discover -s tests -v   # risky changes only
    node --check azeroth-watch/static/app.js
    node --check azeroth-watch/static/character.js
    bash ops/sync-monorepo.sh --scan-only
