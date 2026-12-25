@@ -111,6 +111,12 @@ INVENTORY = {
     f"{B}::ShouldLeaveQueue": ("gate", "coopEnabled / groupedWithOwner", "wrapper of EvaluateLeaveQueue: false, empty reason for untracked bots", "B:1025-1033; CompanionBrain.cpp:2201"),
     f"{B}::EvaluateProposal": ("gate", "coopEnabled / ProposalInput.groupedWithOwner / hasHumanMember",
                                "owner or human => action Ignore, no tracking state created; coopEnabled=false => never Accept", "B:1085-1112; CompanionBrain.cpp:2777"),
+    f"{B}::CollectAssemblingCoopDungeons": ("gate", "coopEnabled",
+                                            "empty set when coopEnabled=false (no random-bot queue interference)", "B:1455-1470; CompanionBrain.cpp"),
+    f"{B}::ShouldBlockRandomBotLfgDungeon": ("gate", "groupedWithHuman / assemblingCoopDungeons",
+                                             "false when groupedWithHuman or not a random bot or no assembling coop dungeons", "B:1472-1482; LfgActions.cpp"),
+    f"{B}::ShouldEvictRandomBotFromLfgQueue": ("gate", "groupedWithHuman / assemblingCoopDungeons",
+                                               "false when groupedWithHuman or not a random bot or not queued or no assembling coop dungeons", "B:1484-1498; CompanionBrain.cpp"),
     f"{A}::Authorize": ("gate", "coopEnabled / NativeGroupMember.isOwner",
                         "authorized=false (reason owner_group_precedence / coop_disabled), no opportunity, not assembling/bindable", "A:496-535"),
     f"{D}::IsHoldingForDrain": ("gate", "hasHumanMember (owner or human)", "false (never holds a human/owner group for drain)", "D:261-268; CompanionBrain.cpp:1667"),
@@ -679,6 +685,21 @@ int main()
         }
         ProposalInput in; in.botGuid = 13; in.proposalId = pid++; in.rawDungeonEntry = 6;
         CHECK(c.EvaluateProposal(true, runs, in, 500).action == ProposalAction::Accept, "control: bot-only proposal is accepted");
+    }
+    {   // #350: random-bot LFG queue protection for assembling bot-only coop runs
+        std::vector<AuthorizedRun> runs{MakeRun()};
+        CHECK(CollectAssemblingCoopDungeons(false, runs).empty(), "CollectAssemblingCoopDungeons empty when coop off");
+        std::set<std::uint32_t> const asmSet = CollectAssemblingCoopDungeons(true, runs);
+        CHECK(asmSet.count(6) == 1, "control: assembling dungeon 6 collected");
+        for (int isRnd = 0; isRnd < 2; ++isRnd) for (int human = 0; human < 2; ++human) {
+            if (isRnd && !human) continue;
+            CHECK(!ShouldBlockRandomBotLfgDungeon(isRnd != 0, human != 0, 6, asmSet), "human/non-random never blocked");
+            CHECK(!ShouldEvictRandomBotFromLfgQueue(isRnd != 0, human != 0, true, {6}, asmSet), "human/non-random never evicted");
+        }
+        CHECK(ShouldBlockRandomBotLfgDungeon(true, false, 6, asmSet), "control: solo random bot blocked from assembling dungeon 6");
+        CHECK(!ShouldBlockRandomBotLfgDungeon(true, false, 12, asmSet), "control: solo random bot allowed on other dungeon 12");
+        CHECK(ShouldEvictRandomBotFromLfgQueue(true, false, true, {6}, asmSet), "control: solo queued random bot evicted from assembling dungeon 6");
+        CHECK(!ShouldEvictRandomBotFromLfgQueue(true, false, false, {6}, asmSet), "control: already-invited/in-dungeon random bot not evicted");
     }
     FINISH();
 }

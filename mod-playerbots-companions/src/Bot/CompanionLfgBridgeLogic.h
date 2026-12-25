@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1454,6 +1455,52 @@ private:
     std::unordered_map<std::uint32_t, BotQueueTracking> _byBot;
     std::unordered_set<std::uint64_t> _recordedQueuedOpps;
 };
+
+// #350: Collect specific LFG dungeon IDs for authorized, non-shadow, bot-only coop runs currently assembling
+// (not yet bound to a native group). Returns empty when coop is disabled or no coop run is assembling.
+inline std::set<std::uint32_t> CollectAssemblingCoopDungeons(
+    bool coopEnabled, std::vector<CompanionCoopAuth::AuthorizedRun> const& runs)
+{
+    std::set<std::uint32_t> out;
+    if (!coopEnabled)
+        return out;
+    for (auto const& run : runs)
+    {
+        if (run.isShadow || run.runState != "assembling" || run.boundToNativeGroup)
+            continue;
+        if (run.lfgDungeonId != 0)
+            out.insert(run.lfgDungeonId);
+    }
+    return out;
+}
+
+// #350: Prevent solo random bots from joining the LFG queue for a dungeon that has an assembling
+// bot-only coop run. Never blocks human players, human-grouped bots, or unrelated dungeons.
+inline bool ShouldBlockRandomBotLfgDungeon(bool isRandomBot, bool groupedWithHuman,
+                                           std::uint32_t lfgDungeonId,
+                                           std::set<std::uint32_t> const& assemblingCoopDungeons)
+{
+    if (!isRandomBot || groupedWithHuman || assemblingCoopDungeons.empty())
+        return false;
+    return assemblingCoopDungeons.count(lfgDungeonId & 0x00FFFFFFu) > 0;
+}
+
+// #350: Evict a solo queued random bot (state == LFG_STATE_QUEUED, not yet proposed/in dungeon)
+// if any of its selected dungeons matches an assembling bot-only coop dungeon.
+inline bool ShouldEvictRandomBotFromLfgQueue(bool isRandomBot, bool groupedWithHuman,
+                                             bool isQueuedNotInvited,
+                                             std::set<std::uint32_t> const& botQueuedDungeons,
+                                             std::set<std::uint32_t> const& assemblingCoopDungeons)
+{
+    if (!isRandomBot || groupedWithHuman || !isQueuedNotInvited || assemblingCoopDungeons.empty())
+        return false;
+    for (std::uint32_t raw : botQueuedDungeons)
+    {
+        if (assemblingCoopDungeons.count(raw & 0x00FFFFFFu) > 0)
+            return true;
+    }
+    return false;
+}
 
 }  // namespace CompanionLfgBridge
 

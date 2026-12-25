@@ -54,6 +54,7 @@
 #include "Playerbots.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
+#include "RandomPlayerbotMgr.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "StringFormat.h"
@@ -2710,6 +2711,31 @@ void CompanionBrain::TickCoopLfgOnWorldThread()
         std::lock_guard<std::mutex> lock(gCoopMutex);
         runsCopy = gCoopRegistry.Runs();
     }
+    // #350: While an authorized bot-only coop run is assembling, evict any solo queued random bots
+    // from that dungeon's LFG queue so they cannot starve the 5-bot premade proposal.
+    std::set<uint32> const assemblingDungeons =
+        CompanionLfgBridge::CollectAssemblingCoopDungeons(enabled, runsCopy);
+    if (!assemblingDungeons.empty())
+    {
+        for (auto const& [rGuidLow, rBot] : sRandomPlayerbotMgr.GetAllBots())
+        {
+            (void)rGuidLow;
+            if (!rBot || !rBot->IsInWorld() || rBot->GetGroup() != nullptr)
+                continue;
+            bool const isQueued = (sLFGMgr->GetState(rBot->GetGUID()) == lfg::LFG_STATE_QUEUED);
+            if (!isQueued)
+                continue;
+            lfg::LfgDungeonSet const& queued = sLFGMgr->GetSelectedDungeons(rBot->GetGUID());
+            if (CompanionLfgBridge::ShouldEvictRandomBotFromLfgQueue(
+                    true, false, isQueued, queued, assemblingDungeons))
+            {
+                sLFGMgr->LeaveLfg(rBot->GetGUID());
+                LOG_INFO("playerbots",
+                         "[CompanionCoop] #350 evicted random bot {} from LFG queue for assembling coop dungeon",
+                         rBot->GetName());
+            }
+        }
+    }
     if (enabled)
     {
         for (auto const& run : runsCopy)
@@ -3786,6 +3812,19 @@ void CompanionBrain::FlushCoopGroupMutations()
             }
         }
     }
+}
+
+std::set<uint32> CompanionBrain::GetAssemblingCoopLfgDungeons()
+{
+    bool const enabled = CoopEnabled();
+    if (!enabled)
+        return {};
+    std::vector<CompanionCoopAuth::AuthorizedRun> runsCopy;
+    {
+        std::lock_guard<std::mutex> lock(gCoopMutex);
+        runsCopy = gCoopRegistry.Runs();
+    }
+    return CompanionLfgBridge::CollectAssemblingCoopDungeons(enabled, runsCopy);
 }
 
 void CompanionBrain::ReloadCoopMemberships()
