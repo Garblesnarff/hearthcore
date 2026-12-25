@@ -217,7 +217,7 @@ AUDITED_PILOT_DUNGEON_IDS = frozenset({"stockade_n", "deadmines_n", "sfk_n", "bf
 # generated directly from installed LFGDungeons.dbc + instance_template.sql + areatrigger_teleport.sql.
 # Tuple: (dungeon_id, name, map_id, diff, areatrigger_id, script, emap, ex, ey, ez, min_l, max_l, rec_min, rec_max, raid_stage, faction, est_min, travel_min, lfg_id, legal_min, entrance_zones)
 _SUPPORTED_RDF_DUNGEON_ROWS: tuple[tuple, ...] = (
-    ('stockade_n', 'The Stockade', 34, 0, 101, 'instance_the_stockade', 0, -8764.8, 846.1, 87.5, 15, 34, 22, 30, 0, 'alliance', 30, 8, 12, 15, (1519, 12)),
+    ('stockade_n', 'The Stockade', 34, 0, 101, 'instance_the_stockade', 0, -8764.8, 846.1, 87.5, 20, 30, 22, 30, 0, 'alliance', 30, 8, 12, 15, (1519, 12)),
     ('deadmines_n', 'The Deadmines', 36, 0, 78, 'instance_deadmines', 0, -11208.3, 1672.5, 24.7, 15, 25, 17, 24, 0, 'both', 45, 12, 6, 10, (40, 12, 1519)),
     ('wailing_caverns_n', 'Wailing Caverns', 43, 0, 228, 'instance_wailing_caverns', 0, 0.0, 0.0, 0.0, 15, 25, 17, 20, 0, 'both', 45, 10, 1, 15, ()),
     ('ragefire_chasm_n', 'Ragefire Chasm', 389, 0, 2230, 'instance_ragefire_chasm', 0, 0.0, 0.0, 0.0, 15, 21, 15, 16, 0, 'horde', 45, 10, 4, 15, ()),

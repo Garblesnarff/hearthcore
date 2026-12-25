@@ -54,7 +54,7 @@
     "src/Bot/CompanionLease.cpp": "acfa6ba08a2c2c55f7678abf1b326ece6052696acc22b8aa2f15fa8963170cfe",
     "src/Bot/CompanionLease.h": "250b50b3d560659877332d0482b22972942c2df85a69e3ed5c23da3a8841a0f6",
     "src/Bot/CompanionLeaseLogic.h": "27b131317962ba79e35f7b33aec896a53a58236be6a8f95775b4b6b387db31af",
-    "src/Bot/CompanionLfgBridgeLogic.h": "556e7665f191ec22d116bd24337ec9ee0cdb72bd55f00a4be54df3209690c442",
+    "src/Bot/CompanionLfgBridgeLogic.h": "2ee1347e5ef800a4587aa07d881953f796af215731016fb2b4aa58bfdc9751c6",
     "src/Bot/CompanionLife.cpp": "12b1fd93475572d7d23c290d01c2938e9690d63b6400256edb7eedd3a31c0855",
     "src/Bot/CompanionLife.h": "653fb94812688610d00bbb213414df80bf26382a376f265014f998d7b43d58b9",
     "src/Bot/CompanionMail.cpp": "93bc5feb9b27f783126c237a5429dc709e9cf1187b8a174b8bc29d492cd9e73b",
