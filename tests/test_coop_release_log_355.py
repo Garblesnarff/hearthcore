@@ -19,8 +19,10 @@ RELEASE = ROOT / "mod-playerbots-companions" / "src" / "Ai" / "Base" / "Actions"
 
 CPP = r'''
 #include "CompanionCoopCorpseLogic.h"
+#include "CompanionCoopLifecycleLogic.h"
 #include <cstdio>
 using namespace CompanionCoopCorpse;
+using namespace CompanionCoopLifecycle;
 static int fails = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL line %d: %s\n", __LINE__, #c); ++fails; } } while (0)
 
@@ -56,6 +58,60 @@ int main()
     in = ok; in.rezOnCooldown = true; CHECK(DecideRezAttemptReason(in) == RezAttemptReason::COOLDOWN);
     CHECK(std::string(RezAttemptReasonName(RezAttemptReason::NO_STRATEGY)) == "no_strategy");
     CHECK(std::string(RezAttemptReasonName(RezAttemptReason::NONE)) == "none");
+
+    // #355 rez approach: bot-only coop healer walks when out of LOS or > 25 yd; yields when in range + LOS
+    CoopRezApproachInput ra;
+    ra.groupedWithOwner = false; ra.inAuthorizedCoopGroup = true; ra.inDungeon = true;
+    ra.healerAlive = true; ra.hasRezSpell = true; ra.targetDeadCorpseSameInstance = true;
+    ra.distToTargetYd = 11.9f; ra.targetInLineOfSight = false;
+    CHECK(ShouldWalkToCoopRezTarget(ra));           // dm-i21b Run 1 case: 11.9 yd out of LOS
+    ra.targetInLineOfSight = true;
+    CHECK(!ShouldWalkToCoopRezTarget(ra));          // already in range (<=25 yd) and LOS -> cast rez
+    ra.distToTargetYd = 35.0f;
+    CHECK(ShouldWalkToCoopRezTarget(ra));           // out of 25 yd range even with LOS -> walk closer
+    ra.distToTargetYd = 125.0f;
+    CHECK(!ShouldWalkToCoopRezTarget(ra));          // beyond 120 yd safety cap
+    ra.distToTargetYd = 11.9f; ra.targetInLineOfSight = false; ra.groupInCombat = true;
+    CHECK(!ShouldWalkToCoopRezTarget(ra));          // never walk to corpse while group is in combat
+    ra.groupInCombat = false; ra.healerDrinking = true;
+    CHECK(!ShouldWalkToCoopRezTarget(ra));          // finish drinking first
+    ra.healerDrinking = false; ra.groupedWithOwner = true;
+    CHECK(!ShouldWalkToCoopRezTarget(ra));          // owner-led groups untouched
+
+    // #355 monotonic rejoin waypoint: reproduces dm-i21b Run 1 wp=0 <-> wp=1 oscillation trap
+    DungeonRouteSpec route;
+    route.mapId = 36;
+    route.waypoints = {
+        {0.0f, 0.0f, 0.0f},
+        {40.0f, 0.0f, 0.0f},
+        {80.0f, 0.0f, 0.0f},
+        {120.0f, 0.0f, 0.0f},
+    };
+    float ox = 0.0f, oy = 0.0f, oz = 0.0f;
+    std::size_t wp = 99;
+    // Bot arrives within 12 yd of wp[0] -> advances to wp[1]
+    CHECK(SelectRejoinWaypointTowardsTank(route, 10.0f, 0.0f, 0.0f, 120.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 0));
+    CHECK(wp == 1);
+    // Bot walks 15 yd past wp[0] (still closer to wp[0] than wp[1]!): with minWpIdx=1, NEVER regresses to wp[0]
+    CHECK(SelectRejoinWaypointTowardsTank(route, 15.0f, 0.0f, 0.0f, 120.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 1));
+    CHECK(wp == 1);
+    // Bot reaches within 12 yd of wp[1] -> advances to wp[2]
+    CHECK(SelectRejoinWaypointTowardsTank(route, 35.0f, 0.0f, 0.0f, 120.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 1));
+    CHECK(wp == 2);
+    // Bot moves slightly past wp[1] (55 yd, closer to wp[1] than wp[2]): with minWpIdx=2, stays on wp[2]
+    CHECK(SelectRejoinWaypointTowardsTank(route, 55.0f, 0.0f, 0.0f, 120.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 2));
+    CHECK(wp == 2);
+
+    // The last leg: the floor is already the tank's waypoint, but the member is still far away -> keep walking.
+    for (float x = 85.0f; x < 95.0f; x += 3.0f)
+    {
+        CHECK(SelectRejoinWaypointTowardsTank(route, x, 0.0f, 0.0f, 120.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 3));
+        CHECK(wp == 3);
+    }
+    CHECK(!SelectRejoinWaypointTowardsTank(route, 101.0f, 0.0f, 0.0f, 120.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 3));
+    // The tank walked back behind the floor: go to the tank, not past it.
+    CHECK(SelectRejoinWaypointTowardsTank(route, 15.0f, 0.0f, 0.0f, 80.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 3));
+    CHECK(wp == 2);
 
     std::printf(fails ? "FAILED %d\n" : "OK\n", fails);
     return fails ? 1 : 0;

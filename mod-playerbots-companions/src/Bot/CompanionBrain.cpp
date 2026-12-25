@@ -2524,7 +2524,7 @@ bool CompanionBrain::AbortCoopRun(Player const* bot, char const* reason)
 }
 
 bool CompanionBrain::SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY,
-                                              float& outZ, std::size_t* outWpIdx)
+                                              float& outZ, std::size_t* outWpIdx, std::size_t minWpIdx)
 {
     if (!bot || !tank || !bot->GetMap() || !bot->GetMap()->IsNonRaidDungeon() ||
         sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
@@ -2534,7 +2534,7 @@ bool CompanionBrain::SelectCoopRejoinWaypoint(Player const* bot, Player const* t
         return false;
     return CompanionCoopLifecycle::SelectRejoinWaypointTowardsTank(
         *route, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-        tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(), outX, outY, outZ, outWpIdx);
+        tank->GetPositionX(), tank->GetPositionY(), tank->GetPositionZ(), outX, outY, outZ, outWpIdx, minWpIdx);
 }
 
 bool CompanionBrain::SelectCoopPreviousSafeWaypoint(Player const* bot, float& outX, float& outY, float& outZ,

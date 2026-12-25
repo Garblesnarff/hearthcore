@@ -253,6 +253,43 @@ inline char const* RezAttemptReasonName(RezAttemptReason r)
     }
 }
 
+// #355: Bot-only coop healer walks into line of sight and rez range (<= 25 yd, margin inside 30 yd)
+// for a dead party member in the same dungeon instance once the group is out of combat.
+// Zero effect on owner-led groups.
+inline constexpr float kCoopRezApproachRangeYd = 25.0f;
+inline constexpr float kCoopRezApproachMaxDistYd = 120.0f;
+
+struct CoopRezApproachInput
+{
+    bool groupedWithOwner = false;
+    bool inAuthorizedCoopGroup = false;
+    bool inDungeon = false;
+    bool healerAlive = false;
+    bool healerInCombat = false;
+    bool healerDrinking = false;
+    bool hasRezSpell = false;
+    bool rezOnCooldown = false;
+    bool groupInCombat = false;
+    bool targetDeadCorpseSameInstance = false;
+    float distToTargetYd = 999.0f;
+    bool targetInLineOfSight = false;
+};
+
+inline bool ShouldWalkToCoopRezTarget(CoopRezApproachInput const& in)
+{
+    if (in.groupedWithOwner || !in.inAuthorizedCoopGroup || !in.inDungeon)
+        return false;
+    if (!in.healerAlive || in.healerInCombat || in.healerDrinking || !in.hasRezSpell || in.rezOnCooldown)
+        return false;
+    if (in.groupInCombat || !in.targetDeadCorpseSameInstance)
+        return false;
+    if (in.distToTargetYd > kCoopRezApproachMaxDistYd)
+        return false;
+    if (in.distToTargetYd <= kCoopRezApproachRangeYd && in.targetInLineOfSight)
+        return false;
+    return true;
+}
+
 }   // namespace CompanionCoopCorpse
 
 #endif

@@ -135,7 +135,8 @@ inline bool SelectRejoinWaypointTowardsTank(DungeonRouteSpec const& route,
                                             float botX, float botY, float botZ,
                                             float tankX, float tankY, float tankZ,
                                             float& outX, float& outY, float& outZ,
-                                            std::size_t* outWpIdx = nullptr)
+                                            std::size_t* outWpIdx = nullptr,
+                                            std::size_t minWpIdx = 0)
 {
     if (route.waypoints.empty())
         return false;
@@ -169,12 +170,16 @@ inline bool SelectRejoinWaypointTowardsTank(DungeonRouteSpec const& route,
     std::size_t const tankIdx = nearestIdx(tankX, tankY, tankZ);
     if (botIdx >= tankIdx)
         return false;
+    // #355: Monotonic floor — a returning member never goes back to a lower waypoint. The floor never passes the
+    // tank's waypoint, and it does not end the return: only the member's own position does (last leg of the walk).
+    std::size_t const floorIdx = (minWpIdx < tankIdx) ? minWpIdx : tankIdx;
+    std::size_t const curIdx = (floorIdx > botIdx) ? floorIdx : botIdx;
 
-    auto const& cur = route.waypoints[botIdx];
+    auto const& cur = route.waypoints[curIdx];
     float const dxC = cur.x - botX;
     float const dyC = cur.y - botY;
     float const dzC = cur.z - botZ;
-    std::size_t targetIdx = (dxC * dxC + dyC * dyC + dzC * dzC <= 144.0f && botIdx + 1 <= tankIdx) ? (botIdx + 1) : botIdx;
+    std::size_t targetIdx = (dxC * dxC + dyC * dyC + dzC * dzC <= 144.0f && curIdx + 1 <= tankIdx) ? (curIdx + 1) : curIdx;
     auto const& dst = route.waypoints[targetIdx];
     outX = dst.x;
     outY = dst.y;

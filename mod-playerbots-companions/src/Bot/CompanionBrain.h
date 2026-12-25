@@ -202,7 +202,7 @@ public:
     // #324 D9: Fast named abort for an active bot-only coop dungeon run (e.g. coop_tank_stuck_water).
     static bool AbortCoopRun(Player const* bot, char const* reason);
     static bool SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY, float& outZ,
-                                         std::size_t* outWpIdx = nullptr);
+                                         std::size_t* outWpIdx = nullptr, std::size_t minWpIdx = 0);
     static bool SelectCoopPreviousSafeWaypoint(Player const* bot, float& outX, float& outY, float& outZ,
                                                std::size_t* outSegmentIdx = nullptr);
     static CompanionCoopLifecycle::MemberControlDecision EvaluateCoopLifecycleMember(

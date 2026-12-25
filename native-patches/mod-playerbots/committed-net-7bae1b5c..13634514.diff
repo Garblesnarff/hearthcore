@@ -561,7 +561,7 @@ index 6e41eb06..5d69477f 100644
  #include "GiveItemAction.h"
  #include "GreetAction.h"
  #include "GuildAcceptAction.h"
-@@ -137,6 +146,28 @@ public:
+@@ -137,6 +146,29 @@ public:
          creators["stay"] = &ActionContext::stay;
          creators["sit"] = &ActionContext::sit;
          creators["aggressive target"] = &ActionContext::aggressive_target;
@@ -587,10 +587,11 @@ index 6e41eb06..5d69477f 100644
 +        creators["companion coop shaman critical heal"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion coop shaman critical heal"); };
 +        creators["companion coop shaman low heal"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion coop shaman low heal"); };
 +        creators["companion coop tremor totem"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion coop tremor totem"); };
++        creators["companion coop rez approach"] = [](PlayerbotAI* botAI) -> Action* { return CreateCompanionClassAction(botAI, "companion coop rez approach"); };
          creators["attack anything"] = &ActionContext::attack_anything;
          creators["attack least hp target"] = &ActionContext::attack_least_hp_target;
          creators["attack enemy player"] = &ActionContext::attack_enemy_player;
-@@ -179,6 +210,7 @@ public:
+@@ -179,6 +211,7 @@ public:
          creators["stoneform"] = &ActionContext::stoneform;
          creators["escape artist"] = &ActionContext::escape_artist;
          creators["use trinket"] = &ActionContext::use_trinket;
@@ -598,7 +599,7 @@ index 6e41eb06..5d69477f 100644
          creators["auto talents"] = &ActionContext::auto_talents;
          creators["auto share quest"] = &ActionContext::auto_share_quest;
          creators["auto maintenance on levelup"] = &ActionContext::auto_maintenance_on_levelup;
-@@ -226,6 +258,9 @@ public:
+@@ -226,6 +259,9 @@ public:
          creators["bg protect fc"] = &ActionContext::bg_protect_fc;
          creators["bg use buff"] = &ActionContext::bg_use_buff;
          creators["attack enemy flag carrier"] = &ActionContext::attack_enemy_fc;
@@ -608,7 +609,7 @@ index 6e41eb06..5d69477f 100644
          creators["bg check flag"] = &ActionContext::bg_check_flag;
  
          // Vehicles
-@@ -237,6 +272,7 @@ public:
+@@ -237,6 +273,7 @@ public:
          creators["steam blast"] = &ActionContext::steam_blast;
          creators["napalm"] = &ActionContext::napalm;
          creators["fire cannon"] = &ActionContext::fire_cannon;
@@ -616,7 +617,7 @@ index 6e41eb06..5d69477f 100644
          creators["incendiary rocket"] = &ActionContext::incendiary_rocket;
          creators["rocket blast"] = &ActionContext::rocket_blast;
          creators["blade salvo"] = &ActionContext::blade_salvo;
-@@ -340,6 +373,13 @@ private:
+@@ -340,6 +374,13 @@ private:
      static Action* suggest_trade(PlayerbotAI* botAI) { return new SuggestTradeAction(botAI); }
      static Action* suggest_dungeon(PlayerbotAI* botAI) { return new SuggestDungeonAction(botAI); }
      static Action* aggressive_target(PlayerbotAI* botAI) { return new AggressiveTargetAction(botAI); }
@@ -630,7 +631,7 @@ index 6e41eb06..5d69477f 100644
      static Action* attack_anything(PlayerbotAI* botAI) { return new AttackAnythingAction(botAI); }
      static Action* attack_least_hp_target(PlayerbotAI* botAI) { return new AttackLeastHpTargetAction(botAI); }
      static Action* attack_enemy_player(PlayerbotAI* botAI) { return new AttackEnemyPlayerAction(botAI); }
-@@ -385,6 +425,7 @@ private:
+@@ -385,6 +426,7 @@ private:
      static Action* stoneform(PlayerbotAI* botAI) { return new CastStoneformAction(botAI); }
      static Action* escape_artist(PlayerbotAI* botAI) { return new CastEscapeArtistAction(botAI); }
      static Action* use_trinket(PlayerbotAI* botAI) { return new UseTrinketAction(botAI); }
@@ -638,7 +639,7 @@ index 6e41eb06..5d69477f 100644
      static Action* auto_talents(PlayerbotAI* botAI) { return new AutoSetTalentsAction(botAI); }
      static Action* auto_share_quest(PlayerbotAI* ai) { return new AutoShareQuestAction(ai); }
      static Action* auto_maintenance_on_levelup(PlayerbotAI* botAI) { return new AutoMaintenanceOnLevelupAction(botAI); }
-@@ -431,6 +472,9 @@ private:
+@@ -431,6 +473,9 @@ private:
      static Action* bg_attack_fc(PlayerbotAI* botAI) { return new BGTactics(botAI, "attack fc"); }
      static Action* bg_protect_fc(PlayerbotAI* botAI) { return new BGTactics(botAI, "protect fc"); }
      static Action* attack_enemy_fc(PlayerbotAI* botAI) { return new AttackEnemyFlagCarrierAction(botAI); }
@@ -648,7 +649,7 @@ index 6e41eb06..5d69477f 100644
      static Action* bg_use_buff(PlayerbotAI* botAI) { return new BGTactics(botAI, "use buff"); }
      static Action* bg_check_flag(PlayerbotAI* botAI) { return new BGTactics(botAI, "check flag"); }
  
-@@ -443,6 +487,7 @@ private:
+@@ -443,6 +488,7 @@ private:
      static Action* steam_rush(PlayerbotAI* botAI) { return new CastSteamRushAction(botAI); }
      static Action* napalm(PlayerbotAI* botAI) { return new CastNapalmAction(botAI); }
      static Action* fire_cannon(PlayerbotAI* botAI) { return new CastFireCannonAction(botAI); }
@@ -11559,7 +11560,7 @@ index 5219992e..293ac0fa 100644
  
  class PlayerbotAI;
  
-@@ -95,6 +103,29 @@ public:
+@@ -95,6 +103,30 @@ public:
          creators["enemy player near"] = &TriggerContext::enemy_player_near;
  
          creators["tank assist"] = &TriggerContext::TankAssist;
@@ -11586,10 +11587,11 @@ index 5219992e..293ac0fa 100644
 +        creators["companion coop shaman critical heal"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion coop shaman critical heal"); };
 +        creators["companion coop shaman low heal"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion coop shaman low heal"); };
 +        creators["companion coop tremor totem"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion coop tremor totem"); };
++        creators["companion coop rez approach"] = [](PlayerbotAI* botAI) -> Trigger* { return CreateCompanionClassTrigger(botAI, "companion coop rez approach"); };
          creators["lose aggro"] = &TriggerContext::LoseAggro;
          creators["has aggro"] = &TriggerContext::HasAggro;
  
-@@ -192,6 +223,9 @@ public:
+@@ -192,6 +224,9 @@ public:
          creators["team has flag"] = &TriggerContext::team_has_flag;
          creators["enemy team has flag"] = &TriggerContext::enemy_team_has_flag;
          creators["enemy flagcarrier near"] = &TriggerContext::enemy_flagcarrier_near;
@@ -11599,7 +11601,7 @@ index 5219992e..293ac0fa 100644
          creators["in Battleground"] = &TriggerContext::player_is_in_BATTLEGROUND;
          creators["in Battleground without flag"] = &TriggerContext::player_is_in_BATTLEGROUND_no_flag;
          creators["wants in bg"] = &TriggerContext::player_wants_in_bg;
-@@ -206,6 +240,7 @@ public:
+@@ -206,6 +241,7 @@ public:
  
          creators["vehicle near"] = &TriggerContext::vehicle_near;
          creators["in vehicle"] = &TriggerContext::in_vehicle;
@@ -11607,7 +11609,7 @@ index 5219992e..293ac0fa 100644
  
          creators["need world buff"] = &TriggerContext::need_world_buff;
          creators["falling"] = &TriggerContext::falling;
-@@ -335,6 +370,10 @@ private:
+@@ -335,6 +371,10 @@ private:
      static Trigger* LootAvailable(PlayerbotAI* botAI) { return new LootAvailableTrigger(botAI); }
      static Trigger* NoAttackers(PlayerbotAI* botAI) { return new NoAttackersTrigger(botAI); }
      static Trigger* TankAssist(PlayerbotAI* botAI) { return new TankAssistTrigger(botAI); }
@@ -11618,7 +11620,7 @@ index 5219992e..293ac0fa 100644
      static Trigger* Timer(PlayerbotAI* botAI) { return new TimerTrigger(botAI); }
      static Trigger* TimerBG(PlayerbotAI* botAI) { return new TimerBGTrigger(botAI); }
      static Trigger* force_rebuff_pending(PlayerbotAI* botAI) { return new ForceRebuffPendingTrigger(botAI); }
-@@ -414,6 +450,9 @@ private:
+@@ -414,6 +451,9 @@ private:
      static Trigger* team_has_flag(PlayerbotAI* botAI) { return new TeamHasFlag(botAI); }
      static Trigger* enemy_team_has_flag(PlayerbotAI* botAI) { return new EnemyTeamHasFlag(botAI); }
      static Trigger* enemy_flagcarrier_near(PlayerbotAI* botAI) { return new EnemyFlagCarrierNear(botAI); }
@@ -11628,7 +11630,7 @@ index 5219992e..293ac0fa 100644
      static Trigger* player_is_in_BATTLEGROUND(PlayerbotAI* botAI) { return new PlayerIsInBattleground(botAI); }
      static Trigger* player_is_in_BATTLEGROUND_no_flag(PlayerbotAI* botAI) { return new PlayerIsInBattlegroundWithoutFlag(botAI); }
      static Trigger* alliance_no_snowfall_gy(PlayerbotAI* botAI) { return new AllianceNoSnowfallGY(botAI); }
-@@ -421,6 +460,7 @@ private:
+@@ -421,6 +461,7 @@ private:
      static Trigger* at_dark_portal_outland(PlayerbotAI* botAI) { return new AtDarkPortalOutlandTrigger(botAI); }
      static Trigger* at_dark_portal_azeroth(PlayerbotAI* botAI) { return new AtDarkPortalAzerothTrigger(botAI); }
      static Trigger* in_vehicle(PlayerbotAI* botAI) { return new InVehicleTrigger(botAI); }
