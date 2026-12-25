@@ -231,7 +231,7 @@ int main() {
         self.assertNotIn("gCoopUnreachableCycleStates.erase", clr_body)
         # OnLogout must erase gCoopUnreachableCycleStates
         logout_idx = lead.index("void OnLogout(")
-        logout_body = lead[logout_idx : logout_idx + 900]
+        logout_body = lead[logout_idx : logout_idx + 1400]
         self.assertIn("gCoopUnreachableCycleStates.erase(lowGuid)", logout_body)
         # Ensure gUnreachable.Note is NOT called in the D9b drop block
         drop_idx = lead.index("coop_engage_unreachable_drop")

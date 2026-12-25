@@ -102,6 +102,17 @@ int main()
     CHECK(SelectRejoinWaypointTowardsTank(route, 55.0f, 0.0f, 0.0f, 120.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 2));
     CHECK(wp == 2);
 
+    // The last leg: the floor is already the tank's waypoint, but the member is still far away -> keep walking.
+    for (float x = 85.0f; x < 95.0f; x += 3.0f)
+    {
+        CHECK(SelectRejoinWaypointTowardsTank(route, x, 0.0f, 0.0f, 120.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 3));
+        CHECK(wp == 3);
+    }
+    CHECK(!SelectRejoinWaypointTowardsTank(route, 101.0f, 0.0f, 0.0f, 120.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 3));
+    // The tank walked back behind the floor: go to the tank, not past it.
+    CHECK(SelectRejoinWaypointTowardsTank(route, 15.0f, 0.0f, 0.0f, 80.0f, 0.0f, 0.0f, ox, oy, oz, &wp, 3));
+    CHECK(wp == 2);
+
     std::printf(fails ? "FAILED %d\n" : "OK\n", fails);
     return fails ? 1 : 0;
 }

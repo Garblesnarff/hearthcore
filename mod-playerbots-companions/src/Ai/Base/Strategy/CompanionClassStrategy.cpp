@@ -41,6 +41,7 @@
 #include "SpellInfo.h"
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
+#include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellMgr.h"
 #include "Timer.h"
@@ -1974,10 +1975,10 @@ Unit* DiamondUnit(PlayerbotAI* botAI)
     return unit;
 }
 
-    bool IsOffTankUnit(PlayerbotAI* botAI, Unit* unit)
-    {
-        return unit && ItemEnabled("DiamondTank") && DiamondUnit(botAI) == unit;
-    }
+bool IsOffTankUnit(PlayerbotAI* botAI, Unit* unit)
+{
+    return unit && ItemEnabled("DiamondTank") && DiamondUnit(botAI) == unit;
+}
 }  // namespace CompanionClass
 
 namespace
