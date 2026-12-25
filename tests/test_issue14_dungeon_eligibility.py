@@ -159,12 +159,17 @@ class Issue14DungeonEligibilityTests(unittest.TestCase):
         self.assertFalse(b12["in_recommended_band"])
         self.assertEqual(b12["band_status"], "legal_below_lfg_queue")
 
-        # Stockade Lv 17: legal & LFG queueable (15..34), below recommended (22..30)
-        b17 = classify_level_band(17, stock)
-        self.assertTrue(b17["legal_entry"])
-        self.assertTrue(b17["lfg_queue_eligible"])
-        self.assertFalse(b17["in_recommended_band"])
-        self.assertEqual(b17["band_status"], "lfg_under_recommended")
+        # Stockade: LFGDungeons.dbc row 12 is 20..30 (read on the server 2026-12-23, #367)
+        self.assertEqual((stock.min_level, stock.max_level), (20, 30))
+        self.assertFalse(classify_level_band(17, stock)["lfg_queue_eligible"])
+        self.assertFalse(classify_level_band(31, stock)["lfg_queue_eligible"])
+
+        # Stockade Lv 21: legal & LFG queueable, below recommended (22..30)
+        b21 = classify_level_band(21, stock)
+        self.assertTrue(b21["legal_entry"])
+        self.assertTrue(b21["lfg_queue_eligible"])
+        self.assertFalse(b21["in_recommended_band"])
+        self.assertEqual(b21["band_status"], "lfg_under_recommended")
 
         # Stockade Lv 25: recommended
         b25 = classify_level_band(25, stock)

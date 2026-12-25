@@ -100,7 +100,7 @@ struct SupportedLfgDungeon
 inline std::vector<SupportedLfgDungeon> const& SupportedDungeonTable()
 {
     static std::vector<SupportedLfgDungeon> const kTable = {
-        {12, 34, 0, 15, 34, 1, 0, 1716, "stockade_n"},
+        {12, 34, 0, 20, 30, 1, 0, 1716, "stockade_n"},
         {6, 36, 0, 15, 25, 0, 0, 639, "deadmines_n"},
         {1, 43, 0, 15, 25, 0, 0, 3654, "wailing_caverns_n"},
         {4, 389, 0, 15, 21, 2, 0, 11520, "ragefire_chasm_n"},
