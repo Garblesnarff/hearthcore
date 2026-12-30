@@ -85,9 +85,10 @@ struct DungeonRouteSpec
     std::vector<DungeonWaypoint> waypoints;
 };
 
-// Verified real AzerothCore 3.3.5a creature.sql coordinates for Phase II pilot stock dungeons (matching the exact
-// Issue #20 supported dungeon allowlist: Stockade map 34 & Deadmines map 36). Unsupported maps fail closed!
-inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId)
+// Verified real AzerothCore 3.3.5a creature.sql coordinates for hand-authored dungeon routes.
+// Multi-wing maps (e.g. Scarlet Monastery map 189: Graveyard=18, Armory=163, Cathedral=164, Library=165)
+// require an explicit lfgDungeonId and fail closed (nullptr) on unknown or unspecified wings.
+inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId, std::uint32_t lfgDungeonId = 0)
 {
     static DungeonRouteSpec const kStockade = {
         34,
@@ -121,10 +122,29 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId)
             {-87.3690f, -819.895f, 39.3004f, 639, "Edwin VanCleef"},
         },
     };
-    if (mapId == 34)
+    static DungeonRouteSpec const kSmGraveyard = {
+        189,
+        4543,  // Bloodmage Thalnos (final boss, lfgDungeonId=18, band 27-37)
+        "scarlet_monastery_graveyard_n",
+        {
+            {1688.99f, 1053.48f, 18.68f, 0, "Entrance"},
+            {1739.90f, 1092.90f, 6.90f, 0, "Entrance Corridor"},
+            {1786.60f, 1124.40f, 7.60f, 3983, "Interrogator Vishas"},
+            {1807.50f, 1168.00f, 6.90f, 0, "Torture Exit Stairs"},
+            {1798.80f, 1246.80f, 18.40f, 0, "Graveyard South"},
+            {1802.30f, 1315.80f, 18.80f, 0, "Graveyard Center"},
+            {1817.80f, 1400.20f, 21.30f, 0, "Crypt Porch"},
+            {1814.90f, 1417.90f, 8.40f, 0, "Crypt Upper"},
+            {1787.30f, 1417.00f, 0.10f, 0, "Crypt Mid"},
+            {1820.30f, 1416.70f, -7.90f, 4543, "Bloodmage Thalnos"},
+        },
+    };
+    if (mapId == 34 && (lfgDungeonId == 0 || lfgDungeonId == 12))
         return &kStockade;
-    if (mapId == 36)
+    if (mapId == 36 && (lfgDungeonId == 0 || lfgDungeonId == 6))
         return &kDeadmines;
+    if (mapId == 189 && lfgDungeonId == 18)
+        return &kSmGraveyard;
     return nullptr;
 }
 
@@ -512,7 +532,7 @@ public:
         ++rec.creatureKills;
         rec.lastProgressAt = nowSec;
         rec.combatStartedAt = nowSec;  // Real kill resets stuck-combat stall timer!
-        DungeonRouteSpec const* spec = LookupDungeonRoute(mapId);
+        DungeonRouteSpec const* spec = LookupDungeonRoute(mapId, rec.lfgDungeonId);
         bool const isKnownRouteBoss = (spec && spec->finalBossEntry == creatureEntry) ||
                                       (spec && std::any_of(spec->waypoints.begin(), spec->waypoints.end(),
                                                            [creatureEntry](DungeonWaypoint const& wp) {
@@ -917,7 +937,7 @@ public:
         RunProgressRecord const& rec = rit->second;
         if (rec.phase != RunPhase::Traversing || rec.targetMapId != mapId)
             return false;
-        DungeonRouteSpec const* spec = LookupDungeonRoute(mapId);
+        DungeonRouteSpec const* spec = LookupDungeonRoute(mapId, rec.lfgDungeonId);
         if (!spec || spec->waypoints.empty())
             return false;
 
@@ -980,7 +1000,7 @@ public:
         if (rec.phase != RunPhase::Traversing || rec.targetMapId != mapId)
             return false;
 
-        DungeonRouteSpec const* spec = LookupDungeonRoute(mapId);
+        DungeonRouteSpec const* spec = LookupDungeonRoute(mapId, rec.lfgDungeonId);
         if (!spec || spec->waypoints.empty())
             return false;
 
@@ -1185,6 +1205,15 @@ public:
     {
         auto it = _runs.find(opportunityId);
         return (it != _runs.end()) ? &it->second : nullptr;
+    }
+
+    std::uint32_t GetGroupLfgDungeonId(std::uint32_t groupId) const
+    {
+        auto git = _oppByGroup.find(groupId);
+        if (git == _oppByGroup.end())
+            return 0;
+        auto it = _runs.find(git->second);
+        return (it != _runs.end()) ? it->second.lfgDungeonId : 0;
     }
 
     void RemoveGroup(std::uint32_t groupId)

@@ -2530,7 +2530,13 @@ bool CompanionBrain::SelectCoopRejoinWaypoint(Player const* bot, Player const* t
     if (!bot || !tank || !bot->GetMap() || !bot->GetMap()->IsNonRaidDungeon() ||
         sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
         return false;
-    auto const* route = CompanionCoopLifecycle::LookupDungeonRoute(bot->GetMapId());
+    uint32 lfgDungeonId = 0;
+    if (Group const* group = bot->GetGroup())
+    {
+        std::lock_guard<std::mutex> lock(gLifecycleMutex);
+        lfgDungeonId = gLifecycleController.GetGroupLfgDungeonId(group->GetGUID().GetCounter());
+    }
+    auto const* route = CompanionCoopLifecycle::LookupDungeonRoute(bot->GetMapId(), lfgDungeonId);
     if (!route)
         return false;
     return CompanionCoopLifecycle::SelectRejoinWaypointTowardsTank(
@@ -2544,7 +2550,13 @@ bool CompanionBrain::SelectCoopPreviousSafeWaypoint(Player const* bot, float& ou
     if (!bot || !bot->GetMap() || !bot->GetMap()->IsNonRaidDungeon() ||
         sCompanionBotMgr.IsGroupedWithOwner(bot) || !sCompanionBotMgr.IsInAuthorizedCoopGroup(bot))
         return false;
-    auto const* route = CompanionCoopLifecycle::LookupDungeonRoute(bot->GetMapId());
+    uint32 lfgDungeonId = 0;
+    if (Group const* group = bot->GetGroup())
+    {
+        std::lock_guard<std::mutex> lock(gLifecycleMutex);
+        lfgDungeonId = gLifecycleController.GetGroupLfgDungeonId(group->GetGUID().GetCounter());
+    }
+    auto const* route = CompanionCoopLifecycle::LookupDungeonRoute(bot->GetMapId(), lfgDungeonId);
     if (!route)
         return false;
     return CompanionCoopLifecycle::SelectPreviousSafeWaypoint(
