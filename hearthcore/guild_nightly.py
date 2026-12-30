@@ -20,7 +20,8 @@ Hard safety gates (strict fail-closed):
      and for the 5 dungeon-lab bots (GUIDs 1670-1674).
      A member more than 1 level below the dungeon's recommended minimum, above its max_level,
      or with no known level is not picked.
-  5. Max 3 runs per day (since 00:00 CT, counting both windows together), and 30-minute
+  5. Max 3 runs per day (since 00:00 CT, counting both windows together; the night-owls window may
+     use 2 of them, so one is left for the early-birds), and 30-minute
      per-member cooldown after any failed run.
   6. When more than one dungeon is enabled, chooses the first one that the online team fits.
   7. Uses existing `run_shadow_match_snapshot`, `create_opportunity`, `express_interest`,
@@ -64,6 +65,9 @@ LOCAL_ACTIVE_OPPORTUNITY_STATES = (
     "cancelling",
 )
 MAX_RUNS_PER_NIGHT = 3
+# Runs since 00:00 CT after which a window starts no more. The night team may use 2 of the 3, so that the
+# early-birds always have one left.
+MAX_RUNS_BEFORE_WINDOW_STOPS = {"night-owls": 2, "early-birds": MAX_RUNS_PER_NIGHT}
 FAILED_COOLDOWN_SEC = 30 * 60
 MAX_LEVELS_BELOW_RECOMMENDED = 1  # a level-16 member may join Deadmines (17+), but not the Stockade (22+)
 MIN_SHIFT_REMAINING_MINUTES = 60  # never start a new run with < 60 min of shift left
@@ -340,6 +344,8 @@ def maybe_run_guild_nightly_volunteer(
         return {"ok": False, "created": False, "reason": tonight_err}
     if tonight_cnt >= MAX_RUNS_PER_NIGHT:
         return {"ok": False, "created": False, "reason": "nightly_cap_reached"}
+    if tonight_cnt >= MAX_RUNS_BEFORE_WINDOW_STOPS.get(str(win_name), MAX_RUNS_PER_NIGHT):
+        return {"ok": False, "created": False, "reason": "window_cap_reached"}
 
     owner_groups, og_err = _load_persona_owner_groups(db_path)
     if owner_groups is None:

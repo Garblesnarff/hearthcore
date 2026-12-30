@@ -11,7 +11,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from hearthcore.guild_nightly import (
-    MAX_RUNS_PER_NIGHT,
+    MAX_RUNS_BEFORE_WINDOW_STOPS,
     maybe_run_guild_nightly_volunteer,
 )
 from hearthcore.native_lfg_bridge import sync_coop_native_lfg_bridge
@@ -545,8 +545,8 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
                 self.assertFalse(r_cd["created"])
                 self.assertEqual(r_cd["reason"], "member_failed_cooldown")
 
-                # After 30-min cooldown, runs #2 and #3 succeed; run #4 hits MAX_RUNS_PER_NIGHT=3
-                for run_idx in range(2, MAX_RUNS_PER_NIGHT + 1):
+                # After 30-min cooldown, run #2 succeeds; run #3 hits the night-owls limit of 2
+                for run_idx in range(2, MAX_RUNS_BEFORE_WINDOW_STOPS["night-owls"] + 1):
                     t_next = t1 + run_idx * 2400
                     r_ok = maybe_run_guild_nightly_volunteer(
                         world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
@@ -561,11 +561,11 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
 
                 r_cap = maybe_run_guild_nightly_volunteer(
                     world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
-                    now_ts=t1 + 4 * 2400, vitals=GOOD_VITALS,
+                    now_ts=t1 + 3 * 2400, vitals=GOOD_VITALS,
                     sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
                 )
                 self.assertFalse(r_cap["created"])
-                self.assertEqual(r_cap["reason"], "nightly_cap_reached")
+                self.assertEqual(r_cap["reason"], "window_cap_reached")
 
     def test_early_birds_window_backup_blackout_shift_time_multi_dungeon_and_shared_cap(self) -> None:
         """#367 Step 5B: 05:00-09:00 CT early-birds, 04:00-04:05 backup blackout, <60m shift refusal,
