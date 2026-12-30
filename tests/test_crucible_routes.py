@@ -26,7 +26,7 @@ STOCKADE = (1696, 1663, 1666, 1716)
 def parse_cpp_routes(text: str) -> dict[int, dict]:
     """``LookupDungeonRoute``: each ``static DungeonRouteSpec const kX = { <map>, <final>, "<name>", { {x, y, z, entry, "name"}, ... } };``
     -> {map: {final, entries (boss entry != 0), names}}."""
-    body = text[text.index("LookupDungeonRoute(std::uint32_t mapId)"):]
+    body = text[text.index("LookupDungeonRoute(std::uint32_t mapId"):]
     body = body[:body.index("return nullptr;")]
     out = {}
     for m in re.finditer(r"static DungeonRouteSpec const k\w+ = \{\s*(\d+),\s*(\d+),[^\n]*\n\s*\"[\w]+\",\s*\{(.*?)\n\s*\},\s*\};", body, re.S):
@@ -37,11 +37,13 @@ def parse_cpp_routes(text: str) -> dict[int, dict]:
 
 
 class CppAgreement(unittest.TestCase):
-    def test_parser_finds_both_maps(self):
+    def test_parser_finds_all_maps(self):
         cpp = parse_cpp_routes(HEADER.read_text(encoding="utf-8"))
-        self.assertEqual(set(cpp), {34, 36})
+        self.assertEqual(set(cpp), {34, 36, 189})
         self.assertEqual(cpp[34]["entries"], set(STOCKADE))
         self.assertIn(645, cpp[36]["entries"])
+        self.assertEqual(cpp[189]["entries"], {3983, 4543})
+        self.assertEqual(cpp[189]["final"], 4543)
 
     def test_python_table_equals_cpp_table(self):
         cpp = parse_cpp_routes(HEADER.read_text(encoding="utf-8"))
@@ -56,7 +58,10 @@ class CppAgreement(unittest.TestCase):
                     self.assertEqual(n, spec["names"][e], f"name of {e}")
 
     def test_no_boss_entry_in_two_maps(self):
-        self.assertEqual(R.all_entries(34) & R.all_entries(36), frozenset())
+        maps = sorted(R.ROUTES)
+        for i, m1 in enumerate(maps):
+            for m2 in maps[i + 1:]:
+                self.assertEqual(R.all_entries(m1) & R.all_entries(m2), frozenset())
 
 
 class DeadminesEquivalence(unittest.TestCase):

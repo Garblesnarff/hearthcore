@@ -63,13 +63,50 @@ int main()
 {
     const uint32_t T0 = 100000;
 
-    // 1. Supported dungeon routes (Stockade map 34 & Deadmines map 36 incl. Sneed 643); unsupported fail closed!
+    // 1. Supported dungeon routes (Stockade map 34, Deadmines map 36, SM Graveyard map 189 lfgId 18); unsupported fail closed!
     {
         auto const* stk = LookupDungeonRoute(34);
         CHECK(stk != nullptr && stk->finalBossEntry == 1716 && stk->waypoints.size() == 4);
+        CHECK(LookupDungeonRoute(34, 12) == stk);
+        CHECK(LookupDungeonRoute(34, 6) == nullptr);  // mismatched lfgDungeonId fails closed
         auto const* dm = LookupDungeonRoute(36);
         CHECK(dm != nullptr && dm->finalBossEntry == 639 && dm->waypoints.size() == 13);
+        CHECK(LookupDungeonRoute(36, 6) == dm);
+        CHECK(LookupDungeonRoute(36, 12) == nullptr);
         CHECK(dm->waypoints[1].bossEntry == 643);  // Sneed (instance_encounters #162) opens Mast Room door
+
+        // Scarlet Monastery - Graveyard (map 189, lfgId 18): 4 wings share map 189, unknown wing fails closed!
+        auto const* smGy = LookupDungeonRoute(189, 18);
+        CHECK(smGy != nullptr && smGy->finalBossEntry == 4543 && smGy->waypoints.size() == 10);
+        CHECK(smGy->waypoints[2].bossEntry == 3983);  // Interrogator Vishas
+        CHECK(smGy->waypoints[9].bossEntry == 4543);  // Bloodmage Thalnos
+        CHECK(LookupDungeonRoute(189) == nullptr);       // unspecified wing fails closed
+        CHECK(LookupDungeonRoute(189, 0) == nullptr);    // unknown wing fails closed
+        CHECK(LookupDungeonRoute(189, 163) == nullptr);  // Armory has no scripted route yet
+        CHECK(LookupDungeonRoute(189, 164) == nullptr);  // Cathedral has no scripted route yet
+        CHECK(LookupDungeonRoute(189, 165) == nullptr);  // Library has no scripted route yet
+
+        // SM Graveyard lifecycle: lfgDungeonId=18 advances waypoints & completes on Thalnos (4543);
+        // lfgDungeonId=165 (Library) on map 189 gets NO Graveyard waypoints and ignores Thalnos.
+        LifecycleController smCtrl;
+        for (uint32_t g : {201u, 202u, 203u, 204u, 205u}) {
+            auto m = MakeStockadeMember(g, 888, 666, 201, 201);
+            m.targetMapId = 189;
+            m.lfgDungeonId = 18;
+            m.memberSlotGuids = {201, 202, 203, 204, 205};
+            smCtrl.EvaluateMember(m, T0);
+        }
+        CHECK(smCtrl.GetGroupLfgDungeonId(666) == 18);
+        float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+        CHECK(smCtrl.PeekProgressionWaypoint(666, 189, 1689.0f, 1053.5f, 18.7f, sx, sy, sz));
+        CHECK(sx > 1738.0f && sx < 1742.0f);  // Advances past Entrance to Entrance Corridor
+        CHECK(!smCtrl.RecordCreatureKill(666, 189, 3983, true, T0 + 10));  // Vishas
+        CHECK(smCtrl.RecordCreatureKill(666, 189, 4543, true, T0 + 20));   // Bloodmage Thalnos completes!
+
+        LifecycleController smLibCtrl;
+        smLibCtrl.RegisterOrRefreshRun(889, 667, 189, T0, true, 165, 0);
+        CHECK(!smLibCtrl.PeekProgressionWaypoint(667, 189, 1689.0f, 1053.5f, 18.7f, sx, sy, sz));
+
         CHECK(LookupDungeonRoute(33) == nullptr);  // SFK unsupported
         CHECK(LookupDungeonRoute(409) == nullptr); // Molten Core raid unsupported
 
