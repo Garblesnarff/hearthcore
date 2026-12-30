@@ -262,7 +262,7 @@ class TestIssue32CraftProduction(unittest.TestCase):
         self.assertIn("CompanionLife::WorkOrderCraftDemand(", life)
         self.assertIn('#include "CompanionCraftDemandLogic.h"', craft)
         self.assertIn("CompanionCraftDemandLogic::EvaluateRecipeDemand(", craft)
-        self.assertIn("din.isProfessionTool = CompanionBrain::IsProfessionTool(", craft)
+        self.assertIn("din.isProfessionTool = prodProto && CompanionBrain::IsProfessionTool(", craft)
         self.assertIn("din.alreadyOwnsProduct = din.isProfessionTool && bot->HasItemCount(", craft)
         self.assertIn("CompanionLife::WorkOrderCraftDemand(", craft)
         self.assertIn("r.boundOrderId", craft)

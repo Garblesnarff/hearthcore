@@ -24,6 +24,9 @@ ROUTES: dict[int, dict[str, Any]] = {
     36: {"name": "deadmines", "final": 639,
          "required": {644: "Rhahk'Zor", 643: "Sneed", 1763: "Gilnid", 646: "Mr. Smite", 647: "Captain Greenskin", 639: "Edwin VanCleef"},
          "optional": {645: "Cookie"}},
+    189: {"name": "sm_graveyard", "final": 4543,
+          "required": {3983: "Interrogator Vishas", 4543: "Bloodmage Thalnos"},
+          "optional": {}},
 }
 ROUTE_NAMES = {r["name"]: m for m, r in ROUTES.items()}
 # Any row whose ``map_id`` (the native emitter's ``GetMapId()`` of the player, CompanionTelemetry.cpp:118; boss_killed :395-396) is a
