@@ -393,6 +393,16 @@ class TestIssue24GearAmbitionEngine(unittest.TestCase):
             can_character_equip_item(plate_cloak, class_id=8, race_id=1, faction="alliance", level=20, role="damage", target_slot="back"),
             (False, "cloak_armor_subclass_above_class_proficiency"),
         )
+        # Hunters cannot equip Thrown weapons (subclass 16) in WotLK 3.3.5a; Warriors and Rogues can.
+        thrown_darts = CatalogItem(entry=25873, name="Thick Bronze Darts", item_level=22, required_level=17, quality=1, item_class=ITEM_CLASS_WEAPON, item_subclass=16, inventory_type=25)
+        self.assertEqual(
+            can_character_equip_item(thrown_darts, class_id=3, race_id=4, faction="alliance", level=20, role="damage", target_slot="ranged"),
+            (False, "weapon_subclass_unusable:16"),
+        )
+        self.assertEqual(
+            can_character_equip_item(thrown_darts, class_id=4, race_id=1, faction="alliance", level=20, role="damage", target_slot="ranged"),
+            (True, "ok"),
+        )
         # Registered executor + coop ON makes proposal executable
         wconn, _ = _seed_installed_schema_db()
         try:

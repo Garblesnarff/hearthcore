@@ -171,7 +171,7 @@ RELIC_SUBCLASS_BY_CLASS: dict[str, int] = {
 CLASS_USABLE_WEAPONS: dict[str, frozenset[int]] = {
     "warrior": frozenset({0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 15, 16, 18}),
     "paladin": frozenset({0, 1, 4, 5, 6, 7, 8}),
-    "hunter": frozenset({0, 1, 2, 3, 6, 7, 8, 10, 13, 15, 16, 18}),
+    "hunter": frozenset({0, 1, 2, 3, 6, 7, 8, 10, 13, 15, 18}),
     "rogue": frozenset({0, 2, 3, 4, 7, 13, 15, 16, 18}),
     "priest": frozenset({4, 10, 15, 19}),
     "death knight": frozenset({0, 1, 4, 5, 6, 7, 8}),
