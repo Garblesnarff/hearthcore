@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -210,6 +211,8 @@ public:
     // World thread only: drives cooperative LFG queue/leave/deferred-proposal & dungeon completion polling safely
     // with LFGMgr, flushes queued binds/disbands/outcomes atomically to MySQL, and reloads memberships.
     static void TickCoopLfgOnWorldThread();
+    // #350: Specific LFG dungeon IDs of non-shadow, assembling bot-only coop runs (empty when none).
+    static std::set<uint32> GetAssemblingCoopLfgDungeons();
     static void FlushCoopGroupMutations();
     static void ReloadCoopMemberships();
 

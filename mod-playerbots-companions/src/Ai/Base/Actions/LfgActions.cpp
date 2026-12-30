@@ -114,6 +114,23 @@ bool LfgJoinAction::JoinLFG()
     if (!dungeons.size())
         return false;
 
+    // #350: Random bots not grouped with a human skip any dungeon with an assembling bot-only coop run.
+    bool const isRandomBot = RandomPlayerbotMgr::instance().IsRandomBot(bot);
+    bool groupedWithHuman = false;
+    if (Group const* grp = bot->GetGroup())
+    {
+        for (Group::MemberSlot const& slot : grp->GetMemberSlots())
+        {
+            if (Player* m = ObjectAccessor::FindConnectedPlayer(slot.guid); m && !GET_PLAYERBOT_AI(m))
+            {
+                groupedWithHuman = true;
+                break;
+            }
+        }
+    }
+    std::set<uint32> const assemblingCoopDungeons =
+        (isRandomBot && !groupedWithHuman) ? CompanionBrain::GetAssemblingCoopLfgDungeons() : std::set<uint32>{};
+
     for (std::vector<uint32>::iterator i = dungeons.begin(); i != dungeons.end(); ++i)
     {
         LFGDungeonEntry const* dungeon = sLFGDungeonStore.LookupEntry(*i);
@@ -126,6 +143,10 @@ bool LfgJoinAction::JoinLFG()
         /*LFG_TYPE_RANDOM on classic is 15-58 so bot over level 25 will never queue*/
         if ((dungeon->MinLevel && (botLevel < dungeon->MinLevel || botLevel > dungeon->MaxLevel)) ||
             (botLevel > dungeon->MinLevel + 10 && dungeon->TypeID == LFG_TYPE_DUNGEON))
+            continue;
+
+        if (CompanionLfgBridge::ShouldBlockRandomBotLfgDungeon(
+                isRandomBot, groupedWithHuman, dungeon->ID, assemblingCoopDungeons))
             continue;
 
         selected.push_back(dungeon->ID);
