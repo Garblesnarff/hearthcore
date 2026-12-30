@@ -1,0 +1,94 @@
+lfg_id,map_id,difficulty,min_level,max_level,target_level,target_min,target_max,name
+1,43,0,15,25,19,17,20,Wailing Caverns
+2,289,0,55,65,60,0,0,Scholomance
+4,389,0,15,21,16,15,16,Ragefire Chasm
+6,36,0,15,25,19,17,20,Deadmines
+8,33,0,16,26,20,18,21,Shadowfang Keep
+10,48,0,19,29,23,21,24,Blackfathom Deeps
+12,34,0,20,30,24,22,25,Stormwind Stockade
+14,90,0,23,33,27,25,28,Gnomeregan
+16,47,0,22,32,26,24,27,Razorfen Kraul
+18,189,0,27,37,31,29,32,Scarlet Monastery - Graveyard
+20,129,0,32,42,36,34,37,Razorfen Downs
+22,70,0,35,45,39,37,40,Uldaman
+24,209,0,41,51,45,43,46,Zul'Farrak
+26,349,0,41,51,45,43,46,Maraudon - Orange Crystals
+28,109,0,45,55,49,47,50,Sunken Temple
+30,230,0,47,57,51,49,52,Blackrock Depths - Prison
+32,229,0,55,65,58,57,58,Lower Blackrock Spire
+34,429,0,53,63,57,55,58,Dire Maul - East
+36,429,0,55,65,58,58,58,Dire Maul - West
+38,429,0,55,65,60,0,0,Dire Maul - North
+40,329,0,55,65,60,0,0,Stratholme - Main Gate
+48,409,0,60,83,60,60,63,Molten Core
+136,543,0,57,67,63,59,62,Hellfire Ramparts
+137,542,0,59,68,64,61,63,Blood Furnace
+138,540,0,67,75,70,0,0,Shattered Halls
+140,547,0,60,69,65,62,64,Slave Pens
+146,546,0,61,70,66,63,65,Underbog
+147,545,0,67,75,70,0,0,The Steamvault
+148,557,0,62,71,67,64,66,Mana-Tombs
+149,558,0,63,72,68,65,67,Auchenai Crypts
+150,556,0,65,73,69,67,68,Sethekk Halls
+151,555,0,67,75,70,0,0,Shadow Labyrinth
+163,189,0,32,42,36,34,37,Scarlet Monastery - Armory
+164,189,0,35,45,39,37,40,Scarlet Monastery - Cathedral
+165,189,0,30,40,34,32,35,Scarlet Monastery - Library
+170,560,0,64,73,69,66,68,The Escape From Durnholde
+171,269,0,68,75,70,0,0,The Black Morass
+172,554,0,67,75,70,0,0,The Mechanar
+173,553,0,67,75,70,0,0,The Botanica
+174,552,0,68,75,70,0,0,The Arcatraz
+178,558,1,70,75,70,70,73,Auchenai Crypts
+179,557,1,70,75,70,70,73,Mana-Tombs
+180,556,1,70,75,70,70,73,Sethekk Halls
+181,555,1,70,75,70,70,73,Shadow Labyrinth
+182,269,1,70,75,70,70,73,The Black Morass
+183,560,1,70,75,70,70,73,The Escape From Durnholde
+184,547,1,70,75,70,70,73,Slave Pens
+185,545,1,70,75,70,70,73,The Steamvault
+186,546,1,70,75,70,70,73,Underbog
+187,542,1,70,75,70,70,73,Blood Furnace
+188,543,1,70,75,70,70,73,Hellfire Ramparts
+189,540,1,70,75,70,70,73,Shattered Halls
+190,552,1,70,75,70,70,73,The Arcatraz
+191,553,1,70,75,70,70,73,The Botanica
+192,554,1,70,75,70,70,73,The Mechanar
+198,585,0,68,75,70,0,0,Magisters' Terrace
+201,585,1,70,75,70,70,73,Magisters' Terrace
+202,574,0,68,80,72,69,72,Utgarde Keep
+203,575,0,77,80,80,79,80,Utgarde Pinnacle
+204,601,0,70,80,74,72,74,Azjol-Nerub
+205,575,1,80,83,80,80,83,Utgarde Pinnacle
+206,578,0,77,80,80,79,80,The Oculus
+207,602,0,77,80,80,79,80,Halls of Lightning
+208,599,0,75,80,78,77,79,Halls of Stone
+209,595,0,77,80,80,79,80,The Culling of Stratholme
+210,595,1,80,83,80,80,83,The Culling of Stratholme
+211,578,1,80,83,80,80,83,The Oculus
+212,602,1,80,83,80,80,83,Halls of Lightning
+213,599,1,80,83,80,80,83,Halls of Stone
+214,600,0,72,80,75,74,76,Drak'Tharon Keep
+215,600,1,80,83,80,80,83,Drak'Tharon Keep
+216,604,0,74,80,78,76,78,Gundrak
+217,604,1,80,83,80,80,83,Gundrak
+218,619,0,71,80,75,73,75,Ahn'kahet: The Old Kingdom
+219,619,1,80,83,80,80,83,Ahn'kahet: The Old Kingdom
+220,608,0,73,80,76,75,77,Violet Hold
+221,608,1,80,83,80,80,83,Violet Hold
+225,576,0,69,80,73,71,73,The Nexus
+226,576,1,80,83,80,80,83,The Nexus
+241,601,1,80,83,80,80,83,Azjol-Nerub
+242,574,1,80,83,80,80,83,Utgarde Keep
+245,650,0,80,80,80,79,80,Trial of the Champion
+249,650,1,80,83,80,80,83,Trial of the Champion
+251,632,0,80,80,80,79,80,The Forge of Souls
+252,632,1,80,83,80,80,83,The Forge of Souls
+253,658,0,80,80,80,79,80,Pit of Saron
+254,658,1,80,83,80,80,83,Pit of Saron
+255,668,0,80,80,80,79,80,Halls of Reflection
+256,668,1,80,83,80,80,83,Halls of Reflection
+272,349,0,39,49,43,41,44,Maraudon - Purple Crystals
+273,349,0,43,53,47,45,48,Maraudon - Pristine Waters
+274,329,0,55,65,60,0,0,Stratholme - Service Entrance
+276,230,0,51,61,55,53,56,Blackrock Depths - Upper City
