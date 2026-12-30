@@ -58,6 +58,8 @@ def main():
     gear.add_argument("--limit", type=int, default=12, help="Upgrades listed per crafter")
     cr = commands.add_parser("coop-report", help="Run record for one native coop opportunity (read-only)")
     cr.add_argument("--opp", type=int, required=True)
+    gr = commands.add_parser("guild-readiness", help="Show guild shift dungeon readiness and swap suggestions (read-only)")
+    gr.add_argument("--json", action="store_true", help="Output JSON instead of formatted text")
     cr.add_argument("--log", default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log"))
     stalls = commands.add_parser("stall-report", help="Baseline of slow companion ticks from Playerbots.log (read-only)")
     stalls.add_argument("--log", default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log"))
@@ -108,6 +110,15 @@ def main():
             from .provider import load_env
             load_env()
             print(gear_report(crafter=args.crafter, wearer=args.wearer, per_crafter=args.limit))
+            return 0
+
+        if args.command == "guild-readiness":
+            from .bridge import BRAIN_DB_PATH, run_sql
+            from .guild_readiness import format_readiness_report, live_guild_readiness_report
+            from .provider import load_env
+            load_env()
+            rep = live_guild_readiness_report(sql_query=run_sql, db_path=Path(BRAIN_DB_PATH))
+            print(json.dumps(rep, indent=2) if args.json else format_readiness_report(rep))
             return 0
 
         if args.command == "gear-orders":
