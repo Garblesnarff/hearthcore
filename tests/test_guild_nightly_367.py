@@ -567,6 +567,147 @@ class TestGuildNightlyVolunteer367(unittest.TestCase):
                 self.assertFalse(r_cap["created"])
                 self.assertEqual(r_cap["reason"], "nightly_cap_reached")
 
+    def test_early_birds_window_backup_blackout_shift_time_multi_dungeon_and_shared_cap(self) -> None:
+        """#367 Step 5B: 05:00-09:00 CT early-birds, 04:00-04:05 backup blackout, <60m shift refusal,
+        first-fit dungeon selection when >1 dungeon enabled, and max-3 cap shared across both windows."""
+        early_personas = [
+            ("per_ironbulwark", "ironbulwark", "early-birds", 1, 1631),
+            ("per_aelindra", "aelindra", "early-birds", 1, 1632),
+            ("per_korrath", "korrath", "early-birds", 1, 1647),
+            ("per_pipwick", "pipwick", "early-birds", 1, 1654),
+            ("per_alaric", "alaric", "early-birds", 1, 1655),
+        ]
+
+        def _early_birds(alaric_level: int = 22, avail_min: int = 180) -> list[dict]:
+            members = [
+                _make_member("per_ironbulwark", 1631, "ironbulwark", "Ironbulwark", "tank", level=18),
+                _make_member("per_aelindra", 1632, "aelindra", "Aelindra", "healer", level=18),
+                _make_member("per_korrath", 1647, "korrath", "Korrath", "damage", level=24),
+                _make_member("per_pipwick", 1654, "pipwick", "Pipwick", "damage", level=19),
+                _make_member("per_alaric", 1655, "alaric", "Alaric", "damage", level=alaric_level),
+            ]
+            for m in members:
+                m["available_minutes"] = avail_min
+            return members
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "brain.db"
+            _seed_db(db, extra_personas=early_personas)
+            env = {
+                "HEARTHCORE_COOP_GUILD_NIGHTLY": "1",
+                "HEARTHCORE_COOP_ENABLED": "1",
+                "HEARTHCORE_COOP_MODE": "enabled",
+                "HEARTHCORE_COOP_DUNGEONS": "deadmines_n,stockade_n",
+            }
+            with mock.patch.dict(os.environ, env, clear=True):
+                # 1. Backup blackout: 04:00-04:05 CT always refused with backup_window
+                r_bak = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 29, 4, 2), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
+                )
+                self.assertFalse(r_bak["created"])
+                self.assertEqual(r_bak["reason"], "backup_window")
+
+                # 2. < 60 min of shift remaining: 04:06 CT (54 min before 05:00 shift end)
+                r_shift_end = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 29, 4, 6), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_valid_night_owls()),
+                )
+                self.assertFalse(r_shift_end["created"])
+                self.assertEqual(r_shift_end["reason"], "insufficient_shift_time")
+
+                # 3. Per-member < 60 min shift remaining refused inside early-birds window
+                r_mem_shift = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 29, 6, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_early_birds(avail_min=55)),
+                )
+                self.assertFalse(r_mem_shift["created"])
+                self.assertEqual(r_mem_shift["reason"], "member_shift_time_low")
+
+                # 4. 09:00 CT is outside early-birds [05:00, 09:00) window
+                r_0900 = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 29, 9, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_fake_shadow(_early_birds()),
+                )
+                self.assertFalse(r_0900["created"])
+                self.assertEqual(r_0900["reason"], "outside_nightly_window")
+
+                # 5. Multi-dungeon selection: night-owls (Lv27-30) don't fit deadmines_n (15-25),
+                #    so when deadmines_n,stockade_n are both enabled, it skips deadmines_n and picks stockade_n!
+                high_owls = [
+                    _make_member("per_boogalooper", 1630, "boogalooper", "Boogalooper", "tank", level=30),
+                    _make_member("per_vaelen", 1653, "vaelen", "Vaelen", "healer", level=25),
+                    _make_member("per_fizzlespark", 1644, "fizzlespark", "Fizzlespark", "damage", level=29),
+                    _make_member("per_moonwhisper", 1646, "moonwhisper", "Moonwhisper", "damage", level=27),
+                    _make_member("per_mordecai", 1645, "mordecai", "Mordecai", "damage", level=27),
+                ]
+
+                def _multi_shadow(dm_members: list[dict], stk_members: list[dict]):
+                    def _fn(*args, **kwargs):
+                        return {
+                            "headroom": {"admit_ok": True},
+                            "shadow_dungeons": [
+                                {"dungeon_id": "stockade_n", "pilot_enabled_live": True,
+                                 "stages": {"available": {"members": list(stk_members)}}},
+                                {"dungeon_id": "deadmines_n", "pilot_enabled_live": True,
+                                 "stages": {"available": {"members": list(dm_members)}}},
+                            ],
+                        }
+                    return _fn
+
+                # Run #1 (00:30 CT, night-owls): skips deadmines_n (level > 25), picks stockade_n
+                r1 = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 29, 0, 30), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_multi_shadow(high_owls, high_owls),
+                )
+                self.assertTrue(r1["created"], r1)
+                self.assertEqual(r1["window"], "night-owls")
+                self.assertEqual(r1["dungeon_id"], "stockade_n")
+                conn = sqlite3.connect(db)
+                conn.execute("UPDATE opportunities SET state='completed' WHERE id=?", (r1["opportunity_id"],))
+                conn.commit()
+                conn.close()
+
+                # Run #2 (02:00 CT, night-owls): 2nd run of the day
+                r2 = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 29, 2, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_multi_shadow(high_owls, high_owls),
+                )
+                self.assertTrue(r2["created"], r2)
+                conn = sqlite3.connect(db)
+                conn.execute("UPDATE opportunities SET state='completed' WHERE id=?", (r2["opportunity_id"],))
+                conn.commit()
+                conn.close()
+
+                # Run #3 (05:30 CT, early-birds): picks deadmines_n FIRST (configured order deadmines_n,stockade_n)
+                r3 = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 29, 5, 30), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_multi_shadow(_early_birds(), _early_birds()),
+                )
+                self.assertTrue(r3["created"], r3)
+                self.assertEqual(r3["window"], "early-birds")
+                self.assertEqual(r3["dungeon_id"], "deadmines_n")
+                conn = sqlite3.connect(db)
+                conn.execute("UPDATE opportunities SET state='completed' WHERE id=?", (r3["opportunity_id"],))
+                conn.commit()
+                conn.close()
+
+                # Run #4 (07:00 CT, early-birds): blocked because max 3 counts BOTH windows together!
+                r4 = maybe_run_guild_nightly_volunteer(
+                    world_ctx={"humans_online": 0}, db_path=db, runtime_dir=Path(td),
+                    now_ts=_ts_ct(2026, 12, 29, 7, 0), vitals=GOOD_VITALS,
+                    sql_query=_mysql_none, shadow_fn=_multi_shadow(_early_birds(), _early_birds()),
+                )
+                self.assertFalse(r4["created"])
+                self.assertEqual(r4["reason"], "nightly_cap_reached")
+
 
 if __name__ == "__main__":
     unittest.main()
