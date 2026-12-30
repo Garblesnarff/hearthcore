@@ -1438,6 +1438,13 @@ CompanionCraft::Recipe CompanionCraft::ChooseRecipe(Player* bot, std::string& re
         din.batchLimit = batch;
         din.outputPerCast = outputPerCast;
         din.intermediateRuns = INTERMEDIATE_RUNS;
+        if (product)
+        {
+            ItemTemplate const* prodProto = sObjectMgr->GetItemTemplate(product);
+            // A recipe can name an item that is not in item_template; IsProfessionTool does not accept null.
+            din.isProfessionTool = prodProto && CompanionBrain::IsProfessionTool(prodProto);
+            din.alreadyOwnsProduct = din.isProfessionTool && bot->HasItemCount(product, 1, true);
+        }
         CompanionCraftDemandLogic::RecipeDemandDecision const ddec =
             CompanionCraftDemandLogic::EvaluateRecipeDemand(din);
         if (!ddec.eligible)

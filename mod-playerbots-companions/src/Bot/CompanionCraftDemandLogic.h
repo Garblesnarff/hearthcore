@@ -44,6 +44,8 @@ struct RecipeDemandInput
     std::uint32_t batchLimit = 10;         // configured Craft.BatchSize
     std::uint32_t outputPerCast = 1;       // exact native items produced per cast (>= 1)
     std::uint32_t intermediateRuns = 2;    // multiplier for intermediate runs when no skill-up
+    bool isProfessionTool = false;         // true for profession tools (Runed Rods, Arclight Spanner, etc.)
+    bool alreadyOwnsProduct = false;       // true when bot already owns >= 1 of product (bags or bank)
 };
 
 struct RecipeDemandDecision
@@ -137,8 +139,26 @@ inline RecipeDemandDecision EvaluateRecipeDemand(RecipeDemandInput const& in)
     }
 
     // 5. Pure skill advancement: ONLY when skillGap > 0 AND recipe is NOT grey.
+    //    Profession tools (e.g. Runed Copper Rod, Arclight Spanner) are never crafted in duplicates for skill-ups:
+    //    reject if the bot already owns one, and cap first-time crafting to 1 (never a full batch of soulbound rods).
     if (in.skillGap > 0 && !in.isGrey)
     {
+        if (in.isProfessionTool)
+        {
+            if (in.alreadyOwnsProduct)
+            {
+                dec.eligible = false;
+                dec.purpose = CraftPurpose::None;
+                dec.rejectReason = "already_owns_tool";
+                return dec;
+            }
+            dec.eligible = true;
+            dec.purpose = CraftPurpose::SkillLeveling;
+            dec.keepWhenGrey = false;
+            dec.effectiveGap = in.skillGap;
+            dec.maxCrafts = 1u;
+            return dec;
+        }
         dec.eligible = true;
         dec.purpose = CraftPurpose::SkillLeveling;
         dec.keepWhenGrey = false;

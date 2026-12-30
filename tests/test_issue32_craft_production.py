@@ -186,12 +186,44 @@ static void TestSkillLevelingUnaffected()
     assert(dec.boundOrderId == 0);
 }
 
+static void TestProfessionToolNoDuplicatesAndSingleCraft()
+{
+    // First-time Runed Copper Rod: eligible for skill-up, capped strictly to 1 (never a batch of 5-10).
+    RecipeDemandInput firstRod;
+    firstRod.skillGap = 40;
+    firstRod.isGrey = false;
+    firstRod.batchLimit = 8;
+    firstRod.isProfessionTool = true;
+    firstRod.alreadyOwnsProduct = false;
+    auto d1 = EvaluateRecipeDemand(firstRod);
+    assert(d1.eligible);
+    assert(d1.purpose == CraftPurpose::SkillLeveling);
+    assert(d1.maxCrafts == 1);
+
+    // Already owns Runed Copper Rod: rejected for pure skill-up (prevents permanent bag-clogging soulbound rods).
+    RecipeDemandInput dupRod = firstRod;
+    dupRod.alreadyOwnsProduct = true;
+    auto d2 = EvaluateRecipeDemand(dupRod);
+    assert(!d2.eligible);
+    assert(d2.rejectReason == "already_owns_tool");
+
+    // Explicit guild work order for a profession tool (e.g. Arclight Spanner) still proceeds even if crafter owns one.
+    RecipeDemandInput orderTool = dupRod;
+    orderTool.workOrderRemaining = 1;
+    orderTool.boundOrderId = 701;
+    auto d3 = EvaluateRecipeDemand(orderTool);
+    assert(d3.eligible);
+    assert(d3.purpose == CraftPurpose::WorkOrderProduction);
+    assert(d3.boundOrderId == 701);
+}
+
 int main()
 {
     TestMaxSkilledAlchemistGreyPotionOrder();
     TestCappedBlacksmithGearCommission();
     TestNoDemandExpiredAndOtherCrafterRejected();
     TestSkillLevelingUnaffected();
+    TestProfessionToolNoDuplicatesAndSingleCraft();
     std::cout << "ALL_ISSUE32_TESTS_PASSED\n";
     return 0;
 }
@@ -230,6 +262,8 @@ class TestIssue32CraftProduction(unittest.TestCase):
         self.assertIn("CompanionLife::WorkOrderCraftDemand(", life)
         self.assertIn('#include "CompanionCraftDemandLogic.h"', craft)
         self.assertIn("CompanionCraftDemandLogic::EvaluateRecipeDemand(", craft)
+        self.assertIn("din.isProfessionTool = prodProto && CompanionBrain::IsProfessionTool(", craft)
+        self.assertIn("din.alreadyOwnsProduct = din.isProfessionTool && bot->HasItemCount(", craft)
         self.assertIn("CompanionLife::WorkOrderCraftDemand(", craft)
         self.assertIn("r.boundOrderId", craft)
         self.assertIn("r.boundOrderId > 0 && r.keepWhenGrey", strat)
