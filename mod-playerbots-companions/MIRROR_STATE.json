@@ -25,7 +25,7 @@
     "src/Bot/CompanionBankPickupLogic.h": "01f2649f1e53ce834592288d50c8ee219ee663e838dd798cec86c5f772ce63dd",
     "src/Bot/CompanionBotMgr.cpp": "3c1c81ecc964e2e8fff67e8366a3845254d0e0bde78e4bd494d74f77a846fb68",
     "src/Bot/CompanionBotMgr.h": "a64aa46fb2a6e15bac6ade2191f9a34cf1b74730d1e718a0acbc8edfa6d7c4b6",
-    "src/Bot/CompanionBrain.cpp": "6542b5043d54c858c7e728f21e0b0bc198793775181e56fce9865e9cffe4bdfd",
+    "src/Bot/CompanionBrain.cpp": "b6208cd3b5c39021f641b29243b206bebf0cd356d6104fbfc84b1f46981e76c5",
     "src/Bot/CompanionBrain.h": "ed3d649112a7bf9defe318118555788fb16f4423add9083de0f8be6504e3f20b",
     "src/Bot/CompanionChatFilterLogic.h": "50bdd01852160bf53098849cfdce877d0f76c89ccb8acaa28fe8328fe9ce1fd0",
     "src/Bot/CompanionCoopAdmissionLogic.h": "0330435c0d46b602aeb9733025278c3af25dce4c416c680db9cda19673d941d4",

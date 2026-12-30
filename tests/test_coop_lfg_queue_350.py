@@ -98,6 +98,17 @@ class TestCoopLfgQueue350(unittest.TestCase):
         self.assertIn("ShouldEvictRandomBotFromLfgQueue(", brain)
         self.assertIn("sLFGMgr->LeaveLfg(rBot->GetGUID())", brain)
 
+    def test_companions_in_the_bot_list_are_never_evicted(self) -> None:
+        """Companions log in through sRandomPlayerbotMgr.AddPlayerBot(guid, 0), so GetAllBots() returns them too.
+        Passing a constant `true` as isRandomBot would remove our own 5 members from the queue on every tick."""
+        mgr = (BRAIN_CPP.parent / "CompanionBotMgr.cpp").read_text(encoding="utf-8")
+        self.assertIn("sRandomPlayerbotMgr.AddPlayerBot(guid, 0)", mgr)
+        brain = BRAIN_CPP.read_text(encoding="utf-8")
+        start = brain.index("sRandomPlayerbotMgr.GetAllBots()")
+        loop = brain[start:brain.index("LeaveLfg(rBot->GetGUID())", start)]
+        self.assertIn("!sCompanionBotMgr.IsCompanion(rBot) && sRandomPlayerbotMgr.IsRandomBot(rBot)", loop)
+        self.assertRegex(loop, r"ShouldEvictRandomBotFromLfgQueue\(\s*isRandomBot,")
+
 
 if __name__ == "__main__":
     unittest.main()

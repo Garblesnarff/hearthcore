@@ -2725,9 +2725,12 @@ void CompanionBrain::TickCoopLfgOnWorldThread()
             bool const isQueued = (sLFGMgr->GetState(rBot->GetGUID()) == lfg::LFG_STATE_QUEUED);
             if (!isQueued)
                 continue;
+            // GetAllBots() also holds the companions (CompanionBotMgr logs them in with AddPlayerBot(guid, 0)), so the
+            // premade's own members are in this list. Never evict them.
+            bool const isRandomBot = !sCompanionBotMgr.IsCompanion(rBot) && sRandomPlayerbotMgr.IsRandomBot(rBot);
             lfg::LfgDungeonSet const& queued = sLFGMgr->GetSelectedDungeons(rBot->GetGUID());
             if (CompanionLfgBridge::ShouldEvictRandomBotFromLfgQueue(
-                    true, false, isQueued, queued, assemblingDungeons))
+                    isRandomBot, false, isQueued, queued, assemblingDungeons))
             {
                 sLFGMgr->LeaveLfg(rBot->GetGUID());
                 LOG_INFO("playerbots",
