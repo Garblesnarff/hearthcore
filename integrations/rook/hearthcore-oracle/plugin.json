@@ -1,0 +1,14 @@
+{
+  "name": "Hearthcore Oracle",
+  "version": "0.1.0",
+  "description": "Read-only questions about a Hearthcore realm (party, companions, work orders, readiness, server health) answered by Oracle's versioned tool contract, with data age stated.",
+  "activation": "opt-in",
+  "skills": ["skills"],
+  "commands": {
+    "module": "relay_commands.py",
+    "names": ["oracle"]
+  },
+  "hook_policy": {
+    "relay_commands": ["oracle"]
+  }
+}
