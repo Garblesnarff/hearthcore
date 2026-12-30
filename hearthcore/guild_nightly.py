@@ -5,8 +5,12 @@ Runs inside `brain-tick` (`bridge.run_cycle`) ONLY when BOTH:
   - `coop_enabled()` is True (`HEARTHCORE_COOP_ENABLED=1` / `HEARTHCORE_COOP_MODE=enabled`)
 
 Hard safety gates (strict fail-closed):
-  1. Time window: 00:00-04:15 America/Chicago (backup runs at 04:00-04:05 CT on the Acer),
-     AND remaining minutes before 04:15 >= dungeon estimated_minutes.
+  1. Time windows (America/Chicago):
+     - `night-owls`: 00:00-04:15 CT (shift ends 05:00 CT)
+     - `early-birds`: 05:00-09:00 CT (shift ends 10:00 CT)
+     - Hard backup blackout: never during 04:00-04:05 CT (`backup_window`).
+     - No new run when fewer than 60 minutes of the shift remain (`MIN_SHIFT_REMAINING_MINUTES`),
+       nor when remaining minutes before the window cutoff < dungeon `estimated_minutes`.
   2. Zero humans online (strict `humans_online == 0`; unknown fails closed).
   3. No active or assembling opportunity (including lab runs) in `brain.db`
      (`recruiting`, `assembling`, `confirmed`, `active`, `cancelling`) OR live MySQL
@@ -14,9 +18,13 @@ Hard safety gates (strict fail-closed):
      missing `sql_query` fails closed.
   4. Guild bots only: hard refusal for any `core-*` owner_group (even if `enrolled_coop = 1`)
      and for the 5 dungeon-lab bots (GUIDs 1670-1674).
-     A member more than 1 level below the dungeon's recommended minimum (or with no known level) is not picked.
-  5. Max 3 runs per night (since 00:00 CT), and 30-minute per-member cooldown after any failed run.
-  6. Uses existing `run_shadow_match_snapshot`, `create_opportunity`, `express_interest`,
+     A member more than 1 level below the dungeon's recommended minimum, above its max_level,
+     or with no known level is not picked.
+  5. Max 3 runs per day (since 00:00 CT, counting both windows together; the night-owls window may
+     use 2 of them, so one is left for the early-birds), and 30-minute
+     per-member cooldown after any failed run.
+  6. When more than one dungeon is enabled, chooses the first one that the online team fits.
+  7. Uses existing `run_shadow_match_snapshot`, `create_opportunity`, `express_interest`,
      `admit_cooperative_opportunity` (headroom-guarded `reserve_party`), and `confirm_member`
      so the opportunity reaches `confirmed` and is published to MySQL by
      `sync_coop_native_lfg_bridge`. If any step fails, cancels the opportunity in the same tick.
@@ -57,11 +65,24 @@ LOCAL_ACTIVE_OPPORTUNITY_STATES = (
     "cancelling",
 )
 MAX_RUNS_PER_NIGHT = 3
+# Runs since 00:00 CT after which a window starts no more. The night team may use 2 of the 3, so that the
+# early-birds always have one left.
+MAX_RUNS_BEFORE_WINDOW_STOPS = {"night-owls": 2, "early-birds": MAX_RUNS_PER_NIGHT}
 FAILED_COOLDOWN_SEC = 30 * 60
 MAX_LEVELS_BELOW_RECOMMENDED = 1  # a level-16 member may join Deadmines (17+), but not the Stockade (22+)
+MIN_SHIFT_REMAINING_MINUTES = 60  # never start a new run with < 60 min of shift left
 FAILED_STATES = ("aborted", "failed", "cancelled", "expired")
-NIGHTLY_START_MINUTE = 0          # 00:00 CT
-NIGHTLY_CUTOFF_MINUTE = 4 * 60 + 15  # 04:15 CT (daily backups run 04:00-04:05 CT)
+NIGHTLY_START_MINUTE = 0             # 00:00 CT
+NIGHTLY_CUTOFF_MINUTE = 4 * 60 + 15  # 04:15 CT (shift ends 05:00 CT; backup 04:00-04:05 CT)
+BACKUP_START_MINUTE = 4 * 60         # 04:00 CT
+BACKUP_END_MINUTE = 4 * 60 + 5       # 04:05 CT
+EARLY_BIRDS_START_MINUTE = 5 * 60    # 05:00 CT
+EARLY_BIRDS_CUTOFF_MINUTE = 9 * 60   # 09:00 CT (shift ends 10:00 CT)
+GUILD_RUN_WINDOWS: tuple[tuple[str, int, int, int], ...] = (
+    # (window_name, start_minute_ct, cutoff_minute_ct, shift_end_minute_ct)
+    ("night-owls", NIGHTLY_START_MINUTE, NIGHTLY_CUTOFF_MINUTE, 5 * 60),
+    ("early-birds", EARLY_BIRDS_START_MINUTE, EARLY_BIRDS_CUTOFF_MINUTE, 10 * 60),
+)
 DEFAULT_MAX_ONLINE_POP = 80       # matches playerbots.conf Coop.MaxOnlinePopulation = 80
 
 
@@ -89,12 +110,43 @@ def fetch_live_vitals(url: str = "http://127.0.0.1:8787/api/state", timeout: flo
     return vitals, raid_stage
 
 
-def _midnight_and_cutoff_ct(now_ts: int, tz: Any = CT_TZ) -> tuple[datetime, int, int]:
+def _resolve_active_window_ct(
+    now_ts: int, tz: Any = CT_TZ
+) -> tuple[datetime, int, str | None, int | None, int | None, str]:
+    """Return (local_dt, midnight_ts, window_name, cutoff_ts, shift_end_ts, refusal_reason)."""
     local_dt = datetime.fromtimestamp(int(now_ts), tz=tz)
     midnight = local_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-    cutoff_h, cutoff_m = divmod(NIGHTLY_CUTOFF_MINUTE, 60)
-    cutoff = local_dt.replace(hour=cutoff_h, minute=cutoff_m, second=0, microsecond=0)
-    return local_dt, int(midnight.timestamp()), int(cutoff.timestamp())
+    midnight_ts = int(midnight.timestamp())
+    cur_min = local_dt.hour * 60 + local_dt.minute
+
+    if BACKUP_START_MINUTE <= cur_min < BACKUP_END_MINUTE:
+        return local_dt, midnight_ts, None, None, None, "backup_window"
+
+    for win_name, start_m, cutoff_m, shift_end_m in GUILD_RUN_WINDOWS:
+        if start_m <= cur_min < cutoff_m:
+            ch, cm = divmod(cutoff_m, 60)
+            sh, sm = divmod(shift_end_m, 60)
+            cutoff_ts = int(local_dt.replace(hour=ch, minute=cm, second=0, microsecond=0).timestamp())
+            shift_end_ts = int(local_dt.replace(hour=sh, minute=sm, second=0, microsecond=0).timestamp())
+            if (shift_end_ts - int(now_ts)) // 60 < MIN_SHIFT_REMAINING_MINUTES:
+                return local_dt, midnight_ts, win_name, cutoff_ts, shift_end_ts, "insufficient_shift_time"
+            return local_dt, midnight_ts, win_name, cutoff_ts, shift_end_ts, ""
+
+    return local_dt, midnight_ts, None, None, None, "outside_nightly_window"
+
+
+def _ordered_shadow_dungeons(shadow_dungeons: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Respect explicit HEARTHCORE_COOP_DUNGEONS order when more than one dungeon is enabled."""
+    raw = (os.getenv("HEARTHCORE_COOP_DUNGEONS") or "").strip()
+    if not raw:
+        return list(shadow_dungeons)
+    order = {slug.strip().lower(): idx for idx, slug in enumerate(raw.split(",")) if slug.strip()}
+    if not order:
+        return list(shadow_dungeons)
+    return sorted(
+        shadow_dungeons,
+        key=lambda d: order.get(str(d.get("dungeon_id") or "").strip().lower(), len(order)),
+    )
 
 
 def _extract_humans_online(world_ctx: dict[str, Any]) -> int | None:
@@ -269,10 +321,9 @@ def maybe_run_guild_nightly_volunteer(
         return {"ok": False, "created": False, "reason": "coop_disabled"}
 
     ts = int(now_ts if now_ts is not None else time.time())
-    local_dt, midnight_ts, cutoff_ts = _midnight_and_cutoff_ct(ts, tz=tz)
-    cur_min = local_dt.hour * 60 + local_dt.minute
-    if not (NIGHTLY_START_MINUTE <= cur_min < NIGHTLY_CUTOFF_MINUTE):
-        return {"ok": False, "created": False, "reason": "outside_nightly_window"}
+    _local_dt, midnight_ts, win_name, cutoff_ts, _shift_end_ts, win_refusal = _resolve_active_window_ct(ts, tz=tz)
+    if win_refusal or cutoff_ts is None:
+        return {"ok": False, "created": False, "reason": win_refusal or "outside_nightly_window"}
 
     humans = _extract_humans_online(world_ctx)
     if humans is None:
@@ -293,6 +344,8 @@ def maybe_run_guild_nightly_volunteer(
         return {"ok": False, "created": False, "reason": tonight_err}
     if tonight_cnt >= MAX_RUNS_PER_NIGHT:
         return {"ok": False, "created": False, "reason": "nightly_cap_reached"}
+    if tonight_cnt >= MAX_RUNS_BEFORE_WINDOW_STOPS.get(str(win_name), MAX_RUNS_PER_NIGHT):
+        return {"ok": False, "created": False, "reason": "window_cap_reached"}
 
     owner_groups, og_err = _load_persona_owner_groups(db_path)
     if owner_groups is None:
@@ -332,7 +385,7 @@ def maybe_run_guild_nightly_volunteer(
     mins_left = (cutoff_ts - ts) // 60
     last_refusal = "no_enabled_dungeon"
 
-    for d in shadow.get("shadow_dungeons") or []:
+    for d in _ordered_shadow_dungeons(list(shadow.get("shadow_dungeons") or [])):
         if not d.get("pilot_enabled_live"):
             continue
         did = str(d.get("dungeon_id") or "")
@@ -358,12 +411,23 @@ def maybe_run_guild_nightly_volunteer(
             if pid in cooldown_pids:
                 refused_reasons.append("member_failed_cooldown")
                 continue
+            if m.get("available_minutes") is not None:
+                try:
+                    avail_m = int(m.get("available_minutes"))
+                except (TypeError, ValueError):
+                    avail_m = 0
+                if avail_m < MIN_SHIFT_REMAINING_MINUTES:
+                    refused_reasons.append("member_shift_time_low")
+                    continue
             try:
                 level = int(m.get("level") or 0)
             except (TypeError, ValueError):
                 level = 0
             if level < int(spec.recommended_min) - MAX_LEVELS_BELOW_RECOMMENDED:
                 refused_reasons.append("member_level_too_low")
+                continue
+            if level > int(spec.max_level):
+                refused_reasons.append("member_level_too_high")
                 continue
             role = str(m.get("primary_role") or m.get("role") or "").strip().lower()
             if role == "tank":
@@ -376,8 +440,12 @@ def maybe_run_guild_nightly_volunteer(
         if len(tanks) < 1 or len(healers) < 1 or len(dps) < 3:
             if "member_failed_cooldown" in refused_reasons and len(tanks) + len(healers) + len(dps) < 5:
                 last_refusal = "member_failed_cooldown"
+            elif "member_shift_time_low" in refused_reasons and len(tanks) + len(healers) + len(dps) < 5:
+                last_refusal = "member_shift_time_low"
             elif "member_level_too_low" in refused_reasons and len(tanks) + len(healers) + len(dps) < 5:
                 last_refusal = "member_level_too_low"
+            elif "member_level_too_high" in refused_reasons and len(tanks) + len(healers) + len(dps) < 5:
+                last_refusal = "member_level_too_high"
             elif "core_owner_group_refused" in refused_reasons or "lab_bot_refused" in refused_reasons:
                 last_refusal = refused_reasons[0]
             else:
@@ -493,6 +561,7 @@ def maybe_run_guild_nightly_volunteer(
             "ok": True,
             "created": True,
             "reason": "confirmed",
+            "window": win_name,
             "opportunity_id": opp_id,
             "state": final_state,
             "dungeon_id": did,
