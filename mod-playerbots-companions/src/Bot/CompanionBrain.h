@@ -216,13 +216,14 @@ public:
     static void FlushCoopGroupMutations();
     static void ReloadCoopMemberships();
 
+    static bool IsProfessionTool(ItemTemplate const* proto);
+
     static constexpr uint32 WEIGHT_REFRESH_MS = 300000;
     static constexpr uint32 PROPOSAL_REFRESH_MS = 60000;
     static constexpr float WEIGHT_MIN_FACTOR = 0.5f;
     static constexpr float WEIGHT_MAX_FACTOR = 1.5f;
 
 private:
-    static bool IsProfessionTool(ItemTemplate const* proto);
     static void LoadDefaults();
     static void ReloadWeights();
 
