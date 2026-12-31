@@ -23,7 +23,7 @@ bool LfgJoinAction::Execute(Event /*event*/) { return JoinLFG(); }
 
 uint32 LfgJoinAction::GetRoles()
 {
-    auto const hasThickHide = [bot]() -> bool
+    auto const hasThickHide = [this]() -> bool
     {
         // Thick Hide ranks 1-3 (16929, 16930, 16931): low-level Feral tanks (e.g. Lv20) may have rank 1 or 2.
         return bot->HasAura(16929) || bot->HasAura(16930) || bot->HasAura(16931);
