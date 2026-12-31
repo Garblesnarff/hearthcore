@@ -624,6 +624,28 @@ CompanionEvalContext::InventoryEvalContext CompanionBrain::BuildInventoryEvalCon
                 recordCandidate(bag->GetItemByPos(i));
         }
     }
+
+    // #367: Single-pass O(N) scan to identify canonical keeper (lowest GUID) + count of soulbound stack=1
+    // profession tools in bags (e.g. duplicate Runed Copper Rods). Always protects the keeper copy.
+    auto recordSoulboundTool = [&](Item* bagItem) {
+        if (!bagItem || bagItem->IsEquipped() || !bagItem->IsSoulBound())
+            return;
+        ItemTemplate const* tp = bagItem->GetTemplate();
+        if (!tp || tp->Stackable != 1 || tp->Quality == ITEM_QUALITY_HEIRLOOM || tp->Class == ITEM_CLASS_QUEST ||
+            bagItem->GetEnchantmentId(PERM_ENCHANTMENT_SLOT) != 0 || !IsProfessionTool(tp))
+            return;
+        evalCtx.RecordSoulboundTool(tp->ItemId, bagItem->GetGUID().GetRawValue());
+    };
+    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
+        recordSoulboundTool(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
+    for (uint8 bagSlot = INVENTORY_SLOT_BAG_START; bagSlot < INVENTORY_SLOT_BAG_END; ++bagSlot)
+    {
+        Bag* bag = static_cast<Bag*>(bot->GetItemByPos(INVENTORY_SLOT_BAG_0, bagSlot));
+        if (!bag)
+            continue;
+        for (uint32 i = 0; i < bag->GetBagSize(); ++i)
+            recordSoulboundTool(bag->GetItemByPos(i));
+    }
     return evalCtx;
 }
 
@@ -768,7 +790,12 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     dctx.quality = proto->Quality;
     dctx.permEnchantId = item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT);
     dctx.isEquipment = (proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON);
-    dctx.isProfessionTool = IsProfessionTool(proto);
+    bool const isDupSoulboundTool =
+        IsProfessionTool(proto) && item->IsSoulBound() && proto->Stackable == 1 &&
+        proto->Quality != ITEM_QUALITY_HEIRLOOM && proto->Class != ITEM_CLASS_QUEST &&
+        item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT) == 0 &&
+        ctx->IsDuplicateSoulboundTool(proto->ItemId, item->GetGUID().GetRawValue());
+    dctx.isProfessionTool = IsProfessionTool(proto) && !isDupSoulboundTool;
     dctx.isSoulbound = item->IsSoulBound();
     dctx.isBopTradable = item->IsBOPTradable();
     dctx.isRefundable = item->IsRefundable();

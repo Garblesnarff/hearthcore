@@ -42,7 +42,33 @@ struct InventoryEvalContext
     // #300: Precomputed once per inventory scan (O(N), no O(N^2) rescan in ClassifyItem):
     // InventoryType -> (bestItemLevel, bestItemEntry) among eligible alternate-role bag candidates.
     std::unordered_map<std::uint8_t, std::pair<std::uint32_t, std::uint32_t>> bestAltRoleByInvType;
+    // #367: Canonical keeper (lowest raw GUID) + count for soulbound stack=1 profession tools in bags.
+    // Guarantees at least 1 copy is always OWNER_PROTECTED while extra copies can be sold or destroyed.
+    std::unordered_map<std::uint32_t, std::pair<std::uint64_t, std::uint32_t>> soulboundToolKeeper;
     bool valid = false;
+
+    void RecordSoulboundTool(std::uint32_t itemEntry, std::uint64_t rawGuid)
+    {
+        if (itemEntry == 0 || rawGuid == 0)
+            return;
+        auto it = soulboundToolKeeper.find(itemEntry);
+        if (it == soulboundToolKeeper.end())
+        {
+            soulboundToolKeeper.emplace(itemEntry, std::make_pair(rawGuid, 1u));
+            return;
+        }
+        if (rawGuid < it->second.first)
+            it->second.first = rawGuid;
+        ++it->second.second;
+    }
+
+    bool IsDuplicateSoulboundTool(std::uint32_t itemEntry, std::uint64_t rawGuid) const
+    {
+        auto it = soulboundToolKeeper.find(itemEntry);
+        if (it == soulboundToolKeeper.end())
+            return false;
+        return it->second.second > 1u && rawGuid != 0 && rawGuid != it->second.first;
+    }
 
     bool BagsTight() const { return generalFreeSlots <= 2; }
 
