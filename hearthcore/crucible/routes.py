@@ -18,12 +18,21 @@ from typing import Any, Iterable, Sequence
 
 # map id -> {name, final, required: {entry: name}, optional: {entry: name}}
 ROUTES: dict[int, dict[str, Any]] = {
+    33: {"name": "sfk", "final": 4275,
+         "required": {3914: "Rethilgore", 3886: "Razorclaw the Butcher", 3887: "Baron Silverlaine",
+                      4278: "Commander Springvale", 4279: "Odo the Blindwatcher", 4274: "Fenrus the Devourer",
+                      3927: "Wolf Master Nandos", 4275: "Archmage Arugal"},
+         "optional": {}},
     34: {"name": "stockade", "final": 1716,
          "required": {1696: "Targorr the Dread", 1663: "Dextren Ward", 1666: "Kam Deepfury", 1716: "Bazil Thredd"},
          "optional": {}},
     36: {"name": "deadmines", "final": 639,
          "required": {644: "Rhahk'Zor", 643: "Sneed", 1763: "Gilnid", 646: "Mr. Smite", 647: "Captain Greenskin", 639: "Edwin VanCleef"},
          "optional": {645: "Cookie"}},
+    47: {"name": "razorfen_kraul", "final": 4421,
+         "required": {6168: "Roogug", 4424: "Aggem Thorncurse", 4428: "Death Speaker Jargba",
+                      4420: "Overlord Ramtusk", 4421: "Charlga Razorflank"},
+         "optional": {}},
     189: {"name": "sm_graveyard", "final": 4543,
           "required": {3983: "Interrogator Vishas", 4543: "Bloodmage Thalnos"},
           "optional": {}},

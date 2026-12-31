@@ -122,6 +122,41 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId, std::uint
             {-87.3690f, -819.895f, 39.3004f, 639, "Edwin VanCleef"},
         },
     };
+    static DungeonRouteSpec const kShadowfangKeep = {
+        33,
+        4275,  // Archmage Arugal (final boss, lfgDungeonId=8, band 16-26)
+        "sfk_n",
+        {
+            {-229.13f, 2109.18f, 76.89f, 0, "Entrance"},
+            {-252.10f, 2123.10f, 81.20f, 3914, "Rethilgore"},
+            {-202.60f, 2258.00f, 76.30f, 3886, "Razorclaw the Butcher"},
+            {-275.30f, 2297.40f, 76.20f, 3887, "Baron Silverlaine"},
+            {-222.60f, 2259.40f, 102.80f, 4278, "Commander Springvale"},
+            {-236.70f, 2146.10f, 100.10f, 4279, "Odo the Blindwatcher"},
+            {-172.10f, 2180.10f, 109.80f, 0, "Upper Battlements"},
+            {-128.10f, 2179.10f, 112.80f, 0, "Keep Hallway"},
+            {-135.60f, 2168.70f, 128.80f, 4274, "Fenrus the Devourer"},
+            {-121.80f, 2162.60f, 138.70f, 0, "Wolf Tower Stairs"},
+            {-120.70f, 2162.00f, 155.80f, 3927, "Wolf Master Nandos"},
+            {-76.80f, 2152.40f, 155.80f, 4275, "Archmage Arugal"},
+        },
+    };
+    static DungeonRouteSpec const kRazorfenKraul = {
+        47,
+        4421,  // Charlga Razorflank (final boss, lfgDungeonId=16, band 22-32)
+        "razorfen_kraul_n",
+        {
+            {1943.00f, 1544.63f, 82.00f, 0, "Entrance"},
+            {2020.40f, 1493.40f, 74.50f, 0, "Entry Tunnel"},
+            {2143.00f, 1581.60f, 80.40f, 6168, "Roogug"},
+            {2122.20f, 1485.50f, 73.10f, 0, "South Crossing"},
+            {2082.30f, 1463.50f, 73.20f, 4424, "Aggem Thorncurse"},
+            {2146.40f, 1411.20f, 74.00f, 4428, "Death Speaker Jargba"},
+            {2178.60f, 1474.30f, 72.40f, 0, "East Ramp"},
+            {2203.10f, 1640.10f, 85.90f, 4420, "Overlord Ramtusk"},
+            {2190.40f, 1864.30f, 79.10f, 4421, "Charlga Razorflank"},
+        },
+    };
     static DungeonRouteSpec const kSmGraveyard = {
         189,
         4543,  // Bloodmage Thalnos (final boss, lfgDungeonId=18, band 27-37)
@@ -185,10 +220,14 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId, std::uint
             {1202.10f, 1399.10f, 29.10f, 3977, "High Inquisitor Whitemane"},
         },
     };
+    if (mapId == 33 && (lfgDungeonId == 0 || lfgDungeonId == 8))
+        return &kShadowfangKeep;
     if (mapId == 34 && (lfgDungeonId == 0 || lfgDungeonId == 12))
         return &kStockade;
     if (mapId == 36 && (lfgDungeonId == 0 || lfgDungeonId == 6))
         return &kDeadmines;
+    if (mapId == 47 && (lfgDungeonId == 0 || lfgDungeonId == 16))
+        return &kRazorfenKraul;
     if (mapId == 189 && lfgDungeonId == 18)
         return &kSmGraveyard;
     if (mapId == 189 && lfgDungeonId == 165)

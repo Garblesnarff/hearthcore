@@ -111,7 +111,17 @@ int main()
         smUnknownCtrl.RegisterOrRefreshRun(889, 667, 189, T0, true, 0, 0);
         CHECK(!smUnknownCtrl.PeekProgressionWaypoint(667, 189, 1689.0f, 1053.5f, 18.7f, sx, sy, sz));
 
-        CHECK(LookupDungeonRoute(33) == nullptr);  // SFK unsupported
+        // Shadowfang Keep (map 33, lfgId 8) & Razorfen Kraul (map 47, lfgId 16)
+        auto const* sfk = LookupDungeonRoute(33);
+        CHECK(sfk != nullptr && sfk->finalBossEntry == 4275 && sfk->waypoints.size() == 12);
+        CHECK(LookupDungeonRoute(33, 8) == sfk);
+        CHECK(LookupDungeonRoute(33, 16) == nullptr);
+        auto const* rfk = LookupDungeonRoute(47);
+        CHECK(rfk != nullptr && rfk->finalBossEntry == 4421 && rfk->waypoints.size() == 9);
+        CHECK(LookupDungeonRoute(47, 16) == rfk);
+        CHECK(LookupDungeonRoute(47, 8) == nullptr);
+
+        CHECK(LookupDungeonRoute(43) == nullptr);  // Wailing Caverns unsupported
         CHECK(LookupDungeonRoute(409) == nullptr); // Molten Core raid unsupported
 
         // Post-wipe spatial walkback (#256): after killing Rhahk'Zor & Sneed and wiping in Foundry,
