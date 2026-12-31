@@ -256,11 +256,31 @@ static void RunMicroBenchmark()
     assert(speedup > 2.0);
 }
 
+static void TestSoulboundProfessionToolCanonicalKeeper()
+{
+    InventoryEvalContext single = InventoryEvalContext::Build(1644, 10, {}, false, false);
+    single.RecordSoulboundTool(6218, 1001);
+    assert(!single.IsDuplicateSoulboundTool(6218, 1001));  // single copy is NEVER a duplicate
+    assert(!single.IsDuplicateSoulboundTool(6218, 0));     // invalid guid fails closed
+    assert(!single.IsDuplicateSoulboundTool(9999, 1001));  // unknown entry fails closed
+
+    // Fizzlespark case: 11 Runed Copper Rods (6218) recorded in unsorted GUID order.
+    InventoryEvalContext dup = InventoryEvalContext::Build(1644, 2, {}, false, false);
+    for (std::uint64_t g : {5050ULL, 5010ULL, 5099ULL, 5001ULL, 5020ULL, 5030ULL,
+                            5040ULL, 5060ULL, 5070ULL, 5080ULL, 5090ULL})
+        dup.RecordSoulboundTool(6218, g);
+    assert(!dup.IsDuplicateSoulboundTool(6218, 5001ULL));  // lowest GUID is canonical keeper
+    for (std::uint64_t g : {5010ULL, 5020ULL, 5030ULL, 5040ULL, 5050ULL,
+                            5060ULL, 5070ULL, 5080ULL, 5090ULL, 5099ULL})
+        assert(dup.IsDuplicateSoulboundTool(6218, g));     // all 10 extras are duplicates
+}
+
 int main()
 {
     TestInventoryContextAndThresholdTransition();
     TestIndexedBankEquivalenceAndFreshness();
     TestRandomizedEquivalence();
+    TestSoulboundProfessionToolCanonicalKeeper();
     RunMicroBenchmark();
     std::cout << "ISSUE45_TESTS_PASS\n";
     return 0;
@@ -307,6 +327,9 @@ def test_cpp_wiring_and_mutation_invalidation() -> None:
     # ClassifyItem reuses valid InventoryEvalContext
     assert "BuildInventoryEvalContext(Player* bot)" in brain_cpp
     assert "CompanionEvalContext::InventoryEvalContext const* invCtx" in brain_cpp
+    assert "evalCtx.RecordSoulboundTool(" in brain_cpp
+    assert "ctx->IsDuplicateSoulboundTool(" in brain_cpp
+    assert "destroyed duplicate soulbound tool" in duty_cpp
 
     # Duty loops reuse context and invalidate after mutations
     assert "auto const evalInvCtx = CompanionBrain::BuildInventoryEvalContext(bot);" in duty_cpp
