@@ -611,7 +611,21 @@ uint32 SellAtVendor(Player* bot, PlayerbotAI* botAI, Creature* vendor)
         uint32 entry = liveItem->GetEntry();
         if (entry == 0 || count == 0)
             continue;
-        std::string name = liveItem->GetTemplate() ? liveItem->GetTemplate()->Name1 : "item";
+        ItemTemplate const* liveProto = liveItem->GetTemplate();
+        std::string name = liveProto ? liveProto->Name1 : "item";
+
+        // #367: Extra copies of a zero-sell-price soulbound profession tool (e.g. Runed Copper Rod 6218) cannot
+        // be sold to a vendor. Re-verify live count > 1 and non-keeper GUID immediately before destroying, and
+        // invalidate invCtx right after so at least one canonical copy is mathematically guaranteed to remain.
+        if (liveProto && liveProto->SellPrice == 0 && liveItem->IsSoulBound() &&
+            invCtx.IsDuplicateSoulboundTool(entry, itemGuid.GetRawValue()) && bot->GetItemCount(entry, false) > 1)
+        {
+            bot->DestroyItem(liveItem->GetBagSlot(), liveItem->GetSlot(), true);
+            invCtx.Invalidate();
+            LOG_INFO("playerbots", "[Companion] {} destroyed duplicate soulbound tool {} (entry={}, remaining={})",
+                     bot->GetName(), name, entry, bot->GetItemCount(entry, false));
+            continue;
+        }
 
         WorldPacket p(CMSG_SELL_ITEM);
         p << vendor->GetGUID() << itemGuid << count;
