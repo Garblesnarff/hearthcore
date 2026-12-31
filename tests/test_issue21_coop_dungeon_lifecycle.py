@@ -75,19 +75,23 @@ int main()
         CHECK(LookupDungeonRoute(36, 12) == nullptr);
         CHECK(dm->waypoints[1].bossEntry == 643);  // Sneed (instance_encounters #162) opens Mast Room door
 
-        // Scarlet Monastery - Graveyard (map 189, lfgId 18): 4 wings share map 189, unknown wing fails closed!
+        // Scarlet Monastery (map 189): all 4 wings keyed by lfgDungeonId; unknown/0 fails closed!
         auto const* smGy = LookupDungeonRoute(189, 18);
         CHECK(smGy != nullptr && smGy->finalBossEntry == 4543 && smGy->waypoints.size() == 10);
         CHECK(smGy->waypoints[2].bossEntry == 3983);  // Interrogator Vishas
         CHECK(smGy->waypoints[9].bossEntry == 4543);  // Bloodmage Thalnos
+        auto const* smLib = LookupDungeonRoute(189, 165);
+        CHECK(smLib != nullptr && smLib->finalBossEntry == 6487 && smLib->waypoints.size() == 9);
+        auto const* smArm = LookupDungeonRoute(189, 163);
+        CHECK(smArm != nullptr && smArm->finalBossEntry == 3975 && smArm->waypoints.size() == 9);
+        auto const* smCath = LookupDungeonRoute(189, 164);
+        CHECK(smCath != nullptr && smCath->finalBossEntry == 3977 && smCath->waypoints.size() == 7);
         CHECK(LookupDungeonRoute(189) == nullptr);       // unspecified wing fails closed
         CHECK(LookupDungeonRoute(189, 0) == nullptr);    // unknown wing fails closed
-        CHECK(LookupDungeonRoute(189, 163) == nullptr);  // Armory has no scripted route yet
-        CHECK(LookupDungeonRoute(189, 164) == nullptr);  // Cathedral has no scripted route yet
-        CHECK(LookupDungeonRoute(189, 165) == nullptr);  // Library has no scripted route yet
+        CHECK(LookupDungeonRoute(189, 999) == nullptr);  // invalid wing fails closed
 
         // SM Graveyard lifecycle: lfgDungeonId=18 advances waypoints & completes on Thalnos (4543);
-        // lfgDungeonId=165 (Library) on map 189 gets NO Graveyard waypoints and ignores Thalnos.
+        // unknown wing lfgDungeonId=0 on map 189 gets NO waypoints.
         LifecycleController smCtrl;
         for (uint32_t g : {201u, 202u, 203u, 204u, 205u}) {
             auto m = MakeStockadeMember(g, 888, 666, 201, 201);
@@ -103,9 +107,9 @@ int main()
         CHECK(!smCtrl.RecordCreatureKill(666, 189, 3983, true, T0 + 10));  // Vishas
         CHECK(smCtrl.RecordCreatureKill(666, 189, 4543, true, T0 + 20));   // Bloodmage Thalnos completes!
 
-        LifecycleController smLibCtrl;
-        smLibCtrl.RegisterOrRefreshRun(889, 667, 189, T0, true, 165, 0);
-        CHECK(!smLibCtrl.PeekProgressionWaypoint(667, 189, 1689.0f, 1053.5f, 18.7f, sx, sy, sz));
+        LifecycleController smUnknownCtrl;
+        smUnknownCtrl.RegisterOrRefreshRun(889, 667, 189, T0, true, 0, 0);
+        CHECK(!smUnknownCtrl.PeekProgressionWaypoint(667, 189, 1689.0f, 1053.5f, 18.7f, sx, sy, sz));
 
         // Shadowfang Keep (map 33, lfgId 8) & Razorfen Kraul (map 47, lfgId 16)
         auto const* sfk = LookupDungeonRoute(33);

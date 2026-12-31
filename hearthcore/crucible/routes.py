@@ -37,6 +37,25 @@ ROUTES: dict[int, dict[str, Any]] = {
           "required": {3983: "Interrogator Vishas", 4543: "Bloodmage Thalnos"},
           "optional": {}},
 }
+# Multi-wing map routes keyed by (map_id, slug) mirroring LookupDungeonRoute for multi-wing maps (e.g. map 189).
+WING_ROUTES: dict[tuple[int, str], dict[str, Any]] = {
+    (189, "scarlet_monastery_graveyard_n"): {
+        "name": "sm_graveyard", "lfg_id": 18, "final": 4543,
+        "required": {3983: "Interrogator Vishas", 4543: "Bloodmage Thalnos"}, "optional": {},
+    },
+    (189, "scarlet_monastery_library_n"): {
+        "name": "sm_library", "lfg_id": 165, "final": 6487,
+        "required": {3974: "Houndmaster Loksey", 6487: "Arcanist Doan"}, "optional": {},
+    },
+    (189, "scarlet_monastery_armory_n"): {
+        "name": "sm_armory", "lfg_id": 163, "final": 3975,
+        "required": {3975: "Herod"}, "optional": {},
+    },
+    (189, "scarlet_monastery_cathedral_n"): {
+        "name": "sm_cathedral", "lfg_id": 164, "final": 3977,
+        "required": {3976: "Scarlet Commander Mograine", 3977: "High Inquisitor Whitemane"}, "optional": {},
+    },
+}
 ROUTE_NAMES = {r["name"]: m for m, r in ROUTES.items()}
 # Any row whose ``map_id`` (the native emitter's ``GetMapId()`` of the player, CompanionTelemetry.cpp:118; boss_killed :395-396) is a
 # dungeon map of this table is evidence of that dungeon. 0 and other maps (a bot logging in on a world map) are ignored.
