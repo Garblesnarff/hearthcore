@@ -163,6 +163,24 @@ class GearOrderTests(unittest.TestCase):
         self.assertIn(f"o.updated_at > {100_000 - 3 * 3600}", mats_sql)
         self.assertEqual((sql[0], sql[-1]), ("START TRANSACTION;", "COMMIT;"))
 
+    def test_materials_do_not_ping_pong_between_two_crafters_needing_same_mat(self) -> None:
+        """Two Leatherworkers both needing Ruined Leather Scraps (2934) must not mail their scraps back and forth."""
+        lw_recipe = Recipe(200, 165, "leather_pants", product=2, reagents=((2934, 10),))
+        kelda = member(1558, "Kelda", known={200}, held={2934: 2})
+        bramblepaw = member(1637, "Bramblepaw", known={200}, held={2934: 2})
+        gatherer = member(1649, "Nightstep", held={2934: 5})
+        # With only Kelda + Bramblepaw (both needing 2934), neither can raid the other's scraps.
+        self.assertEqual(
+            plan_material_orders([(kelda, lw_recipe), (bramblepaw, lw_recipe)], [kelda, bramblepaw],
+                                 {200: lw_recipe}, {}, {}, set(), []),
+            [],
+        )
+        # A third companion who does NOT need 2934 can still supply Kelda.
+        found = plan_material_orders([(kelda, lw_recipe), (bramblepaw, lw_recipe)], [kelda, bramblepaw, gatherer],
+                                     {200: lw_recipe}, {}, {}, set(), [])
+        self.assertEqual([(o["requester_name"], o["crafter"], o["item_entry"], o["quantity"]) for o in found],
+                         [("Kelda", "Nightstep", 2934, 5)])
+
     def test_armor_rule_matches_the_server_with_and_without_the_update(self) -> None:
         self.assertEqual(best_armor(7, 20, every_class=False), 0)
         self.assertEqual((best_armor(7, 20, True), best_armor(7, 40, True), best_armor(DRUID, 60, True)), (2, 3, 2))
