@@ -6,8 +6,8 @@ Evaluates every non-core, non-lab guild shift against supported dungeons (`heart
   - Role coverage (1 tank, 1 healer, 3 damage)
   - Level band fit (`recommended_min - MAX_LEVELS_BELOW_RECOMMENDED <= level <= max_level`)
   - Tank shield readiness for shield-using tank classes (Warrior / Paladin)
-  - Route availability from `hearthcore.crucible.routes.ROUTES` (`no route` dungeons are never marked READY
-    and never receive swap suggestions)
+  - Route availability from `hearthcore.crucible.routes.ROUTES` (`no route` and `route not proven` dungeons
+    are never marked READY and never receive swap suggestions)
   - Actionable 1-for-1 cross-shift swap suggestions when swapping an out-of-band member with an
     in-band member from another shift unlocks a routed dungeon for one or both shifts.
 
@@ -47,6 +47,14 @@ TALENT_DBC_CSV = Path(__file__).resolve().parents[1] / "data" / "talent_tabs_dbc
 ROUTED_MULTI_WING_LFG_IDS: dict[int, frozenset[int]] = {
     189: frozenset({18, 163, 164, 165}),  # All 4 Scarlet Monastery wings
 }
+
+# Dungeons whose scripted route + door/gate/lever path has been proven and cleared for live runs.
+# Newly added routes stay `route not proven` (not READY, no swap suggestions) until cleared.
+PROVEN_ROUTE_DUNGEONS: frozenset[str] = frozenset({
+    "deadmines_n",
+    "stockade_n",
+    "scarlet_monastery_graveyard_n",
+})
 
 CLASS_ID_TO_NAME = {
     1: "warrior",
@@ -136,6 +144,11 @@ def dungeon_has_route(spec: DungeonSpec) -> bool:
     return True
 
 
+def dungeon_route_proven(spec: DungeonSpec) -> bool:
+    """True iff the dungeon has a scripted route AND its door/gate/route path has been proven."""
+    return dungeon_has_route(spec) and spec.dungeon_id in PROVEN_ROUTE_DUNGEONS
+
+
 def _member_fits_dungeon(m: ShiftMember, spec: DungeonSpec) -> tuple[bool, str]:
     if not m.enrolled_coop:
         return False, "not_enrolled_coop"
@@ -174,8 +187,9 @@ def evaluate_shift_for_dungeon(members: Sequence[ShiftMember], spec: DungeonSpec
         flex_dps.extend(healers[1:])
 
     has_route = dungeon_has_route(spec)
+    route_proven = dungeon_route_proven(spec)
     team_fits = len(tanks) >= 1 and len(healers) >= 1 and len(flex_dps) >= 3
-    ready = has_route and team_fits
+    ready = route_proven and team_fits
     missing_roles: list[str] = []
     if len(tanks) < 1:
         missing_roles.append("tank")
@@ -184,12 +198,22 @@ def evaluate_shift_for_dungeon(members: Sequence[ShiftMember], spec: DungeonSpec
     if len(flex_dps) < 3:
         missing_roles.append(f"damage({len(flex_dps)}/3)")
 
+    if ready:
+        status = "ready"
+    elif not has_route:
+        status = "no_route"
+    elif not route_proven:
+        status = "route_not_proven"
+    else:
+        status = "not_ready"
+
     return {
         "dungeon_id": spec.dungeon_id,
         "dungeon_name": spec.name,
         "band": f"{spec.min_level}-{spec.max_level}",
         "has_route": has_route,
-        "status": "ready" if ready else ("no_route" if not has_route else "not_ready"),
+        "route_proven": route_proven,
+        "status": status,
         "ready": ready,
         "team_fits": team_fits,
         "tanks": [m.name for m in tanks],
@@ -258,7 +282,7 @@ def evaluate_guild_readiness(
         if d not in DUNGEON_BY_ID:
             raise ValueError(f"unknown dungeon id: {d}")
         specs.append(DUNGEON_BY_ID[d])
-    routed_specs = [sp for sp in specs if dungeon_has_route(sp)]
+    proven_specs = [sp for sp in specs if dungeon_route_proven(sp)]
 
     by_shift: dict[str, list[ShiftMember]] = {}
     for m in members:
@@ -274,6 +298,7 @@ def evaluate_guild_readiness(
         evals = [evaluate_shift_for_dungeon(roster, sp) for sp in specs]
         ready_ids = [e["dungeon_id"] for e in evals if e["ready"]]
         no_route_ids = [e["dungeon_id"] for e in evals if not e["has_route"]]
+        unproven_ids = [e["dungeon_id"] for e in evals if e["has_route"] and not e["route_proven"]]
         baseline_ready[sg] = set(ready_ids)
         levels = [m.level for m in roster]
         shift_reports[sg] = {
@@ -281,6 +306,7 @@ def evaluate_guild_readiness(
             "level_range": f"{min(levels)}-{max(levels)}" if levels else "none",
             "ready_dungeons": ready_ids,
             "no_route_dungeons": no_route_ids,
+            "unproven_route_dungeons": unproven_ids,
             "members": [
                 {
                     "name": m.name,
@@ -296,7 +322,7 @@ def evaluate_guild_readiness(
             "dungeons": evals,
         }
 
-    swaps = _find_swap_suggestions(by_shift, routed_specs, baseline_ready)
+    swaps = _find_swap_suggestions(by_shift, proven_specs, baseline_ready)
     return {"shifts": shift_reports, "swap_suggestions": swaps}
 
 
@@ -313,6 +339,9 @@ def format_readiness_report(report: dict[str, Any]) -> str:
             if not d["has_route"]:
                 fit_note = " (team fits)" if d["team_fits"] else ""
                 lines.append(f"    * {d['dungeon_id']} ({d['band']}): no route{fit_note}")
+            elif not d.get("route_proven", True):
+                fit_note = " (team fits)" if d["team_fits"] else ""
+                lines.append(f"    * {d['dungeon_id']} ({d['band']}): route not proven{fit_note}")
             elif not d["ready"] and not info["ready_dungeons"]:
                 miss = ", ".join(d["missing_roles"]) if d["missing_roles"] else "none"
                 blk = ", ".join(d["blockers"][:3]) if d["blockers"] else "none"

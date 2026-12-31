@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import OUTCOMES
+from . import OUTCOMES, routes as _routes
 from .compare import compare_runs
 from .evidence import validate_bundle, write_bundle
 from .executors import NativeExecutor, SyntheticExecutor
@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     sr.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC: keeps only log lines inside each run's window")
     sr.add_argument("--participants", metavar="GUIDS|auto", help="comma separated guids (e.g. 1670,1671,1672,1673,1674): per-actor events count only for them; "
                     "auto = the party the dump records (exit 2 when it records none)")
-    sr.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
+    sr.add_argument("--map", type=int, choices=tuple(sorted(_routes.ROUTES)), help="dungeon map id when the dump does not show it; the dump's own map_id / boss entries win and a conflict is exit 2")
     wf = sub.add_parser("wipe-forensics", help="the N seconds before each wipe and near-wipe: combat-entry order vs the tank, pulls, holds, first death (reads files only)")
     wf.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
     wf.add_argument("--set", action="store_true", dest="as_set", help="several runs: adds a count of labels over all runs")
@@ -147,11 +147,11 @@ def main(argv: list[str] | None = None) -> int:
     wf.add_argument("--healer-oom-mana", type=int, default=None, metavar="N", help="rule healer_oom: absolute threshold N, replaces the default max(100, 10%% of the highest mana= seen for that healer in the run)")
     wf.add_argument("--healer-name", help="bot name of the healer whose `healer hold` lines count (default: the single bot that writes them in the window)")
     wf.add_argument("--format", choices=("md", "json"), default="md")
-    wf.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
+    wf.add_argument("--map", type=int, choices=tuple(sorted(_routes.ROUTES)), help="dungeon map id when the dump does not show it; the dump's own map_id / boss entries win and a conflict is exit 2")
     ck = sub.add_parser("check-run", help="automatic PASS/FAIL/UNKNOWN for one bot-only dungeon run (#17); exit 0/1/2; reads files only")
     ck.add_argument("dump_dirs", nargs="+", metavar="dump_dir")
-    ck.add_argument("--route", choices=("deadmines", "stockade"), help="same as --map 36 / --map 34 (default: found from the dump)")
-    ck.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when the dump does not show it (34 Stockade, 36 Deadmines); the dump's own map_id / boss entries win and a conflict is exit 2")
+    ck.add_argument("--route", choices=tuple(sorted(_routes.ROUTE_NAMES)), help="route name (including multi-wing SM names like sm_library; default: found from the dump)")
+    ck.add_argument("--map", type=int, choices=tuple(sorted(_routes.ROUTES)), help="dungeon map id when the dump does not show it; the dump's own map_id / boss entries win and a conflict is exit 2")
     ck.add_argument("--max-wipes", type=int, help="wipes allowed (default 2: the dump does not record the run's own limit)")
     ck.add_argument("--max-minutes", type=float, default=120.0, help="duration limit in minutes (default 120)")
     ck.add_argument("--log", help="Playerbots.log (read with the summary; no criterion depends on it)")
@@ -167,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     cs.add_argument("--b", nargs="*", default=[], metavar="DIR", help="dump folders of set B")
     cs.add_argument("--a-name", default="A")
     cs.add_argument("--b-name", default="B")
-    cs.add_argument("--map", type=int, choices=(34, 36), help="dungeon map id when a dump does not show it (34 Stockade, 36 Deadmines); same rule as check-run")
+    cs.add_argument("--map", type=int, choices=tuple(sorted(_routes.ROUTES)), help="dungeon map id when a dump does not show it; same rule as check-run")
     cs.add_argument("--participants", metavar="GUIDS|auto", help="same filter as summarize-run: comma separated guids, or auto")
     cs.add_argument("--log", help="Playerbots.log: wipe labels, stall abort reasons and --count-log-pattern (needs --log-utc-offset-minutes)")
     cs.add_argument("--log-utc-offset-minutes", type=int, help="log clock offset from UTC (log local time = UTC + N)")
