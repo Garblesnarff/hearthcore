@@ -302,8 +302,12 @@ def plan_material_orders(requests: list[tuple], members: list[Member], recipes: 
             missing[(crafter.guid, entry)] = missing.get((crafter.guid, entry), 0) + count
 
     def holders_of(entry: int, requester: int) -> list[Member]:
-        """Companions logged in now that hold the item: one that is offline cannot send it."""
-        return [m for m in members if m.guid != requester and not m.owner and m.online and m.held.get(entry, 0)]
+        """Companions logged in now that hold the item and do not also need it for their own ordered crafts."""
+        return [
+            m for m in members
+            if m.guid != requester and not m.owner and m.online
+            and m.held.get(entry, 0) and (m.guid, entry) not in missing
+        ]
 
     wanted: list[tuple[int, int, int]] = []
     for (guid, entry), count in missing.items():
