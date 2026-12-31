@@ -45,7 +45,7 @@ TALENT_DBC_CSV = Path(__file__).resolve().parents[1] / "data" / "talent_tabs_dbc
 
 # Multi-wing maps where only specific LFG dungeon IDs have a hand-authored route in LookupDungeonRoute.
 ROUTED_MULTI_WING_LFG_IDS: dict[int, frozenset[int]] = {
-    189: frozenset({18}),  # Scarlet Monastery - Graveyard only so far
+    189: frozenset({18, 163, 164, 165}),  # All 4 Scarlet Monastery wings
 }
 
 CLASS_ID_TO_NAME = {

@@ -23,16 +23,26 @@ HEADER = ROOT / "mod-playerbots-companions" / "src" / "Bot" / "CompanionCoopLife
 STOCKADE = (1696, 1663, 1666, 1716)
 
 
-def parse_cpp_routes(text: str) -> dict[int, dict]:
-    """``LookupDungeonRoute``: each ``static DungeonRouteSpec const kX = { <map>, <final>, "<name>", { {x, y, z, entry, "name"}, ... } };``
-    -> {map: {final, entries (boss entry != 0), names}}."""
+def parse_cpp_routes_by_slug(text: str) -> dict[tuple[int, str], dict]:
+    """Parse every ``static DungeonRouteSpec const kX`` in ``LookupDungeonRoute`` -> {(map, slug): {final, entries, names}}."""
     body = text[text.index("LookupDungeonRoute(std::uint32_t mapId"):]
     body = body[:body.index("return nullptr;")]
     out = {}
-    for m in re.finditer(r"static DungeonRouteSpec const k\w+ = \{\s*(\d+),\s*(\d+),[^\n]*\n\s*\"[\w]+\",\s*\{(.*?)\n\s*\},\s*\};", body, re.S):
-        rows = re.findall(r"\{\s*-?[\d.]+f,\s*-?[\d.]+f,\s*-?[\d.]+f,\s*(\d+),\s*\"([^\"]*)\"\s*\}", m.group(3))
-        out[int(m.group(1))] = {"final": int(m.group(2)), "entries": {int(e) for e, _ in rows if int(e) != 0},
-                                "names": {int(e): n for e, n in rows if int(e) != 0}}
+    for m in re.finditer(r"static DungeonRouteSpec const k\w+ = \{\s*(\d+),\s*(\d+),[^\n]*\n\s*\"([\w]+)\",\s*\{(.*?)\n\s*\},\s*\};", body, re.S):
+        rows = re.findall(r"\{\s*-?[\d.]+f,\s*-?[\d.]+f,\s*-?[\d.]+f,\s*(\d+),\s*\"([^\"]*)\"\s*\}", m.group(4))
+        out[(int(m.group(1)), m.group(3))] = {
+            "final": int(m.group(2)),
+            "entries": {int(e) for e, _ in rows if int(e) != 0},
+            "names": {int(e): n for e, n in rows if int(e) != 0},
+        }
+    return out
+
+
+def parse_cpp_routes(text: str) -> dict[int, dict]:
+    """Single-wing map summary (keeps first spec per map for backward-compatible map-id checks)."""
+    out: dict[int, dict] = {}
+    for (m, _slug), spec in parse_cpp_routes_by_slug(text).items():
+        out.setdefault(m, spec)
     return out
 
 
@@ -44,6 +54,18 @@ class CppAgreement(unittest.TestCase):
         self.assertIn(645, cpp[36]["entries"])
         self.assertEqual(cpp[189]["entries"], {3983, 4543})
         self.assertEqual(cpp[189]["final"], 4543)
+
+    def test_all_sm_wings_match_wing_routes(self):
+        by_slug = parse_cpp_routes_by_slug(HEADER.read_text(encoding="utf-8"))
+        cpp_wings = {k: v for k, v in by_slug.items() if k[0] == 189}
+        self.assertEqual(set(cpp_wings), set(R.WING_ROUTES))
+        for k, spec in cpp_wings.items():
+            py = R.WING_ROUTES[k]
+            with self.subTest(wing=k):
+                self.assertEqual(py["final"], spec["final"])
+                self.assertEqual(set(py["required"]) | set(py["optional"]), spec["entries"])
+                for e, n in {**py["required"], **py["optional"]}.items():
+                    self.assertEqual(n, spec["names"][e])
 
     def test_python_table_equals_cpp_table(self):
         cpp = parse_cpp_routes(HEADER.read_text(encoding="utf-8"))

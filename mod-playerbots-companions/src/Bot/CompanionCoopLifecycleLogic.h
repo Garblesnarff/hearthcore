@@ -139,12 +139,64 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId, std::uint
             {1820.30f, 1416.70f, -7.90f, 4543, "Bloodmage Thalnos"},
         },
     };
+    static DungeonRouteSpec const kSmLibrary = {
+        189,
+        6487,  // Arcanist Doan (final boss, lfgDungeonId=165, band 30-40)
+        "scarlet_monastery_library_n",
+        {
+            {255.35f, -209.09f, 18.68f, 0, "Entrance"},
+            {210.70f, -222.70f, 18.60f, 0, "Entry Hall"},
+            {166.90f, -266.80f, 18.70f, 0, "Kennel Approach"},
+            {119.90f, -260.90f, 18.60f, 3974, "Houndmaster Loksey"},
+            {195.10f, -305.40f, 18.60f, 0, "Cloister West"},
+            {253.90f, -332.60f, 18.60f, 0, "Reading Room Entry"},
+            {265.00f, -379.00f, 20.10f, 0, "Library Stacks"},
+            {216.50f, -418.50f, 18.60f, 0, "Doan Antechamber"},
+            {148.30f, -428.70f, 18.50f, 6487, "Arcanist Doan"},
+        },
+    };
+    static DungeonRouteSpec const kSmArmory = {
+        189,
+        3975,  // Herod (final boss, lfgDungeonId=163, band 32-42)
+        "scarlet_monastery_armory_n",
+        {
+            {1610.83f, -323.43f, 18.67f, 0, "Entrance"},
+            {1670.50f, -346.60f, 18.10f, 0, "Outer Hall"},
+            {1717.20f, -362.90f, 18.70f, 0, "Courtyard Entry"},
+            {1751.10f, -385.80f, 8.10f, 0, "Lower Courtyard"},
+            {1802.10f, -401.30f, 8.10f, 0, "Courtyard East"},
+            {1848.90f, -402.20f, 18.80f, 0, "Upper Hall West"},
+            {1894.00f, -383.00f, 18.80f, 0, "Training Room"},
+            {1926.00f, -394.80f, 18.10f, 0, "Herod Approach"},
+            {1965.10f, -431.60f, 6.30f, 3975, "Herod"},
+        },
+    };
+    static DungeonRouteSpec const kSmCathedral = {
+        189,
+        3977,  // High Inquisitor Whitemane (final boss, lfgDungeonId=164, band 35-45)
+        "scarlet_monastery_cathedral_n",
+        {
+            {855.68f, 1321.50f, 18.67f, 0, "Entrance"},
+            {868.40f, 1406.00f, 18.10f, 0, "Courtyard West"},
+            {909.20f, 1399.00f, 18.10f, 0, "Fountain Center"},
+            {964.30f, 1414.40f, 18.80f, 0, "Courtyard East"},
+            {1050.00f, 1399.00f, 29.50f, 0, "Cathedral Nave"},
+            {1153.90f, 1398.40f, 32.60f, 3976, "Scarlet Commander Mograine"},
+            {1202.10f, 1399.10f, 29.10f, 3977, "High Inquisitor Whitemane"},
+        },
+    };
     if (mapId == 34 && (lfgDungeonId == 0 || lfgDungeonId == 12))
         return &kStockade;
     if (mapId == 36 && (lfgDungeonId == 0 || lfgDungeonId == 6))
         return &kDeadmines;
     if (mapId == 189 && lfgDungeonId == 18)
         return &kSmGraveyard;
+    if (mapId == 189 && lfgDungeonId == 165)
+        return &kSmLibrary;
+    if (mapId == 189 && lfgDungeonId == 163)
+        return &kSmArmory;
+    if (mapId == 189 && lfgDungeonId == 164)
+        return &kSmCathedral;
     return nullptr;
 }
 
