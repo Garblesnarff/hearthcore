@@ -23,9 +23,18 @@ bool LfgJoinAction::Execute(Event /*event*/) { return JoinLFG(); }
 
 uint32 LfgJoinAction::GetRoles()
 {
+    auto const hasThickHide = [this]() -> bool
+    {
+        // Thick Hide ranks 1-3 (16929, 16930, 16931): low-level Feral tanks (e.g. Lv20) may have rank 1 or 2.
+        return bot->HasAura(16929) || bot->HasAura(16930) || bot->HasAura(16931);
+    };
+
     if (!RandomPlayerbotMgr::instance().IsRandomBot(bot))
     {
         if (botAI->IsTank(bot))
+            return PLAYER_ROLE_TANK;
+        if (bot->getClass() == CLASS_DRUID && AiFactory::GetPlayerSpecTab(bot) == 1 && hasThickHide() &&
+            (bot->HasSpell(5487) || bot->HasSpell(9634)))
             return PLAYER_ROLE_TANK;
         if (botAI->IsHeal(bot))
             return PLAYER_ROLE_HEALER;
@@ -39,7 +48,7 @@ uint32 LfgJoinAction::GetRoles()
         case CLASS_DRUID:
             if (spec == 2)
                 return PLAYER_ROLE_HEALER;
-            else if (spec == 1 && bot->HasAura(16931) /* thick hide */)
+            else if (spec == 1 && hasThickHide())
                 return PLAYER_ROLE_TANK;
             else
                 return PLAYER_ROLE_DAMAGE;
