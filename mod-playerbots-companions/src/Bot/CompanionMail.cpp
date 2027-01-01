@@ -30,6 +30,7 @@
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotOperation.h"
+#include "Playerbots.h"
 #include "PlayerbotWorldThreadProcessor.h"
 #include "WorldPacket.h"
 #include "WorldSession.h"
@@ -163,13 +164,13 @@ std::vector<Item*> EligibleBoEDisenchantItems(Player* bot)
     std::vector<Item*> out;
     if (!bot || !bot->GetGuildId() || !CompanionCraft::DisenchantEnabled())
         return out;
-    PlayerbotAI* botAI = sPlayerbotsMgr->GetPlayerbotAI(bot);
+    PlayerbotAI* botAI = GET_PLAYERBOT_AI(bot);
     if (!botAI)
         return out;
     uint32 const low = bot->GetGUID().GetCounter();
     uint32 const guildId = bot->GetGuildId();
     uint32 const selfEnchSkill = bot->HasSkill(SKILL_ENCHANTING) ? bot->GetSkillValue(SKILL_ENCHANTING) : 0u;
-    auto const invCtx = CompanionBrain::BuildInventoryEvalContext(botAI);
+    auto const invCtx = CompanionBrain::BuildInventoryEvalContext(bot);
 
     auto check = [&](Item* item)
     {
@@ -441,8 +442,7 @@ float CompanionMail::Need(Player* bot)
             uint32 targetGuid = 0;
             std::string targetName;
             bool const hasEnchanter = PickGuildEnchanter(bot, 1u, targetGuid, targetName);
-            PlayerbotAI* botAI = sPlayerbotsMgr->GetPlayerbotAI(bot);
-            bool const bagsTight = botAI && CompanionBrain::BuildInventoryEvalContext(botAI).BagsTight();
+            bool const bagsTight = CompanionBrain::BuildInventoryEvalContext(bot).BagsTight();
             if (hasEnchanter &&
                 (deItems.size() >= CompanionEnchantLogic::DEFAULT_MIN_BOE_DE_MAIL_BATCH || bagsTight))
                 return SEND_NEED;

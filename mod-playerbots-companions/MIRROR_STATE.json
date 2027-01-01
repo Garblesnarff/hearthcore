@@ -57,7 +57,7 @@
     "src/Bot/CompanionLfgBridgeLogic.h": "b927157ad77317990e3695715a40d4f0b26e87c80e8079e7756ece83cdbb6221",
     "src/Bot/CompanionLife.cpp": "12b1fd93475572d7d23c290d01c2938e9690d63b6400256edb7eedd3a31c0855",
     "src/Bot/CompanionLife.h": "653fb94812688610d00bbb213414df80bf26382a376f265014f998d7b43d58b9",
-    "src/Bot/CompanionMail.cpp": "9f47f65efe4b1ab7bbccd77da4b03021cebb0b11333288031f53d74f7466d6bf",
+    "src/Bot/CompanionMail.cpp": "af403af5c25910bfad39a08157ecd3e061bf5366bde412f3789afcc7d4ade035",
     "src/Bot/CompanionMail.h": "c4883409ce5ced95b886c4eb32a925604b1c935f0533017a4ca23521fc98b26b",
     "src/Bot/CompanionMemStatsLogic.h": "60232b9d9e0681407074d86b17a906994a5aa26ebea629e515b7d84fad8bf627",
     "src/Bot/CompanionNodeClaimLogic.h": "2d2f358b9869d6d5cf2d656e64c8c3e229827e56639bbfeb41208816b4cc729b",
