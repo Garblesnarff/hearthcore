@@ -1307,6 +1307,19 @@ public:
         return (it != _runs.end()) ? it->second.lfgDungeonId : 0;
     }
 
+    bool HasKilledBoss(std::uint32_t groupId, std::uint32_t bossEntry) const
+    {
+        if (groupId == 0 || bossEntry == 0)
+            return false;
+        auto git = _oppByGroup.find(groupId);
+        if (git == _oppByGroup.end())
+            return false;
+        auto it = _runs.find(git->second);
+        if (it == _runs.end())
+            return false;
+        return it->second.killedBossEntries.count(bossEntry) > 0;
+    }
+
     void RemoveGroup(std::uint32_t groupId)
     {
         auto git = _oppByGroup.find(groupId);
@@ -1326,6 +1339,80 @@ private:
     std::unordered_map<std::uint64_t, RunProgressRecord> _runs;
     std::unordered_map<std::uint32_t, std::uint64_t> _oppByGroup;
 };
+
+// #367: Shadowfang Keep (map 33) courtyard door progression (bot-only coop runs; owner groups untouched).
+// After Rethilgore (3914) dies, the leader walks to the freed prisoner (Sorcerer Ashcrombe 3850 Alliance,
+// Deathstalker Adamant 3849 Horde), uses the normal gossip option 0, and waits for the NPC to walk over
+// and open Courtyard Door (18895). If the door does not open within 180 s, abort cleanly with
+// "sfk_courtyard_door_timeout".
+inline constexpr std::uint32_t SFK_MAP_ID = 33;
+inline constexpr std::uint32_t SFK_BOSS_RETHILGORE = 3914;
+inline constexpr std::uint32_t SFK_PRISONER_ADAMANT = 3849;
+inline constexpr std::uint32_t SFK_PRISONER_ASHCROMBE = 3850;
+inline constexpr std::uint32_t SFK_COURTYARD_DOOR = 18895;
+inline constexpr std::uint32_t SFK_COURTYARD_DOOR_TIMEOUT_SEC = 180;
+inline constexpr float SFK_PRISONER_INTERACT_RANGE = 5.0f;
+
+enum class SfkDoorAction : std::uint8_t
+{
+    None = 0,
+    MoveToPrisoner = 1,
+    TalkToPrisoner = 2,
+    WaitForDoor = 3,
+    TimeoutAbort = 4,
+};
+
+struct SfkCourtyardDoorState
+{
+    std::uint32_t waitStartedAt = 0;
+    std::uint32_t gossipSentAt = 0;
+    bool gossipSent = false;
+    bool timeoutLogged = false;
+
+    void Reset()
+    {
+        waitStartedAt = 0;
+        gossipSentAt = 0;
+        gossipSent = false;
+        timeoutLogged = false;
+    }
+};
+
+struct SfkCourtyardDoorInput
+{
+    bool isOwnerGrouped = false;
+    bool isAuthorizedCoop = false;
+    std::uint32_t mapId = 0;
+    bool rethilgoreKilled = false;
+    bool doorOpen = false;
+    bool prisonerFound = false;
+    float distToPrisoner = 999.0f;
+    std::uint32_t nowSec = 0;
+};
+
+inline SfkDoorAction EvaluateSfkCourtyardDoor(SfkCourtyardDoorInput const& in, SfkCourtyardDoorState& st)
+{
+    if (in.isOwnerGrouped || !in.isAuthorizedCoop || in.mapId != SFK_MAP_ID || !in.rethilgoreKilled)
+        return SfkDoorAction::None;
+    if (in.doorOpen)
+    {
+        st.Reset();
+        return SfkDoorAction::None;
+    }
+    if (st.waitStartedAt == 0)
+        st.waitStartedAt = in.nowSec;
+    if (in.nowSec >= st.waitStartedAt && (in.nowSec - st.waitStartedAt) >= SFK_COURTYARD_DOOR_TIMEOUT_SEC)
+        return SfkDoorAction::TimeoutAbort;
+    if (!st.gossipSent)
+    {
+        if (!in.prisonerFound)
+            return SfkDoorAction::WaitForDoor;
+        if (in.distToPrisoner > SFK_PRISONER_INTERACT_RANGE)
+            return SfkDoorAction::MoveToPrisoner;
+        return SfkDoorAction::TalkToPrisoner;
+    }
+    return SfkDoorAction::WaitForDoor;
+}
 
 }  // namespace CompanionCoopLifecycle
 

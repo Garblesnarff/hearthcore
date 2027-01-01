@@ -314,6 +314,59 @@ int main()
         CHECK(!ctrl.HasActiveRuns());
     }
 
+    // #367: Shadowfang Keep courtyard door progression (pure state machine + HasKilledBoss).
+    {
+        LifecycleController sfkCtrl;
+        sfkCtrl.RegisterOrRefreshRun(9901, 5501, 33, 1000, true, 8, 0);
+        CHECK(!sfkCtrl.HasKilledBoss(5501, SFK_BOSS_RETHILGORE));
+        sfkCtrl.RecordCreatureKill(5501, 33, SFK_BOSS_RETHILGORE, true, 1050);
+        CHECK(sfkCtrl.HasKilledBoss(5501, SFK_BOSS_RETHILGORE));
+
+        SfkCourtyardDoorState st;
+        // 1. Owner-grouped: untouched (None)
+        SfkCourtyardDoorInput inOwner{true, true, 33, true, false, true, 12.0f, 1100};
+        CHECK(EvaluateSfkCourtyardDoor(inOwner, st) == SfkDoorAction::None);
+        CHECK(st.waitStartedAt == 0);
+
+        // 2. Before Rethilgore dies: None
+        SfkCourtyardDoorInput inPre{false, true, 33, false, false, true, 12.0f, 1100};
+        CHECK(EvaluateSfkCourtyardDoor(inPre, st) == SfkDoorAction::None);
+
+        // 3. Non-SFK map: None
+        SfkCourtyardDoorInput inOther{false, true, 36, true, false, true, 12.0f, 1100};
+        CHECK(EvaluateSfkCourtyardDoor(inOther, st) == SfkDoorAction::None);
+
+        // 4. After Rethilgore dies, door closed, prisoner 15 yd away -> MoveToPrisoner
+        SfkCourtyardDoorInput inFar{false, true, 33, true, false, true, 15.0f, 1100};
+        CHECK(EvaluateSfkCourtyardDoor(inFar, st) == SfkDoorAction::MoveToPrisoner);
+        CHECK(st.waitStartedAt == 1100);
+
+        // 5. Within 5 yd of prisoner -> TalkToPrisoner
+        SfkCourtyardDoorInput inNear{false, true, 33, true, false, true, 3.0f, 1105};
+        CHECK(EvaluateSfkCourtyardDoor(inNear, st) == SfkDoorAction::TalkToPrisoner);
+        st.gossipSent = true;
+        st.gossipSentAt = 1105;
+
+        // 6. Waiting for prisoner walk (< 180s) -> WaitForDoor
+        SfkCourtyardDoorInput inWait{false, true, 33, true, false, true, 8.0f, 1200};
+        CHECK(EvaluateSfkCourtyardDoor(inWait, st) == SfkDoorAction::WaitForDoor);
+
+        // 7. Door opens -> None and state resets
+        SfkCourtyardDoorInput inOpen{false, true, 33, true, true, true, 8.0f, 1220};
+        CHECK(EvaluateSfkCourtyardDoor(inOpen, st) == SfkDoorAction::None);
+        CHECK(st.waitStartedAt == 0 && !st.gossipSent);
+
+        // 8. Door stays closed for 180s -> TimeoutAbort
+        SfkCourtyardDoorState stTo;
+        SfkCourtyardDoorInput inStart{false, true, 33, true, false, true, 3.0f, 2000};
+        CHECK(EvaluateSfkCourtyardDoor(inStart, stTo) == SfkDoorAction::TalkToPrisoner);
+        stTo.gossipSent = true;
+        SfkCourtyardDoorInput inStill{false, true, 33, true, false, true, 3.0f, 2179};
+        CHECK(EvaluateSfkCourtyardDoor(inStill, stTo) == SfkDoorAction::WaitForDoor);
+        SfkCourtyardDoorInput inExpired{false, true, 33, true, false, true, 3.0f, 2180};
+        CHECK(EvaluateSfkCourtyardDoor(inExpired, stTo) == SfkDoorAction::TimeoutAbort);
+    }
+
     std::cout << "ALL_ISSUE21_CPP_TESTS_PASSED\n";
     return 0;
 }
@@ -378,6 +431,13 @@ class Issue21CoopDungeonLifecycleTests(unittest.TestCase):
 
         # 4. ReviveFromCorpseAction: cooperative dungeon recovery guarded ONLY while still in group!
         self.assertIn("bot->GetGroup() != nullptr &&", revive_cpp)
+
+        # 5. SFK courtyard door (#367): normal player gossip only (no GM/forced door), 3-min timeout abort
+        self.assertIn("EvaluateSfkCourtyardDoor(", lead_cpp)
+        self.assertIn("HandleGossipHelloOpcode(", lead_cpp)
+        self.assertIn("HandleGossipSelectOptionOpcode(", lead_cpp)
+        self.assertIn("sfk_courtyard_door_timeout", lead_cpp)
+        self.assertIn("CompanionBrain::HasCoopKilledBoss(", lead_cpp)
 
 
 if __name__ == "__main__":

@@ -2551,6 +2551,18 @@ bool CompanionBrain::AbortCoopRun(Player const* bot, char const* reason)
     return aborted;
 }
 
+bool CompanionBrain::HasCoopKilledBoss(Player const* bot, uint32 bossEntry)
+{
+    if (!gHasActiveLifecycleRuns.load() || !bot || bossEntry == 0 || !bot->GetMap() ||
+        !bot->GetMap()->IsNonRaidDungeon() || sCompanionBotMgr.IsGroupedWithOwner(bot))
+        return false;
+    Group const* group = bot->GetGroup();
+    if (!group)
+        return false;
+    std::lock_guard<std::mutex> lock(gLifecycleMutex);
+    return gLifecycleController.HasKilledBoss(group->GetGUID().GetCounter(), bossEntry);
+}
+
 bool CompanionBrain::SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY,
                                               float& outZ, std::size_t* outWpIdx, std::size_t minWpIdx)
 {
