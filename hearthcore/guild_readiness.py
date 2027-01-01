@@ -54,6 +54,9 @@ PROVEN_ROUTE_DUNGEONS: frozenset[str] = frozenset({
     "deadmines_n",
     "stockade_n",
     "scarlet_monastery_graveyard_n",
+    # Door audit 2026-12-30 (#367): no closed door within 30 yd of any leg.
+    "razorfen_kraul_n",
+    "scarlet_monastery_library_n",
 })
 
 CLASS_ID_TO_NAME = {

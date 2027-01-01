@@ -525,6 +525,40 @@ def _fetch_mysql_opportunity_rows(
     return True, False, rows
 
 
+ORPHAN_MAX_AGE_S = 24 * 3600
+
+
+def _cancel_orphaned_assembling_rows(
+    coordinator: OpportunityCoordinator,
+    mysql_rows: list[dict[str, Any]],
+    sql_exec: Callable[[str], Any],
+    now_ts: int,
+) -> tuple[int, list[str]]:
+    """Abort MySQL rows that still say ``assembling`` after the brain ended the same opportunity (#367, opp #117).
+
+    Such a row blocks every later guild run (``active_opportunity_exists``). A row with a group is never touched: it
+    belongs to the worldserver. Rows with no recent, ended, non-shadow local opportunity (lab runs) are not touched.
+    """
+    ended = {
+        int(o["id"]): o
+        for o in coordinator.list_opportunities(include_shadow=False)
+        if str(o.get("state") or "") in MYSQL_TERMINAL_OUTCOMES
+        and 0 <= now_ts - _int_or(o.get("ended_at"), 0) <= ORPHAN_MAX_AGE_S
+    }
+    cancelled = 0
+    errors: list[str] = []
+    for row in mysql_rows:
+        oid = _int_or(row.get("id"), 0)
+        if row.get("state") != "assembling" or _int_or(row.get("group_guid"), 0) != 0 or oid not in ended:
+            continue
+        res = cancel_published_opportunity(oid, "brain_ended_before_group", sql_exec)
+        if res.get("ok"):
+            cancelled += 1
+        else:
+            errors.append(f"opp#{oid}:{res.get('reason')}")
+    return cancelled, errors
+
+
 def sync_coop_native_lfg_bridge(
     *,
     db_path: Path,
@@ -558,6 +592,8 @@ def sync_coop_native_lfg_bridge(
     proj = project_mysql_authority_to_sqlite(coordinator, mysql_rows, authoritative=True, now_ts=ts)
     mysql_by_id = {int(r["id"]): r for r in mysql_rows if int(r.get("id") or 0) > 0}
 
+    orphans_cancelled, orphan_errors = _cancel_orphaned_assembling_rows(coordinator, mysql_rows, sql_exec, ts)
+
     published = 0
     publish_errors: list[str] = []
     if enabled:
@@ -586,6 +622,8 @@ def sync_coop_native_lfg_bridge(
         "has_lfg_columns": has_lfg_cols,
         "published": published,
         "publish_errors": publish_errors,
+        "orphans_cancelled": orphans_cancelled,
+        "orphan_errors": orphan_errors,
         "handoffs": int(proj.get("handoffs_applied") or 0),
         "outcomes": int(proj.get("outcomes_applied") or 0),
     }

@@ -86,7 +86,7 @@ class TestGuildReadiness(unittest.TestCase):
         self.assertIn("no route", format_readiness_report(rep))
 
     def test_unproven_routes_show_route_not_proven_and_never_mark_ready_or_suggest_swaps(self) -> None:
-        """Newly added routes (SFK, RFK, SM Library/Armory/Cathedral) must show `route not proven`,
+        """Routes with a closed door in the way (SFK, SM Armory, SM Cathedral) must show `route not proven`,
         never mark READY, and never generate swap suggestions until proven."""
         members = [
             _m(1630, "TankA", "night-owls", "warrior", 34, "tank", shield=True),
@@ -103,8 +103,6 @@ class TestGuildReadiness(unittest.TestCase):
         ]
         unproven = (
             "sfk_n",
-            "razorfen_kraul_n",
-            "scarlet_monastery_library_n",
             "scarlet_monastery_armory_n",
             "scarlet_monastery_cathedral_n",
         )
@@ -131,10 +129,11 @@ class TestGuildReadiness(unittest.TestCase):
         ]
         rep = evaluate_guild_readiness(
             members,
-            dungeon_ids=("scarlet_monastery_graveyard_n", "scarlet_monastery_library_n"),
+            dungeon_ids=("scarlet_monastery_graveyard_n", "razorfen_kraul_n", "scarlet_monastery_armory_n"),
         )
-        self.assertEqual(rep["shifts"]["night-owls"]["ready_dungeons"], ["scarlet_monastery_graveyard_n"])
-        self.assertEqual(rep["shifts"]["night-owls"]["unproven_route_dungeons"], ["scarlet_monastery_library_n"])
+        self.assertEqual(rep["shifts"]["night-owls"]["ready_dungeons"],
+                         ["scarlet_monastery_graveyard_n", "razorfen_kraul_n"])
+        self.assertEqual(rep["shifts"]["night-owls"]["unproven_route_dungeons"], ["scarlet_monastery_armory_n"])
 
     def test_detects_overleveled_blocker_and_suggests_exact_cross_shift_swap(self) -> None:
         members = [
