@@ -745,6 +745,61 @@ bool IsProtectedAlternateRoleGear(ItemTemplate const* proto, CompanionEvalContex
 }
 }  // namespace
 
+bool CompanionBrain::IsOrphanedQuestItemForBot(Player const* bot, Item const* item)
+{
+    if (!bot || !item)
+        return false;
+    ItemTemplate const* proto = item->GetTemplate();
+    if (!proto)
+        return false;
+    bool const isQuestItem = (proto->Class == ITEM_CLASS_QUEST || proto->Bonding == BIND_QUEST_ITEM);
+    if (!isQuestItem)
+        return false;
+
+    CompanionItemDisposition::OrphanedQuestItemInput in;
+    in.isQuestClassOrBinding = true;
+    in.isEquipped = item->IsEquipped();
+    in.isKeyOrSpecial = (proto->Class == ITEM_CLASS_KEY || proto->Quality >= ITEM_QUALITY_EPIC);
+    in.startsUnrewardedQuest = (proto->StartQuest != 0 && !bot->GetQuestRewardStatus(proto->StartQuest));
+
+    uint32 const entry = proto->ItemId;
+    for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        uint32 const qId = bot->GetQuestSlotQuestId(slot);
+        if (!qId)
+            continue;
+        Quest const* q = sObjectMgr->GetQuestTemplate(qId);
+        if (!q)
+            continue;
+        if (q->GetSrcItemId() == entry)
+        {
+            in.neededByActiveQuest = true;
+            break;
+        }
+        for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+        {
+            if (q->RequiredItemId[i] == entry)
+            {
+                in.neededByActiveQuest = true;
+                break;
+            }
+        }
+        if (in.neededByActiveQuest)
+            break;
+        for (uint8 i = 0; i < QUEST_SOURCE_ITEM_IDS_COUNT; ++i)
+        {
+            if (q->ItemDrop[i] == entry)
+            {
+                in.neededByActiveQuest = true;
+                break;
+            }
+        }
+        if (in.neededByActiveQuest)
+            break;
+    }
+    return CompanionItemDisposition::IsOrphanedQuestItem(in);
+}
+
 CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item* item,
                                                        CompanionEvalContext::InventoryEvalContext const* invCtx)
 {
@@ -758,7 +813,12 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     if (proto->ItemId == ITEM_HEARTHSTONE_ENTRY || proto->Quality == ITEM_QUALITY_HEIRLOOM)
         return ItemClass::KEEP;
     if (proto->Class == ITEM_CLASS_QUEST || proto->Bonding == BIND_QUEST_ITEM || proto->StartQuest != 0)
+    {
+        Player* const qBot = botAI->GetBot();
+        if (qBot && IsOrphanedQuestItemForBot(qBot, item))
+            return ItemClass::SELL;
         return ItemClass::KEEP;
+    }
     if (proto->Class == ITEM_CLASS_PROJECTILE || proto->Class == ITEM_CLASS_QUIVER)
         return ItemClass::KEEP;
     if (proto->InventoryType == INVTYPE_TABARD)

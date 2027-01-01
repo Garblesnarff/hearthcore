@@ -320,6 +320,28 @@ inline bool IsSelectedAltRoleItem(uint32_t itemEntry, uint32_t itemLevel,
     return bestItemEntry != 0 && itemEntry == bestItemEntry && itemLevel == bestItemLevel;
 }
 
+// Safe orphaned quest-item cleanup:
+// Only returns true for ITEM_CLASS_QUEST or BIND_QUEST_ITEM items that are NOT equipped, NOT keys/epic+,
+// NOT a starter for an uncompleted quest, and NOT referenced (SrcItem / RequiredItem / ItemDrop) by ANY
+// active quest currently in the bot's quest log.
+struct OrphanedQuestItemInput
+{
+    bool isQuestClassOrBinding = false;
+    bool startsUnrewardedQuest = false;
+    bool neededByActiveQuest = false;
+    bool isKeyOrSpecial = false;
+    bool isEquipped = false;
+};
+
+inline bool IsOrphanedQuestItem(OrphanedQuestItemInput const& in)
+{
+    if (!in.isQuestClassOrBinding || in.isKeyOrSpecial || in.isEquipped)
+        return false;
+    if (in.startsUnrewardedQuest || in.neededByActiveQuest)
+        return false;
+    return true;
+}
+
 }  // namespace CompanionItemDisposition
 
 #endif  // HEARTHCORE_COMPANION_ITEM_DISPOSITION_H
