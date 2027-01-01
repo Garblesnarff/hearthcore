@@ -19,6 +19,7 @@
 #include "CompanionCraft.h"
 #include "CompanionDuty.h"
 #include "CompanionEnchantLogic.h"
+#include "CompanionEvalContextLogic.h"
 #include "CompanionLife.h"
 #include "CompanionWorkOrderLogic.h"
 #include "DatabaseEnv.h"
