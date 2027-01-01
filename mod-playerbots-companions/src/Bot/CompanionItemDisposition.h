@@ -320,6 +320,26 @@ inline bool IsSelectedAltRoleItem(uint32_t itemEntry, uint32_t itemLevel,
     return bestItemEntry != 0 && itemEntry == bestItemEntry && itemLevel == bestItemLevel;
 }
 
+// Non-upgrade white armor/weapons (e.g. skill-up crafts like Handstitched Leather Boots, Linen Cloak,
+// Copper Chain Pants, starter white drops) that already passed EvaluateProtection (so NOT equipped,
+// enchanted, heirloom, profession tool, quest item, or work-order commitment) and are not EQUIP/REPLACE
+// upgrades should be vendored immediately instead of hoarding until bags hit <= 2 free slots.
+inline bool ShouldSellNonUpgradeWhiteGear(uint32_t quality, bool isEquipment, uint32_t sellPrice, bool isBankWanted)
+{
+    return isEquipment && quality == 1u && sellPrice > 0u && !isBankWanted;
+}
+
+// Ordinary white/grey raw cooking meats (ITEM_CLASS_TRADE_GOODS=7, ITEM_SUBCLASS_MEAT=8) that are not
+// bank-wanted: keep at most 1 full stack for Cooking skill-ups and vendor surplus stacks instead of
+// filling 20+ bag/personal-bank slots with Chunk of Boar Meat / Small Egg / Spider Legs.
+inline bool ShouldSellExcessCookingMeat(uint32_t itemClass, uint32_t itemSubClass, uint32_t quality,
+                                        uint32_t sellPrice, bool isBankWanted,
+                                        uint32_t bagCount, uint32_t maxStack)
+{
+    return itemClass == 7u && itemSubClass == 8u && quality <= 1u && sellPrice > 0u && !isBankWanted &&
+           maxStack > 0u && bagCount > maxStack;
+}
+
 }  // namespace CompanionItemDisposition
 
 #endif  // HEARTHCORE_COMPANION_ITEM_DISPOSITION_H
