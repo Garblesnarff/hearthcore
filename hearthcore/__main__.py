@@ -60,6 +60,11 @@ def main():
     cr.add_argument("--opp", type=int, required=True)
     gr = commands.add_parser("guild-readiness", help="Show guild shift dungeon readiness and swap suggestions (read-only)")
     gr.add_argument("--json", action="store_true", help="Output JSON instead of formatted text")
+    gr.add_argument("--env-file", default=str(Path(__file__).resolve().parents[1] / ".env"),
+                    help="Path to hearthcore .env for HEARTHCORE_COOP_DUNGEONS parity check")
+    gr.add_argument("--playerbots-conf",
+                    default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/etc/modules/playerbots.conf"),
+                    help="Path to playerbots.conf for EnabledDungeonMaps / EnabledLfgDungeons parity check")
     cr.add_argument("--log", default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log"))
     stalls = commands.add_parser("stall-report", help="Baseline of slow companion ticks from Playerbots.log (read-only)")
     stalls.add_argument("--log", default=str(Path.home() / "AzerothCore/azerothcore-wotlk/env/dist/logs/Playerbots.log"))
@@ -114,12 +119,20 @@ def main():
 
         if args.command == "guild-readiness":
             from .bridge import BRAIN_DB_PATH, run_sql
-            from .guild_readiness import format_readiness_report, live_guild_readiness_report
+            from .guild_readiness import (
+                check_coop_config_parity_files,
+                format_readiness_report,
+                live_guild_readiness_report,
+            )
             from .provider import load_env
             load_env()
             rep = live_guild_readiness_report(sql_query=run_sql, db_path=Path(BRAIN_DB_PATH))
+            env_p = Path(args.env_file)
+            conf_p = Path(args.playerbots_conf)
+            if env_p.is_file() or conf_p.is_file():
+                rep["config_parity"] = check_coop_config_parity_files(env_p, conf_p)
             print(json.dumps(rep, indent=2) if args.json else format_readiness_report(rep))
-            return 0
+            return 0 if rep.get("config_parity", {"ok": True})["ok"] else 1
 
         if args.command == "gear-orders":
             from .bridge import run_sql
