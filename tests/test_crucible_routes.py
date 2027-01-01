@@ -326,3 +326,64 @@ class ParticipantsNarrowMapEvidence(Base):
         d = self.dump(STOCKADE, 34)
         r = RC.check_run(d, participants=[999])  # a list that names nobody: map still from the boss rows
         self.assertEqual(r["route"], "stockade")
+
+
+class MultiWingScarletMonastery(Base):
+    """Multi-wing map 189 (SM Graveyard/Library/Armory/Cathedral): check-run must judge each wing against its own bosses."""
+
+    def test_sm_library_inferred_from_bosses_and_passes(self):
+        r = RC.check_run(self.dump((3974, 6487), 189))
+        self.assertEqual((r["route"], r["overall"], self.crit5(r)["status"]), ("sm_library", "PASS", "PASS"))
+        self.assertIn("killed 2 of 2", self.crit5(r)["evidence"])
+        self.assertNotIn("Vishas", json.dumps(r))
+
+    def test_sm_library_missing_loksey_fails_with_library_boss_name(self):
+        r = RC.check_run(self.dump((6487,), 189))
+        self.assertEqual((r["route"], self.crit5(r)["status"]), ("sm_library", "FAIL"))
+        self.assertIn("Houndmaster Loksey (3974)", self.crit5(r)["evidence"])
+
+    def test_sm_armory_inferred_and_passes(self):
+        r = RC.check_run(self.dump((3975,), 189))
+        self.assertEqual((r["route"], r["overall"], self.crit5(r)["status"]), ("sm_armory", "PASS", "PASS"))
+        self.assertIn("killed 1 of 1", self.crit5(r)["evidence"])
+
+    def test_sm_cathedral_inferred_and_passes(self):
+        r = RC.check_run(self.dump((3976, 3977), 189))
+        self.assertEqual((r["route"], r["overall"], self.crit5(r)["status"]), ("sm_cathedral", "PASS", "PASS"))
+        self.assertIn("killed 2 of 2", self.crit5(r)["evidence"])
+
+    def test_sm_graveyard_still_works(self):
+        r = RC.check_run(self.dump((3983, 4543), 189))
+        self.assertEqual((r["route"], r["overall"], self.crit5(r)["status"]), ("sm_graveyard", "PASS", "PASS"))
+
+    def test_sm_map_189_without_bosses_requires_explicit_route(self):
+        d = self.dump((), 189)
+        with self.assertRaises(R.MapError):
+            RC.check_run(d)
+        rc, _, err = self.cli("check-run", d)
+        self.assertEqual(rc, 2)
+        self.assertIn("multiple wings", err)
+        # With explicit --route sm_library, it runs against Library bosses and FAILs (0 of 2)
+        r = RC.check_run(d, route="sm_library")
+        self.assertEqual((r["route"], self.crit5(r)["status"]), ("sm_library", "FAIL"))
+        self.assertIn("Arcanist Doan (6487)", self.crit5(r)["evidence"])
+        self.assertEqual(self.cli("check-run", d, "--route", "sm_library")[0], 1)
+
+    def test_sm_conflicting_wings_or_wrong_explicit_route_exits_2(self):
+        # Two different SM wings in one dump -> MapError / exit 2
+        d = self.dump((3983, 6487), 189)
+        with self.assertRaises(R.MapError):
+            RC.check_run(d)
+        self.assertEqual(self.cli("check-run", d)[0], 2)
+        # Explicit --route sm_graveyard on an Armory dump -> MapError / exit 2
+        d_arm = self.dump((3975,), 189)
+        with self.assertRaises(R.MapError):
+            RC.check_run(d_arm, route="sm_graveyard")
+        self.assertEqual(self.cli("check-run", d_arm, "--route", "sm_graveyard")[0], 2)
+
+    def test_check_summary_infers_sm_wing_without_map_arg(self):
+        s = RS.summarize_run(self.dump((3974, 6487), 0))
+        self.assertEqual(s["telemetry_state"], "completed")
+        self.assertEqual([b["name"] for b in s["bosses_killed"]["list"]], ["Houndmaster Loksey", "Arcanist Doan"])
+        r = RC.check_summary(s)
+        self.assertEqual((r["route"], r["overall"], self.crit5(r)["status"]), ("sm_library", "PASS", "PASS"))

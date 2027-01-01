@@ -99,23 +99,50 @@ def _missing_events(mask: Any, needed: Sequence[str]) -> list[str]:
 
 def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minutes: float = DEFAULT_MAX_MINUTES,
                   allow_humans_online: bool = False, lifecycle: dict[str, int] | None = None, map_id: int | None = None,
+                  route_name: str | None = None,
                   lifecycle_source: str = "operator (--lifecycle-state); not in the dump",
                   malformed_dump_lifecycle: str | None = None) -> dict[str, Any]:
     """Judge one ``summarize_run`` result. Pure. ``lifecycle`` is a parsed ``--lifecycle-state`` (second evidence for criterion 5).
-    ``map_id``: the dungeon the run was in (``routes.py``); it picks the boss list and the final boss. None: inferred from the boss entries
-    in the summary (same rule as the CLI, ``routes.resolve_map``); when that tells nothing, or two dungeons, criterion 5 is UNKNOWN
-    ("cannot tell the dungeon; give --map") and no exception is raised."""
+    ``map_id`` / ``route_name``: the dungeon (or wing on multi-wing maps) the run was in (``routes.py``); it picks the boss list and
+    the final boss. None: inferred from the boss entries in the summary (``routes.resolve_route``); when that tells nothing, or two
+    dungeons/wings, criterion 5 is UNKNOWN and no exception is raised."""
     map_note = ""
-    if map_id is None:
-        ents = [{"event_type": "boss_killed", "val_a": e, "map_id": 0} for e in
-                list(s["integrity"].get("boss_entries_before_end") or ()) + [b["entry"] for b in s["bosses_killed"]["list"]]]
+    route_spec: dict[str, Any] | None = None
+    inferred_route_name = route_name or s["integrity"].get("route_name")
+    ents = [{"event_type": "boss_killed", "val_a": e, "map_id": 0} for e in
+            list(s["integrity"].get("boss_entries_before_end") or ()) + [b["entry"] for b in s["bosses_killed"]["list"]]]
+    if route_name is not None:
         try:
-            map_id = routes.resolve_map(ents)[0]
+            rmap, route_spec = routes.route_by_name(route_name)
+            if map_id is not None and map_id != rmap:
+                map_note = f"--route {route_name} (map {rmap}) and --map {map_id} disagree"
+                map_id, route_spec = None, None
+            else:
+                map_id = rmap
         except routes.MapError as exc:
             map_note = str(exc)
+            map_id, route_spec = None, None
+    elif map_id is not None and map_id not in routes.MULTI_WING_MAPS:
+        try:
+            route_spec = routes.route(map_id)
+        except routes.MapError as exc:
+            map_note = str(exc)
+            map_id, route_spec = None, None
+    else:
+        try:
+            # Resolve via boss entries (handles single-wing and multi-wing maps like 189 SM)
+            res_map, res_spec, _ = routes.resolve_route(
+                ents,
+                explicit_map=map_id,
+                explicit_route=inferred_route_name if map_id in routes.MULTI_WING_MAPS else None,
+            )
+            map_id, route_spec = res_map, res_spec
+        except routes.MapError as exc:
+            map_note = str(exc)
+            map_id, route_spec = None, None
         if map_id is None and not map_note:
             map_note = "cannot tell the dungeon; give --map " + "|".join(str(k) for k in sorted(routes.ROUTES))
-    final_boss = None if map_id is None else routes.final_boss(map_id)
+    final_boss = None if route_spec is None else route_spec["final"]
     mask, integ = s["capability_mask"], s["integrity"]
     dropped, seq_max, events = integ["dropped_total"], integ["seq_max"], integ["events"]
     lost = bool(dropped)  # None (unknown) is handled by criterion 3, not here
@@ -175,9 +202,9 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
         rows.append(_row(4, "no human", PASS, "_humans_online_max=0", CONTRACT[3][2],
                          "no real player was seen in any poll; a login between two polls would not be seen. " + HUMAN_NOTE))
     # 5
-    need = boss_names(map_id) if map_id is not None else {}
+    need = dict(route_spec["required"]) if route_spec is not None else {}
     killed = set(integ["boss_entries_before_end"]) if s["bosses_killed"]["count"] is not None else None  # kills after run_end do not count
-    thr5 = CONTRACT[4][2] if map_id in (None, 36) else f"every boss of the route (routes.py, map {map_id} {routes.route(map_id)['name']}) has a boss_killed event"
+    thr5 = CONTRACT[4][2] if map_id in (None, 36) else f"every boss of the route (routes.py, map {map_id} {route_spec['name']}) has a boss_killed event"
     if map_id is None:
         rows.append(_row(5, "all bosses", UNKNOWN, map_note, thr5, map_note))
     elif not need:
@@ -273,7 +300,7 @@ def check_summary(s: dict[str, Any], *, max_wipes: int | None = None, max_minute
     if part and part.get("none_listed_present"):
         reason = part["problem"]
         status = UNKNOWN  # a wrong list leaves nothing to judge: never PASS, never FAIL
-    return {"verdict_reason": reason, "lifecycle_credited": credited, "scenario": s["scenario"], "run_id": s["run_id"], "build_rev": s["build_rev"], "route": "unknown" if map_id is None else routes.route(map_id)["name"], "overall": status,
+    return {"verdict_reason": reason, "lifecycle_credited": credited, "scenario": s["scenario"], "run_id": s["run_id"], "build_rev": s["build_rev"], "route": "unknown" if route_spec is None else route_spec["name"], "overall": status,
             "exit_code": EXIT[status], "criteria": rows, "max_wipes": wipe_limit, "max_wipes_source": "given" if max_wipes is not None else "default",
             "max_minutes": max_minutes, "participants": s.get("participants"),
             "lifecycle_state": None if lifecycle is None else {"entry": lifecycle["entry"], "bosses": lifecycle["bosses"], "loot": lifecycle["loot"],
@@ -313,19 +340,22 @@ def check_run(dump_dir: str | Path, *, route: str | None = None, max_wipes: int 
                 malformed_dump_lifecycle = s_lc
     found = None
     try:
-        s, found = summarize_run_map(dump_dir, log_lines=log_lines, participants=participants, map_id=map_id)
+        s, found = summarize_run_map(dump_dir, log_lines=log_lines, participants=participants, map_id=map_id, route_name=route)
     except routes.MapError:
         raise  # conflicting evidence: no verdict
     except SummaryError as exc:
         no_start = "no run_start" in str(exc)
         rows = [_row(c[0], c[1], FAIL if (c[0] == 1 and no_start) else UNKNOWN, str(exc), c[2]) for c in CONTRACT]
         st = overall([r["status"] for r in rows])
-        return {"scenario": None, "run_id": None, "build_rev": None, "route": "unknown" if map_id is None else routes.route(map_id)["name"], "overall": st, "exit_code": EXIT[st], "criteria": rows,
+        fallback_route = route if route is not None else ("unknown" if map_id is None else routes.route(map_id)["name"])
+        return {"scenario": None, "run_id": None, "build_rev": None, "route": fallback_route, "overall": st, "exit_code": EXIT[st], "criteria": rows,
                 "max_wipes": max_wipes, "max_wipes_source": "n/a", "max_minutes": max_minutes, "participants": None, "lifecycle_state": None, "verdict_reason": None, "lifecycle_credited": False}
     if found is None:
         raise routes.MapError("cannot tell the dungeon; give --map " + "|".join(str(k) for k in sorted(routes.ROUTES)))
+    resolved_route_name = route or s["integrity"].get("route_name")
     return check_summary(s, max_wipes=max_wipes, max_minutes=max_minutes, allow_humans_online=allow_humans_online,
-                         lifecycle=lifecycle, map_id=found, lifecycle_source=lifecycle_source,
+                         lifecycle=lifecycle, map_id=found, route_name=resolved_route_name,
+                         lifecycle_source=lifecycle_source,
                          malformed_dump_lifecycle=malformed_dump_lifecycle)
 
 

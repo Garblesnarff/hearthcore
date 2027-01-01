@@ -56,7 +56,12 @@ WING_ROUTES: dict[tuple[int, str], dict[str, Any]] = {
         "required": {3976: "Scarlet Commander Mograine", 3977: "High Inquisitor Whitemane"}, "optional": {},
     },
 }
-ROUTE_NAMES = {r["name"]: m for m, r in ROUTES.items()}
+MULTI_WING_MAPS: frozenset[int] = frozenset(m for m, _slug in WING_ROUTES)
+ROUTE_BY_NAME: dict[str, tuple[int, dict[str, Any]]] = {
+    **{r["name"]: (m, r) for m, r in ROUTES.items() if m not in MULTI_WING_MAPS},
+    **{r["name"]: (m, r) for (m, _slug), r in WING_ROUTES.items()},
+}
+ROUTE_NAMES = {name: m for name, (m, _) in ROUTE_BY_NAME.items()}
 # Any row whose ``map_id`` (the native emitter's ``GetMapId()`` of the player, CompanionTelemetry.cpp:118; boss_killed :395-396) is a
 # dungeon map of this table is evidence of that dungeon. 0 and other maps (a bot logging in on a world map) are ignored.
 ENTRY_EVENTS = ("boss_killed", "boss_engaged", "tank_pull")  # val_a is a creature entry
@@ -85,12 +90,33 @@ def required_bosses(map_id: int) -> dict[int, str]:
     return dict(route(map_id)["required"])
 
 
+def _spec_entries(spec: dict[str, Any]) -> frozenset[int]:
+    return frozenset(spec["required"]) | frozenset(spec["optional"])
+
+
 def all_entries(map_id: int) -> frozenset[int]:
-    r = route(map_id)
-    return frozenset(r["required"]) | frozenset(r["optional"])
+    return _spec_entries(route(map_id))
+
+
+def route_by_name(name: str) -> tuple[int, dict[str, Any]]:
+    try:
+        return ROUTE_BY_NAME[name]
+    except KeyError:
+        known = ", ".join(sorted(ROUTE_BY_NAME))
+        raise MapError(f"unknown route {name!r}: known routes are {known}") from None
+
+
+def entry_wing(entry: int) -> tuple[int, dict[str, Any]] | None:
+    for (m, _slug), spec in WING_ROUTES.items():
+        if entry in _spec_entries(spec):
+            return m, spec
+    return None
 
 
 def entry_map(entry: int) -> int | None:
+    w = entry_wing(entry)
+    if w is not None:
+        return w[0]
     return next((m for m in ROUTES if entry in all_entries(m)), None)
 
 
@@ -126,6 +152,54 @@ def resolve_map(rows: Sequence[dict[str, Any]], explicit: int | None = None) -> 
     if explicit is not None:
         return explicit, "--map"
     return None, ""
+
+
+def resolve_route(
+    rows: Sequence[dict[str, Any]],
+    explicit_map: int | None = None,
+    explicit_route: str | None = None,
+) -> tuple[int | None, dict[str, Any] | None, str]:
+    """Resolve ``(map_id, route_spec, how)`` for a dump, including multi-wing maps (``WING_ROUTES``).
+
+    For single-wing maps this matches ``resolve_map``. For multi-wing maps (e.g. map 189 Scarlet Monastery),
+    boss entries identify the wing; ``explicit_route`` (e.g. ``sm_library``) fills in when no wing boss appears
+    in the dump and raises ``MapError`` if it disagrees with the dump's bosses. A multi-wing dump with no
+    wing-identifying boss and no ``explicit_route`` raises ``MapError`` instead of defaulting to one wing.
+    """
+    rspec: dict[str, Any] | None = None
+    effective_map = explicit_map
+    if explicit_route is not None:
+        rmap, rspec = route_by_name(explicit_route)
+        if explicit_map is not None and explicit_map != rmap:
+            raise MapError(f"--route {explicit_route} (map {rmap}) and --map {explicit_map} disagree")
+        effective_map = rmap
+
+    m, how = resolve_map(rows, effective_map)
+    if m is None:
+        return None, None, ""
+    if m not in MULTI_WING_MAPS:
+        return m, ROUTES[m], how
+
+    seen_wings: dict[str, tuple[dict[str, Any], list[str]]] = {}
+    for r in rows:
+        if r["event_type"] in ENTRY_EVENTS:
+            w = entry_wing(r["val_a"])
+            if w is not None and w[0] == m:
+                wspec = w[1]
+                seen_wings.setdefault(wspec["name"], (wspec, []))[1].append(f"{r['event_type']} boss entry {r['val_a']}")
+
+    if len(seen_wings) > 1:
+        detail = "; ".join(f"{wn}: {rsn[0]}" for wn, (_, rsn) in sorted(seen_wings.items()))
+        raise MapError(f"the dump shows bosses of more than one wing on map {m} ({detail}): cannot tell the wing; use one run per dump")
+    if len(seen_wings) == 1:
+        wn, (wspec, rsn) = next(iter(seen_wings.items()))
+        if explicit_route is not None and explicit_route != wn:
+            raise MapError(f"--route {explicit_route} disagrees with the dump, which shows wing {wn} ({rsn[0]})")
+        return m, wspec, f"dump ({rsn[0]})"
+    if rspec is not None:
+        return m, rspec, f"--route {explicit_route}"
+    wing_names = "|".join(sorted(w["name"] for (wm, _), w in WING_ROUTES.items() if wm == m))
+    raise MapError(f"map {m} has multiple wings and the dump shows no wing-identifying boss; give --route {wing_names}")
 
 
 def need_map(rows: Sequence[dict[str, Any]], explicit: int | None = None) -> tuple[int, str]:

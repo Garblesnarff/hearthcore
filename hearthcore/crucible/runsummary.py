@@ -127,6 +127,22 @@ def map_for_rows(rows: Sequence[dict[str, Any]], explicit: int | None = None, ps
         raise SummaryMapError(str(exc)) from None
 
 
+def route_for_rows(
+    rows: Sequence[dict[str, Any]],
+    explicit_map: int | None = None,
+    pset: frozenset[int] | None = None,
+    explicit_route: str | None = None,
+) -> tuple[int | None, dict[str, Any] | None]:
+    """The dungeon map and route spec of a dump (``routes.resolve_route``), or ``(None, None)`` when nothing tells it."""
+    if pset is not None:
+        rows = [r for r in rows if r["guid"] == 0 or r["guid"] in pset or r["event_type"] in ("boss_killed", "boss_engaged")]
+    try:
+        m, spec, _how = _routes.resolve_route(rows, explicit_map=explicit_map, explicit_route=explicit_route)
+        return m, spec
+    except _routes.MapError as exc:
+        raise SummaryMapError(str(exc)) from None
+
+
 def _pos(r: dict[str, Any]) -> tuple[float, float, float] | None:
     if r.get("x") is None or r.get("y") is None or r.get("z") is None:
         return None
@@ -254,15 +270,18 @@ _COUNT_EVENTS = {"bosses_killed": "boss_killed", "wipes": "party_wipe", "deaths"
 
 def summarize_run(dump_dir: str | Path, *, log_lines: Sequence[str] | None = None, window_s: float = NEAR_WIPE_WINDOW_S,
                   healer_guids: Iterable[int] = (), log_utc_offset_minutes: int | None = None, apply_log: bool = True,
-                  participants: Iterable[int] | str | None = None, map_id: int | None = None) -> dict[str, Any]:
+                  participants: Iterable[int] | str | None = None, map_id: int | None = None,
+                  route_name: str | None = None) -> dict[str, Any]:
     """See ``summarize_run_map`` (same arguments); returns the summary only."""
     return summarize_run_map(dump_dir, log_lines=log_lines, window_s=window_s, healer_guids=healer_guids,
-                             log_utc_offset_minutes=log_utc_offset_minutes, apply_log=apply_log, participants=participants, map_id=map_id)[0]
+                             log_utc_offset_minutes=log_utc_offset_minutes, apply_log=apply_log,
+                             participants=participants, map_id=map_id, route_name=route_name)[0]
 
 
 def summarize_run_map(dump_dir: str | Path, *, log_lines: Sequence[str] | None = None, window_s: float = NEAR_WIPE_WINDOW_S,
                   healer_guids: Iterable[int] = (), log_utc_offset_minutes: int | None = None, apply_log: bool = True,
-                  participants: Iterable[int] | str | None = None, map_id: int | None = None) -> tuple[dict[str, Any], int | None]:
+                  participants: Iterable[int] | str | None = None, map_id: int | None = None,
+                  route_name: str | None = None) -> tuple[dict[str, Any], int | None]:
     """One dump directory (and optional log lines) -> the summary dict. Raises ``DumpError`` (a ``ValueError``) when the
     dump is refused and ``SummaryError`` when it holds no events or no ``run_start``. Reads files only.
 
@@ -288,9 +307,9 @@ def summarize_run_map(dump_dir: str | Path, *, log_lines: Sequence[str] | None =
     rows = filter_participant_rows(all_rows, pset)
     end = next((r for r in reversed(all_rows) if r["event_type"] == "run_end"), None)
     ident = parse_identity(start["detail"]) or {}
-    dungeon = map_for_rows(all_rows, map_id, pset)  # None: nothing in the dump tells it, so no names and no final boss
-    final_entry = None if dungeon is None else _routes.final_boss(dungeon)
-    names = boss_names(dungeon)
+    dungeon, route_spec = route_for_rows(all_rows, map_id, pset, explicit_route=route_name)  # None: nothing in the dump tells it
+    final_entry = None if route_spec is None else route_spec["final"]
+    names = {} if route_spec is None else dict(route_spec["required"])
     meta = cap["meta"]
     mask = start["val_b"]
     mask_missing = mask == 0
@@ -382,7 +401,8 @@ def summarize_run_map(dump_dir: str | Path, *, log_lines: Sequence[str] | None =
         "not_recorded": [],
         "integrity": {"events": len(all_rows), "seq_max": seq_max, "dropped_total": dropped, "warnings": warnings,
                       "humans_online_max": humans_max, "identity": ident or None,
-                      "rows_after_run_end": len(late), "boss_entries_before_end": [r["val_a"] for r in rows if r["event_type"] == "boss_killed" and r not in late]},
+                      "rows_after_run_end": len(late), "boss_entries_before_end": [r["val_a"] for r in rows if r["event_type"] == "boss_killed" and r not in late],
+                      "route_name": None if route_spec is None else route_spec["name"]},
     }
     for field, etype in _COUNT_EVENTS.items():
         if recorded(etype):
