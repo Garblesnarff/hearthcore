@@ -18,6 +18,7 @@
 #include "CompanionLfgBridgeLogic.h"
 #include "CompanionDuty.h"
 #include "CompanionCraft.h"
+#include "CompanionEnchantLogic.h"
 #include "CompanionLife.h"
 #include "CompanionStateMergeLogic.h"
 #include "CompanionWorkOrderLogic.h"
@@ -1077,7 +1078,34 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
             return ItemClass::STASH;
         if ((proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON) &&
             proto->Quality >= ITEM_QUALITY_UNCOMMON && proto->Bonding == BIND_WHEN_EQUIPPED)
+        {
+            // If Disenchant is enabled and this bot is an enchanter who can DE an obsolete/duplicate green BoE,
+            // classify as SELL so CompanionCraft::FindDisenchantTarget disenchants it directly in-bag (no ping-pong).
+            if (bot && proto->Quality == ITEM_QUALITY_UNCOMMON && CompanionCraft::DisenchantEnabled() &&
+                bot->HasSkill(SKILL_ENCHANTING))
+            {
+                CompanionEnchantLogic::BoEDisenchantRouteInput deIn;
+                deIn.featureEnabled = true;
+                deIn.isArmorOrWeapon = true;
+                deIn.quality = proto->Quality;
+                deIn.isBoE = true;
+                deIn.isEquipped = item->IsEquipped();
+                deIn.isQuestItem = (proto->StartQuest != 0 || proto->Bonding == BIND_QUEST_ITEM);
+                deIn.isProtected = !protection.allowDisenchant;
+                deIn.isPlannedMaterial = dctx.isPlannedCraftMat;
+                deIn.permEnchantId = item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT);
+                deIn.maxCount = proto->MaxCount;
+                deIn.disenchantId = proto->DisenchantID;
+                deIn.requiredLevel = proto->RequiredLevel;
+                deIn.guildBankStock = bot->GetGuildId() ? CompanionDuty::BankStock(bot->GetGuildId(), proto->ItemId) : 0u;
+                deIn.senderCanDisenchant =
+                    (bot->GetSkillValue(SKILL_ENCHANTING) >= static_cast<uint32>(proto->RequiredDisenchantSkill));
+                if (CompanionEnchantLogic::DecideBoEDisenchantRoute(deIn) ==
+                    CompanionEnchantLogic::BoEDisenchantRoute::DisenchantSelf)
+                    return ItemClass::SELL;
+            }
             return ItemClass::STASH;   // tradable gear another companion may grow into
+        }
     }
 
     // 14: default.
