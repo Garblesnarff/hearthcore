@@ -330,14 +330,14 @@ inline bool ShouldSellNonUpgradeWhiteGear(uint32_t quality, bool isEquipment, ui
 }
 
 // Ordinary white/grey raw cooking meats (ITEM_CLASS_TRADE_GOODS=7, ITEM_SUBCLASS_MEAT=8) that are not
-// bank-wanted: keep at most 1 full stack for Cooking skill-ups and vendor surplus stacks instead of
+// bank-wanted: sell a stack only when the other stacks still hold 1 full stack for Cooking skill-ups and vendor surplus stacks instead of
 // filling 20+ bag/personal-bank slots with Chunk of Boar Meat / Small Egg / Spider Legs.
 inline bool ShouldSellExcessCookingMeat(uint32_t itemClass, uint32_t itemSubClass, uint32_t quality,
                                         uint32_t sellPrice, bool isBankWanted,
-                                        uint32_t bagCount, uint32_t maxStack)
+                                        uint32_t bagCount, uint32_t maxStack, uint32_t thisStack)
 {
     return itemClass == 7u && itemSubClass == 8u && quality <= 1u && sellPrice > 0u && !isBankWanted &&
-           maxStack > 0u && bagCount > maxStack;
+           maxStack > 0u && bagCount >= thisStack && (bagCount - thisStack) >= maxStack;
 }
 
 }  // namespace CompanionItemDisposition

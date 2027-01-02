@@ -187,11 +187,12 @@ int main()
 
     // 11. Excess raw cooking meats (class=7, subclass=8): keep <= 1 stack, sell surplus stacks.
     {
-        assert(!ShouldSellExcessCookingMeat(7, 8, 1, 10, false, 20, 20)); // exactly 1 stack kept
-        assert(ShouldSellExcessCookingMeat(7, 8, 1, 10, false, 21, 20));   // > 1 stack sells surplus
-        assert(!ShouldSellExcessCookingMeat(7, 8, 1, 10, true, 40, 20));   // bank-wanted mat never sold
-        assert(!ShouldSellExcessCookingMeat(7, 7, 1, 10, false, 40, 20));  // metal/stone (subclass 7) never sold
-        assert(!ShouldSellExcessCookingMeat(7, 8, 2, 10, false, 40, 20));  // uncommon+ never sold
+        assert(!ShouldSellExcessCookingMeat(7, 8, 1, 10, false, 20, 20, 20)); // exactly 1 stack kept
+        assert(!ShouldSellExcessCookingMeat(7, 8, 1, 10, false, 21, 20, 20)); // 20 + 1: the full stack stays
+        assert(ShouldSellExcessCookingMeat(7, 8, 1, 10, false, 21, 20, 1));   // ... and the loose piece goes
+        assert(!ShouldSellExcessCookingMeat(7, 8, 1, 10, true, 40, 20, 20));   // bank-wanted mat never sold
+        assert(!ShouldSellExcessCookingMeat(7, 7, 1, 10, false, 40, 20, 20));  // metal/stone (subclass 7) never sold
+        assert(!ShouldSellExcessCookingMeat(7, 8, 2, 10, false, 40, 20, 20));  // uncommon+ never sold
     }
 
     std::cout << "ITEM_DISPOSITION_OK\n";

@@ -860,7 +860,7 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     // for Cooking skill-ups and sell surplus stacks so 20+ stacks of Boar Meat / Small Egg don't jam bags/bank.
     bool const isExcessCookingMeat = CompanionItemDisposition::ShouldSellExcessCookingMeat(
         proto->Class, proto->SubClass, proto->Quality, proto->SellPrice, IsBankWantedItem(proto),
-        bot ? bot->GetItemCount(proto->ItemId, false) : item->GetCount(), proto->GetMaxStackSize());
+        bot->GetItemCount(proto->ItemId, false), proto->GetMaxStackSize(), item->GetCount());
     if (isExcessCookingMeat)
         return ItemClass::SELL;
 
