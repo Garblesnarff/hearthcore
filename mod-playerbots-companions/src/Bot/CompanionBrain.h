@@ -76,6 +76,8 @@ public:
     static ItemClass ClassifyItem(PlayerbotAI* botAI, Item* item,
                                   CompanionEvalContext::InventoryEvalContext const* invCtx = nullptr);
     static bool IsOrphanedQuestItemForBot(Player const* bot, Item const* item);
+    // True when a quest in the bot's log gives, requires or drops this item.
+    static bool IsNeededByActiveQuest(Player const* bot, uint32 entry);
 
     // World thread. Call once per world tick. Loads defaults from config once, then re-reads the weight table at
     // the first call and every WEIGHT_REFRESH_MS.

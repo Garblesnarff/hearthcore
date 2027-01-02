@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "AiObjectContext.h"
@@ -743,7 +744,57 @@ bool IsProtectedAlternateRoleGear(ItemTemplate const* proto, CompanionEvalContex
     return CompanionItemDisposition::IsSelectedAltRoleItem(proto->ItemId, proto->ItemLevel, it->second.second,
                                                            it->second.first);
 }
+
+// item entry -> ids of the quests that use it. Built once on first use; ids only, so a quest reload cannot dangle.
+std::unordered_map<uint32, std::vector<uint32>> const& QuestsByItem()
+{
+    static std::unordered_map<uint32, std::vector<uint32>> const index = []
+    {
+        std::unordered_map<uint32, std::vector<uint32>> out;
+        for (auto const& [id, quest] : sObjectMgr->GetQuestTemplates())
+        {
+            if (!quest)
+                continue;
+            auto add = [&out, questId = id](uint32 entry)
+            {
+                if (!entry)
+                    return;
+                auto& ids = out[entry];
+                if (ids.empty() || ids.back() != questId)
+                    ids.push_back(questId);
+            };
+            add(quest->GetSrcItemId());
+            for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+                add(quest->RequiredItemId[i]);
+            for (uint8 i = 0; i < QUEST_SOURCE_ITEM_IDS_COUNT; ++i)
+                add(quest->ItemDrop[i]);
+        }
+        return out;
+    }();
+    return index;
+}
 }  // namespace
+
+bool CompanionBrain::IsNeededByActiveQuest(Player const* bot, uint32 entry)
+{
+    if (!bot || !entry)
+        return false;
+    for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        Quest const* q = sObjectMgr->GetQuestTemplate(bot->GetQuestSlotQuestId(slot));
+        if (!q)
+            continue;
+        if (q->GetSrcItemId() == entry)
+            return true;
+        for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+            if (q->RequiredItemId[i] == entry)
+                return true;
+        for (uint8 i = 0; i < QUEST_SOURCE_ITEM_IDS_COUNT; ++i)
+            if (q->ItemDrop[i] == entry)
+                return true;
+    }
+    return false;
+}
 
 bool CompanionBrain::IsOrphanedQuestItemForBot(Player const* bot, Item const* item)
 {
@@ -762,40 +813,19 @@ bool CompanionBrain::IsOrphanedQuestItemForBot(Player const* bot, Item const* it
     in.isKeyOrSpecial = (proto->Class == ITEM_CLASS_KEY || proto->Quality >= ITEM_QUALITY_EPIC);
     in.startsUnrewardedQuest = (proto->StartQuest != 0 && !bot->GetQuestRewardStatus(proto->StartQuest));
 
-    uint32 const entry = proto->ItemId;
-    for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    in.neededByActiveQuest = IsNeededByActiveQuest(bot, proto->ItemId);
+
+    auto const& byItem = QuestsByItem();
+    if (auto it = byItem.find(proto->ItemId); it != byItem.end())
     {
-        uint32 const qId = bot->GetQuestSlotQuestId(slot);
-        if (!qId)
-            continue;
-        Quest const* q = sObjectMgr->GetQuestTemplate(qId);
-        if (!q)
-            continue;
-        if (q->GetSrcItemId() == entry)
+        for (uint32 const questId : it->second)
         {
-            in.neededByActiveQuest = true;
-            break;
+            ++in.knownQuests;
+            Quest const* q = sObjectMgr->GetQuestTemplate(questId);
+            if (q && CompanionItemDisposition::IsQuestOverForBot(bot->GetQuestRewardStatus(questId), q->IsRepeatable(),
+                                                                 q->GetQuestLevel(), static_cast<int32>(bot->GetLevel())))
+                ++in.knownQuestsOver;
         }
-        for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
-        {
-            if (q->RequiredItemId[i] == entry)
-            {
-                in.neededByActiveQuest = true;
-                break;
-            }
-        }
-        if (in.neededByActiveQuest)
-            break;
-        for (uint8 i = 0; i < QUEST_SOURCE_ITEM_IDS_COUNT; ++i)
-        {
-            if (q->ItemDrop[i] == entry)
-            {
-                in.neededByActiveQuest = true;
-                break;
-            }
-        }
-        if (in.neededByActiveQuest)
-            break;
     }
     return CompanionItemDisposition::IsOrphanedQuestItem(in);
 }
