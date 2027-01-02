@@ -205,6 +205,8 @@ public:
     static bool NextCoopProgressionWaypoint(Player const* bot, float& outX, float& outY, float& outZ);
     // #324 D9: Fast named abort for an active bot-only coop dungeon run (e.g. coop_tank_stuck_water).
     static bool AbortCoopRun(Player const* bot, char const* reason);
+    // #367: True iff the active bot-only coop run for bot's group has recorded a kill of bossEntry.
+    static bool HasCoopKilledBoss(Player const* bot, uint32 bossEntry);
     static bool SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY, float& outZ,
                                          std::size_t* outWpIdx = nullptr, std::size_t minWpIdx = 0);
     static bool SelectCoopPreviousSafeWaypoint(Player const* bot, float& outX, float& outY, float& outZ,
