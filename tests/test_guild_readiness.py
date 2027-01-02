@@ -76,12 +76,12 @@ class TestGuildReadiness(unittest.TestCase):
             _m(4, "Dps2b", "early-birds", "mage", 25, "damage"),
             _m(5, "Dps2Hi", "early-birds", "warlock", 40, "damage"),
         ]
-        rep = evaluate_guild_readiness(members, dungeon_ids=("wailing_caverns_n", "gnomeregan_n"))
+        rep = evaluate_guild_readiness(members, dungeon_ids=("wailing_caverns_n", "bfd_n"))
         self.assertEqual(rep["shifts"]["night-owls"]["ready_dungeons"], [])
-        gnom = next(d for d in rep["shifts"]["night-owls"]["dungeons"] if d["dungeon_id"] == "gnomeregan_n")
-        self.assertFalse(gnom["has_route"])
-        self.assertFalse(gnom["ready"])
-        self.assertEqual(gnom["status"], "no_route")
+        bfd = next(d for d in rep["shifts"]["night-owls"]["dungeons"] if d["dungeon_id"] == "bfd_n")
+        self.assertFalse(bfd["has_route"])
+        self.assertFalse(bfd["ready"])
+        self.assertEqual(bfd["status"], "no_route")
         self.assertEqual(rep["swap_suggestions"], [])
         self.assertIn("no route", format_readiness_report(rep))
 
@@ -103,6 +103,8 @@ class TestGuildReadiness(unittest.TestCase):
         ]
         unproven = (
             "sfk_n",
+            "gnomeregan_n",
+            "razorfen_downs_n",
             "scarlet_monastery_armory_n",
             "scarlet_monastery_cathedral_n",
         )
