@@ -2247,11 +2247,11 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
             if (!IsGroupedWithOwner(bot))
             {
                 bool hasHumanInGroup = false;
-                if (Group const* grp = bot->GetGroup())
+                if (Group* grp = bot->GetGroup())
                 {
-                    for (GroupReference const* itr = grp->GetFirstMember(); itr; itr = itr->next())
+                    for (GroupReference* itr = grp->GetFirstMember(); itr; itr = itr->next())
                     {
-                        Player const* m = itr->GetSource();
+                        Player* m = itr->GetSource();
                         if (m && !GET_PLAYERBOT_AI(m))
                         {
                             hasHumanInGroup = true;

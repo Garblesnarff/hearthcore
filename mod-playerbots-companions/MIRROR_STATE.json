@@ -23,7 +23,7 @@
     "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.cpp": "6f9dd308484d364fd8096c67e1390d243df2d1bbeb68414464755fd125145e6e",
     "src/Ai/World/Rpg/Strategy/CompanionQuestStrategy.h": "e4c3744cff029334f2765d9ac98820518fad6aa813ead10ba580f887f8f40744",
     "src/Bot/CompanionBankPickupLogic.h": "01f2649f1e53ce834592288d50c8ee219ee663e838dd798cec86c5f772ce63dd",
-    "src/Bot/CompanionBotMgr.cpp": "fccc0b478b97677d079c3c608902e89dec7750c9d576e2ed854bac4c371d6ef8",
+    "src/Bot/CompanionBotMgr.cpp": "11d7009c3380c8689217a483c28f73276a471a42419b896f8d67ed7eb9c5c0c9",
     "src/Bot/CompanionBotMgr.h": "a64aa46fb2a6e15bac6ade2191f9a34cf1b74730d1e718a0acbc8edfa6d7c4b6",
     "src/Bot/CompanionBrain.cpp": "d967fbd1874486c3a8e72744657e613d3695e0746fbb66a2467d1319facc091a",
     "src/Bot/CompanionBrain.h": "6d542ff359568ffc017d4170abae2f260b61bc1f51f51f6f3c2dad12d10c9233",
