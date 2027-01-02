@@ -157,6 +157,38 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId, std::uint
             {2190.40f, 1864.30f, 79.10f, 4421, "Charlga Razorflank"},
         },
     };
+    static DungeonRouteSpec const kGnomeregan = {
+        90,
+        7800,  // Mekgineer Thermaplugg (final boss, lfgDungeonId=14, band 23-33)
+        "gnomeregan_n",
+        {
+            {-332.22f, -2.28f, -150.86f, 0, "Entrance"},
+            {-397.20f, 50.20f, -154.70f, 0, "Hall of Gears"},
+            {-471.39f, 48.48f, -207.95f, 7079, "Viscous Fallout"},
+            {-565.10f, 184.70f, -193.70f, 0, "Dormitory Ramp"},
+            {-552.05f, 502.90f, -216.73f, 6235, "Electrocutioner 6000"},
+            {-889.14f, 360.67f, -272.51f, 6229, "Crowd Pummeler 9-60"},
+            {-712.10f, 551.00f, -298.00f, 0, "Tinkers Court"},
+            {-589.40f, 686.10f, -327.00f, 0, "Final Chamber Entry"},
+            {-531.32f, 670.16f, -325.19f, 7800, "Mekgineer Thermaplugg"},
+        },
+    };
+    static DungeonRouteSpec const kRazorfenDowns = {
+        129,
+        7358,  // Amnennar the Coldbringer (final boss, lfgDungeonId=20, band 32-42)
+        "razorfen_downs_n",
+        {
+            {2592.55f, 1107.50f, 51.29f, 0, "Entrance"},
+            {2567.60f, 1087.20f, 50.90f, 0, "Entry Corridor"},
+            {2566.60f, 941.90f, 54.40f, 0, "Murder Pens"},
+            {2571.30f, 711.50f, 56.10f, 0, "Mordresh Ramp"},
+            {2466.62f, 671.44f, 63.47f, 7357, "Mordresh Fire Eye"},
+            {2462.90f, 886.70f, 29.40f, 0, "Spiral Descent"},
+            {2468.71f, 1006.83f, 23.76f, 8567, "Glutton"},
+            {2327.80f, 974.20f, 26.90f, 0, "Coldbringer Ascent"},
+            {2403.37f, 960.93f, 55.14f, 7358, "Amnennar the Coldbringer"},
+        },
+    };
     static DungeonRouteSpec const kSmGraveyard = {
         189,
         4543,  // Bloodmage Thalnos (final boss, lfgDungeonId=18, band 27-37)
@@ -228,6 +260,10 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId, std::uint
         return &kDeadmines;
     if (mapId == 47 && (lfgDungeonId == 0 || lfgDungeonId == 16))
         return &kRazorfenKraul;
+    if (mapId == 90 && (lfgDungeonId == 0 || lfgDungeonId == 14))
+        return &kGnomeregan;
+    if (mapId == 129 && (lfgDungeonId == 0 || lfgDungeonId == 20))
+        return &kRazorfenDowns;
     if (mapId == 189 && lfgDungeonId == 18)
         return &kSmGraveyard;
     if (mapId == 189 && lfgDungeonId == 165)
@@ -1307,6 +1343,19 @@ public:
         return (it != _runs.end()) ? it->second.lfgDungeonId : 0;
     }
 
+    bool HasKilledBoss(std::uint32_t groupId, std::uint32_t bossEntry) const
+    {
+        if (groupId == 0 || bossEntry == 0)
+            return false;
+        auto git = _oppByGroup.find(groupId);
+        if (git == _oppByGroup.end())
+            return false;
+        auto it = _runs.find(git->second);
+        if (it == _runs.end())
+            return false;
+        return it->second.killedBossEntries.count(bossEntry) > 0;
+    }
+
     void RemoveGroup(std::uint32_t groupId)
     {
         auto git = _oppByGroup.find(groupId);
@@ -1326,6 +1375,89 @@ private:
     std::unordered_map<std::uint64_t, RunProgressRecord> _runs;
     std::unordered_map<std::uint32_t, std::uint64_t> _oppByGroup;
 };
+
+// #367: Shadowfang Keep (map 33) courtyard door progression (bot-only coop runs; owner groups untouched).
+// After Rethilgore (3914) dies, the leader walks to the freed prisoner (Sorcerer Ashcrombe 3850 Alliance,
+// Deathstalker Adamant 3849 Horde), uses the normal gossip option 0, and waits for the NPC to walk over
+// and open Courtyard Door (18895). If the door does not open within 180 s, abort cleanly with
+// "sfk_courtyard_door_timeout".
+inline constexpr std::uint32_t SFK_MAP_ID = 33;
+inline constexpr std::uint32_t SFK_BOSS_RETHILGORE = 3914;
+inline constexpr std::uint32_t SFK_PRISONER_ADAMANT = 3849;
+inline constexpr std::uint32_t SFK_PRISONER_ASHCROMBE = 3850;
+inline constexpr std::uint32_t SFK_COURTYARD_DOOR = 18895;
+inline constexpr std::uint32_t SFK_COURTYARD_DOOR_TIMEOUT_SEC = 180;
+inline constexpr float SFK_PRISONER_INTERACT_RANGE = 5.0f;
+
+enum class SfkDoorAction : std::uint8_t
+{
+    None = 0,
+    MoveToPrisoner = 1,
+    TalkToPrisoner = 2,
+    WaitForDoor = 3,
+    TimeoutAbort = 4,
+};
+
+struct SfkCourtyardDoorState
+{
+    std::uint32_t waitStartedAt = 0;
+    std::uint32_t gossipSentAt = 0;
+    bool gossipSent = false;
+    bool timeoutLogged = false;
+    // Latched once the door was seen open in this instance. The last bosses are more than 120 yd from the door, so it
+    // can no longer be found from there; without the latch the 180 s wait would start again and abort a good run.
+    bool opened = false;
+
+    void Reset()
+    {
+        waitStartedAt = 0;
+        gossipSentAt = 0;
+        gossipSent = false;
+        timeoutLogged = false;
+    }
+};
+
+struct SfkCourtyardDoorInput
+{
+    bool isOwnerGrouped = false;
+    bool isAuthorizedCoop = false;
+    std::uint32_t mapId = 0;
+    bool rethilgoreKilled = false;
+    bool doorOpen = false;
+    bool prisonerFound = false;
+    float distToPrisoner = 999.0f;
+    std::uint32_t nowSec = 0;
+    bool doorFound = true;   // false: the door object is out of range, so its state is unknown
+};
+
+inline SfkDoorAction EvaluateSfkCourtyardDoor(SfkCourtyardDoorInput const& in, SfkCourtyardDoorState& st)
+{
+    if (in.isOwnerGrouped || !in.isAuthorizedCoop || in.mapId != SFK_MAP_ID || !in.rethilgoreKilled)
+        return SfkDoorAction::None;
+    if (st.opened)
+        return SfkDoorAction::None;
+    if (in.doorOpen)
+    {
+        st.Reset();
+        st.opened = true;
+        return SfkDoorAction::None;
+    }
+    if (!in.doorFound)
+        return SfkDoorAction::None;
+    if (st.waitStartedAt == 0)
+        st.waitStartedAt = in.nowSec;
+    if (in.nowSec >= st.waitStartedAt && (in.nowSec - st.waitStartedAt) >= SFK_COURTYARD_DOOR_TIMEOUT_SEC)
+        return SfkDoorAction::TimeoutAbort;
+    if (!st.gossipSent)
+    {
+        if (!in.prisonerFound)
+            return SfkDoorAction::WaitForDoor;
+        if (in.distToPrisoner > SFK_PRISONER_INTERACT_RANGE)
+            return SfkDoorAction::MoveToPrisoner;
+        return SfkDoorAction::TalkToPrisoner;
+    }
+    return SfkDoorAction::WaitForDoor;
+}
 
 }  // namespace CompanionCoopLifecycle
 

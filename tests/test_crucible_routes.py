@@ -49,11 +49,13 @@ def parse_cpp_routes(text: str) -> dict[int, dict]:
 class CppAgreement(unittest.TestCase):
     def test_parser_finds_all_maps(self):
         cpp = parse_cpp_routes(HEADER.read_text(encoding="utf-8"))
-        self.assertEqual(set(cpp), {33, 34, 36, 47, 189})
+        self.assertEqual(set(cpp), {33, 34, 36, 47, 90, 129, 189})
         self.assertEqual(cpp[33]["final"], 4275)
         self.assertEqual(cpp[34]["entries"], set(STOCKADE))
         self.assertIn(645, cpp[36]["entries"])
         self.assertEqual(cpp[47]["final"], 4421)
+        self.assertEqual(cpp[90]["final"], 7800)
+        self.assertEqual(cpp[129]["final"], 7358)
         self.assertEqual(cpp[189]["entries"], {3983, 4543})
         self.assertEqual(cpp[189]["final"], 4543)
 

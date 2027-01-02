@@ -104,6 +104,45 @@ int main()
         CHECK(PickSelfEnchantSlot(true, slots) == 8);
     }
 
+    // 11. DecideBoEDisenchantRoute: obsolete/duplicate green BoEs route to DE (self for enchanters, mail for non-enchanters)
+    {
+        BoEDisenchantRouteInput in;
+        in.featureEnabled = true;
+        in.isArmorOrWeapon = true;
+        in.quality = 2;
+        in.isBoE = true;
+        in.disenchantId = 10;
+        in.requiredLevel = 10;
+        in.senderCanDisenchant = false;
+        CHECK(DecideBoEDisenchantRoute(in) == BoEDisenchantRoute::MailToEnchanter);
+
+        // Enchanter who can DE it gets DisenchantSelf (zero mail ping-pong)
+        in.senderCanDisenchant = true;
+        CHECK(DecideBoEDisenchantRoute(in) == BoEDisenchantRoute::DisenchantSelf);
+
+        // Higher-level green BoE NOT stocked in guild bank stays Keep
+        in.requiredLevel = 25;
+        in.guildBankStock = 0;
+        CHECK(DecideBoEDisenchantRoute(in) == BoEDisenchantRoute::Keep);
+
+        // Higher-level green BoE ALREADY in guild bank routes for DE
+        in.guildBankStock = 1;
+        in.senderCanDisenchant = false;
+        CHECK(DecideBoEDisenchantRoute(in) == BoEDisenchantRoute::MailToEnchanter);
+
+        // Feature OFF, Blue/Epic, enchanted, unique, or soulbound -> ALWAYS Keep
+        auto off = in; off.featureEnabled = false;
+        CHECK(DecideBoEDisenchantRoute(off) == BoEDisenchantRoute::Keep);
+        auto blue = in; blue.quality = 3;
+        CHECK(DecideBoEDisenchantRoute(blue) == BoEDisenchantRoute::Keep);
+        auto ench = in; ench.permEnchantId = 803;
+        CHECK(DecideBoEDisenchantRoute(ench) == BoEDisenchantRoute::Keep);
+        auto uniq = in; uniq.maxCount = 1;
+        CHECK(DecideBoEDisenchantRoute(uniq) == BoEDisenchantRoute::Keep);
+        auto sb = in; sb.isBoE = false;
+        CHECK(DecideBoEDisenchantRoute(sb) == BoEDisenchantRoute::Keep);
+    }
+
     return 0;
 }
 """
@@ -144,6 +183,12 @@ class TestCompanionEnchantingAndDisenchant(unittest.TestCase):
         self.assertIn("CompanionCraft::NoteDisenchantDone(low)", strat)
         de_block = strat[strat.index("if (r.disenchantItem)") : strat.index("if (r.disenchantItem)") + 700]
         self.assertNotIn("OnCraftMade", de_block)
+
+        mail_cpp = (COMP_SRC / "Bot" / "CompanionMail.cpp").read_text(encoding="utf-8")
+        brain_cpp = (COMP_SRC / "Bot" / "CompanionBrain.cpp").read_text(encoding="utf-8")
+        self.assertIn("DecideBoEDisenchantRoute", mail_cpp)
+        self.assertIn("SendDisenchantParcels", mail_cpp)
+        self.assertIn("DecideBoEDisenchantRoute", brain_cpp)
 
 
 if __name__ == "__main__":

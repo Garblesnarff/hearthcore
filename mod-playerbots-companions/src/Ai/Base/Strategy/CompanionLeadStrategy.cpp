@@ -36,6 +36,7 @@
 #include "EncounterHelpers.h"
 #include "Event.h"
 #include "GameObject.h"
+#include "GossipDef.h"
 #include "Group.h"
 #include "LFG.h"
 #include "GameTime.h"
@@ -52,6 +53,7 @@
 #include "SpellInfo.h"
 #include "ThreatManager.h"
 #include "Timer.h"
+#include "WorldSession.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
@@ -3592,6 +3594,115 @@ public:
             if (bot && !sCompanionBotMgr.IsGroupedWithOwner(bot) && sCompanionBotMgr.IsInAuthorizedCoopGroup(bot) &&
                 CompanionLead::IsGroupLead(bot) && ReadyToPull(botAI, false))
             {
+                // #367: Shadowfang Keep (map 33) courtyard door progression (bot-only coop runs; owner groups untouched).
+                // After Rethilgore (3914) dies, walk to the freed prisoner (Ashcrombe 3850 / Adamant 3849), send the
+                // normal player gossip hello + option 0, wait for the NPC to walk to Courtyard Door (18895) and open
+                // it, and then continue. Abort cleanly with sfk_courtyard_door_timeout if not open within 3 minutes.
+                if (bot->GetMapId() == CompanionCoopLifecycle::SFK_MAP_ID && bot->GetGroup() &&
+                    CompanionBrain::HasCoopKilledBoss(bot, CompanionCoopLifecycle::SFK_BOSS_RETHILGORE))
+                {
+                    static std::unordered_map<uint32, CompanionCoopLifecycle::SfkCourtyardDoorState> sSfkDoorStates;
+                    uint32 const doorKey = bot->GetInstanceId();   // one state per instance, kept until the run is over
+                    uint32 const nowSec = static_cast<uint32>(GameTime::GetGameTime().count());
+                    GameObject* courtyardDoor = bot->FindNearestGameObject(CompanionCoopLifecycle::SFK_COURTYARD_DOOR, 120.0f);
+                    bool const doorOpen = (courtyardDoor && courtyardDoor->GetGoState() == GO_STATE_ACTIVE);
+
+                    uint32 const primaryNpc = (bot->GetTeamId() == TEAM_ALLIANCE)
+                                                  ? CompanionCoopLifecycle::SFK_PRISONER_ASHCROMBE
+                                                  : CompanionCoopLifecycle::SFK_PRISONER_ADAMANT;
+                    uint32 const fallbackNpc = (primaryNpc == CompanionCoopLifecycle::SFK_PRISONER_ASHCROMBE)
+                                                   ? CompanionCoopLifecycle::SFK_PRISONER_ADAMANT
+                                                   : CompanionCoopLifecycle::SFK_PRISONER_ASHCROMBE;
+                    Creature* prisoner = bot->FindNearestCreature(primaryNpc, 80.0f, true);
+                    if (!prisoner)
+                        prisoner = bot->FindNearestCreature(fallbackNpc, 80.0f, true);
+
+                    CompanionCoopLifecycle::SfkCourtyardDoorInput sin;
+                    sin.isOwnerGrouped = false;
+                    sin.isAuthorizedCoop = true;
+                    sin.mapId = bot->GetMapId();
+                    sin.rethilgoreKilled = true;
+                    sin.doorOpen = doorOpen;
+                    sin.prisonerFound = (prisoner != nullptr);
+                    sin.distToPrisoner = prisoner ? bot->GetDistance(prisoner) : 999.0f;
+                    sin.nowSec = nowSec;
+                    sin.doorFound = (courtyardDoor != nullptr);
+
+                    CompanionCoopLifecycle::SfkDoorAction doorAct = CompanionCoopLifecycle::SfkDoorAction::None;
+                    uint32 waitElapsed = 0;
+                    bool logTimeout = false;
+                    {
+                        std::lock_guard<std::mutex> lk(gCoopStateMutex);
+                        if (sSfkDoorStates.size() > 64 && !sSfkDoorStates.count(doorKey))
+                            sSfkDoorStates.clear();
+                        auto& st = sSfkDoorStates[doorKey];
+                        doorAct = CompanionCoopLifecycle::EvaluateSfkCourtyardDoor(sin, st);
+                        if (st.waitStartedAt > 0 && nowSec >= st.waitStartedAt)
+                            waitElapsed = nowSec - st.waitStartedAt;
+                        if (doorAct == CompanionCoopLifecycle::SfkDoorAction::TimeoutAbort && !st.timeoutLogged)
+                        {
+                            st.timeoutLogged = true;
+                            logTimeout = true;
+                        }
+                    }
+
+                    if (doorAct == CompanionCoopLifecycle::SfkDoorAction::MoveToPrisoner && prisoner)
+                    {
+                        NoteLeadBranch(bot, "sfk_prisoner_move");
+                        return MoveTo(bot->GetMapId(), prisoner->GetPositionX(), prisoner->GetPositionY(),
+                                      prisoner->GetPositionZ());
+                    }
+                    if (doorAct == CompanionCoopLifecycle::SfkDoorAction::TalkToPrisoner && prisoner)
+                    {
+                        NoteLeadBranch(bot, "sfk_prisoner_gossip");
+                        if (Creature* talkNpc = bot->GetNPCIfCanInteractWith(prisoner->GetGUID(), UNIT_NPC_FLAG_GOSSIP))
+                        {
+                            WorldPacket hello(CMSG_GOSSIP_HELLO, 8);
+                            hello << talkNpc->GetGUID();
+                            bot->GetSession()->HandleGossipHelloOpcode(hello);
+                            bot->SetFacingToObject(talkNpc);
+                            if (bot->PlayerTalkClass)
+                            {
+                                GossipMenu& menu = bot->PlayerTalkClass->GetGossipMenu();
+                                if (menu.GetItem(0))
+                                {
+                                    WorldPacket sel(CMSG_GOSSIP_SELECT_OPTION, 8 + 4 + 4 + 1);
+                                    sel << talkNpc->GetGUID() << menu.GetMenuId() << uint32(0) << std::string();
+                                    bot->GetSession()->HandleGossipSelectOptionOpcode(sel);
+                                    bot->TalkedToCreature(talkNpc->GetEntry(), talkNpc->GetGUID());
+                                    {
+                                        std::lock_guard<std::mutex> lk(gCoopStateMutex);
+                                        auto& st = sSfkDoorStates[doorKey];
+                                        st.gossipSent = true;
+                                        st.gossipSentAt = nowSec;
+                                    }
+                                    LOG_INFO("playerbots",
+                                             "[CompanionCoop] {} talked to SFK prisoner {} (entry={} menu={}) to unlock courtyard door",
+                                             bot->GetName(), talkNpc->GetName(), talkNpc->GetEntry(), menu.GetMenuId());
+                                }
+                            }
+                        }
+                        return true;
+                    }
+                    if (doorAct == CompanionCoopLifecycle::SfkDoorAction::WaitForDoor)
+                    {
+                        NoteLeadBranch(bot, "sfk_door_wait");
+                        return true;
+                    }
+                    if (doorAct == CompanionCoopLifecycle::SfkDoorAction::TimeoutAbort)
+                    {
+                        if (logTimeout)
+                            LOG_INFO("playerbots", "[CompanionCoop] {} sfk_courtyard_door_timeout elapsed={}s",
+                                     bot->GetName(), waitElapsed);
+                        {
+                            std::lock_guard<std::mutex> lk(gCoopStateMutex);
+                            sSfkDoorStates.erase(doorKey);
+                        }
+                        CompanionBrain::AbortCoopRun(bot, "sfk_courtyard_door_timeout");
+                        return false;
+                    }
+                }
+
                 bool const behindHold = GroupMemberBehind(bot);
                 Player* regroupHealer = nullptr;
                 bool const tetherHold = !behindHold && !CheckHealerTetherForNewPull(botAI, bot->GetGroup(), &regroupHealer);
