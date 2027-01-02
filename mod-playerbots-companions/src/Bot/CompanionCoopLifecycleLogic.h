@@ -1481,6 +1481,67 @@ inline SfkDoorAction EvaluateSfkCourtyardDoor(SfkCourtyardDoorInput const& in, S
     return SfkDoorAction::WaitForDoor;
 }
 
+// #367: Scarlet Monastery Library -> Armory/Cathedral key progression (bot-only coop runs; owner groups untouched).
+// 1. Only a bot without The Scarlet Key (7146) in an authorized bot-only SM Library run after Arcanist Doan (6487)
+//    is killed may loot Doan's Strongbox (103821).
+// 2. A locked dungeon door (e.g. Herod's Door 101854 / Chapel Door 104591, Lock.dbc 299 -> key item 7146) opens
+//    ONLY in an authorized bot-only coop run when THAT bot owns the exact LOCK_KEY_ITEM required by the lock.
+inline constexpr std::uint32_t SM_MAP_ID = 189;
+inline constexpr std::uint32_t SM_BOSS_ARCANIST_DOAN = 6487;
+inline constexpr std::uint32_t SM_GO_DOANS_STRONGBOX = 103821;
+inline constexpr std::uint32_t ITEM_THE_SCARLET_KEY = 7146;
+inline constexpr std::uint32_t SM_LOCK_SCARLET_KEY = 299;
+inline constexpr float DOANS_STRONGBOX_INTERACT_RANGE = 25.0f;
+
+struct DoansStrongboxInput
+{
+    bool isOwnerGrouped = false;
+    bool isAuthorizedCoop = false;
+    std::uint32_t mapId = 0;
+    bool doanKilled = false;
+    bool botHasScarletKey = false;
+    bool strongboxSpawned = false;
+    bool strongboxReady = false;
+    float distToStrongbox = 999.0f;
+};
+
+inline bool ShouldLootDoansStrongbox(DoansStrongboxInput const& in)
+{
+    if (in.isOwnerGrouped || !in.isAuthorizedCoop)
+        return false;
+    if (in.mapId != SM_MAP_ID || !in.doanKilled)
+        return false;
+    if (in.botHasScarletKey)
+        return false;
+    if (!in.strongboxSpawned || !in.strongboxReady)
+        return false;
+    return in.distToStrongbox <= DOANS_STRONGBOX_INTERACT_RANGE;
+}
+
+struct LockedDoorKeyInput
+{
+    bool isOwnerGrouped = false;
+    bool isAuthorizedCoop = false;
+    bool isDoor = false;
+    bool isSpawned = false;
+    bool isClosed = false;
+    bool withinRange = false;
+    bool hasBlockingFlags = false;  // GO_FLAG_NOT_SELECTABLE | GO_FLAG_IN_USE | GO_FLAG_INTERACT_COND
+    std::uint32_t requiredKeyItemId = 0;
+    bool botHasExactKeyItem = false;
+};
+
+inline bool CanOpenLockedDoorWithKey(LockedDoorKeyInput const& in)
+{
+    if (in.isOwnerGrouped || !in.isAuthorizedCoop)
+        return false;
+    if (!in.isDoor || !in.isSpawned || !in.isClosed || !in.withinRange || in.hasBlockingFlags)
+        return false;
+    if (in.requiredKeyItemId == 0 || !in.botHasExactKeyItem)
+        return false;
+    return true;
+}
+
 }  // namespace CompanionCoopLifecycle
 
 #endif

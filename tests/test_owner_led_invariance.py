@@ -106,6 +106,10 @@ INVENTORY = {
                              "default decision: action Ignore, no pulls/leader/outcome, and NO run registered (HasActiveRuns stays false)", "L:615-620; CompanionBrain.cpp:2495"),
     f"{L}::EvaluateSfkCourtyardDoor": ("gate", "SfkCourtyardDoorInput.isOwnerGrouped / isAuthorizedCoop",
                                        "SfkDoorAction::None and state untouched when owner-grouped or not authorized coop", "L:1340-1415; CompanionLeadStrategy.cpp:3585"),
+    f"{L}::ShouldLootDoansStrongbox": ("gate", "DoansStrongboxInput.isOwnerGrouped / isAuthorizedCoop",
+                                       "false when owner-grouped or not authorized coop (owner groups never auto-loot Doan's Strongbox)", "L:1495-1515; CompanionBotMgr.cpp"),
+    f"{L}::CanOpenLockedDoorWithKey": ("gate", "LockedDoorKeyInput.isOwnerGrouped / isAuthorizedCoop",
+                                       "false when owner-grouped or not authorized coop (owner groups never auto-unlock keyed doors)", "L:1525-1540; CompanionBotMgr.cpp"),
     f"{B}::CanMatchBotOnlyProposal": ("gate", "coopEnabled", "allowed=false", "B:641-650"),
     f"{B}::EvaluateJoinEligibility": ("gate", "coopEnabled / JoinEligibilityInput.groupedWithOwner", "canJoin=false, no opportunity/queue id", "B:712-730; CompanionBrain.cpp:2118"),
     f"{B}::EvaluateLeaveQueue": ("gate", "coopEnabled / groupedWithOwner",
@@ -608,6 +612,20 @@ int main()
         SfkCourtyardDoorState ctrlSt;
         SfkCourtyardDoorInput ctrl{false, true, SFK_MAP_ID, true, false, true, 3.0f, 5000u};
         CHECK(EvaluateSfkCourtyardDoor(ctrl, ctrlSt) == SfkDoorAction::TalkToPrisoner, "control: bot-only SFK talks to prisoner");
+    }
+    // ---- ShouldLootDoansStrongbox & CanOpenLockedDoorWithKey: owner-grouped or unauthorized => false ----
+    {
+        int const keyFlags[][2] = {{1, 1}, {1, 0}, {0, 0}};
+        for (auto const& fl : keyFlags) {
+            DoansStrongboxInput sbin{fl[0] != 0, fl[1] != 0, SM_MAP_ID, true, false, true, true, 10.0f};
+            CHECK(!ShouldLootDoansStrongbox(sbin), "Doan's Strongbox owner/unauth must be false");
+            LockedDoorKeyInput kin{fl[0] != 0, fl[1] != 0, true, true, true, true, false, ITEM_THE_SCARLET_KEY, true};
+            CHECK(!CanOpenLockedDoorWithKey(kin), "Locked door key owner/unauth must be false");
+        }
+        DoansStrongboxInput sbCtrl{false, true, SM_MAP_ID, true, false, true, true, 10.0f};
+        CHECK(ShouldLootDoansStrongbox(sbCtrl), "control: bot-only SM Library loots Doan's Strongbox");
+        LockedDoorKeyInput kCtrl{false, true, true, true, true, true, false, ITEM_THE_SCARLET_KEY, true};
+        CHECK(CanOpenLockedDoorWithKey(kCtrl), "control: bot-only coop opens keyed door with exact key");
     }
     FINISH();
 }

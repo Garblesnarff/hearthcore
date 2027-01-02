@@ -259,6 +259,49 @@ class TestGuildReadiness(unittest.TestCase):
             rep["config_parity"] = bad
             self.assertIn("ERROR: scarlet_monastery_graveyard_n", format_readiness_report(rep))
 
+    def test_scarlet_key_missing_and_owned_in_guild_readiness(self) -> None:
+        # 5-bot shift fitting SM Armory (32-42) and SM Cathedral (35-45) at Lv 38, none owning Scarlet Key 7146
+        base_roster = [
+            ShiftMember(1, "Tank", "tank", "night-owls", "warrior", 38, "tank", has_shield=True),
+            ShiftMember(2, "Healer", "healer", "night-owls", "priest", 38, "healer"),
+            ShiftMember(3, "DpsA", "dpsa", "night-owls", "mage", 38, "damage"),
+            ShiftMember(4, "DpsB", "dpsb", "night-owls", "warlock", 38, "damage"),
+            ShiftMember(5, "DpsC", "dpsc", "night-owls", "hunter", 38, "damage"),
+        ]
+        rep = evaluate_guild_readiness(
+            base_roster,
+            dungeon_ids=("scarlet_monastery_armory_n", "scarlet_monastery_cathedral_n", "scarlet_monastery_library_n"),
+        )
+        dmap = {d["dungeon_id"]: d for d in rep["shifts"]["night-owls"]["dungeons"]}
+        self.assertEqual(dmap["scarlet_monastery_armory_n"]["missing_keys"], [7146])
+        self.assertIn("missing_key(7146)", dmap["scarlet_monastery_armory_n"]["blockers"])
+        self.assertFalse(dmap["scarlet_monastery_armory_n"]["ready"])
+        self.assertEqual(dmap["scarlet_monastery_cathedral_n"]["missing_keys"], [7146])
+        self.assertIn("missing_key(7146)", dmap["scarlet_monastery_cathedral_n"]["blockers"])
+        # Library does NOT require key 7146
+        self.assertEqual(dmap["scarlet_monastery_library_n"]["missing_keys"], [])
+        self.assertTrue(dmap["scarlet_monastery_library_n"]["ready"])
+
+        txt = format_readiness_report(rep)
+        self.assertIn("missing_key(7146)", txt)
+
+        # An unenrolled member owning 7146 does NOT satisfy the key requirement
+        unenrolled_key = list(base_roster) + [
+            ShiftMember(6, "Bench", "bench", "night-owls", "rogue", 38, "damage", enrolled_coop=False, owned_keys=frozenset({7146})),
+        ]
+        rep_un = evaluate_guild_readiness(unenrolled_key, dungeon_ids=("scarlet_monastery_armory_n",))
+        self.assertEqual(rep_un["shifts"]["night-owls"]["dungeons"][0]["missing_keys"], [7146])
+
+        # Once a fitting member owns key 7146, missing_keys clears
+        with_key = [
+            ShiftMember(1, "Tank", "tank", "night-owls", "warrior", 38, "tank", has_shield=True, owned_keys=frozenset({7146})),
+            *base_roster[1:],
+        ]
+        rep_ok = evaluate_guild_readiness(with_key, dungeon_ids=("scarlet_monastery_armory_n", "scarlet_monastery_cathedral_n"))
+        for d in rep_ok["shifts"]["night-owls"]["dungeons"]:
+            self.assertEqual(d["missing_keys"], [])
+            self.assertNotIn("missing_key(7146)", d["blockers"])
+
 
 if __name__ == "__main__":
     unittest.main()
