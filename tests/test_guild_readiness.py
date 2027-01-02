@@ -8,6 +8,8 @@ from pathlib import Path
 from hearthcore.guild_readiness import (
     DEFAULT_DUNGEONS,
     ShiftMember,
+    check_coop_config_parity,
+    check_coop_config_parity_files,
     evaluate_guild_readiness,
     format_readiness_report,
     live_guild_readiness_report,
@@ -192,6 +194,70 @@ class TestGuildReadiness(unittest.TestCase):
         self.assertIn("MissingFromDb:not_enrolled_coop", dm["blockers"])
         self.assertIn("NoShieldProt:tank_missing_shield", dm["blockers"])
         self.assertIn("NoTalents:role_unknown", dm["blockers"])
+
+    def test_coop_config_parity_matches_and_detects_one_sided_dungeons(self) -> None:
+        # Exact match
+        ok = check_coop_config_parity(
+            ["scarlet_monastery_graveyard_n", "razorfen_kraul_n", "stockade_n", "deadmines_n"],
+            [36, 34, 189, 47],
+            [6, 12, 18, 16],
+        )
+        self.assertTrue(ok["ok"])
+        self.assertEqual(ok["errors"], [])
+
+        # Enabled in .env only (missing from playerbots.conf) + enabled in playerbots.conf only (RFC 389/4)
+        mismatch = check_coop_config_parity(
+            ["deadmines_n", "stockade_n", "scarlet_monastery_graveyard_n"],
+            [36, 34, 389],
+            [6, 12, 4],
+        )
+        self.assertFalse(mismatch["ok"])
+        joined = "\n".join(mismatch["errors"])
+        self.assertIn("scarlet_monastery_graveyard_n", joined)
+        self.assertIn("missing from playerbots.conf", joined)
+        self.assertIn("ragefire_chasm_n", joined)
+        self.assertIn("enabled in playerbots.conf only", joined)
+        self.assertIn("map 389", joined)
+
+        # Multi-wing map 189: map present, second wing LFG missing from conf
+        wing_miss = check_coop_config_parity(
+            ["scarlet_monastery_graveyard_n", "scarlet_monastery_library_n"],
+            [189],
+            [18],
+        )
+        self.assertFalse(wing_miss["ok"])
+        self.assertIn("lfg 165", "\n".join(wing_miss["errors"]))
+
+    def test_coop_config_parity_files_and_report_formatting(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env_p = Path(td) / ".env"
+            conf_p = Path(td) / "playerbots.conf"
+            env_p.write_text(
+                "# comment\nHEARTHCORE_COOP_DUNGEONS=scarlet_monastery_graveyard_n,deadmines_n\n",
+                encoding="utf-8",
+            )
+            conf_p.write_text(
+                '# AiPlayerbot.Companion.Coop.EnabledDungeonMaps = "999"\n'
+                'AiPlayerbot.Companion.Coop.EnabledDungeonMaps = "36,189"\n'
+                'AiPlayerbot.Companion.Coop.EnabledLfgDungeons = "6,18"\n',
+                encoding="utf-8",
+            )
+            res = check_coop_config_parity_files(env_p, conf_p)
+            self.assertTrue(res["ok"], res)
+            rep = evaluate_guild_readiness([], dungeon_ids=("deadmines_n",))
+            rep["config_parity"] = res
+            self.assertIn("OK: 2 dungeon(s) match", format_readiness_report(rep))
+
+            # Break parity in playerbots.conf
+            conf_p.write_text(
+                'AiPlayerbot.Companion.Coop.EnabledDungeonMaps = "36"\n'
+                'AiPlayerbot.Companion.Coop.EnabledLfgDungeons = "6"\n',
+                encoding="utf-8",
+            )
+            bad = check_coop_config_parity_files(env_p, conf_p)
+            self.assertFalse(bad["ok"])
+            rep["config_parity"] = bad
+            self.assertIn("ERROR: scarlet_monastery_graveyard_n", format_readiness_report(rep))
 
 
 if __name__ == "__main__":

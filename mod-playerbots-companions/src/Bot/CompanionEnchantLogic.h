@@ -17,6 +17,53 @@ namespace CompanionEnchantLogic
 {
 inline constexpr std::uint32_t ITEM_QUALITY_UNCOMMON_VAL = 2;
 inline constexpr std::uint32_t DEFAULT_MAX_DISENCHANTS_PER_SESSION = 10;
+inline constexpr std::uint32_t DEFAULT_MAX_OBSOLETE_BOE_REQ_LEVEL = 14;
+inline constexpr std::uint32_t DEFAULT_MIN_BOE_DE_MAIL_BATCH = 3;
+
+enum class BoEDisenchantRoute : std::uint8_t
+{
+    Keep = 0,
+    DisenchantSelf = 1,
+    MailToEnchanter = 2,
+};
+
+struct BoEDisenchantRouteInput
+{
+    bool featureEnabled = false;       // AiPlayerbot.Companion.Enchanting.Disenchant (default OFF)
+    bool isArmorOrWeapon = false;
+    std::uint32_t quality = 0;         // Must be ITEM_QUALITY_UNCOMMON (2); never Blue/Epic
+    bool isBoE = false;                // !isSoulbound && Bonding == BIND_WHEN_EQUIPPED
+    bool isEquipped = false;
+    bool isQuestItem = false;
+    bool isProtected = false;          // EvaluateProtection().action != DEFER_TO_ORDINARY or !allowDisenchant
+    bool isPlannedMaterial = false;
+    std::uint32_t permEnchantId = 0;
+    std::uint32_t maxCount = 0;        // Unique items never DE'd
+    std::uint32_t disenchantId = 0;
+    std::uint32_t requiredLevel = 0;
+    std::uint32_t maxObsoleteReqLevel = DEFAULT_MAX_OBSOLETE_BOE_REQ_LEVEL;
+    std::uint32_t guildBankStock = 0;  // Existing copies in guild bank
+    bool senderCanDisenchant = false;  // Sender has SKILL_ENCHANTING >= reqDisenchantSkill (prevents mail ping-pong)
+};
+
+// Decides whether an unwanted uncommon BoE armor/weapon should be disenchanted directly by an enchanter,
+// mailed to a guild enchanter for disenchanting, or kept.
+// - Never routes when Disenchant is off, for non-green (white/blue/epic), enchanted, unique, soulbound, or protected items.
+// - Only routes BoE greens that are obsolete (requiredLevel <= maxObsoleteReqLevel) OR already stocked in guild bank (>= 1).
+// - Enchanters who can DE the item themselves ALWAYS get DisenchantSelf (never MailToEnchanter -> zero ping-pong).
+inline BoEDisenchantRoute DecideBoEDisenchantRoute(BoEDisenchantRouteInput const& in)
+{
+    if (!in.featureEnabled || !in.isArmorOrWeapon || in.quality != ITEM_QUALITY_UNCOMMON_VAL || !in.isBoE)
+        return BoEDisenchantRoute::Keep;
+    if (in.isEquipped || in.isQuestItem || in.isProtected || in.isPlannedMaterial)
+        return BoEDisenchantRoute::Keep;
+    if (in.permEnchantId != 0 || in.maxCount > 0 || in.disenchantId == 0)
+        return BoEDisenchantRoute::Keep;
+    bool const obsolete = (in.requiredLevel <= in.maxObsoleteReqLevel) || (in.guildBankStock >= 1u);
+    if (!obsolete)
+        return BoEDisenchantRoute::Keep;
+    return in.senderCanDisenchant ? BoEDisenchantRoute::DisenchantSelf : BoEDisenchantRoute::MailToEnchanter;
+}
 
 struct DisenchantCandidate
 {

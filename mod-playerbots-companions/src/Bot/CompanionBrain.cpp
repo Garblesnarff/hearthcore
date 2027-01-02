@@ -18,6 +18,7 @@
 #include "CompanionLfgBridgeLogic.h"
 #include "CompanionDuty.h"
 #include "CompanionCraft.h"
+#include "CompanionEnchantLogic.h"
 #include "CompanionLife.h"
 #include "CompanionStateMergeLogic.h"
 #include "CompanionWorkOrderLogic.h"
@@ -29,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "AiObjectContext.h"
@@ -743,7 +745,91 @@ bool IsProtectedAlternateRoleGear(ItemTemplate const* proto, CompanionEvalContex
     return CompanionItemDisposition::IsSelectedAltRoleItem(proto->ItemId, proto->ItemLevel, it->second.second,
                                                            it->second.first);
 }
+
+// item entry -> ids of the quests that use it. Built once on first use; ids only, so a quest reload cannot dangle.
+std::unordered_map<uint32, std::vector<uint32>> const& QuestsByItem()
+{
+    static std::unordered_map<uint32, std::vector<uint32>> const index = []
+    {
+        std::unordered_map<uint32, std::vector<uint32>> out;
+        for (auto const& [id, quest] : sObjectMgr->GetQuestTemplates())
+        {
+            if (!quest)
+                continue;
+            auto add = [&out, questId = id](uint32 entry)
+            {
+                if (!entry)
+                    return;
+                auto& ids = out[entry];
+                if (ids.empty() || ids.back() != questId)
+                    ids.push_back(questId);
+            };
+            add(quest->GetSrcItemId());
+            for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+                add(quest->RequiredItemId[i]);
+            for (uint8 i = 0; i < QUEST_SOURCE_ITEM_IDS_COUNT; ++i)
+                add(quest->ItemDrop[i]);
+        }
+        return out;
+    }();
+    return index;
+}
 }  // namespace
+
+bool CompanionBrain::IsNeededByActiveQuest(Player const* bot, uint32 entry)
+{
+    if (!bot || !entry)
+        return false;
+    for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+    {
+        Quest const* q = sObjectMgr->GetQuestTemplate(bot->GetQuestSlotQuestId(slot));
+        if (!q)
+            continue;
+        if (q->GetSrcItemId() == entry)
+            return true;
+        for (uint8 i = 0; i < QUEST_ITEM_OBJECTIVES_COUNT; ++i)
+            if (q->RequiredItemId[i] == entry)
+                return true;
+        for (uint8 i = 0; i < QUEST_SOURCE_ITEM_IDS_COUNT; ++i)
+            if (q->ItemDrop[i] == entry)
+                return true;
+    }
+    return false;
+}
+
+bool CompanionBrain::IsOrphanedQuestItemForBot(Player const* bot, Item const* item)
+{
+    if (!bot || !item)
+        return false;
+    ItemTemplate const* proto = item->GetTemplate();
+    if (!proto)
+        return false;
+    bool const isQuestItem = (proto->Class == ITEM_CLASS_QUEST || proto->Bonding == BIND_QUEST_ITEM);
+    if (!isQuestItem)
+        return false;
+
+    CompanionItemDisposition::OrphanedQuestItemInput in;
+    in.isQuestClassOrBinding = true;
+    in.isEquipped = item->IsEquipped();
+    in.isKeyOrSpecial = (proto->Class == ITEM_CLASS_KEY || proto->Quality >= ITEM_QUALITY_EPIC);
+    in.startsUnrewardedQuest = (proto->StartQuest != 0 && !bot->GetQuestRewardStatus(proto->StartQuest));
+
+    in.neededByActiveQuest = IsNeededByActiveQuest(bot, proto->ItemId);
+
+    auto const& byItem = QuestsByItem();
+    if (auto it = byItem.find(proto->ItemId); it != byItem.end())
+    {
+        for (uint32 const questId : it->second)
+        {
+            ++in.knownQuests;
+            Quest const* q = sObjectMgr->GetQuestTemplate(questId);
+            if (q && CompanionItemDisposition::IsQuestOverForBot(bot->GetQuestRewardStatus(questId), q->IsRepeatable(),
+                                                                 q->GetQuestLevel(), static_cast<int32>(bot->GetLevel())))
+                ++in.knownQuestsOver;
+        }
+    }
+    return CompanionItemDisposition::IsOrphanedQuestItem(in);
+}
 
 CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item* item,
                                                        CompanionEvalContext::InventoryEvalContext const* invCtx)
@@ -758,7 +844,12 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     if (proto->ItemId == ITEM_HEARTHSTONE_ENTRY || proto->Quality == ITEM_QUALITY_HEIRLOOM)
         return ItemClass::KEEP;
     if (proto->Class == ITEM_CLASS_QUEST || proto->Bonding == BIND_QUEST_ITEM || proto->StartQuest != 0)
+    {
+        Player* const qBot = botAI->GetBot();
+        if (qBot && IsOrphanedQuestItemForBot(qBot, item))
+            return ItemClass::SELL;
         return ItemClass::KEEP;
+    }
     if (proto->Class == ITEM_CLASS_PROJECTILE || proto->Class == ITEM_CLASS_QUIVER)
         return ItemClass::KEEP;
     if (proto->InventoryType == INVTYPE_TABARD)
@@ -856,6 +947,14 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         proto->SubClass == ITEM_SUBCLASS_FOOD && proto->Spells[0].SpellCategory == 59 && proto->SellPrice > 0)
         return ItemClass::SELL;
 
+    // Excess raw cooking meats (non-bank-wanted ITEM_SUBCLASS_MEAT): keep at most 1 full stack in bags
+    // for Cooking skill-ups and sell surplus stacks so 20+ stacks of Boar Meat / Small Egg don't jam bags/bank.
+    bool const isExcessCookingMeat = CompanionItemDisposition::ShouldSellExcessCookingMeat(
+        proto->Class, proto->SubClass, proto->Quality, proto->SellPrice, IsBankWantedItem(proto),
+        bot->GetItemCount(proto->ItemId, false), proto->GetMaxStackSize(), item->GetCount());
+    if (isExcessCookingMeat && !IsNeededByActiveQuest(bot, proto->ItemId))
+        return ItemClass::SELL;
+
     // Craft.KeepReagents (companions): a reagent of a known craft recipe that is not at its skill cap (ore for a smelt,
     // bars and stone for a blacksmith recipe) is not sold or banked, whatever the usage value says.
     // When bags are nearly full (<=2 free slots), only protect actual bank-wanted/leveling-guide mats so low-level
@@ -904,6 +1003,13 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         return ItemClass::KEEP;
     if (usage == ITEM_USAGE_SKILL || usage == ITEM_USAGE_USE)
     {
+        // Never hoard white non-upgrade skill-up armor/weapons (e.g. Handstitched Leather Boots, Linen Cloak,
+        // Copper Chain Pants) once EvaluateProtection and EQUIP/REPLACE already cleared them.
+        if (CompanionItemDisposition::ShouldSellNonUpgradeWhiteGear(
+                proto->Quality, proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON,
+                proto->SellPrice, IsBankWantedItem(proto)) &&
+            !IsNeededByActiveQuest(bot, proto->ItemId))
+            return ItemClass::SELL;
         // When bags are almost full, release ordinary white non-guide drops (common meats/starter weapons) so the
         // sell duty can actually clear bag space.
         if (!bagsTight || proto->Quality >= ITEM_QUALITY_UNCOMMON || proto->SellPrice == 0 ||
@@ -918,10 +1024,15 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     // 7-8: SELL. SellPrice > 0 is required, otherwise the vendor will not take it and it stays in the bags.
     if (proto->Quality == ITEM_QUALITY_POOR && proto->SellPrice > 0)
         return ItemClass::SELL;
+    // White non-upgrade armor/weapons (skill-up crafts & starter drops) always sell instead of clogging bags.
+    if (CompanionItemDisposition::ShouldSellNonUpgradeWhiteGear(
+            proto->Quality, proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON,
+            proto->SellPrice, IsBankWantedItem(proto)) &&
+            !IsNeededByActiveQuest(bot, proto->ItemId))
+        return ItemClass::SELL;
     // Raw materials are never sold: they go on to the bank or storage rules below.
     if (proto->Quality == ITEM_QUALITY_NORMAL && proto->SellPrice > 0 && !IsStorableSupply(proto) &&
-        (usage == ITEM_USAGE_VENDOR ||
-         (bagsTight && (proto->Class == ITEM_CLASS_WEAPON || proto->Class == ITEM_CLASS_ARMOR))))
+        usage == ITEM_USAGE_VENDOR)
         return ItemClass::SELL;
 
     // 9: food, drink and bandages stay with the companion.
@@ -967,7 +1078,34 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
             return ItemClass::STASH;
         if ((proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON) &&
             proto->Quality >= ITEM_QUALITY_UNCOMMON && proto->Bonding == BIND_WHEN_EQUIPPED)
+        {
+            // If Disenchant is enabled and this bot is an enchanter who can DE an obsolete/duplicate green BoE,
+            // classify as SELL so CompanionCraft::FindDisenchantTarget disenchants it directly in-bag (no ping-pong).
+            if (bot && proto->Quality == ITEM_QUALITY_UNCOMMON && CompanionCraft::DisenchantEnabled() &&
+                bot->HasSkill(SKILL_ENCHANTING))
+            {
+                CompanionEnchantLogic::BoEDisenchantRouteInput deIn;
+                deIn.featureEnabled = true;
+                deIn.isArmorOrWeapon = true;
+                deIn.quality = proto->Quality;
+                deIn.isBoE = true;
+                deIn.isEquipped = item->IsEquipped();
+                deIn.isQuestItem = (proto->StartQuest != 0 || proto->Bonding == BIND_QUEST_ITEM);
+                deIn.isProtected = !protection.allowDisenchant;
+                deIn.isPlannedMaterial = dctx.isPlannedCraftMat;
+                deIn.permEnchantId = item->GetEnchantmentId(PERM_ENCHANTMENT_SLOT);
+                deIn.maxCount = proto->MaxCount;
+                deIn.disenchantId = proto->DisenchantID;
+                deIn.requiredLevel = proto->RequiredLevel;
+                deIn.guildBankStock = bot->GetGuildId() ? CompanionDuty::BankStock(bot->GetGuildId(), proto->ItemId) : 0u;
+                deIn.senderCanDisenchant =
+                    (bot->GetSkillValue(SKILL_ENCHANTING) >= static_cast<uint32>(proto->RequiredDisenchantSkill));
+                if (CompanionEnchantLogic::DecideBoEDisenchantRoute(deIn) ==
+                    CompanionEnchantLogic::BoEDisenchantRoute::DisenchantSelf)
+                    return ItemClass::SELL;
+            }
             return ItemClass::STASH;   // tradable gear another companion may grow into
+        }
     }
 
     // 14: default.
@@ -2549,6 +2687,18 @@ bool CompanionBrain::AbortCoopRun(Player const* bot, char const* reason)
         LOG_INFO("playerbots", "[CompanionCoop] {} requested fast abort reason={} pos=({:.1f},{:.1f},{:.1f})",
                  bot->GetName(), r, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
     return aborted;
+}
+
+bool CompanionBrain::HasCoopKilledBoss(Player const* bot, uint32 bossEntry)
+{
+    if (!gHasActiveLifecycleRuns.load() || !bot || bossEntry == 0 || !bot->GetMap() ||
+        !bot->GetMap()->IsNonRaidDungeon() || sCompanionBotMgr.IsGroupedWithOwner(bot))
+        return false;
+    Group const* group = bot->GetGroup();
+    if (!group)
+        return false;
+    std::lock_guard<std::mutex> lock(gLifecycleMutex);
+    return gLifecycleController.HasKilledBoss(group->GetGUID().GetCounter(), bossEntry);
 }
 
 bool CompanionBrain::SelectCoopRejoinWaypoint(Player const* bot, Player const* tank, float& outX, float& outY,

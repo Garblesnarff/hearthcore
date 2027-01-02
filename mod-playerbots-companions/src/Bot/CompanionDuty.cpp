@@ -627,6 +627,16 @@ uint32 SellAtVendor(Player* bot, PlayerbotAI* botAI, Creature* vendor)
             continue;
         }
 
+        // Zero-sell-price orphaned quest items (quest no longer active in quest log, not an uncompleted starter).
+        if (liveProto && liveProto->SellPrice == 0 && CompanionBrain::IsOrphanedQuestItemForBot(bot, liveItem))
+        {
+            bot->DestroyItem(liveItem->GetBagSlot(), liveItem->GetSlot(), true);
+            invCtx.Invalidate();
+            LOG_INFO("playerbots", "[Companion] {} destroyed orphaned quest item {} (entry={})",
+                     bot->GetName(), name, entry);
+            continue;
+        }
+
         WorldPacket p(CMSG_SELL_ITEM);
         p << vendor->GetGUID() << itemGuid << count;
         WorldPackets::Item::SellItem nicePacket(std::move(p));
