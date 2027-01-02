@@ -320,6 +320,40 @@ inline bool IsSelectedAltRoleItem(uint32_t itemEntry, uint32_t itemLevel,
     return bestItemEntry != 0 && itemEntry == bestItemEntry && itemLevel == bestItemLevel;
 }
 
+// Safe orphaned quest-item cleanup:
+// Only returns true for ITEM_CLASS_QUEST or BIND_QUEST_ITEM items that are NOT equipped, NOT keys/epic+,
+// NOT a starter for an uncompleted quest, NOT referenced (SrcItem / RequiredItem / ItemDrop) by ANY active quest in
+// the bot's quest log, AND whose every known quest is over for this bot (see IsQuestOverForBot). An item with no known
+// quest is kept: it can be a tool, a token or a hand-in that the quest table does not list.
+inline constexpr int32_t ORPHAN_QUEST_LEVELS_BELOW = 15;
+
+inline bool IsQuestOverForBot(bool rewarded, bool repeatable, int32_t questLevel, int32_t botLevel)
+{
+    if (repeatable)
+        return false;
+    return rewarded || (questLevel > 0 && questLevel + ORPHAN_QUEST_LEVELS_BELOW <= botLevel);
+}
+
+struct OrphanedQuestItemInput
+{
+    bool isQuestClassOrBinding = false;
+    bool startsUnrewardedQuest = false;
+    bool neededByActiveQuest = false;
+    bool isKeyOrSpecial = false;
+    bool isEquipped = false;
+    uint32_t knownQuests = 0;      // quests in the quest table that use this item
+    uint32_t knownQuestsOver = 0;  // ... of which over for this bot
+};
+
+inline bool IsOrphanedQuestItem(OrphanedQuestItemInput const& in)
+{
+    if (!in.isQuestClassOrBinding || in.isKeyOrSpecial || in.isEquipped)
+        return false;
+    if (in.startsUnrewardedQuest || in.neededByActiveQuest)
+        return false;
+    return in.knownQuests > 0 && in.knownQuestsOver == in.knownQuests;
+}
+
 }  // namespace CompanionItemDisposition
 
 #endif  // HEARTHCORE_COMPANION_ITEM_DISPOSITION_H
