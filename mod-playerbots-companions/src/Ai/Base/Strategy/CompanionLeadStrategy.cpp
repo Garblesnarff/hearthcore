@@ -3602,7 +3602,7 @@ public:
                     CompanionBrain::HasCoopKilledBoss(bot, CompanionCoopLifecycle::SFK_BOSS_RETHILGORE))
                 {
                     static std::unordered_map<uint32, CompanionCoopLifecycle::SfkCourtyardDoorState> sSfkDoorStates;
-                    uint32 const grpId = bot->GetGroup()->GetGUID().GetCounter();
+                    uint32 const doorKey = bot->GetInstanceId();   // one state per instance, kept until the run is over
                     uint32 const nowSec = static_cast<uint32>(GameTime::GetGameTime().count());
                     GameObject* courtyardDoor = bot->FindNearestGameObject(CompanionCoopLifecycle::SFK_COURTYARD_DOOR, 120.0f);
                     bool const doorOpen = (courtyardDoor && courtyardDoor->GetGoState() == GO_STATE_ACTIVE);
@@ -3626,13 +3626,16 @@ public:
                     sin.prisonerFound = (prisoner != nullptr);
                     sin.distToPrisoner = prisoner ? bot->GetDistance(prisoner) : 999.0f;
                     sin.nowSec = nowSec;
+                    sin.doorFound = (courtyardDoor != nullptr);
 
                     CompanionCoopLifecycle::SfkDoorAction doorAct = CompanionCoopLifecycle::SfkDoorAction::None;
                     uint32 waitElapsed = 0;
                     bool logTimeout = false;
                     {
                         std::lock_guard<std::mutex> lk(gCoopStateMutex);
-                        auto& st = sSfkDoorStates[grpId];
+                        if (sSfkDoorStates.size() > 64 && !sSfkDoorStates.count(doorKey))
+                            sSfkDoorStates.clear();
+                        auto& st = sSfkDoorStates[doorKey];
                         doorAct = CompanionCoopLifecycle::EvaluateSfkCourtyardDoor(sin, st);
                         if (st.waitStartedAt > 0 && nowSec >= st.waitStartedAt)
                             waitElapsed = nowSec - st.waitStartedAt;
@@ -3641,8 +3644,6 @@ public:
                             st.timeoutLogged = true;
                             logTimeout = true;
                         }
-                        if (doorOpen)
-                            sSfkDoorStates.erase(grpId);
                     }
 
                     if (doorAct == CompanionCoopLifecycle::SfkDoorAction::MoveToPrisoner && prisoner)
@@ -3671,7 +3672,7 @@ public:
                                     bot->TalkedToCreature(talkNpc->GetEntry(), talkNpc->GetGUID());
                                     {
                                         std::lock_guard<std::mutex> lk(gCoopStateMutex);
-                                        auto& st = sSfkDoorStates[grpId];
+                                        auto& st = sSfkDoorStates[doorKey];
                                         st.gossipSent = true;
                                         st.gossipSentAt = nowSec;
                                     }
@@ -3695,7 +3696,7 @@ public:
                                      bot->GetName(), waitElapsed);
                         {
                             std::lock_guard<std::mutex> lk(gCoopStateMutex);
-                            sSfkDoorStates.erase(grpId);
+                            sSfkDoorStates.erase(doorKey);
                         }
                         CompanionBrain::AbortCoopRun(bot, "sfk_courtyard_door_timeout");
                         return false;

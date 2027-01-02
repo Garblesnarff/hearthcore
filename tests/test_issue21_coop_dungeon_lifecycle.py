@@ -357,6 +357,17 @@ int main()
         CHECK(st.waitStartedAt == 0 && !st.gossipSent);
 
         // 8. Door stays closed for 180s -> TimeoutAbort
+        // After it was open once: Arugal's room is > 120 yd from the door, so the door is not found. No new wait, no abort.
+        for (std::uint32_t t = 1230; t < 2200; t += 30)
+        {
+            SfkCourtyardDoorInput inGone{false, true, 33, true, false, false, 999.0f, t, false};
+            CHECK(EvaluateSfkCourtyardDoor(inGone, st) == SfkDoorAction::None);
+        }
+        // Door out of range before it was ever open: unknown, so no wait starts.
+        SfkCourtyardDoorState stUnknown;
+        SfkCourtyardDoorInput inUnknown{false, true, 33, true, false, false, 999.0f, 1500, false};
+        CHECK(EvaluateSfkCourtyardDoor(inUnknown, stUnknown) == SfkDoorAction::None && stUnknown.waitStartedAt == 0);
+
         SfkCourtyardDoorState stTo;
         SfkCourtyardDoorInput inStart{false, true, 33, true, false, true, 3.0f, 2000};
         CHECK(EvaluateSfkCourtyardDoor(inStart, stTo) == SfkDoorAction::TalkToPrisoner);

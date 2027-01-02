@@ -1368,6 +1368,9 @@ struct SfkCourtyardDoorState
     std::uint32_t gossipSentAt = 0;
     bool gossipSent = false;
     bool timeoutLogged = false;
+    // Latched once the door was seen open in this instance. The last bosses are more than 120 yd from the door, so it
+    // can no longer be found from there; without the latch the 180 s wait would start again and abort a good run.
+    bool opened = false;
 
     void Reset()
     {
@@ -1388,17 +1391,23 @@ struct SfkCourtyardDoorInput
     bool prisonerFound = false;
     float distToPrisoner = 999.0f;
     std::uint32_t nowSec = 0;
+    bool doorFound = true;   // false: the door object is out of range, so its state is unknown
 };
 
 inline SfkDoorAction EvaluateSfkCourtyardDoor(SfkCourtyardDoorInput const& in, SfkCourtyardDoorState& st)
 {
     if (in.isOwnerGrouped || !in.isAuthorizedCoop || in.mapId != SFK_MAP_ID || !in.rethilgoreKilled)
         return SfkDoorAction::None;
+    if (st.opened)
+        return SfkDoorAction::None;
     if (in.doorOpen)
     {
         st.Reset();
+        st.opened = true;
         return SfkDoorAction::None;
     }
+    if (!in.doorFound)
+        return SfkDoorAction::None;
     if (st.waitStartedAt == 0)
         st.waitStartedAt = in.nowSec;
     if (in.nowSec >= st.waitStartedAt && (in.nowSec - st.waitStartedAt) >= SFK_COURTYARD_DOOR_TIMEOUT_SEC)
