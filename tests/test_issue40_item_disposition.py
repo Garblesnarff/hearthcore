@@ -195,6 +195,38 @@ int main()
         assert(!ShouldSellExcessCookingMeat(7, 8, 2, 10, false, 40, 20, 20));  // uncommon+ never sold
     }
 
+    // 10. Orphaned quest item cleanup: only non-active, non-starter, non-key/epic quest items are orphaned.
+    {
+        OrphanedQuestItemInput q;
+        q.isQuestClassOrBinding = true;
+        assert(!IsOrphanedQuestItem(q));   // no known quest: kept
+        q.knownQuests = 2; q.knownQuestsOver = 1;
+        assert(!IsOrphanedQuestItem(q));   // one of its quests can still be done: kept
+        q.knownQuestsOver = 2;
+        assert(IsOrphanedQuestItem(q));
+
+        assert(IsQuestOverForBot(true, false, 20, 20));
+        assert(!IsQuestOverForBot(false, false, 10, 24));  // not done, 14 levels below: the bot can still do it
+        assert(IsQuestOverForBot(false, false, 10, 25));   // 15 levels below
+        assert(!IsQuestOverForBot(true, true, 1, 80));     // repeatable hand-in: never over
+        assert(!IsQuestOverForBot(false, false, -1, 80));  // level scales with the player
+
+        auto active = q; active.neededByActiveQuest = true;
+        assert(!IsOrphanedQuestItem(active));
+
+        auto starter = q; starter.startsUnrewardedQuest = true;
+        assert(!IsOrphanedQuestItem(starter));
+
+        auto key = q; key.isKeyOrSpecial = true;
+        assert(!IsOrphanedQuestItem(key));
+
+        auto eq = q; eq.isEquipped = true;
+        assert(!IsOrphanedQuestItem(eq));
+
+        auto nonQuest = q; nonQuest.isQuestClassOrBinding = false;
+        assert(!IsOrphanedQuestItem(nonQuest));
+    }
+
     std::cout << "ITEM_DISPOSITION_OK\n";
     return 0;
 }
@@ -225,6 +257,11 @@ class Issue40ItemDispositionTests(unittest.TestCase):
         self.assertIn("CompanionItemDisposition::EvaluateProtection", brain)
         self.assertIn("CompanionItemDisposition::ShouldSellNonUpgradeWhiteGear", brain)
         self.assertIn("CompanionItemDisposition::ShouldSellExcessCookingMeat", brain)
+        self.assertEqual(brain.count("!IsNeededByActiveQuest(bot, proto->ItemId)"), 3)
+        self.assertIn("CompanionItemDisposition::IsOrphanedQuestItem", brain)
+        self.assertIn("in.neededByActiveQuest = IsNeededByActiveQuest(bot, proto->ItemId);", brain)
+        self.assertIn("sObjectMgr->GetQuestTemplates()", brain)
+        self.assertIn("CompanionBrain::IsOrphanedQuestItemForBot", duty)
         self.assertIn("PERM_ENCHANTMENT_SLOT", brain)
         self.assertIn("bot->GetItemByGuid(itemGuid)", duty)
 

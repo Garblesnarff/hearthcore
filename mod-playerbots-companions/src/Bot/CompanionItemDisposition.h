@@ -330,7 +330,7 @@ inline bool ShouldSellNonUpgradeWhiteGear(uint32_t quality, bool isEquipment, ui
 }
 
 // Ordinary white/grey raw cooking meats (ITEM_CLASS_TRADE_GOODS=7, ITEM_SUBCLASS_MEAT=8) that are not
-// bank-wanted: sell a stack only when the other stacks still hold 1 full stack for Cooking skill-ups and vendor surplus stacks instead of
+// bank-wanted: sell a stack only when the other stacks still hold 1 full stack for Cooking skill-ups, instead of
 // filling 20+ bag/personal-bank slots with Chunk of Boar Meat / Small Egg / Spider Legs.
 inline bool ShouldSellExcessCookingMeat(uint32_t itemClass, uint32_t itemSubClass, uint32_t quality,
                                         uint32_t sellPrice, bool isBankWanted,
@@ -338,6 +338,40 @@ inline bool ShouldSellExcessCookingMeat(uint32_t itemClass, uint32_t itemSubClas
 {
     return itemClass == 7u && itemSubClass == 8u && quality <= 1u && sellPrice > 0u && !isBankWanted &&
            maxStack > 0u && bagCount >= thisStack && (bagCount - thisStack) >= maxStack;
+}
+
+// Safe orphaned quest-item cleanup:
+// Only returns true for ITEM_CLASS_QUEST or BIND_QUEST_ITEM items that are NOT equipped, NOT keys/epic+,
+// NOT a starter for an uncompleted quest, NOT referenced (SrcItem / RequiredItem / ItemDrop) by ANY active quest in
+// the bot's quest log, AND whose every known quest is over for this bot (see IsQuestOverForBot). An item with no known
+// quest is kept: it can be a tool, a token or a hand-in that the quest table does not list.
+inline constexpr int32_t ORPHAN_QUEST_LEVELS_BELOW = 15;
+
+inline bool IsQuestOverForBot(bool rewarded, bool repeatable, int32_t questLevel, int32_t botLevel)
+{
+    if (repeatable)
+        return false;
+    return rewarded || (questLevel > 0 && questLevel + ORPHAN_QUEST_LEVELS_BELOW <= botLevel);
+}
+
+struct OrphanedQuestItemInput
+{
+    bool isQuestClassOrBinding = false;
+    bool startsUnrewardedQuest = false;
+    bool neededByActiveQuest = false;
+    bool isKeyOrSpecial = false;
+    bool isEquipped = false;
+    uint32_t knownQuests = 0;      // quests in the quest table that use this item
+    uint32_t knownQuestsOver = 0;  // ... of which over for this bot
+};
+
+inline bool IsOrphanedQuestItem(OrphanedQuestItemInput const& in)
+{
+    if (!in.isQuestClassOrBinding || in.isKeyOrSpecial || in.isEquipped)
+        return false;
+    if (in.startsUnrewardedQuest || in.neededByActiveQuest)
+        return false;
+    return in.knownQuests > 0 && in.knownQuestsOver == in.knownQuests;
 }
 
 }  // namespace CompanionItemDisposition

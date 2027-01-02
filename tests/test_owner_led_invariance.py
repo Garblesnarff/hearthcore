@@ -104,6 +104,8 @@ INVENTORY = {
                                         "false (never walks for rez in owner-led, unauthorized, or non-dungeon groups)", "C:255-285; ClassStrategy.cpp:FindCoopRezApproachTarget"),
     f"{L}::EvaluateMember": ("gate", "MemberControlInput.groupedWithOwner (and hasHumanMember)",
                              "default decision: action Ignore, no pulls/leader/outcome, and NO run registered (HasActiveRuns stays false)", "L:615-620; CompanionBrain.cpp:2495"),
+    f"{L}::EvaluateSfkCourtyardDoor": ("gate", "SfkCourtyardDoorInput.isOwnerGrouped / isAuthorizedCoop",
+                                       "SfkDoorAction::None and state untouched when owner-grouped or not authorized coop", "L:1340-1415; CompanionLeadStrategy.cpp:3585"),
     f"{B}::CanMatchBotOnlyProposal": ("gate", "coopEnabled", "allowed=false", "B:641-650"),
     f"{B}::EvaluateJoinEligibility": ("gate", "coopEnabled / JoinEligibilityInput.groupedWithOwner", "canJoin=false, no opportunity/queue id", "B:712-730; CompanionBrain.cpp:2118"),
     f"{B}::EvaluateLeaveQueue": ("gate", "coopEnabled / groupedWithOwner",
@@ -594,6 +596,19 @@ int main()
     {   LifecycleController fresh; MemberControlInput in; in.botGuid = 11; in.opportunityId = 7; in.groupId = 9; in.targetMapId = 36;
         fresh.EvaluateMember(in, 100u);
         CHECK(fresh.HasActiveRuns(), "control: bot-only member registers a run"); }
+    // ---- EvaluateSfkCourtyardDoor: owner-grouped or unauthorized => None and state untouched ----
+    {
+        SfkCourtyardDoorState st;
+        int const sfkFlags[][2] = {{1, 1}, {1, 0}, {0, 0}};   // {isOwnerGrouped, isAuthorizedCoop}
+        for (auto const& fl : sfkFlags) for (int r = 0; r < 2; ++r) for (int o = 0; o < 2; ++o) for (int p = 0; p < 2; ++p) {
+            SfkCourtyardDoorInput sin{fl[0] != 0, fl[1] != 0, SFK_MAP_ID, r != 0, o != 0, p != 0, 3.0f, 5000u};
+            CHECK(EvaluateSfkCourtyardDoor(sin, st) == SfkDoorAction::None, "SFK door owner/unauth must be None");
+            CHECK(st.waitStartedAt == 0 && !st.gossipSent, "SFK door owner/unauth must not mutate state");
+        }
+        SfkCourtyardDoorState ctrlSt;
+        SfkCourtyardDoorInput ctrl{false, true, SFK_MAP_ID, true, false, true, 3.0f, 5000u};
+        CHECK(EvaluateSfkCourtyardDoor(ctrl, ctrlSt) == SfkDoorAction::TalkToPrisoner, "control: bot-only SFK talks to prisoner");
+    }
     FINISH();
 }
 '''
