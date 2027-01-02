@@ -176,6 +176,25 @@ int main()
         assert(!CanExecuteSell(ctx, 2222, 6)); // insufficient stack count fails closed!
     }
 
+    // 10. Non-upgrade white crafted/drop gear sells; green+ or bank-wanted or zero-sell-price stays protected.
+    {
+        assert(ShouldSellNonUpgradeWhiteGear(1, true, 50, false));
+        assert(!ShouldSellNonUpgradeWhiteGear(2, true, 50, false));   // green BoE never sold by this rule
+        assert(!ShouldSellNonUpgradeWhiteGear(1, true, 50, true));    // bank-wanted item never sold
+        assert(!ShouldSellNonUpgradeWhiteGear(1, true, 0, false));    // zero sell price cannot be vendored
+        assert(!ShouldSellNonUpgradeWhiteGear(1, false, 50, false));  // non-equipment not affected
+    }
+
+    // 11. Excess raw cooking meats (class=7, subclass=8): keep <= 1 stack, sell surplus stacks.
+    {
+        assert(!ShouldSellExcessCookingMeat(7, 8, 1, 10, false, 20, 20, 20)); // exactly 1 stack kept
+        assert(!ShouldSellExcessCookingMeat(7, 8, 1, 10, false, 21, 20, 20)); // 20 + 1: the full stack stays
+        assert(ShouldSellExcessCookingMeat(7, 8, 1, 10, false, 21, 20, 1));   // ... and the loose piece goes
+        assert(!ShouldSellExcessCookingMeat(7, 8, 1, 10, true, 40, 20, 20));   // bank-wanted mat never sold
+        assert(!ShouldSellExcessCookingMeat(7, 7, 1, 10, false, 40, 20, 20));  // metal/stone (subclass 7) never sold
+        assert(!ShouldSellExcessCookingMeat(7, 8, 2, 10, false, 40, 20, 20));  // uncommon+ never sold
+    }
+
     // 10. Orphaned quest item cleanup: only non-active, non-starter, non-key/epic quest items are orphaned.
     {
         OrphanedQuestItemInput q;
@@ -236,6 +255,9 @@ class Issue40ItemDispositionTests(unittest.TestCase):
         brain = BRAIN_CPP.read_text(encoding="utf-8")
         duty = DUTY_CPP.read_text(encoding="utf-8")
         self.assertIn("CompanionItemDisposition::EvaluateProtection", brain)
+        self.assertIn("CompanionItemDisposition::ShouldSellNonUpgradeWhiteGear", brain)
+        self.assertIn("CompanionItemDisposition::ShouldSellExcessCookingMeat", brain)
+        self.assertEqual(brain.count("!IsNeededByActiveQuest(bot, proto->ItemId)"), 3)
         self.assertIn("CompanionItemDisposition::IsOrphanedQuestItem", brain)
         self.assertIn("in.neededByActiveQuest = IsNeededByActiveQuest(bot, proto->ItemId);", brain)
         self.assertIn("sObjectMgr->GetQuestTemplates()", brain)

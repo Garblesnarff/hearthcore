@@ -946,6 +946,14 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         proto->SubClass == ITEM_SUBCLASS_FOOD && proto->Spells[0].SpellCategory == 59 && proto->SellPrice > 0)
         return ItemClass::SELL;
 
+    // Excess raw cooking meats (non-bank-wanted ITEM_SUBCLASS_MEAT): keep at most 1 full stack in bags
+    // for Cooking skill-ups and sell surplus stacks so 20+ stacks of Boar Meat / Small Egg don't jam bags/bank.
+    bool const isExcessCookingMeat = CompanionItemDisposition::ShouldSellExcessCookingMeat(
+        proto->Class, proto->SubClass, proto->Quality, proto->SellPrice, IsBankWantedItem(proto),
+        bot->GetItemCount(proto->ItemId, false), proto->GetMaxStackSize(), item->GetCount());
+    if (isExcessCookingMeat && !IsNeededByActiveQuest(bot, proto->ItemId))
+        return ItemClass::SELL;
+
     // Craft.KeepReagents (companions): a reagent of a known craft recipe that is not at its skill cap (ore for a smelt,
     // bars and stone for a blacksmith recipe) is not sold or banked, whatever the usage value says.
     // When bags are nearly full (<=2 free slots), only protect actual bank-wanted/leveling-guide mats so low-level
@@ -994,6 +1002,13 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
         return ItemClass::KEEP;
     if (usage == ITEM_USAGE_SKILL || usage == ITEM_USAGE_USE)
     {
+        // Never hoard white non-upgrade skill-up armor/weapons (e.g. Handstitched Leather Boots, Linen Cloak,
+        // Copper Chain Pants) once EvaluateProtection and EQUIP/REPLACE already cleared them.
+        if (CompanionItemDisposition::ShouldSellNonUpgradeWhiteGear(
+                proto->Quality, proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON,
+                proto->SellPrice, IsBankWantedItem(proto)) &&
+            !IsNeededByActiveQuest(bot, proto->ItemId))
+            return ItemClass::SELL;
         // When bags are almost full, release ordinary white non-guide drops (common meats/starter weapons) so the
         // sell duty can actually clear bag space.
         if (!bagsTight || proto->Quality >= ITEM_QUALITY_UNCOMMON || proto->SellPrice == 0 ||
@@ -1008,10 +1023,15 @@ CompanionBrain::ItemClass CompanionBrain::ClassifyItem(PlayerbotAI* botAI, Item*
     // 7-8: SELL. SellPrice > 0 is required, otherwise the vendor will not take it and it stays in the bags.
     if (proto->Quality == ITEM_QUALITY_POOR && proto->SellPrice > 0)
         return ItemClass::SELL;
+    // White non-upgrade armor/weapons (skill-up crafts & starter drops) always sell instead of clogging bags.
+    if (CompanionItemDisposition::ShouldSellNonUpgradeWhiteGear(
+            proto->Quality, proto->Class == ITEM_CLASS_ARMOR || proto->Class == ITEM_CLASS_WEAPON,
+            proto->SellPrice, IsBankWantedItem(proto)) &&
+            !IsNeededByActiveQuest(bot, proto->ItemId))
+        return ItemClass::SELL;
     // Raw materials are never sold: they go on to the bank or storage rules below.
     if (proto->Quality == ITEM_QUALITY_NORMAL && proto->SellPrice > 0 && !IsStorableSupply(proto) &&
-        (usage == ITEM_USAGE_VENDOR ||
-         (bagsTight && (proto->Class == ITEM_CLASS_WEAPON || proto->Class == ITEM_CLASS_ARMOR))))
+        usage == ITEM_USAGE_VENDOR)
         return ItemClass::SELL;
 
     // 9: food, drink and bandages stay with the companion.
