@@ -157,6 +157,38 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId, std::uint
             {2190.40f, 1864.30f, 79.10f, 4421, "Charlga Razorflank"},
         },
     };
+    static DungeonRouteSpec const kGnomeregan = {
+        90,
+        7800,  // Mekgineer Thermaplugg (final boss, lfgDungeonId=14, band 23-33)
+        "gnomeregan_n",
+        {
+            {-332.22f, -2.28f, -150.86f, 0, "Entrance"},
+            {-397.20f, 50.20f, -154.70f, 0, "Hall of Gears"},
+            {-471.39f, 48.48f, -207.95f, 7079, "Viscous Fallout"},
+            {-565.10f, 184.70f, -193.70f, 0, "Dormitory Ramp"},
+            {-552.05f, 502.90f, -216.73f, 6235, "Electrocutioner 6000"},
+            {-889.14f, 360.67f, -272.51f, 6229, "Crowd Pummeler 9-60"},
+            {-712.10f, 551.00f, -298.00f, 0, "Tinkers Court"},
+            {-589.40f, 686.10f, -327.00f, 0, "Final Chamber Entry"},
+            {-531.32f, 670.16f, -325.19f, 7800, "Mekgineer Thermaplugg"},
+        },
+    };
+    static DungeonRouteSpec const kRazorfenDowns = {
+        129,
+        7358,  // Amnennar the Coldbringer (final boss, lfgDungeonId=20, band 32-42)
+        "razorfen_downs_n",
+        {
+            {2592.55f, 1107.50f, 51.29f, 0, "Entrance"},
+            {2567.60f, 1087.20f, 50.90f, 0, "Entry Corridor"},
+            {2566.60f, 941.90f, 54.40f, 0, "Murder Pens"},
+            {2571.30f, 711.50f, 56.10f, 0, "Mordresh Ramp"},
+            {2466.62f, 671.44f, 63.47f, 7357, "Mordresh Fire Eye"},
+            {2462.90f, 886.70f, 29.40f, 0, "Spiral Descent"},
+            {2468.71f, 1006.83f, 23.76f, 8567, "Glutton"},
+            {2327.80f, 974.20f, 26.90f, 0, "Coldbringer Ascent"},
+            {2403.37f, 960.93f, 55.14f, 7358, "Amnennar the Coldbringer"},
+        },
+    };
     static DungeonRouteSpec const kSmGraveyard = {
         189,
         4543,  // Bloodmage Thalnos (final boss, lfgDungeonId=18, band 27-37)
@@ -228,6 +260,10 @@ inline DungeonRouteSpec const* LookupDungeonRoute(std::uint32_t mapId, std::uint
         return &kDeadmines;
     if (mapId == 47 && (lfgDungeonId == 0 || lfgDungeonId == 16))
         return &kRazorfenKraul;
+    if (mapId == 90 && (lfgDungeonId == 0 || lfgDungeonId == 14))
+        return &kGnomeregan;
+    if (mapId == 129 && (lfgDungeonId == 0 || lfgDungeonId == 20))
+        return &kRazorfenDowns;
     if (mapId == 189 && lfgDungeonId == 18)
         return &kSmGraveyard;
     if (mapId == 189 && lfgDungeonId == 165)
