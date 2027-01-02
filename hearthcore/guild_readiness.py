@@ -18,6 +18,7 @@ queries live MySQL + `brain.db`.
 from __future__ import annotations
 
 import csv
+import re
 import sqlite3
 from dataclasses import dataclass
 from functools import lru_cache
@@ -360,7 +361,124 @@ def format_readiness_report(report: dict[str, Any]) -> str:
             if s["unlocked_b"]:
                 parts.append(f"{s['shift_b']} unlocks {', '.join(s['unlocked_b'])}")
             lines.append(f"  * {s['swap']} -> {'; '.join(parts)}")
+
+    parity = report.get("config_parity")
+    if parity is not None:
+        lines.append("\n=== Coop Config Parity (.env vs playerbots.conf) ===")
+        if parity.get("ok"):
+            lines.append(
+                f"  OK: {len(parity.get('env_dungeons', []))} dungeon(s) match between .env and playerbots.conf"
+            )
+        else:
+            for err in parity.get("errors", []):
+                lines.append(f"  ERROR: {err}")
     return "\n".join(lines)
+
+
+_CONF_MAPS_RE = re.compile(r'^\s*AiPlayerbot\.Companion\.Coop\.EnabledDungeonMaps\s*=\s*"?([^"#\r\n]*)"?', re.M)
+_CONF_LFGS_RE = re.compile(r'^\s*AiPlayerbot\.Companion\.Coop\.EnabledLfgDungeons\s*=\s*"?([^"#\r\n]*)"?', re.M)
+_ENV_DUNGEONS_RE = re.compile(r'^\s*HEARTHCORE_COOP_DUNGEONS\s*=\s*"?([^"#\r\n]*)"?', re.M)
+
+
+def _parse_int_csv(raw: str) -> tuple[list[int], list[str]]:
+    vals: list[int] = []
+    bad: list[str] = []
+    for tok in raw.split(","):
+        t = tok.strip().strip('"').strip("'")
+        if not t:
+            continue
+        if t.isdigit():
+            vals.append(int(t))
+        else:
+            bad.append(t)
+    return vals, bad
+
+
+def check_coop_config_parity(
+    env_dungeons: Sequence[str],
+    conf_maps: Iterable[int],
+    conf_lfg_ids: Iterable[int],
+) -> dict[str, Any]:
+    """Compare HEARTHCORE_COOP_DUNGEONS (.env) against playerbots.conf EnabledDungeonMaps & EnabledLfgDungeons.
+
+    Returns ``{"ok": bool, "env_dungeons": [...], "conf_maps": [...], "conf_lfg_ids": [...], "errors": [...]}``
+    reporting an error for any dungeon enabled in only one of the two files.
+    """
+    cmap_set = {int(x) for x in conf_maps}
+    clfg_set = {int(x) for x in conf_lfg_ids}
+    errors: list[str] = []
+
+    env_specs: list[DungeonSpec] = []
+    clean_env: list[str] = []
+    for raw_id in env_dungeons:
+        d = raw_id.strip()
+        if not d:
+            continue
+        clean_env.append(d)
+        spec = DUNGEON_BY_ID.get(d)
+        if spec is None:
+            errors.append(f"unknown dungeon {d!r} in HEARTHCORE_COOP_DUNGEONS (.env)")
+            continue
+        env_specs.append(spec)
+        missing_parts: list[str] = []
+        if int(spec.map_id) not in cmap_set:
+            missing_parts.append(f"map {spec.map_id}")
+        if int(spec.lfg_dungeon_id) not in clfg_set:
+            missing_parts.append(f"lfg {spec.lfg_dungeon_id}")
+        if missing_parts:
+            errors.append(
+                f"{d} (map={spec.map_id}, lfg={spec.lfg_dungeon_id}): enabled in .env only; "
+                f"missing from playerbots.conf ({', '.join(missing_parts)})"
+            )
+
+    env_map_set = {int(sp.map_id) for sp in env_specs}
+    env_lfg_set = {int(sp.lfg_dungeon_id) for sp in env_specs}
+    lfg_to_dungeon = {int(sp.lfg_dungeon_id): sp.dungeon_id for sp in DUNGEON_BY_ID.values()}
+
+    for lfg_id in sorted(clfg_set - env_lfg_set):
+        dname = lfg_to_dungeon.get(lfg_id, f"lfg={lfg_id}")
+        errors.append(f"{dname} (lfg={lfg_id}): enabled in playerbots.conf only; missing from .env HEARTHCORE_COOP_DUNGEONS")
+
+    for map_id in sorted(cmap_set - env_map_set):
+        errors.append(f"map {map_id}: enabled in playerbots.conf EnabledDungeonMaps only; missing from .env HEARTHCORE_COOP_DUNGEONS")
+
+    return {
+        "ok": len(errors) == 0,
+        "env_dungeons": clean_env,
+        "conf_maps": sorted(cmap_set),
+        "conf_lfg_ids": sorted(clfg_set),
+        "errors": errors,
+    }
+
+
+def check_coop_config_parity_files(env_path: Path, conf_path: Path) -> dict[str, Any]:
+    """Read `.env` and `playerbots.conf` from disk and compare their enabled coop dungeon lists."""
+    errors: list[str] = []
+    if not env_path.is_file():
+        errors.append(f".env file not found: {env_path}")
+    if not conf_path.is_file():
+        errors.append(f"playerbots.conf not found: {conf_path}")
+    if errors:
+        return {"ok": False, "env_dungeons": [], "conf_maps": [], "conf_lfg_ids": [], "errors": errors}
+
+    env_text = env_path.read_text(encoding="utf-8", errors="replace")
+    conf_text = conf_path.read_text(encoding="utf-8", errors="replace")
+
+    m_env = _ENV_DUNGEONS_RE.search(env_text)
+    env_dungeons = [x.strip() for x in m_env.group(1).split(",") if x.strip()] if m_env else []
+
+    m_maps = _CONF_MAPS_RE.search(conf_text)
+    m_lfgs = _CONF_LFGS_RE.search(conf_text)
+    conf_maps, bad_maps = _parse_int_csv(m_maps.group(1)) if m_maps else ([], [])
+    conf_lfgs, bad_lfgs = _parse_int_csv(m_lfgs.group(1)) if m_lfgs else ([], [])
+
+    res = check_coop_config_parity(env_dungeons, conf_maps, conf_lfgs)
+    for tok in bad_maps:
+        res["errors"].append(f"non-numeric token {tok!r} in playerbots.conf EnabledDungeonMaps")
+    for tok in bad_lfgs:
+        res["errors"].append(f"non-numeric token {tok!r} in playerbots.conf EnabledLfgDungeons")
+    res["ok"] = len(res["errors"]) == 0
+    return res
 
 
 def live_guild_readiness_report(
