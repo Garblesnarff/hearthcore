@@ -1,0 +1,8 @@
+## Interface: 30300
+## Title: Hearthguard Orders
+## Notes: Live 2-way guild crafting work orders synced with Azeroth Watch dashboard
+## Author: Hearthcore
+## Version: 1.0.0
+## SavedVariables: HearthguardOrdersDB
+
+HearthguardOrders.lua

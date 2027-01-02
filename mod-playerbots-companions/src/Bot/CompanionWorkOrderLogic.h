@@ -884,6 +884,154 @@ private:
     BoundedIdSet _deliveryCallbacks;
 };
 
+// ---------------------------------------------------------------------------
+// 2-way WoW 3.3.5a Addon protocol ("HGOrders") for player-driven work orders.
+// Wire format over LANG_ADDON whisper: "HGOrders\t<payload>" (max 254 bytes).
+// Client -> Server: "LIST", "CLAIM|<id>", "UNCLAIM|<id>", "DONE|<id>"
+// Server -> Client: "BEGIN|<n>", "ROW|<id>|<status>|<item>|<qty>|<req>|<crafter>|<story>",
+//                   "END|<n>", "ACK|<op>|<id>|<ok|err>|<reason>"
+// ---------------------------------------------------------------------------
+inline constexpr char const* ADDON_PREFIX = "HGOrders";
+inline constexpr std::uint32_t LANG_ADDON_WIRE = 0xFFFFFFFFu;
+inline constexpr std::size_t MAX_ADDON_WIRE_BYTES = 240;
+
+enum class AddonCmd : std::uint8_t
+{
+    None = 0,
+    List = 1,
+    Claim = 2,
+    Unclaim = 3,
+    Done = 4,
+};
+
+struct AddonRequest
+{
+    AddonCmd cmd = AddonCmd::None;
+    std::uint64_t orderId = 0;
+    bool matchedPrefix = false;
+    bool valid = false;
+};
+
+inline bool ParseStrictPositiveUint64(std::string const& s, std::uint64_t& out)
+{
+    if (s.empty() || s.size() > 19)
+        return false;
+    std::uint64_t v = 0;
+    for (char ch : s)
+    {
+        if (ch < '0' || ch > '9')
+            return false;
+        v = v * 10u + static_cast<std::uint64_t>(ch - '0');
+    }
+    if (v == 0)
+        return false;
+    out = v;
+    return true;
+}
+
+inline AddonRequest ParseAddonRequest(std::uint32_t lang, std::string const& rawMsg)
+{
+    AddonRequest req;
+    if (lang != LANG_ADDON_WIRE)
+        return req;
+    std::string const env = std::string(ADDON_PREFIX) + "\t";
+    if (rawMsg.size() < env.size() || rawMsg.compare(0, env.size(), env) != 0)
+        return req;
+    req.matchedPrefix = true;
+    std::string const payload = rawMsg.substr(env.size());
+    if (payload == "LIST")
+    {
+        req.cmd = AddonCmd::List;
+        req.valid = true;
+        return req;
+    }
+    std::size_t const sep = payload.find('|');
+    if (sep == std::string::npos)
+        return req;
+    std::string const op = payload.substr(0, sep);
+    std::string const arg = payload.substr(sep + 1);
+    std::uint64_t id = 0;
+    if (!ParseStrictPositiveUint64(arg, id))
+        return req;
+    if (op == "CLAIM")
+        req.cmd = AddonCmd::Claim;
+    else if (op == "UNCLAIM")
+        req.cmd = AddonCmd::Unclaim;
+    else if (op == "DONE")
+        req.cmd = AddonCmd::Done;
+    else
+        return req;
+    req.orderId = id;
+    req.valid = true;
+    return req;
+}
+
+inline std::string SanitizeWireField(std::string const& s, std::size_t maxLen)
+{
+    std::string out;
+    out.reserve(s.size() < maxLen ? s.size() : maxLen);
+    for (char ch : s)
+    {
+        if (out.size() >= maxLen)
+            break;
+        if (ch == '|' || ch == '\t' || ch == '\r' || ch == '\n')
+            out.push_back(' ');
+        else if (static_cast<unsigned char>(ch) >= 0x20)
+            out.push_back(ch);
+    }
+    return out;
+}
+
+struct WorkOrderWireRow
+{
+    std::uint64_t id = 0;
+    std::string status;
+    std::uint32_t itemEntry = 0;
+    std::uint32_t quantity = 1;
+    std::string requesterName;
+    std::string crafterName;
+    std::string story;
+};
+
+inline std::string FormatOrderRow(WorkOrderWireRow const& r)
+{
+    std::string head = "ROW|" + std::to_string(r.id) + "|" + SanitizeWireField(r.status, 16) + "|" +
+                       std::to_string(r.itemEntry) + "|" + std::to_string(r.quantity) + "|" +
+                       SanitizeWireField(r.requesterName, 24) + "|" + SanitizeWireField(r.crafterName, 24) + "|";
+    std::size_t const prefixLen = std::string(ADDON_PREFIX).size() + 1;
+    std::size_t const budget =
+        (MAX_ADDON_WIRE_BYTES > prefixLen + head.size()) ? (MAX_ADDON_WIRE_BYTES - prefixLen - head.size()) : 0u;
+    return head + SanitizeWireField(r.story, budget);
+}
+
+struct AddonResult
+{
+    bool ok = false;
+    std::string text;
+};
+
+// The order's row after the UPDATE decides the answer, not the click.
+inline AddonResult JudgeAddonResult(AddonCmd cmd, std::string const& status, std::uint32_t crafterGuid,
+                                    std::uint32_t playerGuid, std::string const& crafterName)
+{
+    bool const mine = playerGuid != 0 && crafterGuid == playerGuid;
+    if (cmd == AddonCmd::Claim && status == "claimed" && mine)
+        return {true, "claimed"};
+    if (cmd == AddonCmd::Unclaim && status == "open")
+        return {true, "open again"};
+    if (cmd == AddonCmd::Done && status == "delivered" && mine)
+        return {true, "delivered"};
+    if (status == "claimed" && !mine)
+        return {false, "already claimed by " + (crafterName.empty() ? std::string("another crafter") : crafterName)};
+    return {false, "order is " + status};
+}
+
+inline std::string FormatAddonAck(std::string const& op, std::uint64_t orderId, bool ok, std::string const& reason)
+{
+    return "ACK|" + SanitizeWireField(op, 12) + "|" + std::to_string(orderId) + "|" + (ok ? "ok" : "err") + "|" +
+           SanitizeWireField(reason, 48);
+}
+
 }  // namespace CompanionWorkOrderLogic
 
 #endif

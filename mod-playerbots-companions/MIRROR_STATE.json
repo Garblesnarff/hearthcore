@@ -55,8 +55,8 @@
     "src/Bot/CompanionLease.h": "250b50b3d560659877332d0482b22972942c2df85a69e3ed5c23da3a8841a0f6",
     "src/Bot/CompanionLeaseLogic.h": "27b131317962ba79e35f7b33aec896a53a58236be6a8f95775b4b6b387db31af",
     "src/Bot/CompanionLfgBridgeLogic.h": "b927157ad77317990e3695715a40d4f0b26e87c80e8079e7756ece83cdbb6221",
-    "src/Bot/CompanionLife.cpp": "12b1fd93475572d7d23c290d01c2938e9690d63b6400256edb7eedd3a31c0855",
-    "src/Bot/CompanionLife.h": "653fb94812688610d00bbb213414df80bf26382a376f265014f998d7b43d58b9",
+    "src/Bot/CompanionLife.cpp": "4105576765e96d04ff5c2a00573c72df2cec2261c9188daff9807b5148bab1b6",
+    "src/Bot/CompanionLife.h": "ebb05c2b06f4e0690f55eedf84ed2a17ac9b26f7cf2f6cbdd19bb7ff1f583fdf",
     "src/Bot/CompanionMail.cpp": "c085c4c94752fd2b5107882a7c576bd736bca6bbceff35f7c872951488123060",
     "src/Bot/CompanionMail.h": "c4883409ce5ced95b886c4eb32a925604b1c935f0533017a4ca23521fc98b26b",
     "src/Bot/CompanionMemStatsLogic.h": "60232b9d9e0681407074d86b17a906994a5aa26ebea629e515b7d84fad8bf627",
@@ -94,10 +94,10 @@
     "src/Bot/CompanionTrip.h": "f3260701ea4b6cf35d1bd7e9131c63d2ff35a82b9ea88a5c4e9358206333c907",
     "src/Bot/CompanionTripAvoidLogic.h": "19a87aa737694852d0f396c04d7cf63d95cb828031f4835b01249e498c1c3e54",
     "src/Bot/CompanionUnstuckLogic.h": "a2b810841f6e9a9c8a8ec721e49911aa5cd32990db5d3092396538d2b518cfa7",
-    "src/Bot/CompanionWorkOrderLogic.h": "0b326891e5520cc63d26456a5d7b35a737ac363fe47186614c8a4b6ea6c137a4",
+    "src/Bot/CompanionWorkOrderLogic.h": "c9d324b2ea5cf7014a8ba876ae2f6377cc50542fc8c6e910cad637eb7fe39429",
     "src/Bot/PlayerbotAI.h": "1c546298d778797140d2a8944246aaa20ff97291c4be562c9c4c7ae6783e156e",
     "src/Script/PlayerbotCommandScript.cpp": "0636899e240f1f8d59fe390f05323880b362a777bab574ceeeee446babafd034",
-    "src/Script/Playerbots.cpp": "730f2461fdf4a2c1afea6701f9617d0b34d2f09290be22a0ad6cc08aceb39d2b"
+    "src/Script/Playerbots.cpp": "ad26e7e79b3e7ed5a82624de81f1728d92a1e8c8f7ef0cda774e34f4db56bc65"
   },
   "mod_playerbots_sha": "1a339738",
   "mod_playerbots_upstream_base": "7bae1b5c",
