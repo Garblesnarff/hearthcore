@@ -49,6 +49,12 @@ ROUTED_MULTI_WING_LFG_IDS: dict[int, frozenset[int]] = {
     189: frozenset({18, 163, 164, 165}),  # All 4 Scarlet Monastery wings
 }
 
+# Dungeons that require at least one fitting shift member to own a specific key item (e.g. The Scarlet Key 7146).
+DUNGEON_REQUIRED_KEYS: dict[str, tuple[int, ...]] = {
+    "scarlet_monastery_armory_n": (7146,),
+    "scarlet_monastery_cathedral_n": (7146,),
+}
+
 # Dungeons whose scripted route + door/gate/lever path has been proven and cleared for live runs.
 # Newly added routes stay `route not proven` (not READY, no swap suggestions) until cleared.
 PROVEN_ROUTE_DUNGEONS: frozenset[str] = frozenset({
@@ -87,6 +93,7 @@ class ShiftMember:
     has_main_hand: bool = True
     enrolled_coop: bool = True
     spec_tab: int | None = None
+    owned_keys: frozenset[int] = frozenset()
 
 
 @lru_cache(maxsize=1)
@@ -192,8 +199,18 @@ def evaluate_shift_for_dungeon(members: Sequence[ShiftMember], spec: DungeonSpec
 
     has_route = dungeon_has_route(spec)
     route_proven = dungeon_route_proven(spec)
+    required_keys = DUNGEON_REQUIRED_KEYS.get(spec.dungeon_id, ())
+    fitting_members = tanks + healers + flex_dps
+    missing_keys = [
+        int(key_id)
+        for key_id in required_keys
+        if not any(int(key_id) in m.owned_keys for m in fitting_members)
+    ]
+    for key_id in missing_keys:
+        blockers.append(f"missing_key({key_id})")
+    has_keys = not missing_keys
     team_fits = len(tanks) >= 1 and len(healers) >= 1 and len(flex_dps) >= 3
-    ready = route_proven and team_fits
+    ready = route_proven and team_fits and has_keys
     missing_roles: list[str] = []
     if len(tanks) < 1:
         missing_roles.append("tank")
@@ -220,6 +237,8 @@ def evaluate_shift_for_dungeon(members: Sequence[ShiftMember], spec: DungeonSpec
         "status": status,
         "ready": ready,
         "team_fits": team_fits,
+        "has_keys": has_keys,
+        "missing_keys": missing_keys,
         "tanks": [m.name for m in tanks],
         "healers": [m.name for m in healers],
         "damage": [m.name for m in flex_dps],
@@ -340,15 +359,22 @@ def format_readiness_report(report: dict[str, Any]) -> str:
             enr = "" if m["enrolled_coop"] else " [UNENROLLED]"
             lines.append(f"  - {m['name']:<14} Lv{m['level']:<2} {m['class']:<8} role={m['role']:<7}{shd}{enr}")
         for d in info["dungeons"]:
+            key_notes = [f"missing_key({k})" for k in d.get("missing_keys", ())]
             if not d["has_route"]:
-                fit_note = " (team fits)" if d["team_fits"] else ""
+                notes = (["team fits"] if d["team_fits"] else []) + key_notes
+                fit_note = f" ({'; '.join(notes)})" if notes else ""
                 lines.append(f"    * {d['dungeon_id']} ({d['band']}): no route{fit_note}")
             elif not d.get("route_proven", True):
-                fit_note = " (team fits)" if d["team_fits"] else ""
+                notes = (["team fits"] if d["team_fits"] else []) + key_notes
+                fit_note = f" ({'; '.join(notes)})" if notes else ""
                 lines.append(f"    * {d['dungeon_id']} ({d['band']}): route not proven{fit_note}")
-            elif not d["ready"] and not info["ready_dungeons"]:
+            elif not d["ready"] and (not info["ready_dungeons"] or key_notes):
                 miss = ", ".join(d["missing_roles"]) if d["missing_roles"] else "none"
-                blk = ", ".join(d["blockers"][:3]) if d["blockers"] else "none"
+                shown_blockers = list(d["blockers"][:3])
+                for kn in key_notes:
+                    if kn not in shown_blockers:
+                        shown_blockers.append(kn)
+                blk = ", ".join(shown_blockers) if shown_blockers else "none"
                 lines.append(f"    * {d['dungeon_id']} ({d['band']}): missing=[{miss}] blockers=[{blk}]")
 
     swaps = report.get("swap_suggestions") or []
@@ -496,8 +522,10 @@ def live_guild_readiness_report(
         finally:
             conn.close()
 
+    tracked_keys = sorted({k for ks in DUNGEON_REQUIRED_KEYS.values() for k in ks})
+    key_in_clause = ",".join(str(int(k)) for k in tracked_keys) or "0"
     rows = sql_query(
-        """
+        f"""
         SELECT c.guid, c.name, cs.shift_group, c.class, c.level,
                (SELECT COUNT(*) FROM acore_characters.character_inventory ci
                 JOIN acore_characters.item_instance ii ON ii.guid = ci.item
@@ -509,7 +537,11 @@ def live_guild_readiness_report(
                (SELECT GROUP_CONCAT(ct.spell)
                 FROM acore_characters.character_talent ct
                 WHERE ct.guid = c.guid
-                  AND (ct.specMask = 0 OR (ct.specMask & (1 << c.activeTalentGroup)) != 0)) AS talent_spells
+                  AND (ct.specMask = 0 OR (ct.specMask & (1 << c.activeTalentGroup)) != 0)) AS talent_spells,
+               (SELECT GROUP_CONCAT(DISTINCT ii.itemEntry)
+                FROM acore_characters.character_inventory ci
+                JOIN acore_characters.item_instance ii ON ii.guid = ci.item
+                WHERE ci.guid = c.guid AND ii.itemEntry IN ({key_in_clause})) AS owned_keys
         FROM acore_characters.characters c
         JOIN acore_characters.companion_schedule cs ON cs.name = c.name
         WHERE cs.shift_group NOT LIKE 'core-%' AND cs.shift_group != 'dungeon-lab'
@@ -519,11 +551,15 @@ def live_guild_readiness_report(
     tmap = load_talent_tab_map()
     members: list[ShiftMember] = []
     for row in rows:
-        guid, name, shift_group, cls_id, level, has_shield, has_mh, talent_csv = row
+        guid, name, shift_group, cls_id, level, has_shield, has_mh, talent_csv = row[:8]
+        owned_keys_csv = row[8] if len(row) > 8 else None
         slug = str(name).strip().lower()
         cls_name = CLASS_ID_TO_NAME.get(int(cls_id), "unknown")
         shd = bool(int(has_shield or 0))
         talents = [int(x) for x in str(talent_csv).split(",") if x.strip().isdigit()] if talent_csv else []
+        owned_keys = frozenset(
+            int(x) for x in str(owned_keys_csv).split(",") if x.strip().isdigit()
+        ) if owned_keys_csv else frozenset()
         role, spec_tab = resolve_role_from_talents(cls_name, talents, talent_map=tmap)
         members.append(
             ShiftMember(
@@ -538,6 +574,7 @@ def live_guild_readiness_report(
                 has_main_hand=bool(int(has_mh or 0)),
                 enrolled_coop=enrolled_by_slug.get(slug, False),
                 spec_tab=spec_tab,
+                owned_keys=owned_keys,
             )
         )
     return evaluate_guild_readiness(members, dungeon_ids=dungeon_ids)

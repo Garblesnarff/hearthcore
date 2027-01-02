@@ -378,6 +378,78 @@ int main()
         CHECK(EvaluateSfkCourtyardDoor(inExpired, stTo) == SfkDoorAction::TimeoutAbort);
     }
 
+    // ---- #367 Scarlet Key (7146): Doan's Strongbox (103821) + Keyed Locked Door (lock 299) ----
+    {
+        // Doan's Strongbox: bot-only SM Library after Doan dies, bot WITHOUT key 7146
+        DoansStrongboxInput ok{false, true, SM_MAP_ID, true, false, true, true, 12.0f};
+        CHECK(ShouldLootDoansStrongbox(ok));
+
+        // Limit 1: owner-grouped untouched
+        DoansStrongboxInput ownerGrp = ok;
+        ownerGrp.isOwnerGrouped = true;
+        CHECK(!ShouldLootDoansStrongbox(ownerGrp));
+
+        // Limit 2: unauthorized / non-coop untouched
+        DoansStrongboxInput unauth = ok;
+        unauth.isAuthorizedCoop = false;
+        CHECK(!ShouldLootDoansStrongbox(unauth));
+
+        // Limit 3: only a bot WITHOUT the key loots the strongbox
+        DoansStrongboxInput hasKey = ok;
+        hasKey.botHasScarletKey = true;
+        CHECK(!ShouldLootDoansStrongbox(hasKey));
+
+        // Limit 4: Doan not yet killed / wrong map / not spawned / not ready / out of range
+        DoansStrongboxInput noKill = ok;
+        noKill.doanKilled = false;
+        CHECK(!ShouldLootDoansStrongbox(noKill));
+        DoansStrongboxInput wrongMap = ok;
+        wrongMap.mapId = 36;
+        CHECK(!ShouldLootDoansStrongbox(wrongMap));
+        DoansStrongboxInput notReady = ok;
+        notReady.strongboxReady = false;
+        CHECK(!ShouldLootDoansStrongbox(notReady));
+        DoansStrongboxInput tooFar = ok;
+        tooFar.distToStrongbox = DOANS_STRONGBOX_INTERACT_RANGE + 1.0f;
+        CHECK(!ShouldLootDoansStrongbox(tooFar));
+
+        // Locked door opener: opens ONLY in bot-only coop when THAT bot owns the exact LOCK_KEY_ITEM
+        LockedDoorKeyInput dok{false, true, true, true, true, true, false, ITEM_THE_SCARLET_KEY, true};
+        CHECK(CanOpenLockedDoorWithKey(dok));
+
+        // Owner-grouped / unauthorized -> false
+        LockedDoorKeyInput dOwner = dok;
+        dOwner.isOwnerGrouped = true;
+        CHECK(!CanOpenLockedDoorWithKey(dOwner));
+        LockedDoorKeyInput dUnauth = dok;
+        dUnauth.isAuthorizedCoop = false;
+        CHECK(!CanOpenLockedDoorWithKey(dUnauth));
+
+        // Bot does NOT own the exact key item -> false
+        LockedDoorKeyInput dNoKey = dok;
+        dNoKey.botHasExactKeyItem = false;
+        CHECK(!CanOpenLockedDoorWithKey(dNoKey));
+
+        // Lock has no key item (requiredKeyItemId == 0) -> false
+        LockedDoorKeyInput dNoLockKey = dok;
+        dNoLockKey.requiredKeyItemId = 0;
+        CHECK(!CanOpenLockedDoorWithKey(dNoLockKey));
+
+        // Blocking flags (NOT_SELECTABLE / IN_USE / INTERACT_COND), non-door, already open, or out of range -> false
+        LockedDoorKeyInput dFlag = dok;
+        dFlag.hasBlockingFlags = true;
+        CHECK(!CanOpenLockedDoorWithKey(dFlag));
+        LockedDoorKeyInput dNotDoor = dok;
+        dNotDoor.isDoor = false;
+        CHECK(!CanOpenLockedDoorWithKey(dNotDoor));
+        LockedDoorKeyInput dOpen = dok;
+        dOpen.isClosed = false;
+        CHECK(!CanOpenLockedDoorWithKey(dOpen));
+        LockedDoorKeyInput dFar = dok;
+        dFar.withinRange = false;
+        CHECK(!CanOpenLockedDoorWithKey(dFar));
+    }
+
     std::cout << "ALL_ISSUE21_CPP_TESTS_PASSED\n";
     return 0;
 }
@@ -449,6 +521,13 @@ class Issue21CoopDungeonLifecycleTests(unittest.TestCase):
         self.assertIn("HandleGossipSelectOptionOpcode(", lead_cpp)
         self.assertIn("sfk_courtyard_door_timeout", lead_cpp)
         self.assertIn("CompanionBrain::HasCoopKilledBoss(", lead_cpp)
+
+        # 6. Scarlet Key (7146) progression (#367): bot-only coop gated, exact key lock check, Doan's Strongbox loot
+        self.assertIn("CanOpenLockedDoorWithKey(", mgr_cpp)
+        self.assertIn("ShouldLootDoansStrongbox(", mgr_cpp)
+        self.assertIn("LOCK_KEY_ITEM", mgr_cpp)
+        self.assertIn("SM_GO_DOANS_STRONGBOX", mgr_cpp)
+        self.assertIn("ITEM_THE_SCARLET_KEY", mgr_cpp)
 
 
 if __name__ == "__main__":

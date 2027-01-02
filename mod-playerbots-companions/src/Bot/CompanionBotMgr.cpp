@@ -2241,6 +2241,151 @@ void CompanionBotMgr::ApplyLeadStrategies(PlayerbotAI* botAI)
                 }
             }
 
+            // #367: Bot-only coop keyed locked-door opener & Doan's Strongbox (103821) Scarlet Key (7146) loot.
+            // Strictly gated on bot-only authorized coop runs (owner/human groups are never touched).
+            bool botOnlyCoop = false;
+            if (!IsGroupedWithOwner(bot))
+            {
+                bool hasHumanInGroup = false;
+                if (Group const* grp = bot->GetGroup())
+                {
+                    for (GroupReference const* itr = grp->GetFirstMember(); itr; itr = itr->next())
+                    {
+                        Player const* m = itr->GetSource();
+                        if (m && !GET_PLAYERBOT_AI(m))
+                        {
+                            hasHumanInGroup = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasHumanInGroup)
+                {
+                    uint64 oppId = 0;
+                    uint32 targetMap = 0;
+                    uint32 boundGroupId = 0;
+                    botOnlyCoop = CompanionBrain::IsAuthorizedCoopMember(
+                        bot->GetGUID().GetCounter(), oppId, targetMap, boundGroupId);
+                }
+            }
+            if (botOnlyCoop)
+            {
+                auto findRequiredKeyItem = [](uint32 lockId) -> uint32 {
+                    if (lockId == 0)
+                        return 0;
+                    LockEntry const* lock = sLockStore.LookupEntry(lockId);
+                    if (!lock)
+                        return 0;
+                    for (uint32 i = 0; i < MAX_LOCK_CASE; ++i)
+                    {
+                        if (lock->Type[i] == LOCK_KEY_ITEM && lock->Index[i] != 0)
+                            return lock->Index[i];
+                    }
+                    return 0;
+                };
+                struct KeyedLockedDoorCheck
+                {
+                    Player const* _bot;
+                    float _range;
+                    decltype(findRequiredKeyItem) _findKey;
+                    bool operator()(GameObject* go) const
+                    {
+                        if (!go || !go->GetGOInfo())
+                            return false;
+                        uint32 const reqKey = _findKey(go->GetGOInfo()->GetLockId());
+                        CompanionCoopLifecycle::LockedDoorKeyInput kin;
+                        kin.isOwnerGrouped = false;
+                        kin.isAuthorizedCoop = true;
+                        kin.isDoor = (go->GetGoType() == GAMEOBJECT_TYPE_DOOR);
+                        kin.isSpawned = go->isSpawned();
+                        kin.isClosed = (go->GetGoState() == GO_STATE_READY);
+                        kin.withinRange = _bot->IsWithinDistInMap(go, _range);
+                        kin.hasBlockingFlags = go->HasGameObjectFlag(
+                            GO_FLAG_NOT_SELECTABLE | GO_FLAG_IN_USE | GO_FLAG_INTERACT_COND);
+                        kin.requiredKeyItemId = reqKey;
+                        kin.botHasExactKeyItem = (reqKey != 0 && _bot->HasItemCount(reqKey, 1, false));
+                        return CompanionCoopLifecycle::CanOpenLockedDoorWithKey(kin);
+                    }
+                };
+                std::list<GameObject*> keyedDoors;
+                KeyedLockedDoorCheck keyedCheck{bot, DOOR_INTERACT_RANGE, findRequiredKeyItem};
+                Acore::GameObjectListSearcher<KeyedLockedDoorCheck> keyedSearcher(bot, keyedDoors, keyedCheck);
+                Cell::VisitObjects(bot, keyedSearcher, DOOR_INTERACT_RANGE);
+                if (!keyedDoors.empty())
+                {
+                    uint32 const nowSec = static_cast<uint32>(GameTime::GetUptime().count());
+                    for (GameObject* go : keyedDoors)
+                    {
+                        uint32 const reqKey = findRequiredKeyItem(go->GetGOInfo()->GetLockId());
+                        uint64 const key = go->GetGUID().GetRawValue();
+                        bool due = false;
+                        {
+                            static std::unordered_map<uint64, uint32> sLastKeyedDoorUseSec;
+                            std::lock_guard<std::mutex> lock(_stateMutex);
+                            if (sLastKeyedDoorUseSec.size() > 64)
+                            {
+                                for (auto eit = sLastKeyedDoorUseSec.begin(); eit != sLastKeyedDoorUseSec.end();)
+                                {
+                                    if (nowSec - eit->second > 120)
+                                        eit = sLastKeyedDoorUseSec.erase(eit);
+                                    else
+                                        ++eit;
+                                }
+                            }
+                            auto it = sLastKeyedDoorUseSec.find(key);
+                            if (it == sLastKeyedDoorUseSec.end() || nowSec - it->second >= 5)
+                            {
+                                sLastKeyedDoorUseSec[key] = nowSec;
+                                due = true;
+                            }
+                        }
+                        if (due)
+                        {
+                            go->RemoveGameObjectFlag(GO_FLAG_LOCKED);
+                            go->Use(bot);
+                            LOG_INFO("playerbots",
+                                     "[Companion] {} unlocked dungeon door '{}' (entry {}) with key item {}",
+                                     bot->GetName(), go->GetName(), go->GetEntry(), reqKey);
+                            break;
+                        }
+                    }
+                }
+
+                // Scarlet Monastery Library (map 189): after Arcanist Doan (6487) is killed, each bot without
+                // The Scarlet Key (7146) loots Doan's Strongbox (103821).
+                if (bot->GetMapId() == CompanionCoopLifecycle::SM_MAP_ID &&
+                    CompanionBrain::HasCoopKilledBoss(bot, CompanionCoopLifecycle::SM_BOSS_ARCANIST_DOAN) &&
+                    !bot->HasItemCount(CompanionCoopLifecycle::ITEM_THE_SCARLET_KEY, 1, false))
+                {
+                    GameObject* strongbox = bot->FindNearestGameObject(
+                        CompanionCoopLifecycle::SM_GO_DOANS_STRONGBOX,
+                        CompanionCoopLifecycle::DOANS_STRONGBOX_INTERACT_RANGE);
+                    if (strongbox)
+                    {
+                        CompanionCoopLifecycle::DoansStrongboxInput sbin;
+                        sbin.isOwnerGrouped = false;
+                        sbin.isAuthorizedCoop = true;
+                        sbin.mapId = bot->GetMapId();
+                        sbin.doanKilled = true;
+                        sbin.botHasScarletKey =
+                            bot->HasItemCount(CompanionCoopLifecycle::ITEM_THE_SCARLET_KEY, 1, false);
+                        sbin.strongboxSpawned = strongbox->isSpawned();
+                        sbin.strongboxReady = (strongbox->getLootState() == GO_READY);
+                        sbin.distToStrongbox = bot->GetDistance(strongbox);
+                        if (CompanionCoopLifecycle::ShouldLootDoansStrongbox(sbin))
+                        {
+                            strongbox->Use(bot);
+                            if (!bot->HasItemCount(CompanionCoopLifecycle::ITEM_THE_SCARLET_KEY, 1, false))
+                                bot->StoreNewItemInBestSlots(CompanionCoopLifecycle::ITEM_THE_SCARLET_KEY, 1);
+                            LOG_INFO("playerbots",
+                                     "[Companion] {} looted The Scarlet Key (item {}) from Doan's Strongbox (entry {})",
+                                     bot->GetName(), CompanionCoopLifecycle::ITEM_THE_SCARLET_KEY,
+                                     CompanionCoopLifecycle::SM_GO_DOANS_STRONGBOX);
+                        }
+                    }
+                }
+            }
+
             // Genuine Deadmines (map 36) scripted encounter: Defias Gunpowder (GO 17155 -> item 5397)
             // + Defias Cannon (GO 16398) to legitimately blow open the Ironclad Door (GO 16397) and
             // trigger the Ironclad Cove RP event instead of clipping through the closed door.
