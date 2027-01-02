@@ -2338,3 +2338,120 @@ void CompanionLife::AppendMemStats(std::vector<std::pair<std::string, std::size_
     out.emplace_back("life_pair_bond", pairBond);
     out.emplace_back("life_proposals", proposals);
 }
+
+namespace
+{
+void SendHgOrdersAddonReply(Player* player, std::string const& payload)
+{
+    if (!player || !player->GetSession())
+        return;
+    std::string const wire = std::string(CompanionWorkOrderLogic::ADDON_PREFIX) + "\t" + payload;
+    WorldPacket data;
+    ChatHandler::BuildChatPacket(data, CHAT_MSG_WHISPER, LANG_ADDON, player, nullptr, wire.c_str());
+    player->SendDirectMessage(&data);
+}
+
+void SendHgOrdersList(Player* player)
+{
+    QueryResult res = CharacterDatabase.Query(
+        "SELECT id, status, item_entry, quantity, requester_name, crafter_name, story "
+        "FROM companion_work_orders "
+        "WHERE status IN ('open', 'claimed') "
+        "ORDER BY FIELD(status, 'claimed', 'open'), id DESC "
+        "LIMIT 40");
+
+    std::vector<CompanionWorkOrderLogic::WorkOrderWireRow> rows;
+    if (res)
+    {
+        do
+        {
+            Field const* f = res->Fetch();
+            CompanionWorkOrderLogic::WorkOrderWireRow r;
+            r.id = f[0].Get<uint64>();
+            r.status = f[1].Get<std::string>();
+            r.itemEntry = f[2].Get<uint32>();
+            r.quantity = f[3].Get<uint32>();
+            r.requesterName = f[4].Get<std::string>();
+            r.crafterName = f[5].Get<std::string>();
+            r.story = f[6].Get<std::string>();
+            rows.push_back(std::move(r));
+        } while (res->NextRow());
+    }
+
+    SendHgOrdersAddonReply(player, "BEGIN|" + std::to_string(rows.size()));
+    for (auto const& r : rows)
+        SendHgOrdersAddonReply(player, CompanionWorkOrderLogic::FormatOrderRow(r));
+    SendHgOrdersAddonReply(player, "END|" + std::to_string(rows.size()));
+}
+}  // namespace
+
+bool CompanionLife::HandleWorkOrderAddonMessage(Player* player, uint32 lang, std::string const& msg)
+{
+    auto const req = CompanionWorkOrderLogic::ParseAddonRequest(lang, msg);
+    if (!req.matchedPrefix)
+        return false;
+
+    // Only real human guild members may query or mutate guild work orders via the addon.
+    if (!player || sCompanionBotMgr.IsCompanion(player) || player->GetGuildId() == 0)
+        return true;
+
+    if (!req.valid)
+    {
+        SendHgOrdersAddonReply(player, CompanionWorkOrderLogic::FormatAddonAck("REQ", 0, false, "invalid_request"));
+        return true;
+    }
+
+    if (req.cmd == CompanionWorkOrderLogic::AddonCmd::List)
+    {
+        SendHgOrdersList(player);
+        return true;
+    }
+
+    uint32 const playerLow = player->GetGUID().GetCounter();
+    std::string escName = player->GetName();
+    CharacterDatabase.EscapeString(escName);
+    uint64 const now = static_cast<uint64>(GameTime::GetGameTime().count());
+
+    if (req.cmd == CompanionWorkOrderLogic::AddonCmd::Claim)
+    {
+        CharacterDatabase.DirectExecute(
+            "UPDATE companion_work_orders "
+            "SET status = 'claimed', crafter_guid = {}, crafter_name = '{}', revision = revision + 1, updated_at = {} "
+            "WHERE id = {} AND status = 'open'",
+            playerLow, escName, now, req.orderId);
+        SendHgOrdersAddonReply(player, CompanionWorkOrderLogic::FormatAddonAck("CLAIM", req.orderId, true, "claimed"));
+        LOG_INFO("playerbots", "[HGOrders] {} claimed work order #{}", player->GetName(), req.orderId);
+        SendHgOrdersList(player);
+        return true;
+    }
+
+    if (req.cmd == CompanionWorkOrderLogic::AddonCmd::Unclaim)
+    {
+        CharacterDatabase.DirectExecute(
+            "UPDATE companion_work_orders "
+            "SET status = 'open', crafter_guid = 0, crafter_name = '', revision = revision + 1, updated_at = {} "
+            "WHERE id = {} AND status = 'claimed' AND crafter_guid = {}",
+            now, req.orderId, playerLow);
+        SendHgOrdersAddonReply(player, CompanionWorkOrderLogic::FormatAddonAck("UNCLAIM", req.orderId, true, "unclaimed"));
+        LOG_INFO("playerbots", "[HGOrders] {} unclaimed work order #{}", player->GetName(), req.orderId);
+        SendHgOrdersList(player);
+        return true;
+    }
+
+    if (req.cmd == CompanionWorkOrderLogic::AddonCmd::Done)
+    {
+        CharacterDatabase.DirectExecute(
+            "UPDATE companion_work_orders "
+            "SET status = 'delivered', crafter_guid = {}, crafter_name = '{}', "
+            "    produced_qty = quantity, transferred_qty = quantity, delivery_tab = {}, "
+            "    revision = revision + 1, updated_at = {} "
+            "WHERE id = {} AND status IN ('open', 'claimed')",
+            playerLow, escName, static_cast<uint32>(CompanionWorkOrderLogic::TAB_MAIL), now, req.orderId);
+        SendHgOrdersAddonReply(player, CompanionWorkOrderLogic::FormatAddonAck("DONE", req.orderId, true, "delivered"));
+        LOG_INFO("playerbots", "[HGOrders] {} marked work order #{} delivered", player->GetName(), req.orderId);
+        SendHgOrdersList(player);
+        return true;
+    }
+
+    return true;
+}

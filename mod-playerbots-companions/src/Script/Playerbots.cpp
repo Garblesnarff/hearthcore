@@ -388,8 +388,14 @@ public:
 
     using PlayerScript::OnPlayerCanUseChat;  // keep the base overloads visible
 
-    bool OnPlayerCanUseChat(Player* player, uint32 type, uint32 /*lang*/, std::string& msg, Player* receiver) override
+    bool OnPlayerCanUseChat(Player* player, uint32 type, uint32 lang, std::string& msg, Player* receiver) override
     {
+        if (type == CHAT_MSG_WHISPER && lang == LANG_ADDON &&
+            CompanionLife::HandleWorkOrderAddonMessage(player, lang, msg))
+        {
+            return false;
+        }
+
         if (type != CHAT_MSG_WHISPER)
         {
             return true;

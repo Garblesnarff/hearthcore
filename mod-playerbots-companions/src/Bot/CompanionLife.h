@@ -190,6 +190,9 @@ public:
     static std::vector<std::string> WorkOrderLines();
     static std::vector<std::string> WeeklyEventLines();
     static void AppendMemStats(std::vector<std::pair<std::string, std::size_t>>& out);
+    // 2-way WoW 3.3.5a Addon ("HGOrders") handler for real human guild players.
+    // Returns true if the message belonged to HGOrders and was consumed.
+    static bool HandleWorkOrderAddonMessage(Player* player, uint32 lang, std::string const& msg);
 };
 
 #endif
