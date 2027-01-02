@@ -2383,6 +2383,18 @@ void SendHgOrdersList(Player* player)
         SendHgOrdersAddonReply(player, CompanionWorkOrderLogic::FormatOrderRow(r));
     SendHgOrdersAddonReply(player, "END|" + std::to_string(rows.size()));
 }
+
+// Reads the order back after the UPDATE, so the player sees what really happened (a bot may have been first).
+CompanionWorkOrderLogic::AddonResult ReadBackOrder(CompanionWorkOrderLogic::AddonCmd cmd, uint64 orderId, uint32 playerLow)
+{
+    QueryResult res = CharacterDatabase.Query(
+        "SELECT status, crafter_guid, crafter_name FROM companion_work_orders WHERE id = {}", orderId);
+    if (!res)
+        return {false, "not found"};
+    Field const* f = res->Fetch();
+    return CompanionWorkOrderLogic::JudgeAddonResult(cmd, f[0].Get<std::string>(), f[1].Get<uint32>(), playerLow,
+                                                     f[2].Get<std::string>());
+}
 }  // namespace
 
 bool CompanionLife::HandleWorkOrderAddonMessage(Player* player, uint32 lang, std::string const& msg)
@@ -2419,8 +2431,11 @@ bool CompanionLife::HandleWorkOrderAddonMessage(Player* player, uint32 lang, std
             "SET status = 'claimed', crafter_guid = {}, crafter_name = '{}', revision = revision + 1, updated_at = {} "
             "WHERE id = {} AND status = 'open'",
             playerLow, escName, now, req.orderId);
-        SendHgOrdersAddonReply(player, CompanionWorkOrderLogic::FormatAddonAck("CLAIM", req.orderId, true, "claimed"));
-        LOG_INFO("playerbots", "[HGOrders] {} claimed work order #{}", player->GetName(), req.orderId);
+        auto const result = ReadBackOrder(req.cmd, req.orderId, playerLow);
+        SendHgOrdersAddonReply(player,
+                               CompanionWorkOrderLogic::FormatAddonAck("CLAIM", req.orderId, result.ok, result.text));
+        LOG_INFO("playerbots", "[HGOrders] {} claim work order #{}: {}", player->GetName(), req.orderId,
+                 result.text);
         SendHgOrdersList(player);
         return true;
     }
@@ -2432,8 +2447,11 @@ bool CompanionLife::HandleWorkOrderAddonMessage(Player* player, uint32 lang, std
             "SET status = 'open', crafter_guid = 0, crafter_name = '', revision = revision + 1, updated_at = {} "
             "WHERE id = {} AND status = 'claimed' AND crafter_guid = {}",
             now, req.orderId, playerLow);
-        SendHgOrdersAddonReply(player, CompanionWorkOrderLogic::FormatAddonAck("UNCLAIM", req.orderId, true, "unclaimed"));
-        LOG_INFO("playerbots", "[HGOrders] {} unclaimed work order #{}", player->GetName(), req.orderId);
+        auto const result = ReadBackOrder(req.cmd, req.orderId, playerLow);
+        SendHgOrdersAddonReply(player,
+                               CompanionWorkOrderLogic::FormatAddonAck("UNCLAIM", req.orderId, result.ok, result.text));
+        LOG_INFO("playerbots", "[HGOrders] {} unclaim work order #{}: {}", player->GetName(), req.orderId,
+                 result.text);
         SendHgOrdersList(player);
         return true;
     }
@@ -2445,10 +2463,12 @@ bool CompanionLife::HandleWorkOrderAddonMessage(Player* player, uint32 lang, std
             "SET status = 'delivered', crafter_guid = {}, crafter_name = '{}', "
             "    produced_qty = quantity, transferred_qty = quantity, delivery_tab = {}, "
             "    revision = revision + 1, updated_at = {} "
-            "WHERE id = {} AND status IN ('open', 'claimed')",
-            playerLow, escName, static_cast<uint32>(CompanionWorkOrderLogic::TAB_MAIL), now, req.orderId);
-        SendHgOrdersAddonReply(player, CompanionWorkOrderLogic::FormatAddonAck("DONE", req.orderId, true, "delivered"));
-        LOG_INFO("playerbots", "[HGOrders] {} marked work order #{} delivered", player->GetName(), req.orderId);
+            "WHERE id = {} AND (status = 'open' OR (status = 'claimed' AND crafter_guid = {}))",
+            playerLow, escName, static_cast<uint32>(CompanionWorkOrderLogic::TAB_MAIL), now, req.orderId, playerLow);
+        auto const result = ReadBackOrder(req.cmd, req.orderId, playerLow);
+        SendHgOrdersAddonReply(player,
+                               CompanionWorkOrderLogic::FormatAddonAck("DONE", req.orderId, result.ok, result.text));
+        LOG_INFO("playerbots", "[HGOrders] {} done work order #{}: {}", player->GetName(), req.orderId, result.text);
         SendHgOrdersList(player);
         return true;
     }

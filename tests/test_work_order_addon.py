@@ -1,6 +1,7 @@
 """Tests for the 2-way HearthguardOrders WoW 3.3.5a addon and server-side HGOrders protocol."""
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -85,6 +86,18 @@ int main()
         assert(ack == "ACK|DONE|1814|ok|delivered");
     }
 
+    // 6. The row after the UPDATE decides the answer
+    {
+        assert(JudgeAddonResult(AddonCmd::Claim, "claimed", 7, 7, "Wonky").ok);
+        auto lost = JudgeAddonResult(AddonCmd::Claim, "claimed", 9, 7, "Kelda");
+        assert(!lost.ok && lost.text == "already claimed by Kelda");
+        assert(JudgeAddonResult(AddonCmd::Unclaim, "open", 0, 7, "").ok);
+        assert(JudgeAddonResult(AddonCmd::Done, "delivered", 7, 7, "Wonky").ok);
+        assert(!JudgeAddonResult(AddonCmd::Done, "claimed", 9, 7, "Kelda").ok);
+        assert(!JudgeAddonResult(AddonCmd::Done, "delivered", 9, 7, "Kelda").ok);
+        assert(!JudgeAddonResult(AddonCmd::Claim, "expired", 0, 7, "").ok);
+    }
+
     std::cout << "WORK_ORDER_ADDON_OK\n";
     return 0;
 }
@@ -120,6 +133,11 @@ class TestWorkOrderAddon(unittest.TestCase):
         lua = (ADDON_DIR / "HearthguardOrders.lua").read_text(encoding="utf-8")
         self.assertIn("## Interface: 30300", toc)
         self.assertIn("HearthguardOrders.lua", toc)
+        mail_cpp = (BOT_DIR / "CompanionMail.cpp").read_text(encoding="utf-8")
+        subject = re.search(r'WORK_ORDER_SUBJECT = "([^"]+)"', mail_cpp).group(1)
+        self.assertIn(f'local MAIL_SUBJECT = "{subject}"', lua)
+        self.assertIn("SendMailSubjectEditBox:SetText(MAIL_SUBJECT)", lua)
+        self.assertIn("status = 'open' OR (status = 'claimed' AND crafter_guid = {})", life_cpp)
         for token in ('local PREFIX = "HGOrders"', "SendAddonMessage", '"LIST"', '"CLAIM|"', '"UNCLAIM|"', '"DONE|"'):
             self.assertIn(token, lua)
 

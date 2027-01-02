@@ -1004,6 +1004,28 @@ inline std::string FormatOrderRow(WorkOrderWireRow const& r)
     return head + SanitizeWireField(r.story, budget);
 }
 
+struct AddonResult
+{
+    bool ok = false;
+    std::string text;
+};
+
+// The order's row after the UPDATE decides the answer, not the click.
+inline AddonResult JudgeAddonResult(AddonCmd cmd, std::string const& status, std::uint32_t crafterGuid,
+                                    std::uint32_t playerGuid, std::string const& crafterName)
+{
+    bool const mine = playerGuid != 0 && crafterGuid == playerGuid;
+    if (cmd == AddonCmd::Claim && status == "claimed" && mine)
+        return {true, "claimed"};
+    if (cmd == AddonCmd::Unclaim && status == "open")
+        return {true, "open again"};
+    if (cmd == AddonCmd::Done && status == "delivered" && mine)
+        return {true, "delivered"};
+    if (status == "claimed" && !mine)
+        return {false, "already claimed by " + (crafterName.empty() ? std::string("another crafter") : crafterName)};
+    return {false, "order is " + status};
+}
+
 inline std::string FormatAddonAck(std::string const& op, std::uint64_t orderId, bool ok, std::string const& reason)
 {
     return "ACK|" + SanitizeWireField(op, 12) + "|" + std::to_string(orderId) + "|" + (ok ? "ok" : "err") + "|" +

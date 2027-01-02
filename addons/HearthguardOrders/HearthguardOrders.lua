@@ -3,6 +3,8 @@
 -- reading and updating acore_characters.companion_work_orders in real time.
 
 local PREFIX = "HGOrders"
+-- The bots collect only mail with exactly this subject (WORK_ORDER_SUBJECT in CompanionMail.cpp). Do not add the number.
+local MAIL_SUBJECT = "Guild work order"
 local ROWS_VISIBLE = 9
 local ROW_HEIGHT = 44
 
@@ -98,7 +100,7 @@ local function PrefillMailForOrder(o)
         SendMailNameEditBox:SetText(o.requester or "")
     end
     if SendMailSubjectEditBox then
-        SendMailSubjectEditBox:SetText("Guild work order #" .. tostring(o.id))
+        SendMailSubjectEditBox:SetText(MAIL_SUBJECT)
     end
     DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99[HGOrders]|r Pre-filled mail to |cffffffff" .. (o.requester or "?") .. "|r for order #" .. tostring(o.id) .. ". Drop item in & click Send, then click Done!")
 end
@@ -144,6 +146,11 @@ local function RefreshUI()
             else
                 rf.claimBtn:SetText("Taken")
                 rf.claimBtn:Disable()
+            end
+            if o.status == "open" or string.lower(o.crafter or "") == me then
+                rf.doneBtn:Enable()
+            else
+                rf.doneBtn:Disable()
             end
             rf:Show()
         else
